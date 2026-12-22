@@ -300,6 +300,50 @@ class TestStockClosingEntry(ERPNextTestSuite):
 		self.assertEqual(flt(entries[(item, WAREHOUSE)].stock_value_difference), 0.0)
 		self.assertEqual(flt(entries[(item, WAREHOUSE, batch_no)].stock_value_difference), 0.0)
 
+	def test_zero_qty_closing_with_float_residue_keeps_value(self):
+		"""Quantities that cancel out must close at zero qty, not divide the value by a float residue."""
+		module = "erpnext.stock.doctype.stock_closing_entry.stock_closing_entry"
+		item = make_item(properties={"is_stock_item": 1, "valuation_method": "Moving Average"}).name
+		movements = (
+			(1721, 30184.2352),
+			(-376.1, -6544.0689),
+			(-514.36, -8949.7667),
+			(-503.06, -8753.1489),
+			(-3.44, -59.8554),
+			(-196.26, -3414.8869),
+			(-127.78, -2223.3478),
+		)
+		rows = [
+			frappe._dict(
+				name=f"Residue SLE {index}",
+				item_code=item,
+				warehouse=WAREHOUSE,
+				actual_qty=qty,
+				stock_value_difference=value,
+				posting_date="2026-01-01",
+			)
+			for index, (qty, value) in enumerate(movements)
+		]
+		with patch(f"{module}.enqueue"):
+			closing = self.make_stock_closing_entry("2026-01-01", "2026-01-03")
+
+		with (
+			patch(f"{module}.get_inventory_dimensions", return_value=[]),
+			patch.object(StockClosing, "get_last_stock_closing_entry", return_value=None),
+			patch.object(StockClosing, "get_sle_entries", return_value=rows),
+		):
+			closing.create_stock_closing_balance_entries()
+
+		balance = frappe.db.get_value(
+			"Stock Closing Balance",
+			{"stock_closing_entry": closing.name, "item_code": item},
+			["actual_qty", "stock_value", "valuation_rate"],
+			as_dict=True,
+		)
+		self.assertEqual(balance.actual_qty, 0)
+		self.assertEqual(balance.valuation_rate, 0)
+		self.assertEqual(balance.stock_value, 239.1606)
+
 	def make_stock_closing_entry(self, from_date, to_date):
 		entry = frappe.get_doc(
 			doctype="Stock Closing Entry",

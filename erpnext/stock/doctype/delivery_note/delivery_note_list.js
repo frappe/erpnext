@@ -13,32 +13,36 @@ frappe.listview_settings["Delivery Note"] = {
 	],
 	get_indicator: function (doc) {
 		if (cint(doc.is_return) == 1 && doc.status == "Return") {
-			return [__("Return"), "gray", "is_return,=,1"];
+			return [__("Return", null, "Delivery Note"), "gray", "is_return,=,1"];
 		} else if (doc.status === "Closed") {
-			return [__("Closed"), "green", "status,=,Closed"];
+			return [__("Closed", null, "Delivery Note"), "green", "status,=,Closed"];
 		} else if (doc.status === "Return Issued") {
-			return [__("Return Issued"), "grey", "status,=,Return Issued"];
+			return [__("Return Issued", null, "Delivery Note"), "grey", "status,=,Return Issued"];
 		} else if (flt(doc.per_billed) == 0) {
-			return [__("To Bill"), "orange", "status,=,To Bill"];
+			return [__("To Bill", null, "Delivery Note"), "orange", "status,=,To Bill"];
 		} else if (flt(doc.per_billed, 2) > 0 && flt(doc.per_billed, 2) < 100) {
-			return [__("Partially Billed"), "yellow", "status,=,Partially Billed"];
+			return [__("Partially Billed", null, "Delivery Note"), "yellow", "status,=,Partially Billed"];
 		} else if (flt(doc.per_billed, 2) === 100) {
-			return [__("Completed"), "green", "status,=,Completed"];
+			return [__("Completed", null, "Delivery Note"), "green", "status,=,Completed"];
 		}
 	},
 	onload: function (doclist) {
-		const action = () => {
-			const selected_docs = doclist.get_checked_items();
+		const action = async () => {
 			const docnames = doclist.get_checked_items(true);
 
-			if (selected_docs.length > 0) {
+			if (docnames.length > 0) {
+				await frappe.model.with_doctype("Delivery Trip");
+				const target_doc = frappe.model.get_new_doc("Delivery Trip");
+				const { message } = await frappe.db.get_value("Delivery Note", docnames[0], "company");
+				target_doc.company = message.company;
+
 				frappe.call({
 					type: "POST",
 					method: "frappe.model.mapper.map_docs",
 					args: {
 						method: "erpnext.stock.doctype.delivery_note.mapper.make_delivery_trip",
 						source_names: docnames,
-						target_doc: frappe.model.get_new_doc("Delivery Trip"),
+						target_doc: target_doc,
 					},
 					callback: function (r) {
 						if (!r.exc) {

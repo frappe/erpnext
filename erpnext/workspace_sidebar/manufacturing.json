@@ -88,18 +88,6 @@
    "type": "Link"
   },
   {
-   "default_workspace": 0,
-   "icon": "hammer",
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Shop Floor",
-   "link_to": "shop-floor",
-   "link_type": "Page",
-   "open_in_new_tab": 1,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
    "child": 0,
    "collapsible": 1,
    "default_workspace": 0,
@@ -508,7 +496,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-07-03 23:08:12.319618",
+ "modified": "2026-12-22 07:01:21.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "module_onboarding": "Manufacturing Onboarding",

@@ -6,10 +6,11 @@ from unittest.mock import patch
 
 import frappe
 
+from erpnext.manufacturing.doctype.bom.test_bom import operations_and_job_cards_disabled
 from erpnext.manufacturing.doctype.bom_creator.bom_csv_file import read_bom_csv_file
 from erpnext.manufacturing.doctype.bom_creator.item_matcher import ItemMatcher
 from erpnext.manufacturing.doctype.bom_creator.step_file import read_step_file
-from erpnext.manufacturing.doctype.routing.test_routing import create_routing
+from erpnext.manufacturing.doctype.work_order.work_order import get_process_manufacturing_boms
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -30,6 +31,22 @@ BICYCLE_LINKS = [
 
 
 class TestBOMCreator(ERPNextTestSuite):
+	def test_changed_part_item_resets_uom_and_bom(self):
+		design = make_mapped_design()
+		part = [row for row in design.items if row.item_code][-1]
+		boxed_item = make_boxed_item(12)
+		bom_no = make_test_bom(boxed_item, 1, {part.item_code: 1})
+		part.update({"item_code": boxed_item, "uom": "Box", "bom_no": bom_no, "do_not_explode": 0})
+		design.save()
+
+		part.item_code = make_boxed_item(6)
+		design.save()
+		self.assertEqual((part.uom, part.conversion_factor, part.bom_no), ("Box", 6, None))
+
+		part.item_code = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+		design.save()
+		self.assertEqual((part.uom, part.conversion_factor, part.stock_qty), ("Kg", 1, part.qty))
+
 	def test_step_file_gives_assembly_tree_with_quantities(self):
 		design = read_step_file(make_step_content(BICYCLE_PRODUCTS, BICYCLE_LINKS))
 
@@ -55,6 +72,34 @@ class TestBOMCreator(ERPNextTestSuite):
 		)
 
 		self.assertRaisesRegex(frappe.ValidationError, "incomplete or damaged", read_step_file, content)
+
+	def test_step_file_with_more_parts_than_the_limit_is_rejected(self):
+		with patch("erpnext.manufacturing.doctype.bom_creator.step_file.MAX_PARTS", 6):
+			self.assertEqual(
+				len(read_step_file(make_step_content(BICYCLE_PRODUCTS, BICYCLE_LINKS))["parts"]), 3
+			)
+
+		with patch("erpnext.manufacturing.doctype.bom_creator.step_file.MAX_PARTS", 5):
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"more than 5 parts",
+				read_step_file,
+				make_step_content(BICYCLE_PRODUCTS, BICYCLE_LINKS),
+			)
+
+	def test_step_file_with_shared_subassemblies_stops_at_the_part_limit(self):
+		products = {"ASSEMBLY-0": "Assembly"}
+		links = []
+		parents = ["ASSEMBLY-0"]
+		for level in range(1, 14):
+			children = [f"PART-{level}-A", f"PART-{level}-B"]
+			products.update({child: child for child in children})
+			links += [(parent, child, 1) for parent in parents for child in children]
+			parents = children
+
+		self.assertRaisesRegex(
+			frappe.ValidationError, "more than 5000 parts", read_step_file, make_step_content(products, links)
+		)
 
 	def test_design_file_must_be_readable_by_the_user(self):
 		from frappe.core.doctype.file.file import File
@@ -171,6 +216,89 @@ class TestBOMCreator(ERPNextTestSuite):
 		self.assertEqual(finished_good_bom.with_operations, 0)
 		self.assertEqual(design.status, "Completed")
 
+	def test_boms_get_the_secondary_items_and_process_loss_of_their_level(self):
+		make_item("STEEL-OFFCUT", {"is_stock_item": 1, "stock_uom": "Kg"})
+		make_item("PACKING-WASTE", {"is_stock_item": 1, "stock_uom": "Kg"})
+		design = make_mapped_design()
+		frame = get_part(design, "FRAME-ASM")
+		frappe.db.set_value("UOM", frame.uom, "must_be_whole_number", 0)
+		frame.process_loss_percentage = 5
+		design.update({"qty": 10, "process_loss_percentage": 10})
+		add_secondary_item(
+			design,
+			"STEEL-OFFCUT",
+			0.5,
+			bom=frame.node_id,
+			valuation_type="% of Component Cost",
+			cost_allocation_per=10,
+		)
+		add_secondary_item(design, "PACKING-WASTE", 0.25, valuation_type="Manual", cost=4)
+		design.save()
+		frappe.db.set_value("Item", "WHEEL-26", "valuation_rate", 50)
+
+		boms = make_boms(design)
+
+		frame_bom = frappe.get_doc("BOM", boms["FRAME-ASM"])
+		self.assertEqual(frame_bom.process_loss_percentage, 5)
+		self.assertEqual(
+			[
+				(row.item_code, row.qty, row.valuation_type, row.cost_allocation_per)
+				for row in frame_bom.secondary_items
+			],
+			[("STEEL-OFFCUT", 0.5, "% of Component Cost", 10)],
+		)
+		self.assertEqual(frame_bom.cost_allocation_per, 90)
+		bike_bom = frappe.get_doc("BOM", boms["BIKE-100"])
+		self.assertEqual((bike_bom.process_loss_percentage, bike_bom.process_loss_qty), (10, 1))
+		self.assertEqual(
+			[(row.item_code, row.qty, row.uom, row.cost) for row in bike_bom.secondary_items],
+			[("PACKING-WASTE", 2.5, "Kg", 40)],
+		)
+
+	def test_secondary_items_are_checked_on_save(self):
+		make_item("STEEL-OFFCUT", {"is_stock_item": 1})
+		design = make_mapped_design()
+		frame = get_part(design, "FRAME-ASM").node_id
+		wheel = get_part(design, "WHEEL-26").node_id
+		cases = [
+			({"bom_node_id": wheel}, "not made by a BOM"),
+			({"qty": 0}, "set the quantity"),
+			({"process_loss_per": 100}, "Process Loss % must be less than 100"),
+			(
+				{"valuation_type": "% of Component Cost", "cost_allocation_per": 101},
+				"cannot be more than 100%",
+			),
+			({"item_code": "FRAME-ASM", "valuation_type": "Manual"}, "cannot be its own secondary item"),
+		]
+		for values, message in cases:
+			with self.subTest(message=message):
+				design.reload()
+				design.append(
+					"secondary_items",
+					{"bom_node_id": frame, "item_code": "STEEL-OFFCUT", "qty": 1, **values},
+				)
+				self.assertRaisesRegex(frappe.ValidationError, message, design.save)
+
+		design.reload()
+		add_secondary_item(design, "STEEL-OFFCUT", 1, bom=frame)
+		add_secondary_item(design, "STEEL-OFFCUT", 2, bom=frame)
+		self.assertRaisesRegex(frappe.ValidationError, "already a By-Product", design.save)
+
+		design.reload()
+		get_part(design, "FRAME-ASM").process_loss_percentage = 100
+		self.assertRaisesRegex(frappe.ValidationError, "must be less than 100", design.save)
+
+	def test_fractional_process_loss_of_a_whole_number_unit_is_a_problem(self):
+		design = make_mapped_design()
+		frame = get_part(design, "FRAME-ASM")
+		frappe.db.set_value("UOM", frame.uom or "Nos", "must_be_whole_number", 1)
+		frappe.db.set_value("Item", "FRAME-ASM", "stock_uom", frame.uom or "Nos")
+		frame.process_loss_percentage = 5
+
+		problems = design.get_bom_plan().get_problems()
+
+		self.assertTrue([problem for problem in problems if "only whole numbers" in problem])
+
 	def test_design_with_created_boms_cannot_be_changed(self):
 		design = make_mapped_design()
 		make_boms(design)
@@ -255,113 +383,44 @@ class TestBOMCreator(ERPNextTestSuite):
 
 		self.assertRaisesRegex(frappe.ValidationError, "different raw materials", design.enqueue_create_boms)
 
+	def test_assemblies_of_one_item_need_the_same_settings(self):
+		make_item("STEEL-OFFCUT", {"is_stock_item": 1})
+		design = make_mapped_design()
+		wheel = get_part(design, "WHEEL-26")
+		wheel.item_code = "FRAME-ASM"
+		design.append("items", {"item_code": "TUBE-25", "qty": 3, "parent_node_id": wheel.node_id})
+		design.append("items", {"item_code": "BOLT-M6", "qty": 4, "parent_node_id": wheel.node_id})
+		design.save()
+		message = "different operations, secondary items or process loss"
+
+		self.assertFalse([problem for problem in design.get_bom_plan().get_problems() if message in problem])
+
+		add_secondary_item(design, "STEEL-OFFCUT", 1, bom=get_part(design, "FRAME-ASM").node_id)
+		design.save()
+
+		self.assertRaisesRegex(frappe.ValidationError, message, design.enqueue_create_boms)
+
+	def test_assembly_removed_from_the_bom_keeps_its_secondary_items(self):
+		make_item("STEEL-OFFCUT", {"is_stock_item": 1})
+		design = make_mapped_design()
+		frame = get_part(design, "FRAME-ASM")
+		add_secondary_item(design, "STEEL-OFFCUT", 1, bom=frame.node_id)
+		design.save()
+
+		frame.exclude_from_bom = 1
+		design.save()
+		boms = make_boms(design)
+
+		self.assertEqual([row.bom_node_id for row in design.secondary_items], [frame.node_id])
+		self.assertEqual(list(boms), ["BIKE-100"])
+		self.assertFalse(frappe.get_doc("BOM", boms["BIKE-100"]).secondary_items)
+
 	def test_part_mapped_to_its_own_assembly_is_refused(self):
 		design = make_mapped_design()
 		get_part(design, "TUBE-25").item_code = "FRAME-ASM"
 		design.save()
 
 		self.assertRaisesRegex(frappe.ValidationError, "its own assembly", design.enqueue_create_boms)
-
-	def test_each_operation_makes_an_item_that_the_next_operation_uses(self):
-		design = make_mapped_design(produce_item_at_each_operation=True)
-		welded_frame = make_item("_Test Creator Welded Frame", {"is_stock_item": 1}).name
-		welding = add_operation(design, "_Test Creator Welding", output_item=welded_frame)
-		assembly = add_operation(design, "_Test Creator Assembly")
-		add_material(design, part="TUBE-25", qty=3, operation=welding)
-		design.append("materials", {"from_operation_id": welding, "operation_id": assembly, "qty": 1})
-		add_material(design, part="WHEEL-26", qty=2, operation=assembly)
-		design.save()
-
-		bom = frappe.get_doc("BOM", make_boms(design)["BIKE-100"])
-
-		self.assertEqual(bom.track_semi_finished_goods, 1)
-		self.assertEqual(
-			[(row.finished_good, row.is_final_finished_good) for row in bom.operations],
-			[(welded_frame, 0), ("BIKE-100", 1)],
-		)
-		self.assertEqual(
-			[(row.item_code, row.operation_row_id) for row in bom.items],
-			[("TUBE-25", 1), (welded_frame, 2), ("WHEEL-26", 2)],
-		)
-
-	def test_operation_output_quantity_is_for_one_finished_good(self):
-		design = make_mapped_design(produce_item_at_each_operation=True)
-		design.qty = 3
-		welded_frame = make_item("_Test Creator Welded Frame", {"is_stock_item": 1}).name
-		welding = add_operation(design, "_Test Creator Welding", output_item=welded_frame, output_quantity=2)
-		assembly = add_operation(design, "_Test Creator Assembly")
-		add_material(design, part="TUBE-25", qty=3, operation=welding)
-		design.append("materials", {"from_operation_id": welding, "operation_id": assembly, "qty": 2})
-		design.save()
-
-		bom = frappe.get_doc("BOM", make_boms(design)["BIKE-100"])
-
-		self.assertEqual([row.finished_good_qty for row in bom.operations], [6, 3])
-
-	def test_output_of_an_earlier_operation_is_not_exploded(self):
-		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
-
-		design = make_mapped_design(produce_item_at_each_operation=True)
-		welded_frame = make_item("_Test Creator Welded Frame", {"is_stock_item": 1}).name
-		make_bom(item=welded_frame, raw_materials=["_Test Item"], currency="INR")
-		welding = add_operation(design, "_Test Creator Welding", output_item=welded_frame)
-		assembly = add_operation(design, "_Test Creator Assembly")
-		add_material(design, part="TUBE-25", qty=3, operation=welding)
-		design.append("materials", {"from_operation_id": welding, "operation_id": assembly, "qty": 1})
-		design.save()
-
-		bom = frappe.get_doc("BOM", make_boms(design)["BIKE-100"])
-
-		row = next(row for row in bom.items if row.item_code == welded_frame)
-		self.assertEqual((row.bom_no, row.do_not_explode), ("", 1))
-
-	def test_sub_assembly_gets_its_own_bom_used_in_the_finished_good_bom(self):
-		design = make_mapped_design(produce_item_at_each_operation=True)
-		frame = get_part(design, "FRAME-ASM").node_id
-		add_material(design, part="TUBE-25", qty=3, bom=frame)
-		add_material(design, part="BOLT-M6", qty=4, bom=frame)
-		add_material(design, part="FRAME-ASM", qty=1)
-		add_material(design, part="WHEEL-26", qty=2)
-		design.save()
-
-		boms = make_boms(design)
-
-		self.assertEqual(get_bom_items(boms["FRAME-ASM"]), {"TUBE-25": 3, "BOLT-M6": 4})
-		finished_good_bom = frappe.get_doc("BOM", boms["BIKE-100"])
-		self.assertEqual(
-			{row.item_code: row.bom_no for row in finished_good_bom.items},
-			{"FRAME-ASM": boms["FRAME-ASM"], "WHEEL-26": ""},
-		)
-		self.assertEqual(design.status, "Completed")
-
-	def test_item_outside_the_design_gets_its_own_sub_assembly_bom(self):
-		design = make_mapped_design(produce_item_at_each_operation=True)
-		panel = make_item("_Test Creator Printed Panel", {"is_stock_item": 1}).name
-		node_id = max(row.node_id for row in design.items) + 1
-		design.append(
-			"items",
-			{
-				"node_id": node_id,
-				"part_number": panel,
-				"part_name": panel,
-				"item_code": panel,
-				"qty": 1,
-				"source": "Manual",
-			},
-		)
-		add_material(design, part="TUBE-25", qty=3, bom=node_id)
-		design.append("materials", {"item_code": panel, "qty": 2})
-		add_material(design, part="WHEEL-26", qty=2)
-		design.save()
-
-		boms = make_boms(design)
-
-		self.assertEqual(get_bom_items(boms[panel]), {"TUBE-25": 3})
-		finished_good_bom = frappe.get_doc("BOM", boms["BIKE-100"])
-		self.assertEqual(
-			{row.item_code: row.bom_no for row in finished_good_bom.items},
-			{panel: boms[panel], "WHEEL-26": ""},
-		)
 
 	def test_operation_plan_cost_counts_sub_assembly_materials(self):
 		design = make_mapped_design(produce_item_at_each_operation=True)
@@ -377,12 +436,12 @@ class TestBOMCreator(ERPNextTestSuite):
 		self.assertEqual(design.raw_material_cost, ((3 * 10 + 4 * 1) + 2 * 50) * 2)
 
 	def test_create_boms_lists_every_problem(self):
-		design = make_submitted_design()
-		design.track_semi_finished_goods = 1
+		design = make_design()
+		design.manufacturing_type = "Process"
 		operation = add_operation(design, "_Test Creator Welding", workstation_type="")
 		add_material(design, part="TUBE-25", qty=3, operation=operation)
 		add_material(design, part="BOLT-M6", qty=4, bom=get_part(design, "FRAME-ASM").node_id)
-		design.save()
+		design.submit()
 
 		with self.assertRaises(frappe.ValidationError) as error:
 			design.enqueue_create_boms()
@@ -393,17 +452,39 @@ class TestBOMCreator(ERPNextTestSuite):
 
 	def test_material_needs_exactly_one_source(self):
 		design = make_design()
+		design.manufacturing_type = "Process"
 		design.append("materials", {"item_code": "_Test Item", "part_node_id": 1, "qty": 1})
 
 		self.assertRaises(frappe.ValidationError, design.save)
 
 	def test_operation_output_is_used_only_when_each_operation_makes_an_item(self):
 		design = make_design()
+		design.update({"manufacturing_type": "Process", "skip_semi_finished_goods": 1})
 		welding = add_operation(design, "_Test Creator Welding")
 		assembly = add_operation(design, "_Test Creator Assembly")
 		design.append("materials", {"from_operation_id": welding, "operation_id": assembly, "qty": 1})
 
 		self.assertRaises(frappe.ValidationError, design.save)
+
+	def test_submit_needs_each_semi_finished_good_used_by_a_stage(self):
+		design, steps = make_design_with_frame_steps()
+		use_step_output(design, steps[0], steps[2])
+
+		self.assertRaisesRegex(frappe.ValidationError, "no later operation uses", design.submit)
+
+	def test_last_stage_can_use_semi_finished_goods_of_parallel_stages(self):
+		design, steps = make_design_with_frame_steps()
+		use_step_output(design, steps[0], steps[2])
+		use_step_output(design, steps[1], steps[2])
+		design.submit()
+
+		self.assertEqual(design.docstatus, 1)
+
+	def test_skipped_semi_finished_goods_need_no_stage(self):
+		design, _steps = make_design_with_frame_steps(skip_semi_finished_goods=1)
+		design.submit()
+
+		self.assertEqual(design.docstatus, 1)
 
 	def test_output_of_a_missing_operation_gives_no_item(self):
 		from erpnext.manufacturing.doctype.bom_creator.operation_plan import OperationPlan
@@ -457,8 +538,8 @@ class TestBOMCreator(ERPNextTestSuite):
 				self.assertRaises(frappe.ValidationError, design.save)
 
 	def test_create_items_makes_items_only_for_parts_used_in_boms(self):
-		design = make_submitted_design()
-		design.track_semi_finished_goods = 1
+		design = make_design()
+		design.manufacturing_type = "Process"
 		add_material(design, part="TUBE-25", qty=3)
 		design.save()
 		design.create_items(item_group="_Test Item Group", stock_uom="Nos")
@@ -476,7 +557,7 @@ class TestBOMCreator(ERPNextTestSuite):
 		design = make_mapped_design(produce_item_at_each_operation=True)
 		add_material(design, part="TUBE-25", qty=3, bom=get_part(design, "FRAME-ASM").node_id)
 		add_material(design, part="WHEEL-26", qty=2)
-		design.save()
+		design.submit()
 
 		revision = frappe.get_doc("BOM Creator", design.make_new_revision())
 		revision.design_file = make_step_file(
@@ -752,37 +833,332 @@ class TestBOMCreator(ERPNextTestSuite):
 
 		self.assertEqual(frappe.db.get_value("BOM", boms[item_code], "is_phantom_bom"), 1)
 
+	def test_submitted_process_design_cannot_be_changed(self):
+		design = make_mapped_design(produce_item_at_each_operation=True)
+		add_material(design, part="WHEEL-26", qty=2)
+		design.submit()
+		design.qty = 2
+		self.assertRaisesRegex(frappe.ValidationError, "process design cannot be changed", design.save)
+
+		design = make_submitted_design()
+		design.manufacturing_type = "Process"
+		self.assertRaisesRegex(frappe.ValidationError, "process design cannot be changed", design.save)
+
 	def test_finished_good_changed_after_submit_must_match_phantom_setting(self):
 		design = make_submitted_design()
 		design.item_code = make_item("_Test Creator Service Kit", {"is_stock_item": 0}).name
 
 		self.assertRaisesRegex(frappe.ValidationError, "Non-phantom BOM", design.save)
 
-	def test_submit_rejects_item_operation_without_routing(self):
-		design = make_bom_creator(
-			items=[{"item_code": "_Test Item", "qty": 1, "operation": "_Test Operation 1"}]
-		)
-
-		self.assertRaisesRegex(frappe.ValidationError, "Set a Routing", design.submit)
-
-	def test_finished_good_bom_gets_the_operations_of_the_routing(self):
-		routing = create_routing(
-			routing_name="_Test Creator Routing",
-			operations=[
-				{"operation": "_Test Operation 1", "workstation": "_Test Workstation 1", "time_in_mins": 10}
-			],
-		)
-		design = make_bom_creator(
-			routing=routing.name,
-			items=[{"item_code": "_Test Item", "qty": 1, "operation": "_Test Operation 1"}],
-		)
-		design.submit()
+	def test_discrete_operations_go_to_the_finished_good_bom(self):
+		design = make_operation_design([{"operation": "_Test Operation 1"}])
 
 		bom = frappe.get_doc("BOM", make_boms(design)[design.item_code])
 
-		self.assertEqual((bom.with_operations, bom.routing), (1, routing.name))
+		self.assertEqual((bom.with_operations, bom.track_semi_finished_goods), (1, 0))
 		self.assertEqual([row.operation for row in bom.operations], ["_Test Operation 1"])
 		self.assertEqual(bom.items[0].operation, "_Test Operation 1")
+		self.assertEqual(bom.transfer_material_against, "Work Order")
+		self.assertFalse(bom.backflush_based_on)
+
+	def test_discrete_operation_makes_a_semi_finished_good_for_the_next_one(self):
+		cut_sheet = make_item("_Test Creator Cut Sheet", {"is_stock_item": 1}).name
+		design = make_operation_design(
+			[{"operation": "_Test Operation 1", "output_item": cut_sheet}, {"operation": "_Test Operation 2"}]
+		)
+
+		bom = frappe.get_doc("BOM", make_boms(design)[design.item_code])
+
+		self.assertEqual((bom.track_semi_finished_goods, bom.skip_semi_finished_goods), (1, 0))
+		self.assertEqual(
+			[(row.finished_good, row.is_final_finished_good) for row in bom.operations],
+			[(cut_sheet, 0), (design.item_code, 1)],
+		)
+		self.assertEqual(
+			{(row.item_code, row.operation_row_id) for row in bom.items},
+			{("_Test Item", 1), (cut_sheet, 2)},
+		)
+		self.assertEqual(bom.transfer_material_against, "Job Card")
+		self.assertFalse(bom.backflush_based_on)
+
+	def test_discrete_work_order_with_semi_finished_goods_does_not_run_in_plant_builder(self):
+		cut_sheet = make_item("_Test Creator Cut Sheet", {"is_stock_item": 1}).name
+		design = make_operation_design(
+			[{"operation": "_Test Operation 1", "output_item": cut_sheet}, {"operation": "_Test Operation 2"}]
+		)
+		bom = make_boms(design)[design.item_code]
+		work_order = frappe.new_doc("Work Order", bom_no=bom, track_semi_finished_goods=1)
+
+		self.assertFalse(work_order.is_process_manufacturing)
+		self.assertEqual(get_process_manufacturing_boms([bom]), set())
+
+	def test_discrete_operations_can_skip_semi_finished_goods(self):
+		cut_sheet = make_item("_Test Creator Cut Sheet", {"is_stock_item": 1}).name
+		design = make_operation_design(
+			[
+				{"operation": "_Test Operation 1", "output_item": cut_sheet},
+				{"operation": "_Test Operation 2"},
+			],
+			skip_semi_finished_goods=1,
+		)
+		self.assertEqual([row.output_item for row in design.operations], [None, design.item_code])
+
+		bom = frappe.get_doc("BOM", make_boms(design)[design.item_code])
+
+		self.assertEqual((bom.track_semi_finished_goods, bom.skip_semi_finished_goods), (1, 1))
+		self.assertEqual([row.finished_good for row in bom.operations], [None, design.item_code])
+		self.assertEqual([(row.item_code, row.operation_row_id) for row in bom.items], [("_Test Item", 1)])
+
+	def test_subcontracted_operation_gets_its_own_bom_and_subcontracting_bom(self):
+		stitched = make_item("_Test Creator Stitched Shirt", {"is_stock_item": 1}).name
+		service = make_item("_Test Creator Ironing Service", {"is_stock_item": 0}).name
+		shirt = make_item(
+			"_Test Creator Ironed Shirt", {"is_stock_item": 1, "is_sub_contracted_item": 1}
+		).name
+		design = make_operation_design(
+			[
+				{"operation": "_Test Operation 1", "output_item": stitched},
+				{"operation": "_Test Operation 2", "is_subcontracted": 1, "service_item": service},
+			],
+			item_code=shirt,
+		)
+
+		bom = frappe.get_doc("BOM", make_boms(design)[shirt])
+		ironing = bom.operations[1]
+		subcontracting_bom = frappe.get_doc("Subcontracting BOM", {"finished_good": shirt, "is_active": 1})
+
+		self.assertEqual((ironing.is_subcontracted, bool(ironing.bom_no)), (1, True))
+		self.assertEqual(get_bom_items(ironing.bom_no), {stitched: 1})
+		self.assertEqual(
+			(subcontracting_bom.finished_good_bom, subcontracting_bom.service_item), (ironing.bom_no, service)
+		)
+		self.assertEqual(frappe.db.get_value("Item", shirt, "default_bom"), bom.name)
+
+	def test_new_revision_replaces_the_subcontracting_bom_of_its_operation(self):
+		services = [
+			make_item(name, {"is_stock_item": 0}).name
+			for name in ("_Test Creator Ironing", "_Test Creator Pressing")
+		]
+		shirt = make_item(
+			"_Test Creator Pressed Shirt", {"is_stock_item": 1, "is_sub_contracted_item": 1}
+		).name
+		boms = []
+		for service in services:
+			design = make_operation_design(
+				[{"operation": "_Test Operation 1", "is_subcontracted": 1, "service_item": service}],
+				item_code=shirt,
+			)
+			boms.append(frappe.get_doc("BOM", make_boms(design)[shirt]).operations[0].bom_no)
+
+		active = frappe.get_all(
+			"Subcontracting BOM",
+			filters={"finished_good": shirt, "is_active": 1},
+			fields=["finished_good_bom", "service_item"],
+		)
+		self.assertNotEqual(boms[0], boms[1])
+		self.assertEqual(
+			[(row.finished_good_bom, row.service_item) for row in active], [(boms[1], services[1])]
+		)
+
+	def test_new_revision_keeps_the_service_quantity_of_the_same_service(self):
+		service = make_item("_Test Creator Starching", {"is_stock_item": 0}).name
+		shirt = make_item(
+			"_Test Creator Starched Shirt", {"is_stock_item": 1, "is_sub_contracted_item": 1}
+		).name
+		operation = {"operation": "_Test Operation 1", "is_subcontracted": 1, "service_item": service}
+		design = make_operation_design([dict(operation)], item_code=shirt)
+		boms = [frappe.get_doc("BOM", make_boms(design)[shirt]).operations[0].bom_no]
+		frappe.db.set_value(
+			"Subcontracting BOM",
+			{"finished_good": shirt, "is_active": 1},
+			{"finished_good_qty": 4, "service_item_qty": 3},
+		)
+		design = make_operation_design([dict(operation)], item_code=shirt)
+		boms.append(frappe.get_doc("BOM", make_boms(design)[shirt]).operations[0].bom_no)
+
+		active = frappe.get_all(
+			"Subcontracting BOM",
+			filters={"finished_good": shirt, "is_active": 1},
+			fields=["finished_good_bom", "finished_good_qty", "service_item_qty"],
+		)
+		self.assertNotEqual(boms[0], boms[1])
+		self.assertEqual(
+			[(row.finished_good_bom, row.finished_good_qty, row.service_item_qty) for row in active],
+			[(boms[1], 4, 3)],
+		)
+
+	def test_operation_with_only_a_workstation_makes_its_bom(self):
+		if not frappe.db.exists("Workstation", "_Test Creator Station"):
+			frappe.get_doc({"doctype": "Workstation", "workstation_name": "_Test Creator Station"}).insert()
+
+		design = make_operation_design(
+			[
+				{
+					"operation": "_Test Operation 1",
+					"workstation_type": "",
+					"workstation": "_Test Creator Station",
+				}
+			]
+		)
+		operation = frappe.get_doc("BOM", make_boms(design)[design.item_code]).operations[0]
+
+		self.assertEqual(operation.workstation, "_Test Creator Station")
+
+	def test_subcontracted_operation_lists_what_it_needs(self):
+		stock_service = make_item("_Test Creator Stock Service", {"is_stock_item": 1}).name
+		design = make_operation_design(
+			[{"operation": "_Test Operation 1", "is_subcontracted": 1, "service_item": stock_service}],
+			submit=False,
+		)
+		design.operations[0].service_item = None
+		design.save()
+		problems = design.get_bom_plan().get_problems()
+
+		self.assertTrue([problem for problem in problems if "set the Service Item" in problem])
+		self.assertTrue([problem for problem in problems if "tick Is Subcontracted Item" in problem])
+
+		design.operations[0].service_item = stock_service
+		problems = design.get_bom_plan().get_problems()
+
+		self.assertTrue([problem for problem in problems if "must be a non-stock item" in problem])
+
+	def test_parallel_discrete_operations_share_a_sequence_and_feed_the_next_one(self):
+		cut_sheet = make_item("_Test Creator Cut Sheet", {"is_stock_item": 1}).name
+		bent_sheet = make_item("_Test Creator Bent Sheet", {"is_stock_item": 1}).name
+		steel = make_item("_Test Creator Steel Sheet", {"is_stock_item": 1}).name
+		design = make_operation_design(
+			[
+				{"operation": "_Test Operation 1", "output_item": cut_sheet, "is_parallel": 1},
+				{"operation": "_Test Operation 2", "output_item": bent_sheet, "is_parallel": 1},
+				{"operation": "_Test Operation 3"},
+			],
+			submit=False,
+		)
+		design.append("items", {"item_code": steel, "qty": 1, "operation_id": 2})
+		design.save()
+		design.submit()
+
+		self.assertEqual(
+			[(row.is_parallel, row.sequence_id) for row in design.operations], [(0, 1), (1, 1), (0, 2)]
+		)
+		bom = frappe.get_doc("BOM", make_boms(design)[design.item_code])
+		self.assertEqual([row.sequence_id for row in bom.operations], [1, 1, 2])
+		self.assertEqual(
+			{(row.item_code, row.operation_row_id) for row in bom.items},
+			{("_Test Item", 1), (steel, 2), (cut_sheet, 3), (bent_sheet, 3)},
+		)
+
+	def test_output_before_parallel_discrete_operations_is_used_once(self):
+		cut_sheet = make_item("_Test Creator Cut Sheet", {"is_stock_item": 1}).name
+		bent_sheet = make_item("_Test Creator Bent Sheet", {"is_stock_item": 1}).name
+		drilled_bracket = make_item("_Test Creator Drilled Bracket", {"is_stock_item": 1}).name
+		bracket = make_item("_Test Creator Bracket", {"is_stock_item": 1}).name
+		design = make_operation_design(
+			[
+				{"operation": "_Test Operation 1", "output_item": cut_sheet},
+				{"operation": "_Test Operation 2", "output_item": bent_sheet},
+				{"operation": "_Test Operation 3", "output_item": drilled_bracket, "is_parallel": 1},
+				{"operation": "_Test Operation 1"},
+			],
+			submit=False,
+		)
+		design.append("items", {"item_code": bracket, "qty": 1, "operation_id": 3})
+		design.save()
+		design.submit()
+
+		bom = frappe.get_doc("BOM", make_boms(design)[design.item_code])
+		self.assertEqual(
+			sorted((row.item_code, row.operation_row_id, row.qty) for row in bom.items),
+			sorted(
+				[
+					("_Test Item", 1, 1),
+					(cut_sheet, 2, 1),
+					(bracket, 3, 1),
+					(bent_sheet, 4, 1),
+					(drilled_bracket, 4, 1),
+				]
+			),
+		)
+
+	def test_last_discrete_operation_cannot_be_parallel(self):
+		design = make_operation_design(
+			[{"operation": "_Test Operation 1"}, {"operation": "_Test Operation 2", "is_parallel": 1}],
+			submit=False,
+		)
+
+		self.assertIn(
+			"clear Parallel Operation on the last operation", "".join(design.get_bom_plan().get_problems())
+		)
+
+	def test_operations_are_cleared_without_with_operations(self):
+		design = make_operation_design([{"operation": "_Test Operation 1"}], submit=False)
+		design.update({"with_operations": 0, "skip_semi_finished_goods": 1})
+		design.save()
+
+		self.assertEqual(
+			(len(design.operations), design.items[0].operation_id, design.skip_semi_finished_goods),
+			(0, 0, 0),
+		)
+
+	def test_part_operation_must_belong_to_its_assembly(self):
+		design = make_operation_design([{"operation": "_Test Operation 1"}], submit=False)
+		design.items[0].operation_id = 9
+
+		self.assertRaisesRegex(frappe.ValidationError, "not an operation of its assembly", design.save)
+
+	def test_rows_name_their_assembly_and_its_last_operation_makes_it(self):
+		make_item("STEEL-OFFCUT", {"is_stock_item": 1})
+		design = make_mapped_design()
+		frame = get_part(design, "FRAME-ASM")
+		design.with_operations = 1
+		add_operation(design, "_Test Operation 1", output_item="BIKE-100")
+		add_operation(design, "_Test Operation 2")
+		add_operation(design, "_Test Operation 1", bom_node_id=frame.node_id)
+		add_secondary_item(design, "STEEL-OFFCUT", 0.5, bom=frame.node_id)
+		design.save()
+
+		frame_name = frame.part_name or frame.part_number
+		self.assertEqual(
+			[(row.assembly, row.output_item) for row in design.operations],
+			[(design.design_name, None), (design.design_name, "BIKE-100"), (frame_name, "FRAME-ASM")],
+		)
+		self.assertEqual(design.secondary_items[0].assembly, frame_name)
+
+	def test_phantom_design_cannot_have_operations(self):
+		kit = make_item("_Test Creator Phantom Kit", {"is_stock_item": 0}).name
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"phantom BOM cannot have operations",
+			make_bom_creator,
+			item_code=kit,
+			is_phantom=1,
+			with_operations=1,
+		)
+
+	def test_new_design_with_operations_needs_operations_enabled(self):
+		kit = make_item("_Test Creator Phantom Kit", {"is_stock_item": 0}).name
+
+		with operations_and_job_cards_disabled():
+			for values in ({"manufacturing_type": "Process"}, {"with_operations": 1}):
+				with self.subTest(values=values):
+					self.assertRaisesRegex(
+						frappe.ValidationError, "Enable Operations & Job Cards", make_bom_creator, **values
+					)
+
+			make_bom_creator(items=[{"item_code": "_Test Item", "qty": 1}])
+			make_bom_creator(item_code=kit, is_phantom=1, items=[{"item_code": "_Test Item", "qty": 1}])
+
+	def test_design_with_operations_saves_after_operations_disabled(self):
+		design = make_bom_creator(with_operations=1, items=[{"item_code": "_Test Item", "qty": 1}])
+
+		with operations_and_job_cards_disabled():
+			design.save()
+			design.with_operations = 0
+			design.save()
+
+			design.with_operations = 1
+			self.assertRaisesRegex(frappe.ValidationError, "Enable Operations & Job Cards", design.save)
 
 	def test_boms_are_created_in_the_background_from_the_saved_creator(self):
 		from frappe.handler import run_doc_method
@@ -922,6 +1298,34 @@ class TestBOMCreator(ERPNextTestSuite):
 		self.assertEqual(
 			[(row.item_code, row.qty) for row in get_parts(design, "BOLT-M6")], [(bolts[0], 2), (bolts[1], 3)]
 		)
+
+	def test_new_design_file_keeps_secondary_items_and_process_loss_of_each_assembly(self):
+		make_item("STEEL-OFFCUT", {"is_stock_item": 1})
+		design = make_design()
+		for part in design.items:
+			part.item_code = make_item(part.part_number, {"is_stock_item": 1}).name
+		frame = get_part(design, "FRAME-ASM")
+		frame.process_loss_percentage = 5
+		add_secondary_item(design, "STEEL-OFFCUT", 1, bom=frame.node_id)
+		design.save()
+
+		design.design_file = make_step_file(
+			{**BICYCLE_PRODUCTS, "BELL-01": "Bell"}, [("BIKE-100", "BELL-01", 1), *BICYCLE_LINKS]
+		)
+		design.save()
+
+		moved_frame = get_part(design, "FRAME-ASM")
+		self.assertNotEqual(moved_frame.node_id, frame.node_id)
+		self.assertEqual(moved_frame.process_loss_percentage, 5)
+		self.assertEqual(
+			[(row.bom_node_id, row.item_code) for row in design.secondary_items],
+			[(moved_frame.node_id, "STEEL-OFFCUT")],
+		)
+
+		design.design_file = make_step_file(BICYCLE_PRODUCTS, [("BIKE-100", "WHEEL-26", 2)])
+		design.save()
+
+		self.assertFalse(design.secondary_items)
 
 	def test_parts_check_on_update_after_submit_needs_no_previous_version(self):
 		design = frappe.get_doc("BOM Creator", make_submitted_design().name)
@@ -1143,6 +1547,24 @@ def make_bom_creator(**values):
 	).insert()
 
 
+def make_operation_design(operations: list[dict], submit: bool = True, item_code=None, **values):
+	design = make_bom_creator(
+		item_code=item_code,
+		with_operations=1,
+		items=[{"item_code": "_Test Item", "qty": 1}],
+		**values,
+	)
+	for row in operations:
+		add_operation(design, row.pop("operation"), **row)
+
+	design.items[0].operation_id = 1
+	design.save()
+	if submit:
+		design.submit()
+
+	return design
+
+
 def make_design():
 	return frappe.get_doc(
 		{
@@ -1161,13 +1583,61 @@ def make_submitted_design():
 
 
 def make_mapped_design(produce_item_at_each_operation: bool = False):
-	design = make_submitted_design()
-	design.track_semi_finished_goods = 1 if produce_item_at_each_operation else 0
+	design = make_design() if produce_item_at_each_operation else make_submitted_design()
+	design.manufacturing_type = "Process" if produce_item_at_each_operation else "Discrete"
 	for part in design.items:
 		part.item_code = make_item(part.part_number, {"is_stock_item": 1}).name
 
 	design.save()
 	return design
+
+
+def make_design_with_frame_steps(skip_semi_finished_goods: int = 0):
+	design = make_design()
+	design.update({"manufacturing_type": "Process", "skip_semi_finished_goods": skip_semi_finished_goods})
+	for part in design.items:
+		part.item_code = make_item(part.part_number, {"is_stock_item": 1}).name
+
+	frame = get_part(design, "FRAME-ASM").node_id
+	steps = [
+		add_operation(
+			design,
+			operation,
+			bom_node_id=frame,
+			output_item=make_item(f"{operation} Output", {"is_stock_item": 1}).name,
+		)
+		for operation in ("_Test Creator Cutting", "_Test Creator Welding")
+	]
+	steps.append(add_operation(design, "_Test Creator Painting", bom_node_id=frame))
+	add_material(design, part="TUBE-25", qty=3, operation=steps[0], bom=frame)
+	add_material(design, part="BOLT-M6", qty=4, operation=steps[1], bom=frame)
+	design.save()
+	return design, steps
+
+
+def use_step_output(design, from_step: int, to_step: int):
+	design.append(
+		"materials",
+		{
+			"bom_node_id": get_part(design, "FRAME-ASM").node_id,
+			"from_operation_id": from_step,
+			"operation_id": to_step,
+			"qty": 1,
+		},
+	)
+
+
+def make_boxed_item(units_per_box: float) -> str:
+	return make_item(
+		properties={
+			"is_stock_item": 1,
+			"stock_uom": "Nos",
+			"uoms": [
+				{"uom": "Nos", "conversion_factor": 1},
+				{"uom": "Box", "conversion_factor": units_per_box},
+			],
+		}
+	).name
 
 
 def make_test_bom(item_code: str, quantity: float, materials: dict, boms: dict | None = None) -> str:
@@ -1222,6 +1692,19 @@ def add_material(design, part: str, qty: float, operation: int = 0, bom: int = 0
 			"operation_id": operation,
 			"part_node_id": get_part(design, part).node_id,
 			"qty": qty,
+		},
+	)
+
+
+def add_secondary_item(design, item_code: str, qty: float, bom: int = 0, **values):
+	return design.append(
+		"secondary_items",
+		{
+			"bom_node_id": bom,
+			"item_code": item_code,
+			"qty": qty,
+			"secondary_item_type": "By-Product",
+			**values,
 		},
 	)
 

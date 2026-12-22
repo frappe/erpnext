@@ -4,10 +4,25 @@
 import frappe
 from frappe.utils import add_days, today
 
+from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestStockControllerConversions(ERPNextTestSuite):
+	def test_group_warehouse_on_rows_is_rejected(self):
+		so = make_sales_order(warehouse="All Warehouses - _TC", do_not_save=True)
+		self.assertRaisesRegex(frappe.ValidationError, "Group node warehouse", so.insert)
+
+	def test_group_warehouse_on_packed_items_is_rejected(self):
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle, [make_item(properties={"is_stock_item": 1}).name])
+
+		so = make_sales_order(item_code=bundle, do_not_submit=True)
+		so.packed_items[0].warehouse = "All Warehouses - _TC"
+		self.assertRaisesRegex(frappe.ValidationError, "Group node warehouse", so.save)
+
 	def test_future_sle_exists_detects_later_entries(self):
 		# future_sle_exists / get_conditions_to_validate_future_sle were converted to query builder
 		# (Count + Criterion.any). A later SLE for the same item+warehouse must be detected, which
@@ -162,3 +177,14 @@ class TestStockControllerConversions(ERPNextTestSuite):
 			self._reposts_queued_for(item, warehouse, entry.name),
 			"A Repost Item Valuation was queued for an entry with nothing posted after it",
 		)
+
+	def test_stock_uom_rate_uses_the_reset_conversion_factor(self):
+		"""A stock UOM row sent with another factor gets factor 1, and its stock UOM rate follows."""
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		dn = create_delivery_note(do_not_save=True)
+		dn.items[0].update({"uom": dn.items[0].stock_uom, "conversion_factor": 5, "rate": 100})
+		dn.insert()
+
+		self.assertEqual(dn.items[0].conversion_factor, 1)
+		self.assertEqual(dn.items[0].stock_uom_rate, 100)

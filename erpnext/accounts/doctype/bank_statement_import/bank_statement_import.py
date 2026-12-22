@@ -10,15 +10,13 @@ from datetime import date, datetime
 
 import frappe
 import mt940
-import openpyxl
 from frappe import _
 from frappe.core.doctype.data_import.data_import import DataImport
 from frappe.core.doctype.data_import.importer import Importer, ImportFile
+from frappe.core.doctype.file.utils import find_file_by_url
 from frappe.utils.background_jobs import enqueue
-from frappe.utils.file_manager import get_file, save_file
+from frappe.utils.file_manager import save_file
 from frappe.utils.xlsxutils import ILLEGAL_CHARACTERS_RE, handle_html
-from openpyxl.styles import Font
-from openpyxl.utils import get_column_letter
 
 INVALID_VALUES = ("", None)
 
@@ -76,6 +74,10 @@ class BankStatementImport(DataImport):
 			self.validate_google_sheets_url()
 
 	def start_import(self):
+		# the job reads import_file even when a Google Sheets URL is set
+		if self.import_file:
+			get_accessible_file(self.import_file)
+
 		preview = frappe.get_doc("Bank Statement Import", self.name).get_preview_from_template(
 			self.import_file, self.google_sheets_url
 		)
@@ -92,6 +94,7 @@ class BankStatementImport(DataImport):
 
 		job_id = f"bank_statement_import::{self.name}"
 		if not is_job_enqueued(job_id):
+			# nosemgrep: frappe-semgrep-rules.rules.frappe-enqueue-without-after-commit -- user action, nothing written before the enqueue
 			enqueue(
 				start_import,
 				queue="default",
@@ -170,8 +173,7 @@ def get_transaction_reference(txn_data: dict) -> str:
 def convert_mt940_to_csv(data_import: str, mt940_file_path: str):
 	doc = frappe.get_doc("Bank Statement Import", data_import)
 	doc.check_permission("write")
-
-	_file_doc, content = get_file(mt940_file_path)
+	content = get_accessible_file(mt940_file_path).get_content()
 
 	is_mt940 = is_mt940_format(content)
 	if not is_mt940:
@@ -241,7 +243,7 @@ def get_preview_from_template(
 	return bsi.get_preview_from_template(import_file, google_sheets_url)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def form_start_import(data_import: str):
 	bsi = frappe.get_doc("Bank Statement Import", data_import)
 	bsi.check_permission("write")
@@ -355,6 +357,7 @@ def write_files(import_file, data):
 	extension = extension.lstrip(".")
 
 	if extension == "csv":
+		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-security-file-traversal -- path comes from a File document or upload
 		with open(full_file_path, "w", newline="") as file:
 			writer = csv.writer(file)
 			writer.writerows(data)
@@ -364,6 +367,10 @@ def write_files(import_file, data):
 
 def write_xlsx(data, sheet_name, wb=None, column_widths=None, file_path=None):
 	"""Write data to Excel file with formatting."""
+	import openpyxl
+	from openpyxl.styles import Font
+	from openpyxl.utils import get_column_letter
+
 	# from xlsx utils with changes
 	column_widths = column_widths or []
 	if wb is None:
@@ -461,3 +468,10 @@ def upload_bank_statement(**args):
 		bsi.update({"bank_account": args.bank_account})
 
 	return bsi
+
+
+def get_accessible_file(file_url: str):
+	if file := find_file_by_url(file_url):
+		return file
+
+	frappe.throw(_("You are not permitted to access this file."), frappe.PermissionError)

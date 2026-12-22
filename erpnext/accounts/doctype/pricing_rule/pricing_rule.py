@@ -11,6 +11,7 @@ import frappe
 from frappe import _, throw
 from frappe.model.document import Document
 from frappe.utils import cint, flt, get_link_to_form
+from frappe.utils.nestedset import get_ancestors_of
 
 # the transactions the pricing engine is called for, from transaction.js and the POS
 PRICING_TRANSACTION_DOCTYPES = frozenset(
@@ -462,8 +463,15 @@ def update_pricing_rule_uom(pricing_rule, args):
 
 	apply_on_field = frappe.scrub(pricing_rule.apply_on)
 
+	values = {args.get(apply_on_field)}
+	if apply_on_field == "item_group":
+		values.update(get_ancestors_of("Item Group", args.item_group))
+	elif apply_on_field == "item_code":
+		values.add(args.get("variant_of") or frappe.get_cached_value("Item", args.item_code, "variant_of"))
+
+	pricing_rule.uom = None
 	for row in pricing_rule.get(child_doc):
-		if row.get(apply_on_field) == args.get(apply_on_field):
+		if row.get(apply_on_field) in values and row.uom == args.get("uom"):
 			pricing_rule.uom = row.uom
 
 
@@ -521,10 +529,12 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 	if for_validate:
 		notify_removed_pricing_rules(args, removed_rules)
 
-	restore_rate = any(
-		frappe.get_cached_value("Pricing Rule", rule, "rate_or_discount") == "Rate" for rule in removed_rules
-	)
-	if restore_rate:
+	removed_rate_rules = [
+		rule
+		for rule in removed_rules
+		if frappe.get_cached_value("Pricing Rule", rule, "rate_or_discount") == "Rate"
+	]
+	if removed_rate_rules:
 		get_price_list_rate = frappe.get_attr("erpnext.stock.get_item_details.get_price_list_rate")
 		# A rate rule overwrites the row's price-list rate. Do not reuse it for the next coupon.
 		price_args = args.copy()
@@ -554,6 +564,7 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 			)
 
 		price_rules = []
+		has_rule_to_apply = False
 
 		for pricing_rule in pricing_rules:
 			if not pricing_rule:
@@ -599,6 +610,7 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 					)
 
 			if not pricing_rule.validate_applied_rule:
+				has_rule_to_apply = True
 				if pricing_rule.price_or_product_discount == "Price":
 					price_rules.append(pricing_rule)
 				else:
@@ -621,7 +633,8 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 			if item_details.pricing_rule_for == "Discount Percentage":
 				item_details.pricing_rule_for = "Discount Amount"
 
-		if not item_details.get("has_margin"):
+		# a validate-only rule leaves the margin typed in the row alone
+		if has_rule_to_apply and not item_details.get("has_margin"):
 			item_details.margin_type = None
 			item_details.margin_rate_or_amount = 0.0
 
@@ -629,12 +642,17 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 
 		item_details.pricing_rules = frappe.as_json([d.pricing_rule for d in rules])
 
-	if restore_rate and item_details.get("price_list_rate") is None:
-		frappe.throw(
-			_("Set an Item Price for item {0} before removing or replacing its Rate pricing rule.").format(
-				args.item_code
+	if removed_rate_rules and item_details.get("price_list_rate") is None:
+		if any(
+			frappe.get_cached_value("Pricing Rule", rule, "coupon_code_based") for rule in removed_rate_rules
+		):
+			frappe.throw(
+				_(
+					"Set an Item Price for item {0} before removing or replacing its Rate pricing rule."
+				).format(args.item_code)
 			)
-		)
+		# Keep the base rate available to replacement discount rules.
+		item_details.price_list_rate = args.price_list_rate
 
 	# "[]" means no rule was applied, so keep the manually entered rate.
 	if not rules and applied_rules:
@@ -741,13 +759,12 @@ def apply_price_discount_rule(pricing_rule, item_details, args):
 				}
 			)
 			item_details.has_pricing_rule_for_rate = True
-		item_details.update({"discount_percentage": 0.0})
+		item_details.discount_percentage = 0.0
+		# keep a discount the user typed; drop only the one carried from the last purchase
+		if args.get("has_last_purchase_discount"):
+			item_details.discount_amount = 0.0
 
-	discount_rate = flt(item_details.get("price_list_rate", args.price_list_rate))
-	if item_details.get("margin_type") == "Percentage":
-		discount_rate *= 1 + flt(item_details.margin_rate_or_amount) / 100
-	elif item_details.get("margin_type") == "Amount":
-		discount_rate += flt(item_details.margin_rate_or_amount)
+	discount_rate = get_rate_with_rule_margin(item_details, args)
 
 	for apply_on in ["Discount Amount", "Discount Percentage"]:
 		if pricing_rule.rate_or_discount != apply_on:
@@ -779,6 +796,35 @@ def apply_price_discount_rule(pricing_rule, item_details, args):
 				item_details.setdefault(field, 0)
 
 			item_details[field] += pricing_rule.get(field, 0) if pricing_rule else args.get(field, 0)
+
+
+def get_rate_with_rule_margin(item_details, args):
+	rate = flt(item_details.get("price_list_rate", args.price_list_rate))
+	if item_details.get("margin_type") == "Percentage":
+		rate *= 1 + flt(item_details.margin_rate_or_amount) / 100
+	elif item_details.get("margin_type") == "Amount":
+		rate += flt(item_details.margin_rate_or_amount)
+
+	return rate
+
+
+def get_rate_by_pricing_rule(pricing_rule, args):
+	# the rate the rule would give the row, applied in the order get_pricing_rule_for_item uses
+	update_pricing_rule_uom(pricing_rule, args)
+	item_details = frappe._dict()
+	if pricing_rule.rate_or_discount == "Rate":
+		apply_price_discount_rule(pricing_rule, item_details, args)
+
+	apply_pricing_rule_margin(pricing_rule, item_details, args)
+	if pricing_rule.rate_or_discount != "Rate":
+		apply_price_discount_rule(pricing_rule, item_details, args)
+
+	rate_with_margin = get_rate_with_rule_margin(item_details, args)
+	# without a price list rate the rule has nothing to work on
+	if not rate_with_margin:
+		return None
+
+	return rate_with_margin - flt(item_details.get("discount_amount"))
 
 
 def apply_pricing_rule_margin(pricing_rule, item_details, args):
@@ -836,7 +882,9 @@ def reset_pricing_rule_details(pricing_rules, item_details, item_code=None, rate
 			if pricing_rule.margin_type in ["Percentage", "Amount"]:
 				item_details.margin_rate_or_amount = 0.0
 				item_details.margin_type = None
-		elif pricing_rule.get("free_item") and not pricing_rule.get("dont_enforce_free_item_qty"):
+		elif (pricing_rule.get("free_item") or pricing_rule.get("same_item")) and not pricing_rule.get(
+			"dont_enforce_free_item_qty"
+		):
 			item_details.remove_free_item = (
 				item_code if pricing_rule.get("same_item") else pricing_rule.get("free_item")
 			)

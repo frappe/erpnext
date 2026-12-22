@@ -83,9 +83,10 @@ function load_dialog_manager({
       calls.call.push(opts);
       if (opts.method.endsWith("get_doctypes_for_bank_reconciliation")) {
         opts.callback({ message: ["Payment Entry", "Journal Entry"] });
-      } else if (opts.method === "frappe.client.get_value") {
-        opts.callback({ message: bank_transaction });
       }
+    },
+    db: {
+      get_value: () => Promise.resolve({ message: bank_transaction }),
     },
     xcall(method, args) {
       calls.xcall.push({ method, args });
@@ -248,7 +249,7 @@ describe("voucher type registry", () => {
     ]);
   });
 
-  it("rewrites the Document Type options per transaction and resets a value that is no longer offered", () => {
+  it("rewrites the Document Type options per transaction and resets a value that is no longer offered", async () => {
     const { dialog_manager } = load_dialog_manager({
       pre_registered: { "Loan Repayment": loan_repayment_type() },
       bank_transaction: { ...withdrawal },
@@ -256,6 +257,7 @@ describe("voucher type registry", () => {
     dialog_manager.dialog.set_value("document_type", "Loan Repayment");
 
     dialog_manager.show_dialog("ACC-BTN-0002", () => {});
+    await new Promise(setImmediate);
 
     assert.equal(
       dialog_manager.dialog.df_properties.document_type.options,
@@ -269,7 +271,7 @@ describe("voucher type registry", () => {
     assert.ok(dialog_manager.dialog.shown);
   });
 
-  it("keeps the chosen Document Type when the transaction still allows it", () => {
+  it("keeps the chosen Document Type when the transaction still allows it", async () => {
     const { dialog_manager } = load_dialog_manager({
       pre_registered: { "Loan Repayment": loan_repayment_type() },
       bank_transaction: { ...deposit },
@@ -277,6 +279,7 @@ describe("voucher type registry", () => {
     dialog_manager.dialog.set_value("document_type", "Loan Repayment");
 
     dialog_manager.show_dialog("ACC-BTN-0001", () => {});
+    await new Promise(setImmediate);
 
     assert.equal(
       dialog_manager.dialog.get_value("document_type"),

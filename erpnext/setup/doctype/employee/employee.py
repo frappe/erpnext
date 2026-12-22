@@ -1,18 +1,36 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 import frappe
-from frappe import _, scrub, throw
+from frappe import _, throw
 from frappe.model.naming import set_name_by_naming_series
 from frappe.permissions import (
 	add_user_permission,
-	get_doc_permissions,
+	get_user_permissions,
 	remove_user_permission,
 )
-from frappe.utils import cint, cstr, getdate, today, validate_email_address
+from frappe.query_builder import Criterion
+from frappe.utils import (
+	cint,
+	cstr,
+	get_email_address,
+	get_link_to_form,
+	get_user_by_email,
+	get_user_display_id,
+	getdate,
+	today,
+	validate_email_address,
+)
 from frappe.utils.nestedset import NestedSet
 
 import erpnext
 from erpnext.utilities.transaction_base import delete_events
+
+# Preferred Contact Email option → the field its email is taken from
+PREFERRED_EMAIL_FIELDS = {
+	"Company Email": "company_email",
+	"Personal Email": "personal_email",
+	"User Email": "user_id",
+}
 
 
 class EmployeeUserDisabledError(frappe.ValidationError):
@@ -94,7 +112,7 @@ class Employee(NestedSet):
 		person_to_be_contacted: DF.Data | None
 		personal_email: DF.Data | None
 		place_of_issue: DF.Data | None
-		prefered_contact_email: DF.Literal["", "Company Email", "Personal Email", "User ID"]
+		prefered_contact_email: DF.Literal["", "Company Email", "Personal Email", "User Email"]
 		prefered_email: DF.Data | None
 		reason_for_leaving: DF.SmallText | None
 		relation: DF.Data | None
@@ -138,19 +156,14 @@ class Employee(NestedSet):
 		):
 			if frappe.db.get_value("Department", self.department, "disabled"):
 				frappe.throw(_("Cannot assign a disabled Department"))
+		self.validate_department_company()
 		self.set_preferred_email()
 		self.validate_preferred_email()
 
+		if previous_user_id := self.get_previous_user_id():
+			self.validate_user_access(previous_user_id)
 		if self.user_id:
 			self.validate_user_details()
-		else:
-			existing_user_id = frappe.db.get_value("Employee", self.name, "user_id")
-			if existing_user_id:
-				self.validate_user_access(existing_user_id)
-				user = frappe.get_doc("User", existing_user_id)
-				validate_employee_role(user, ignore_emp_check=True)
-				user.save(ignore_permissions=True)
-				remove_user_permission("Employee", self.name, existing_user_id, ignore_permissions=True)
 
 	def after_rename(self, old, new, merge):
 		self.db_set("employee", new)
@@ -171,8 +184,12 @@ class Employee(NestedSet):
 			return
 
 		self.validate_for_enabled_user_id()
-		self.validate_duplicate_user_id()
-		if any(self.has_value_changed(field) for field in ("user_id", "status", "create_user_permission")):
+		# An old Left record keeps its link to the rehire's User, but no new link may be made.
+		if self.status == "Active" or self.has_value_changed("user_id"):
+			self.validate_duplicate_user_id()
+		if any(
+			self.has_value_changed(field) for field in ("user_id", "status", "create_user_permission")
+		) or (self.create_user_permission and self.has_value_changed("company")):
 			self.validate_user_access()
 
 	def validate_user_access(self, user: str | None = None):
@@ -184,7 +201,9 @@ class Employee(NestedSet):
 		user = user or self.user_id
 		if set(frappe.get_roles(user)) & (get_admin_roles() - editor_roles):
 			frappe.throw(
-				_("You are not permitted to link or update User {0}").format(frappe.bold(user)),
+				_("You are not permitted to link or update User {0}").format(
+					frappe.bold(get_user_display_id(user))
+				),
 				frappe.PermissionError,
 			)
 
@@ -203,11 +222,19 @@ class Employee(NestedSet):
 
 	def on_update(self):
 		self.update_nsm_model()
+		self.release_previous_user()
 		if self.user_id:
-			self.update_user()
+			active_rehire = self.status != "Active" and frappe.db.exists(
+				"Employee", {"user_id": self.user_id, "status": "Active", "name": ["!=", self.name]}
+			)
+			if not active_rehire:
+				self.update_user()
 			self.update_user_permissions()
-			self.update_user_status()
+			if not active_rehire:
+				self.update_user_status()
 		self.reset_employee_emails_cache()
+		if self.status == "Left" and self.has_value_changed("status"):
+			disable_sales_persons(self.name)
 
 	def before_insert(self):
 		self.validate_auto_user_creation()
@@ -225,18 +252,86 @@ class Employee(NestedSet):
 			create_user_permission=self.create_user_permission,
 		)
 
-	def update_user_permissions(self):
-		if not self.has_value_changed("user_id") and not self.has_value_changed("create_user_permission"):
+	def get_previous_user_id(self):
+		"""Return the User that this save unlinks or replaces."""
+		previous = self.get_doc_before_save()
+		if previous and previous.user_id and previous.user_id != self.user_id:
+			return previous.user_id
+
+	def release_previous_user(self):
+		"""Remove the access this Employee gave the User it no longer links to."""
+		if not (previous_user_id := self.get_previous_user_id()):
 			return
+
+		previous = self.get_doc_before_save()
+		self.remove_user_access(previous_user_id, previous.company, previous.create_user_permission)
+		# The saved Employee no longer links to the User, so this checks only other employees.
+		remove_employee_role(previous_user_id)
+
+	def remove_user_access(self, user, company, create_user_permission):
+		if create_user_permission:
+			self.remove_user_permissions(user, company)
+		else:
+			remove_user_permission("Employee", self.name, user, ignore_permissions=True)
+
+	def remove_user_permissions(self, user, company, include_employee=True):
+		"""Remove the User Permissions that Create User Permission adds."""
+		company_permission = self.get_added_company_permission(user, company)
+		if include_employee:
+			remove_user_permission("Employee", self.name, user, ignore_permissions=True)
+
+		# Another Employee of the same User and Company still needs the Company restriction.
+		if company_permission and not frappe.db.exists(
+			"Employee",
+			{"user_id": user, "company": company, "create_user_permission": 1, "name": ("!=", self.name)},
+		):
+			frappe.delete_doc("User Permission", company_permission, force=True, ignore_permissions=True)
+
+	def get_added_company_permission(self, user, company):
+		"""Return the Company User Permission that Create User Permission added for this Employee.
+
+		User Permission does not record who made it. Create User Permission adds the Employee permission
+		first, so a Company permission made before it was set up by hand.
+		"""
+		employee_permission_created = frappe.db.get_value(
+			"User Permission", {"allow": "Employee", "for_value": self.name, "user": user}, "creation"
+		)
+		if not employee_permission_created:
+			return None
+
+		return frappe.db.get_value(
+			"User Permission",
+			{
+				"allow": "Company",
+				"for_value": company,
+				"user": user,
+				"creation": (">=", employee_permission_created),
+			},
+		)
+
+	def update_user_permissions(self):
+		if not any(
+			self.has_value_changed(field) for field in ("user_id", "create_user_permission", "company")
+		):
+			return
+
+		previous = self.get_doc_before_save()
+		if (
+			previous
+			and previous.user_id == self.user_id
+			and previous.create_user_permission
+			and previous.company != self.company
+		):
+			self.remove_user_permissions(self.user_id, previous.company, include_employee=False)
 
 		employee_user_permission_exists = frappe.db.exists(
 			"User Permission", {"allow": "Employee", "for_value": self.name, "user": self.user_id}
 		)
 
 		if employee_user_permission_exists and not self.create_user_permission:
-			remove_user_permission("Employee", self.name, self.user_id, ignore_permissions=True)
-			remove_user_permission("Company", self.company, self.user_id, ignore_permissions=True)
-		elif not employee_user_permission_exists and self.create_user_permission:
+			self.remove_user_permissions(self.user_id, self.company)
+		elif self.create_user_permission:
+			# add_user_permission skips a User Permission that exists.
 			add_user_permission("Employee", self.name, self.user_id, ignore_permissions=True)
 			add_user_permission("Company", self.company, self.user_id, ignore_permissions=True)
 
@@ -287,11 +382,13 @@ class Employee(NestedSet):
 			validate_email_address(self.personal_email, True)
 
 	def set_preferred_email(self):
-		preferred_email_field = frappe.scrub(self.prefered_contact_email)
+		preferred_email_field = PREFERRED_EMAIL_FIELDS.get(self.prefered_contact_email)
 		self.prefered_email = self.get(preferred_email_field) if preferred_email_field else None
+		if preferred_email_field == "user_id" and self.prefered_email:
+			self.prefered_email = get_email_address(self.prefered_email)
 
 	def validate_status(self):
-		if self.status == "Left":
+		if self.status != "Active" and self.has_value_changed("status"):
 			reports_to = frappe.db.get_all(
 				"Employee",
 				filters={"reports_to": self.name, "status": "Active"},
@@ -308,9 +405,9 @@ class Employee(NestedSet):
 				message += "<br><br><ul><li>" + "</li><li>".join(link_to_employees)
 				message += "</li></ul><br>"
 				message += _("Please make sure the employees above report to another Active employee.")
-				throw(message, InactiveEmployeeStatusError, _("Cannot Relieve Employee"))
-			if not self.relieving_date:
-				throw(_("Please enter relieving date."))
+				throw(message, InactiveEmployeeStatusError, _("Cannot Deactivate Employee"))
+		if self.status == "Left" and not self.relieving_date:
+			throw(_("Please enter relieving date."))
 
 	def validate_for_enabled_user_id(self):
 		if not frappe.db.exists("User", self.user_id):
@@ -331,7 +428,7 @@ class Employee(NestedSet):
 		if enable and not self.can_reenable_user(user):
 			frappe.msgprint(
 				_("User {0} is disabled. Only a user who can edit Users can enable it.").format(
-					frappe.bold(self.user_id)
+					frappe.bold(user.email)
 				)
 			)
 			return
@@ -372,21 +469,48 @@ class Employee(NestedSet):
 		).run()
 		if employee:
 			throw(
-				_("User {0} is already assigned to Employee {1}").format(self.user_id, employee[0][0]),
+				_("User {0} is already assigned to Employee {1}").format(
+					get_user_display_id(self.user_id), employee[0][0]
+				),
 				frappe.DuplicateEntryError,
 			)
 
 	def validate_reports_to(self):
 		if self.reports_to == self.name:
 			throw(_("Employee cannot report to himself."))
+		if (
+			self.status == "Active"
+			and self.reports_to
+			and (self.has_value_changed("status") or self.has_value_changed("reports_to"))
+		):
+			if frappe.db.get_value("Employee", self.reports_to, "status") != "Active":
+				throw(_("An Active employee must report to an Active employee."))
+
+	def validate_department_company(self):
+		if self.department and (self.has_value_changed("department") or self.has_value_changed("company")):
+			department_company = frappe.db.get_value("Department", self.department, "company")
+			if department_company and department_company != self.company:
+				frappe.throw(
+					_("Department {0} does not belong to Company {1}").format(
+						frappe.bold(self.department), frappe.bold(self.company)
+					)
+				)
 
 	def on_trash(self):
 		self.update_nsm_model()
 		delete_events(self.doctype, self.name)
+		if self.user_id:
+			self.validate_user_access()
+			self.remove_user_access(self.user_id, self.company, self.create_user_permission)
+
+	def after_delete(self):
+		if self.user_id:
+			remove_employee_role(self.user_id)
 
 	def validate_preferred_email(self):
-		if self.prefered_contact_email and not self.get(scrub(self.prefered_contact_email)):
-			frappe.msgprint(_("Please enter {0}").format(self.prefered_contact_email))
+		preferred_email_field = PREFERRED_EMAIL_FIELDS.get(self.prefered_contact_email)
+		if preferred_email_field and not self.get(preferred_email_field):
+			frappe.msgprint(_("Please enter {0}").format(_(self.meta.get_label(preferred_email_field))))
 
 	def reset_employee_emails_cache(self):
 		prev_doc = self.get_doc_before_save() or {}
@@ -406,6 +530,27 @@ def get_admin_roles() -> set[str]:
 	return roles
 
 
+def remove_employee_role(user_id):
+	"""Remove the Employee roles from the User when no Employee links to it."""
+	user = frappe.get_doc("User", user_id)
+	validate_employee_role(user)
+	user.save(ignore_permissions=True)
+
+
+def update_preferred_email(doc, method=None):
+	# called via User hook
+	if not doc.has_value_changed("email"):
+		return
+
+	frappe.db.set_value(
+		"Employee",
+		{"user_id": doc.name, "prefered_contact_email": "User Email"},
+		"prefered_email",
+		doc.email,
+		update_modified=False,
+	)
+
+
 def validate_employee_role(doc, method=None, ignore_emp_check=False):
 	# called via User hook
 	if not ignore_emp_check:
@@ -414,19 +559,92 @@ def validate_employee_role(doc, method=None, ignore_emp_check=False):
 
 	user_roles = [d.role for d in doc.get("roles")]
 	if "Employee" in user_roles:
-		frappe.msgprint(_("User {0}: Removed Employee role as there is no mapped employee.").format(doc.name))
+		frappe.msgprint(
+			_("User {0}: Removed Employee role as there is no mapped employee.").format(doc.email)
+		)
 		doc.get("roles").remove(doc.get("roles", {"role": "Employee"})[0])
 
 	if "Employee Self Service" in user_roles:
 		frappe.msgprint(
-			_("User {0}: Removed Employee Self Service role as there is no mapped employee.").format(doc.name)
+			_("User {0}: Removed Employee Self Service role as there is no mapped employee.").format(
+				doc.email
+			)
 		)
 		doc.get("roles").remove(doc.get("roles", {"role": "Employee Self Service"})[0])
 
 
+def has_permission(doc, ptype=None, user=None, **kwargs):
+	# Every permission type: print and email also show the whole record.
+	user = user or frappe.session.user
+	if doc.get("user_id") == user or not is_limited_to_linked_employee(user):
+		return True
+
+	lft, rgt = cint(doc.get("lft")), cint(doc.get("rgt"))
+	return any(
+		cint(linked.lft) <= lft and rgt <= cint(linked.rgt) and lft
+		for linked in get_linked_employee_bounds(user)
+	)
+
+
+def get_permission_query_conditions(user=None, doctype=None):
+	"""Show the linked Employee and its reportees, as an Employee User Permission does."""
+	user = user or frappe.session.user
+	if not is_limited_to_linked_employee(user):
+		return None
+
+	Employee = frappe.qb.DocType("Employee")
+	return Criterion.any(
+		[Employee.user_id == user]
+		+ [
+			(Employee.lft >= linked.lft) & (Employee.rgt <= linked.rgt)
+			for linked in get_linked_employee_bounds(user)
+		]
+	)
+
+
+def get_linked_employee_bounds(user):
+	return frappe.get_all("Employee", filters={"user_id": user}, fields=["lft", "rgt"])
+
+
+def is_limited_to_linked_employee(user):
+	"""True when only the Employee role gives the user access to Employee records.
+
+	Employee User Permissions (Create User Permission) already limit the user to their record and its
+	reportees, so they apply unchanged.
+	"""
+	roles = frappe.get_roles(user)
+	if "Employee" not in roles or has_employee_user_permission(user):
+		return False
+
+	# The cached meta includes Custom DocPerm.
+	return not any(
+		perm.role in roles
+		and perm.role != "Employee"
+		and (perm.read or perm.select)
+		and not perm.if_owner
+		and not perm.permlevel
+		for perm in frappe.get_meta("Employee").permissions
+	)
+
+
+def has_employee_user_permission(user):
+	return any(
+		not permission.get("applicable_for") or permission.get("applicable_for") == "Employee"
+		for permission in get_user_permissions(user).get("Employee", [])
+	)
+
+
+def get_linked_user_email(user: str | None) -> str | None:
+	"""The email of the user linked to a record, or None for no user, Administrator and Guest."""
+	if user and user not in frappe.STANDARD_USERS:
+		return get_email_address(user) or None
+
+
 def get_employee_email(employee_doc):
 	return (
-		employee_doc.get("user_id") or employee_doc.get("personal_email") or employee_doc.get("company_email")
+		get_linked_user_email(employee_doc.get("user_id"))
+		or employee_doc.get("personal_email")
+		or employee_doc.get("company_email")
 	)
 
 
@@ -436,7 +654,14 @@ def get_holiday_list_for_employee(employee, raise_exception=True, as_on=None):
 	if hrms_override:
 		return frappe.get_attr(hrms_override[-1])(employee, raise_exception, as_on)
 	if employee:
-		holiday_list, company = frappe.get_cached_value("Employee", employee, ["holiday_list", "company"])
+		employee_details = frappe.get_cached_value("Employee", employee, ["holiday_list", "company"])
+		if not employee_details:
+			if raise_exception:
+				frappe.throw(
+					_("Employee {0} not found").format(frappe.bold(employee)), frappe.DoesNotExistError
+				)
+			return None
+		holiday_list, company = employee_details
 	else:
 		holiday_list = ""
 		company = frappe.db.get_single_value("Global Defaults", "default_company")
@@ -461,9 +686,9 @@ def is_holiday(employee, date=None, raise_exception=True, only_non_weekly=False,
 	        :param only_non_weekly: Check only non-weekly holidays, default is False
 	"""
 
-	holiday_list = get_holiday_list_for_employee(employee, raise_exception)
 	if not date:
 		date = today()
+	holiday_list = get_holiday_list_for_employee(employee, raise_exception, as_on=date)
 
 	if not holiday_list:
 		return False
@@ -483,10 +708,28 @@ def is_holiday(employee, date=None, raise_exception=True, only_non_weekly=False,
 @frappe.whitelist()
 def deactivate_sales_person(status: str, employee: str):
 	frappe.has_permission("Employee", doc=employee, ptype="write", throw=True)
-	if status == "Left":
-		sales_person = frappe.db.get_value("Sales Person", {"employee": employee})
-		if sales_person:
-			frappe.db.set_value("Sales Person", sales_person, "enabled", 0)
+	if status == "Left" and frappe.db.get_value("Employee", employee, "status") == "Left":
+		disable_sales_persons(employee)
+
+
+def disable_sales_persons(employee: str):
+	"""Disable the Employee's Sales Persons. Keep one enabled while its open sales still need it."""
+	kept = []
+	for name in frappe.get_all("Sales Person", filters={"employee": employee, "enabled": 1}, pluck="name"):
+		sales_person = frappe.get_doc("Sales Person", name)
+		# A disabled Sales Person blocks the follow-up documents of its open sales.
+		if reason := sales_person.get_disable_blocker():
+			kept.append(f"<li>{get_link_to_form('Sales Person', name)}: {reason}</li>")
+			continue
+		sales_person.db_set("enabled", 0)
+
+	if kept:
+		frappe.msgprint(
+			_("These Sales Persons stay enabled. Reassign their work, then disable them:")
+			+ f"<ul>{''.join(kept)}</ul>",
+			title=_("Sales Persons Not Disabled"),
+			indicator="orange",
+		)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -500,6 +743,12 @@ def create_user(employee: str, email: str | None = None, create_user_permission:
 		frappe.throw(_("Email is required to create a user"))
 
 	email = validate_email_address(email, True)
+	if get_user_by_email(email, include_standard_users=True):
+		frappe.throw(
+			_("A user with email {0} already exists. Link that user to the Employee instead.").format(
+				frappe.bold(email)
+			)
+		)
 	employee_name = emp.employee_name.split(" ")
 	first_name = employee_name[0]
 	middle_name = last_name = ""
@@ -524,17 +773,14 @@ def create_user(employee: str, email: str | None = None, create_user_permission:
 			"bio": emp.bio,
 		}
 	)
-	emp.db_set("user_id", email)
-	user.append_roles("Employee")
-	user.insert()
+	# Linking the User in emp.save() syncs its status, Employee role and user permissions.
+	user.flags.no_welcome_mail = emp.status != "Active"
+	# Write access to the Employee authorizes this User, which gets only the Employee role.
+	user.insert(ignore_permissions=True)
 
 	emp.user_id = user.name
 	emp.create_user_permission = cint(create_user_permission)
 	emp.save()
-
-	if cint(create_user_permission):
-		add_user_permission("Employee", emp.name, user.name)
-		add_user_permission("Company", emp.company, user.name)
 
 	return user.name
 
@@ -542,16 +788,13 @@ def create_user(employee: str, email: str | None = None, create_user_permission:
 def get_all_employee_emails(company):
 	"""Returns list of employee emails either based on user_id or company_email"""
 	employee_list = frappe.get_all(
-		"Employee", fields=["name", "employee_name"], filters={"status": "Active", "company": company}
+		"Employee",
+		fields=["user_id", "company_email", "personal_email"],
+		filters={"status": "Active", "company": company},
 	)
 	employee_emails = []
 	for employee in employee_list:
-		if not employee:
-			continue
-		user, company_email, personal_email = frappe.db.get_value(
-			"Employee", employee, ["user_id", "company_email", "personal_email"]
-		)
-		email = user or company_email or personal_email
+		email = get_linked_user_email(employee.user_id) or employee.company_email or employee.personal_email
 		if email:
 			employee_emails.append(email)
 	return employee_emails
@@ -566,7 +809,7 @@ def get_employee_emails(employee_list):
 		user, company_email, personal_email = frappe.db.get_value(
 			"Employee", employee, ["user_id", "company_email", "personal_email"]
 		)
-		email = user or company_email or personal_email
+		email = get_linked_user_email(user) or company_email or personal_email
 		if email:
 			employee_emails.append(email)
 	return employee_emails
@@ -595,9 +838,19 @@ def get_children(
 
 	employees = frappe.get_list(doctype, fields=fields, filters=filters, order_by="name")
 
+	if not employees:
+		return employees
+
+	managers = set(
+		frappe.get_all(
+			doctype,
+			filters=[["reports_to", "in", [employee.value for employee in employees]]],
+			pluck="reports_to",
+			distinct=True,
+		)
+	)
 	for employee in employees:
-		is_expandable = frappe.get_all(doctype, filters=[["reports_to", "=", employee.get("value")]])
-		employee.expandable = 1 if is_expandable else 0
+		employee.expandable = 1 if employee.value in managers else 0
 
 	return employees
 
@@ -615,14 +868,6 @@ def has_user_permission_for_employee(user_name, employee_name):
 			"for_value": employee_name,
 		}
 	)
-
-
-def has_upload_permission(doc, ptype="read", user=None):
-	if not user:
-		user = frappe.session.user
-	if get_doc_permissions(doc, user=user, ptype=ptype).get(ptype):
-		return True
-	return doc.user_id == user
 
 
 @frappe.whitelist()
@@ -669,7 +914,7 @@ def _get_contact_details(employee: str) -> dict:
 		contact_data.get("prefered_email")
 		or contact_data.get("company_email")
 		or contact_data.get("personal_email")
-		or contact_data.get("user_id")
+		or (contact_data.user_id and get_email_address(contact_data.user_id))
 	)
 
 	return {

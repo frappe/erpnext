@@ -12,6 +12,10 @@ from pypika.terms import ExistsCriterion
 from erpnext.accounts.doctype.pricing_rule.utils import validate_coupon_code
 from erpnext.controllers.selling_controller import SellingController
 from erpnext.crm.doctype.lead.mapper import validate_lead_is_enabled
+from erpnext.manufacturing.doctype.blanket_order.blanket_order import (
+	clear_unticked_blanket_orders,
+	validate_against_blanket_order,
+)
 
 from .mapper import (
 	get_existing_customer_name,
@@ -166,6 +170,7 @@ class Quotation(SellingController):
 	def before_validate(self):
 		self.set_has_unit_price_items()
 		self.flags.allow_zero_qty = self.has_unit_price_items
+		clear_unticked_blanket_orders(self)
 
 	def validate(self):
 		super().validate()
@@ -181,6 +186,7 @@ class Quotation(SellingController):
 			validate_coupon_code(self.coupon_code, customer)
 
 		self.set_customer_name()
+		validate_against_blanket_order(self)
 		if self.items:
 			self.with_items = 1
 
@@ -496,9 +502,12 @@ class Quotation(SellingController):
 			ignore_permissions=ignore_permissions,
 		)
 
+	def before_cancel(self):
+		super().before_cancel()
+		# cleared before save so the removal reaches the database
+		self.lost_reasons = []
+
 	def on_cancel(self):
-		if self.lost_reasons:
-			self.lost_reasons = []
 		super().on_cancel()
 
 		# update enquiry status
@@ -587,7 +596,6 @@ def get_list_context(context=None):
 			"show_search": True,
 			"no_breadcrumbs": True,
 			"title": _("Quotations"),
-			"list_template": "templates/includes/list/list.html",
 		}
 	)
 
@@ -642,5 +650,22 @@ def set_expired_status():
 	expired_quotations = frappe.qb.from_(quotation).select(quotation.name).where(expiring).run(pluck=True)
 	frappe.qb.update(quotation).set(quotation.status, "Expired").where(expiring).run()
 
-	for name in expired_quotations:
-		frappe.get_doc("Quotation", name).update_opportunity(None)
+	if not expired_quotations:
+		return
+
+	opportunities = set(
+		frappe.get_all(
+			"Quotation Item",
+			filters={"parent": ("in", expired_quotations), "prevdoc_docname": ("is", "set")},
+			pluck="prevdoc_docname",
+		)
+	)
+	opportunities.update(
+		frappe.get_all(
+			"Quotation",
+			filters={"name": ("in", expired_quotations), "opportunity": ("is", "set")},
+			pluck="opportunity",
+		)
+	)
+	for opportunity in opportunities:
+		frappe.get_doc("Opportunity", opportunity).set_status(update=True)

@@ -10,7 +10,6 @@
  "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
-  "title",
   "naming_series",
   "company",
   "customer",
@@ -46,14 +45,14 @@
   "per_billed",
   "section_break_18",
   "note",
-  "amended_from"
+  "amended_from",
+  "title"
  ],
  "fields": [
   {
    "allow_on_submit": 1,
    "fieldname": "title",
    "fieldtype": "Data",
-   "hidden": 1,
    "label": "Title",
    "no_copy": 1,
    "print_hide": 1
@@ -107,7 +106,8 @@
    "fieldtype": "Link",
    "in_standard_filter": 1,
    "label": "Employee",
-   "options": "Employee"
+   "options": "Employee",
+   "search_index": 1
   },
   {
    "depends_on": "employee",
@@ -137,7 +137,8 @@
    "in_global_search": 1,
    "label": "User",
    "options": "User",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "start_date",
@@ -283,6 +284,7 @@
    "fieldname": "base_total_costing_amount",
    "fieldtype": "Currency",
    "label": "Base Total Costing Amount",
+   "options": "Company:company:default_currency",
    "print_hide": 1,
    "read_only": 1
   },
@@ -290,6 +292,7 @@
    "fieldname": "base_total_billable_amount",
    "fieldtype": "Currency",
    "label": "Base Total Billable Amount",
+   "options": "Company:company:default_currency",
    "print_hide": 1,
    "read_only": 1
   },
@@ -297,11 +300,11 @@
    "fieldname": "base_total_billed_amount",
    "fieldtype": "Currency",
    "label": "Base Total Billed Amount",
+   "options": "Company:company:default_currency",
    "print_hide": 1,
    "read_only": 1
   },
   {
-   "default": "1",
    "fieldname": "exchange_rate",
    "fieldtype": "Float",
    "label": "Exchange Rate"
@@ -315,8 +318,9 @@
  "icon": "clock",
  "idx": 1,
  "is_submittable": 1,
+ "link_display_mode": "Search",
  "links": [],
- "modified": "2026-07-30 11:04:12.882140",
+ "modified": "2026-12-11 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Projects",
  "name": "Timesheet",

@@ -22,6 +22,7 @@ frappe.ui.form.on("Exchange Rate Revaluation", {
 	refresh: function (frm) {
 		if (frm.doc.docstatus == 1) {
 			frappe.call({
+				type: "QUERY",
 				method: "check_journal_and_reversal",
 				doc: frm.doc,
 				callback: function (r) {
@@ -66,6 +67,7 @@ frappe.ui.form.on("Exchange Rate Revaluation", {
 
 	get_entries: function (frm, account) {
 		frappe.call({
+			type: "QUERY",
 			method: "get_accounts_data",
 			doc: frm.doc,
 			account: account,
@@ -158,6 +160,7 @@ var get_account_details = function (frm, cdt, cdn) {
 	}
 	frappe.call({
 		method: "erpnext.accounts.doctype.exchange_rate_revaluation.exchange_rate_revaluation.get_account_details",
+		type: "GET",
 		args: {
 			account: row.account,
 			company: frm.doc.company,

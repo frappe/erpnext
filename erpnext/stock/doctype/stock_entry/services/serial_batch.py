@@ -6,7 +6,12 @@ from frappe.query_builder.functions import Coalesce
 from frappe.utils import cint, cstr, escape_html, flt, nowdate
 
 from erpnext.manufacturing.doctype.bom.bom import get_backflush_based_on
-from erpnext.stock.serial_batch_bundle import SerialBatchCreation, get_serial_or_batch_items
+from erpnext.stock.serial_batch_bundle import (
+	SerialBatchCreation,
+	add_picked_batches,
+	get_serial_batch_list_from_item,
+	get_serial_or_batch_items,
+)
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import get_combine_datetime
 
@@ -39,22 +44,13 @@ class StockEntrySABB(BaseStockEntry):
 			row.serial_and_batch_bundle = bundle_doc.name
 
 	def add_picked_entries(self, bundle_doc, already_picked_serial_nos, already_picked_batches):
-		for entry in bundle_doc.entries:
-			if entry.serial_no:
-				already_picked_serial_nos.append(entry.serial_no)
-			if entry.batch_no:
-				key = (entry.batch_no, bundle_doc.warehouse)
-				picked = already_picked_batches.setdefault(
-					key, frappe._dict(batch_no=entry.batch_no, warehouse=bundle_doc.warehouse, qty=0)
-				)
-				picked.qty += entry.qty
+		already_picked_serial_nos.extend(entry.serial_no for entry in bundle_doc.entries if entry.serial_no)
+		add_picked_batches(already_picked_batches, bundle_doc.entries)
 
 	def _create_or_update_bundle_for_row(
 		self, row, serial_nos, batch_nos, already_picked_serial_nos, already_picked_batches
 	):
-		if row.serial_and_batch_bundle and abs(row.transfer_qty) != abs(
-			frappe.get_cached_value("Serial and Batch Bundle", row.serial_and_batch_bundle, "total_qty")
-		):
+		if is_bundle_resized(row):
 			return SerialBatchCreation(
 				{
 					"item_code": row.item_code,
@@ -92,60 +88,97 @@ class StockEntrySABB(BaseStockEntry):
 
 		return None
 
-	def get_serial_nos_and_batches_from_sres(self, scio_detail, only_pending=True):
-		serial_nos, batch_nos = [], frappe._dict()
+	def get_serial_batch_fields_for_subcontracting_inward(self):
+		serial_nos, batch_nos = frappe._dict(), frappe._dict()
+		if self.doc.purpose not in [
+			"Return Raw Material to Customer",
+			"Subcontracting Delivery",
+			"Subcontracting Return",
+		]:
+			return serial_nos, batch_nos
+
+		reserved = self.get_reserved_entries_by_scio_detail()
+		self.take_bundled_entries(reserved)
+		# a resized bundle is picked again, so its row takes from reserved like a row without one
+		rows = [
+			(row, get_entered_serial_nos_and_batch(row))
+			for row in self.doc.items
+			if not row.serial_and_batch_bundle or is_bundle_resized(row)
+		]
+		# rows with serial nos entered take first, then rows with a batch, so other rows do not take those
+		for row, entered in sorted(rows, key=lambda pair: (not pair[1][0], not pair[1][1])):
+			serial_nos_list, batch_nos_list = take_reserved_entries(
+				reserved[row.scio_detail], row.transfer_qty, *entered
+			)
+
+			if len(batch_nos_list) > 1:
+				row.use_serial_batch_fields = 0
+
+			if row.use_serial_batch_fields:
+				if serial_nos_list and not row.serial_no:
+					row.serial_no = "\n".join(
+						SerialBatchIdentity("Serial No").get_numbers(row.item_code, serial_nos_list)
+					)
+				if batch_nos_list and not row.batch_no:
+					row.batch_no = next(iter(batch_nos_list.keys()))
+
+			serial_nos[row.name], batch_nos[row.name] = serial_nos_list, batch_nos_list
+
+		return serial_nos, batch_nos
+
+	def get_reserved_entries_by_scio_detail(self):
+		"""Reserved serial and batch entries of the inward order rows, with the qty each can still give."""
+		reserved = defaultdict(list)
+		scio_details = list({row.scio_detail for row in self.doc.items if row.scio_detail})
+		if not scio_details:
+			return reserved
 
 		table = frappe.qb.DocType("Stock Reservation Entry")
 		child_table = frappe.qb.DocType("Serial and Batch Entry")
+		only_pending = self.doc.purpose != "Subcontracting Return"
+		available = child_table.qty - child_table.delivered_qty if only_pending else child_table.delivered_qty
 		query = (
 			frappe.qb.from_(table)
 			.join(child_table)
 			.on(table.name == child_table.parent)
-			.select(child_table.serial_no, child_table.batch_no, child_table.qty, child_table.delivered_qty)
-			.where((table.docstatus == 1) & (table.voucher_detail_no == scio_detail))
+			.select(
+				table.voucher_detail_no,
+				child_table.serial_no,
+				child_table.batch_no,
+				available.as_("available"),
+			)
+			.where((table.docstatus == 1) & table.voucher_detail_no.isin(scio_details) & (available > 0))
+			.orderby(table.creation)
+			.orderby(child_table.idx)
 		)
 
-		if only_pending:
-			query = query.where(child_table.qty != child_table.delivered_qty)
-		else:
-			query = query.where(child_table.delivered_qty > 0)
+		for entry in query.run(as_dict=True):
+			reserved[entry.voucher_detail_no].append(entry)
 
-		for d in query.run(as_dict=True):
-			if d.serial_no and d.serial_no not in serial_nos:
-				serial_nos.append(d.serial_no)
-			if d.batch_no:
-				qty = d.qty - d.delivered_qty if only_pending else d.qty
-				batch_nos[d.batch_no] = batch_nos.get(d.batch_no, 0) + qty
+		return reserved
 
-		return serial_nos, batch_nos
+	def take_bundled_entries(self, reserved):
+		"""Take from reserved what rows with a bundle of the row qty already hold."""
+		rows = {
+			row.serial_and_batch_bundle: row
+			for row in self.doc.items
+			if row.serial_and_batch_bundle and not is_bundle_resized(row)
+		}
+		if not rows:
+			return
 
-	def get_serial_batch_fields_for_subcontracting_inward(self):
-		serial_nos, batch_nos = frappe._dict(), frappe._dict()
-		for row in self.doc.items:
-			if self.doc.purpose in [
-				"Return Raw Material to Customer",
-				"Subcontracting Delivery",
-				"Subcontracting Return",
-			]:
-				if not row.serial_and_batch_bundle:
-					serial_nos_list, batch_nos_list = self.get_serial_nos_and_batches_from_sres(
-						row.scio_detail, only_pending=self.doc.purpose != "Subcontracting Return"
-					)
-
-					if len(batch_nos_list) > 1:
-						row.use_serial_batch_fields = 0
-
-					if row.use_serial_batch_fields:
-						if serial_nos_list and not row.serial_no:
-							row.serial_no = "\n".join(
-								SerialBatchIdentity("Serial No").get_numbers(row.item_code, serial_nos_list)
-							)
-						if batch_nos_list and not row.batch_no:
-							row.batch_no = next(iter(batch_nos_list.keys()))
-
-					serial_nos[row.name], batch_nos[row.name] = serial_nos_list, batch_nos_list
-
-		return serial_nos, batch_nos
+		for entry in frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": ["in", list(rows)]},
+			fields=["parent", "serial_no", "batch_no", "qty"],
+			order_by="idx",
+		):
+			take_reserved_entries(
+				reserved[rows[entry.parent].scio_detail],
+				abs(entry.qty),
+				[entry.serial_no] if entry.serial_no else None,
+				entry.batch_no,
+			)
 
 	def get_available_reserved_materials(self):
 		from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
@@ -240,7 +273,7 @@ class StockEntrySABB(BaseStockEntry):
 
 	def _make_overflow_batch_row(self, d, batches, details, new_items_to_add, batch_no, qty):
 		new_row = frappe.copy_doc(d)
-		new_row.name = None
+		new_row.update({"name": None, "use_serial_batch_fields": 1})
 		self._assign_batch_to_item(new_row, batches, details, batch_no, qty)
 		new_items_to_add.append(new_row)
 
@@ -268,6 +301,45 @@ class StockEntrySABB(BaseStockEntry):
 		self.doc.set("items", sorted_items)
 
 
+def is_bundle_resized(row):
+	"""The row has a bundle whose total qty is not the row qty."""
+	return bool(row.serial_and_batch_bundle) and abs(row.transfer_qty) != abs(
+		frappe.get_cached_value("Serial and Batch Bundle", row.serial_and_batch_bundle, "total_qty")
+	)
+
+
+def get_entered_serial_nos_and_batch(row):
+	"""Serial nos and batch entered on a row that uses the serial and batch fields."""
+	if not row.use_serial_batch_fields:
+		return None, None
+
+	serial_nos, batches = get_serial_batch_list_from_item(row)
+	return serial_nos or None, batches[0] if batches else None
+
+
+def take_reserved_entries(entries, qty, serial_nos=None, batch_no=None):
+	"""Take serial nos and batch qty up to qty from reserved entries, only of serial_nos / batch_no if given."""
+	taken_serial_nos, taken_batches = [], frappe._dict()
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	for entry in entries:
+		if flt(qty, precision) <= 0:
+			break
+		if flt(entry.available, precision) <= 0 or entry.serial_no in taken_serial_nos:
+			continue
+		if (serial_nos and entry.serial_no not in serial_nos) or (batch_no and entry.batch_no != batch_no):
+			continue
+
+		entry_qty = min(entry.available, qty)
+		entry.available -= entry_qty
+		qty -= entry_qty
+		if entry.serial_no:
+			taken_serial_nos.append(entry.serial_no)
+		if entry.batch_no:
+			taken_batches[entry.batch_no] = taken_batches.get(entry.batch_no, 0) + entry_qty
+
+	return taken_serial_nos, taken_batches
+
+
 def create_serial_and_batch_bundle(parent_doc, row, child, type_of_transaction=None):
 	item_details = frappe.get_cached_value(
 		"Item", child.item_code, ["has_serial_no", "has_batch_no"], as_dict=1
@@ -286,6 +358,7 @@ def _make_bundle_doc(parent_doc, child, type_of_transaction):
 		{
 			"doctype": "Serial and Batch Bundle",
 			"voucher_type": "Stock Entry",
+			"company": parent_doc.company,
 			"item_code": child.item_code,
 			"warehouse": child.warehouse,
 			"type_of_transaction": type_of_transaction,
@@ -369,7 +442,7 @@ def get_expired_batch_items():
 
 
 def _enrich_expired_batches_with_stock(expired_batches):
-	from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import get_auto_batch_nos
+	from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batch_nos
 
 	expired_batches_stock = get_auto_batch_nos(
 		frappe._dict({"batch_no": list(expired_batches.keys()), "for_stock_levels": True})
@@ -382,7 +455,7 @@ def _enrich_expired_batches_with_stock(expired_batches):
 def get_expired_batches():
 	data = frappe.get_list(
 		"Batch",
-		filters=[["expiry_date", "<", nowdate()], ["expiry_date", "is", "set"]],
+		filters=[["expiry_date", "<", nowdate()], ["expiry_date", "is", "set"], ["disabled", "=", 0]],
 		fields=["item", "name as batch_no", "stock_uom"],
 		limit_page_length=0,
 	)

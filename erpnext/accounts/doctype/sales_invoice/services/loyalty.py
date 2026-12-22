@@ -161,7 +161,12 @@ def get_loyalty_programs(customer: str) -> list:
 
 	lp_details = _get(customer_doc)
 
-	if len(lp_details) == 1:
-		customer_doc.db_set("loyalty_program", lp_details[0])
-
 	return lp_details
+
+
+@frappe.whitelist(methods=["POST"])
+def set_loyalty_program(customer: str, loyalty_program: str) -> None:
+	if frappe.has_permission("Customer", "write", customer):
+		customer_doc = frappe.get_doc("Customer", customer)
+		customer_doc.loyalty_program = loyalty_program
+		customer_doc.save()

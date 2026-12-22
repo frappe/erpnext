@@ -5,12 +5,13 @@
 import frappe
 from frappe import _
 from frappe.query_builder import Order
-from frappe.query_builder.functions import Max, Min
+from frappe.query_builder.functions import Coalesce, Max, Min
 from frappe.utils import (
 	DateTimeLikeObject,
 	add_months,
 	cint,
 	flt,
+	get_email_addresses,
 	get_last_day,
 	get_link_to_form,
 	getdate,
@@ -21,6 +22,12 @@ from frappe.utils import (
 from frappe.utils.user import get_users_with_role
 
 import erpnext
+from erpnext.accounts.default_accounts import (
+	ACCUMULATED_DEPRECIATION,
+	ASSET_DISPOSAL,
+	DEPRECIATION_EXPENSE,
+	get_default_account,
+)
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_checks_for_pl_and_bs_accounts,
 )
@@ -75,6 +82,7 @@ def book_depreciation_entries(date):
 		set_depr_entry_posting_status_for_failed_assets(failed_assets)
 		notify_depr_entry_posting_error(failed_assets, error_logs)
 	if not frappe.in_test:
+		# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
 		frappe.db.commit()
 
 
@@ -82,6 +90,7 @@ def get_depreciable_assets_data(date):
 	a = frappe.qb.DocType("Asset")
 	ads = frappe.qb.DocType("Asset Depreciation Schedule")
 	ds = frappe.qb.DocType("Depreciation Schedule")
+	afb = frappe.qb.DocType("Asset Finance Book")
 
 	res = (
 		frappe.qb.from_(ads)
@@ -89,11 +98,20 @@ def get_depreciable_assets_data(date):
 		.on(ads.asset == a.name)
 		.join(ds)
 		.on(ads.name == ds.parent)
+		.left_join(afb)
+		.on((afb.parent == a.name) & (Coalesce(afb.finance_book, "") == Coalesce(ads.finance_book, "")))
 		.select(ads.name, a.name, Min(ds.idx) - 1, Max(ds.idx))
 		.where(a.calculate_depreciation == 1)
 		.where(a.docstatus == 1)
 		.where(ads.docstatus == 1)
-		.where(a.status.isin(["Submitted", "Partially Depreciated"]))
+		# an asset under maintenance keeps depreciating, and the status follows only the default
+		# finance book, so a fully depreciated asset can still have other books left to post
+		.where(a.status.isin(["Submitted", "Partially Depreciated", "Fully Depreciated", "In Maintenance"]))
+		# a manual Depreciation Entry can finish a book without linking its schedule rows
+		.where(
+			(a.status != "Fully Depreciated")
+			| (afb.value_after_depreciation > afb.expected_value_after_useful_life)
+		)
 		.where(ds.journal_entry.isnull())
 		.where(ds.schedule_date <= date)
 		# a.name/a.creation are constant per ads.name; include them so postgres accepts the
@@ -174,7 +192,7 @@ def make_depreciation_entry(
 	depr_schedule_doc = frappe.get_doc("Asset Depreciation Schedule", depr_schedule_name)
 	frappe.has_permission("Asset Depreciation Schedule", "write", depr_schedule_doc, throw=True)
 	frappe.has_permission("Asset", "write", depr_schedule_doc.asset, throw=True)
-	frappe.has_permission("Journal Entry", throw=True)
+	frappe.has_permission("Journal Entry", "submit", throw=True)
 
 	return _make_depreciation_entry(depr_schedule_name, date, accounting_dimensions=accounting_dimensions)
 
@@ -337,7 +355,7 @@ def notify_depr_entry_posting_error(failed_asset_names, error_log_names):
 
 	message = get_message_for_depr_entry_posting_error(asset_links, error_log_links)
 
-	frappe.sendmail(recipients=recipients, subject=subject, message=message)
+	frappe.sendmail(recipients=get_email_addresses(recipients), subject=subject, message=message)
 
 
 def get_comma_separated_links(names, doctype):
@@ -571,10 +589,14 @@ def create_reverse_depreciation_entry(asset_name, journal_entry):
 			}
 		)
 
-	frappe.flags.is_reverse_depr_entry = True
 	if not reverse_journal_entry.meta.get_workflow():
 		reverse_journal_entry.flags.ignore_permissions = True
-		reverse_journal_entry.submit()
+		frappe.flags.is_reverse_depr_entry = True
+		try:
+			reverse_journal_entry.submit()
+		finally:
+			# the flag skips outstanding updates, so it must not outlive this entry
+			frappe.flags.is_reverse_depr_entry = False
 		return reverse_journal_entry
 	else:
 		frappe.throw(
@@ -733,7 +755,7 @@ def get_asset_details(asset, finance_book=None, disposal_values: dict | None = N
 	fixed_asset_account, accumulated_depr_account, _ = get_depreciation_accounts(
 		asset.asset_category, asset.company
 	)
-	disposal_account, depreciation_cost_center = get_disposal_account_and_cost_center(asset.company)
+	disposal_account, depreciation_cost_center = _get_disposal_account_and_cost_center(asset.company)
 	depreciation_cost_center = asset.cost_center or depreciation_cost_center
 
 	return (
@@ -805,14 +827,10 @@ def get_depreciation_accounts(asset_category, company):
 		frappe.throw(_("Please set Fixed Asset Account in Asset Category {0}").format(asset_category))
 
 	if not non_depreciable_category:
-		accounts = frappe.get_cached_value(
-			"Company", company, ["accumulated_depreciation_account", "depreciation_expense_account"]
-		)
-
 		if not accumulated_depreciation_account:
-			accumulated_depreciation_account = accounts[0]
+			accumulated_depreciation_account = get_default_account(company, ACCUMULATED_DEPRECIATION)
 		if not depreciation_expense_account:
-			depreciation_expense_account = accounts[1]
+			depreciation_expense_account = get_default_account(company, DEPRECIATION_EXPENSE)
 
 		if not accumulated_depreciation_account or not depreciation_expense_account:
 			frappe.throw(
@@ -847,9 +865,13 @@ def get_profit_gl_entries(
 
 @frappe.whitelist()
 def get_disposal_account_and_cost_center(company: str):
-	disposal_account, depreciation_cost_center = frappe.get_cached_value(
-		"Company", company, ["disposal_account", "depreciation_cost_center"]
-	)
+	frappe.has_permission("Company", "read", company, throw=True)
+	return _get_disposal_account_and_cost_center(company)
+
+
+def _get_disposal_account_and_cost_center(company: str):
+	disposal_account = get_default_account(company, ASSET_DISPOSAL)
+	depreciation_cost_center = frappe.get_cached_value("Company", company, "depreciation_cost_center")
 
 	if not disposal_account:
 		frappe.throw(_("Please set 'Gain/Loss Account on Asset Disposal' in Company {0}").format(company))
@@ -882,8 +904,12 @@ def calculate_value_after_depreciation_on_disposal_date(
 
 	validate_disposal_date(asset_doc.available_for_use_date, getdate(disposal_date), "available for use")
 
+	# start from the value the disposal entries credit, which includes revaluations and capitalised costs
 	if asset_doc.available_for_use_date == getdate(disposal_date):
-		return flt(asset_doc.net_purchase_amount - asset_doc.opening_accumulated_depreciation)
+		return flt(
+			get_gross_asset_value(asset_doc, finance_book) - flt(asset_doc.opening_accumulated_depreciation),
+			asset_doc.precision("net_purchase_amount"),
+		)
 
 	if not asset_doc.calculate_depreciation:
 		return flt(asset_doc.value_after_depreciation)
@@ -904,7 +930,7 @@ def calculate_value_after_depreciation_on_disposal_date(
 	].accumulated_depreciation_amount
 
 	return flt(
-		flt(asset_doc.net_purchase_amount) - accumulated_depr_amount,
+		get_gross_asset_value(asset_doc, finance_book) - flt(accumulated_depr_amount),
 		asset_doc.precision("net_purchase_amount"),
 	)
 

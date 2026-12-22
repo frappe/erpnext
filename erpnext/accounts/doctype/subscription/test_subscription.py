@@ -19,6 +19,7 @@ from frappe.utils.data import (
 )
 from freezegun import freeze_time
 
+from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from erpnext.accounts.doctype.subscription.subscription import (
 	Subscription,
@@ -492,6 +493,7 @@ class TestSubscription(ERPNextTestSuite):
 	def test_multi_currency_subscription(self):
 		party = "_Test Subscription Customer"
 		frappe.db.set_value("Customer", party, "default_currency", "USD")
+		make_usd_to_inr_rate("2018-01-01")
 		subscription = create_subscription(
 			start_date="2018-01-01",
 			generate_invoice_at="Prepaid (bill at period start)",
@@ -514,6 +516,7 @@ class TestSubscription(ERPNextTestSuite):
 	def test_multi_currency_subscription_with_default_company_currency(self):
 		party = "Test Subscription Customer Multi Currency"
 		frappe.db.set_value("Customer", party, "default_currency", "USD")
+		make_usd_to_inr_rate("2018-01-01")
 		subscription = create_subscription(
 			start_date="2018-01-01",
 			generate_invoice_at="Prepaid (bill at period start)",
@@ -739,6 +742,31 @@ class TestSubscription(ERPNextTestSuite):
 		finally:
 			frappe.db.set_value("Item", item_code, "enable_deferred_revenue", 0)
 
+	def test_cancellation_invoice_with_deferred_item(self):
+		item_code = "_Test Non Stock Item"
+		account_field = "default_deferred_revenue_account"
+		default_account = frappe.db.get_value("Company", "_Test Company", account_field)
+		deferred_account = create_account(
+			account_name="Deferred Revenue",
+			parent_account="Current Liabilities - _TC",
+			company="_Test Company",
+		)
+		frappe.db.set_value("Company", "_Test Company", account_field, deferred_account)
+		frappe.db.set_value("Item", item_code, "enable_deferred_revenue", 1)
+		try:
+			subscription = create_subscription()
+			subscription.cancel_subscription()
+
+			invoice = subscription.get_current_invoice()
+			self.assertEqual(subscription.status, "Cancelled")
+			self.assertEqual(getdate(invoice.posting_date), getdate(subscription.cancelation_date))
+			self.assertEqual(
+				getdate(invoice.items[0].service_end_date), getdate(subscription.cancelation_date)
+			)
+		finally:
+			frappe.db.set_value("Item", item_code, "enable_deferred_revenue", 0)
+			frappe.db.set_value("Company", "_Test Company", account_field, default_account)
+
 	def test_validate_end_date_with_no_plans_does_not_crash(self):
 		sub = frappe.new_doc("Subscription")
 		sub.party_type = "Customer"
@@ -924,6 +952,19 @@ class TestSubscription(ERPNextTestSuite):
 		self.assertEqual(
 			getdate(subscription.next_billing_period_start), getdate(add_days(invoice.to_date, 1))
 		)
+
+	def test_current_invoice_skips_undated_invoice(self):
+		subscription = create_subscription(
+			start_date=nowdate(), generate_invoice_at="Prepaid (bill at period start)"
+		)
+		dated = subscription.get_current_invoice()
+		undated = frappe.copy_doc(dated)
+		undated.from_date = undated.to_date = None
+		undated.insert()
+
+		subscription._set_current_invoice_dates()
+		self.assertEqual(subscription.get_current_invoice().name, dated.name)
+		self.assertEqual(getdate(subscription.current_invoice_end), getdate(dated.to_date))
 
 	def test_first_invoice_not_generated_on_create_during_trial(self):
 		subscription = create_subscription(
@@ -1160,6 +1201,18 @@ def create_plan(**kwargs):
 		plan.billing_interval_count = kwargs.get("billing_interval_count") or 1
 		plan.currency = kwargs.get("currency")
 		plan.insert()
+
+
+def make_usd_to_inr_rate(date):
+	frappe.get_doc(
+		{
+			"doctype": "Currency Exchange",
+			"date": date,
+			"from_currency": "USD",
+			"to_currency": "INR",
+			"exchange_rate": 62.9,
+		}
+	).insert()
 
 
 def create_parties():

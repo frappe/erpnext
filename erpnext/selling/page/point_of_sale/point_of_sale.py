@@ -1,8 +1,8 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
-
 import json
+from collections import defaultdict
 
 import frappe
 from frappe import _
@@ -283,31 +283,13 @@ def get_items(
 	if not items_data:
 		return result
 
-	current_date = frappe.utils.today()
+	prices_by_item = get_valid_item_prices([item.item_code for item in items_data], price_list)
 
 	for item in items_data:
 		item.actual_qty, _, is_negative_stock_allowed = get_stock_availability(item.item_code, warehouse)
 
-		ItemPrice = DocType("Item Price")
-		item_prices = (
-			frappe.qb.from_(ItemPrice)
-			.select(
-				ItemPrice.price_list_rate,
-				ItemPrice.currency,
-				ItemPrice.uom,
-				ItemPrice.batch_no,
-				ItemPrice.valid_from,
-				ItemPrice.valid_upto,
-			)
-			.where(ItemPrice.price_list == price_list)
-			.where(ItemPrice.item_code == item.item_code)
-			.where(ItemPrice.selling == 1)
-			.where((ItemPrice.valid_from <= current_date) | (ItemPrice.valid_from.isnull()))
-			.where((ItemPrice.valid_upto >= current_date) | (ItemPrice.valid_upto.isnull()))
-			.orderby(ItemPrice.valid_from.isnull(), order=Order.asc)
-			.orderby(ItemPrice.valid_from, order=Order.desc)
-		).run(as_dict=True)
-
+		# copied because the rate is converted in place and an item can repeat in items_data
+		item_prices = [price.copy() for price in prices_by_item[item.item_code]]
 		stock_uom_price = next((d for d in item_prices if d.get("uom") == item.stock_uom), {})
 		item_uom = item.stock_uom
 		item_uom_price = stock_uom_price
@@ -341,6 +323,36 @@ def get_items(
 		)
 
 	return {"items": result}
+
+
+def get_valid_item_prices(item_codes: list[str], price_list: str | None) -> defaultdict:
+	"""Selling prices valid today per item, latest valid_from first."""
+	current_date = frappe.utils.today()
+	ItemPrice = DocType("Item Price")
+	item_prices = (
+		frappe.qb.from_(ItemPrice)
+		.select(
+			ItemPrice.item_code,
+			ItemPrice.price_list_rate,
+			ItemPrice.currency,
+			ItemPrice.uom,
+			ItemPrice.batch_no,
+			ItemPrice.valid_from,
+			ItemPrice.valid_upto,
+		)
+		.where(ItemPrice.price_list == price_list)
+		.where(ItemPrice.item_code.isin(item_codes))
+		.where(ItemPrice.selling == 1)
+		.where((ItemPrice.valid_from <= current_date) | (ItemPrice.valid_from.isnull()))
+		.where((ItemPrice.valid_upto >= current_date) | (ItemPrice.valid_upto.isnull()))
+		.orderby(ItemPrice.valid_from.isnull(), order=Order.asc)
+		.orderby(ItemPrice.valid_from, order=Order.desc)
+	).run(as_dict=True)
+
+	prices_by_item = defaultdict(list)
+	for price in item_prices:
+		prices_by_item[price.pop("item_code")].append(price)
+	return prices_by_item
 
 
 @frappe.whitelist()

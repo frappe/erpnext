@@ -8,15 +8,14 @@ from frappe.contacts.doctype.contact.contact import get_full_name
 from frappe.core.doctype.communication.email import make
 from frappe.desk.form.load import get_attachments
 from frappe.model.document import Document
-from frappe.utils import get_url
+from frappe.utils import get_mail_sender, get_url, get_user_by_email
+from frappe.utils.html_utils import sanitize_html
 from frappe.utils.print_format import download_pdf
 from frappe.utils.user import get_user_fullname
 
-from erpnext.accounts.party import validate_party_frozen_disabled
+from erpnext.accounts.party import get_default_contact, validate_party_frozen_disabled
 from erpnext.buying.utils import validate_for_items
 from erpnext.controllers.buying_controller import BuyingController
-
-STANDARD_USERS = ("Guest", "Administrator")
 
 
 class RequestforQuotation(BuyingController):
@@ -81,7 +80,8 @@ class RequestforQuotation(BuyingController):
 		super().set_qty_as_per_stock_uom()
 		self.validate_uom_is_integer("uom", "qty")
 		self.validate_uom_is_integer("stock_uom", "stock_qty")
-		self.update_email_id()
+		self.set_contact_and_email_id()
+		self.validate_with_previous_doc()
 
 		if self.docstatus < 1:
 			# after amend and save, status still shows as cancelled, until submit
@@ -125,6 +125,22 @@ class RequestforQuotation(BuyingController):
 			if not self.subject:
 				self.subject = data.subject
 
+	def validate_with_previous_doc(self):
+		super().validate_with_previous_doc(
+			{
+				"Material Request": {
+					"ref_dn_field": "material_request",
+					"compare_fields": [["company", "="]],
+				},
+				"Material Request Item": {
+					"ref_dn_field": "material_request_item",
+					"compare_fields": [["item_code", "="], ["uom", "="]],
+					"is_child_table": True,
+					"allow_duplicate_prev_row_id": True,
+				},
+			}
+		)
+
 	def validate_duplicate_supplier(self):
 		supplier_list = [d.supplier for d in self.suppliers]
 		if len(supplier_list) != len(set(supplier_list)):
@@ -153,10 +169,25 @@ class RequestforQuotation(BuyingController):
 					indicator="orange",
 				)
 
-	def update_email_id(self):
+	def set_contact_and_email_id(self):
 		for rfq_supplier in self.suppliers:
-			if not rfq_supplier.email_id:
-				rfq_supplier.email_id = frappe.db.get_value("Contact", rfq_supplier.contact, "email_id")
+			self.clear_previous_supplier_contact(rfq_supplier)
+			if rfq_supplier.email_id:
+				continue
+			# as the form does, so the supplier gets the RFQ email
+			if not rfq_supplier.contact:
+				rfq_supplier.contact = get_default_contact("Supplier", rfq_supplier.supplier)
+			rfq_supplier.email_id = frappe.db.get_value("Contact", rfq_supplier.contact, "email_id")
+
+	def clear_previous_supplier_contact(self, rfq_supplier):
+		"""Clear the contact and email left from the row's previous supplier."""
+		if not rfq_supplier.has_value_changed("supplier"):
+			return
+		# email_id is fetched from an unchanged contact before validate, so it was not sent
+		if rfq_supplier.contact and not rfq_supplier.has_value_changed("contact"):
+			rfq_supplier.contact = rfq_supplier.email_id = None
+		elif not rfq_supplier.has_value_changed("email_id"):
+			rfq_supplier.email_id = None
 
 	def validate_email_id(self, args):
 		if not args.email_id:
@@ -194,6 +225,7 @@ class RequestforQuotation(BuyingController):
 		self.validate_email_id(rfq_supplier)
 
 		message = self.supplier_rfq_mail(rfq_supplier, "", self.get_link(), True)
+		message["message"] = sanitize_html(message["message"])
 
 		return message
 
@@ -214,22 +246,22 @@ class RequestforQuotation(BuyingController):
 				rfq_supplier.save()
 
 	def get_link(self):
-		# the RFQ in the supplier portal
 		return get_url(f"/supplier-portal/rfqs/{self.name}")
 
 	def update_supplier_part_no(self, supplier):
 		self.vendor = supplier
+		part_nos = get_supplier_part_nos([item.item_code for item in self.items], supplier)
 		for item in self.items:
-			item.supplier_part_no = frappe.db.get_value(
-				"Item Supplier", {"parent": item.item_code, "supplier": supplier}, "supplier_part_no"
-			)
+			item.supplier_part_no = part_nos.get(item.item_code)
 
 	def update_supplier_contact(self, rfq_supplier, link):
 		"""Create a new user for the supplier if not set in contact"""
 		update_password_link, contact = "", ""
 
-		if frappe.db.exists("User", rfq_supplier.email_id):
-			user = frappe.get_doc("User", rfq_supplier.email_id)
+		if user := get_user_by_email(rfq_supplier.email_id):
+			user = frappe.get_doc("User", user)
+			if not can_link_portal_user(user, rfq_supplier.supplier):
+				return update_password_link, contact
 		else:
 			user, update_password_link = self.create_user(rfq_supplier, link)
 
@@ -245,10 +277,10 @@ class RequestforQuotation(BuyingController):
 			contact = frappe.new_doc("Contact")
 			contact.first_name = rfq_supplier.supplier_name or rfq_supplier.supplier
 			contact.append("links", {"link_doctype": "Supplier", "link_name": rfq_supplier.supplier})
-			contact.append("email_ids", {"email_id": user.name, "is_primary": 1})
+			contact.append("email_ids", {"email_id": user.email, "is_primary": 1})
 
 		if not contact.email_id and not contact.user:
-			contact.email_id = user.name
+			contact.email_id = user.email
 			contact.user = user.name
 
 		contact.save(ignore_permissions=True)
@@ -326,7 +358,7 @@ class RequestforQuotation(BuyingController):
 		if fixed_procurement_email:
 			sender = frappe.db.get_value("Email Account", fixed_procurement_email, "email_id")
 		else:
-			sender = frappe.session.user not in STANDARD_USERS and frappe.session.user or None
+			sender = get_mail_sender()
 
 		message_template = self.mfs_html if self.use_html else self.message_for_supplier
 		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-ssti
@@ -415,21 +447,20 @@ class RequestforQuotation(BuyingController):
 				supplier.quote_status = quote_status
 
 
-@frappe.whitelist()
+def can_link_portal_user(user, supplier):
+	"""Only a Website User that is no other party's portal user may become the supplier's portal user."""
+	if user.user_type != "Website User":
+		return False
+
+	parties = frappe.get_all("Portal User", {"user": user.name}, ["parenttype", "parent"])
+	return all(party.parenttype == "Supplier" and party.parent == supplier for party in parties)
+
+
+@frappe.whitelist(methods=["POST"])
 def send_supplier_emails(rfq_name: str):
-	check_portal_enabled("Request for Quotation")
-	rfq = frappe.get_doc("Request for Quotation", rfq_name)
+	rfq = frappe.get_doc("Request for Quotation", rfq_name, check_permission="write")
 	if rfq.docstatus == 1:
 		rfq.send_to_supplier()
-
-
-def check_portal_enabled(reference_doctype):
-	if not frappe.db.get_value("Portal Menu Item", {"reference_doctype": reference_doctype}, "enabled"):
-		frappe.throw(
-			_(
-				"Access to Request for Quotation from the portal is disabled. To allow access, enable it in Portal Settings."
-			)
-		)
 
 
 def get_list_context(context=None):
@@ -442,10 +473,23 @@ def get_list_context(context=None):
 			"show_search": True,
 			"no_breadcrumbs": True,
 			"title": _("Request for Quotation"),
-			"list_template": "templates/includes/list/list.html",
 		}
 	)
 	return list_context
+
+
+def get_supplier_part_nos(item_codes, supplier):
+	"""Map each item code to the supplier's part number."""
+	part_nos = {}
+	for row in frappe.get_all(
+		"Item Supplier",
+		filters={"parent": ["in", item_codes], "supplier": supplier},
+		fields=["parent", "supplier_part_no"],
+		order_by="creation",
+	):
+		part_nos.setdefault(row.parent, row.supplier_part_no)
+
+	return part_nos
 
 
 @frappe.whitelist()

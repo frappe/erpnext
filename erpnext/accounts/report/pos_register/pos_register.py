@@ -10,6 +10,7 @@ from frappe.query_builder.functions import IfNull
 from frappe.utils import cstr
 
 from erpnext.accounts.report.sales_register.sales_register import get_mode_of_payments
+from erpnext.accounts.report.utils import validate_date_range
 
 
 def execute(filters=None):
@@ -47,6 +48,11 @@ def execute(filters=None):
 	columns.insert(0, columns.pop(column_index))
 
 	return columns, grouped_data
+
+
+def formatter(value, column, data, default_formatter):
+	"""Lets the server build the PDF; the print grid already bolds subtotal rows."""
+	return default_formatter(value, column, data)
 
 
 def get_pos_entries(filters, group_by_field):
@@ -129,6 +135,7 @@ def add_subtotal_row(data, group_invoices, group_by_field, group_by_value):
 			group_by_field: group_by_value,
 			"grand_total": grand_total,
 			"paid_amount": paid_amount,
+			"company": group_invoices[0].company,
 			"bold": 1,
 		}
 	)
@@ -139,13 +146,12 @@ def validate_filters(filters):
 	if not filters.get("company"):
 		frappe.throw(_("{0} is mandatory").format(_("Company")))
 
-	if not filters.get("from_date") and not filters.get("to_date"):
+	if not filters.get("from_date") or not filters.get("to_date"):
 		frappe.throw(
 			_("{0} and {1} are mandatory").format(frappe.bold(_("From Date")), frappe.bold(_("To Date")))
 		)
 
-	if filters.from_date > filters.to_date:
-		frappe.throw(_("From Date must be before To Date"))
+	validate_date_range(filters)
 
 	if filters.get("pos_profile") and filters.get("group_by") == _("POS Profile"):
 		frappe.throw(_("Can not filter based on POS Profile, if grouped by POS Profile"))

@@ -5,7 +5,7 @@ frappe.ui.form.on("POS Opening Entry", {
 	setup(frm) {
 		if (frm.doc.docstatus == 0) {
 			frm.trigger("set_posting_date_read_only");
-			frm.set_value("period_start_date", frappe.datetime.now_datetime());
+			frm.set_value("period_start_date", frappe.datetime.system_datetime());
 			frm.set_value("user", frappe.session.user);
 		}
 

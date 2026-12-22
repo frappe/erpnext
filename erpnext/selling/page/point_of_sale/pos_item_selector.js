@@ -43,6 +43,7 @@ erpnext.PointOfSale.ItemSelector = class {
 	async get_parent_item_group() {
 		const r = await frappe.call({
 			method: "erpnext.selling.page.point_of_sale.point_of_sale.get_parent_item_group",
+			type: "GET",
 			args: {
 				pos_profile: this.pos_profile,
 			},
@@ -80,6 +81,7 @@ erpnext.PointOfSale.ItemSelector = class {
 
 		return frappe.call({
 			method: "erpnext.selling.page.point_of_sale.point_of_sale.get_items",
+			type: "GET",
 			freeze: true,
 			args: {
 				start,
@@ -242,7 +244,7 @@ erpnext.PointOfSale.ItemSelector = class {
 								) || 0
 							}</div>
 							<div class="item-uom">${uom}</div>
-							<div class="item-qty-available">${qty_to_display || "Non stock item"}</div>
+							<div class="item-qty-available">${item.is_stock_item ? qty_to_display : __("Non stock item")}</div>
 							`
 					}
 				</div>

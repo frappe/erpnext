@@ -5,7 +5,7 @@
 import frappe
 from frappe.query_builder.functions import Lower
 from frappe.rate_limiter import rate_limit
-from frappe.utils import escape_html, strip_html, validate_email_address
+from frappe.utils import escape_html, get_email_address, strip_html, validate_email_address
 
 
 # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method -- reviewed: public Contact Us form; only parses the sender and sets lead ownership
@@ -34,11 +34,20 @@ def send_message(sender: str, message: str, subject: str = "Website Query"):
 	lead = None
 	# a guest's address is unverified, so only a signed-in sender is matched to a customer
 	customer = (
-		get_customer_from_contact_email(sender) if frappe.session.user.lower() == sender.lower() else None
+		get_customer_from_contact_email(sender)
+		if frappe.session.user != "Guest" and get_email_address() == sender.lower()
+		else None
 	)
 
 	if not customer:
 		lead = frappe.db.get_value("Lead", dict(email_id=sender))
+		if lead and frappe.db.get_value("Lead", lead, "disabled"):
+			# a disabled lead gets no new opportunity; a timeline link leaves its status and assignment alone
+			add_communication(
+				sender, subject, message, timeline_links=[{"link_doctype": "Lead", "link_name": lead}]
+			)
+			return
+
 		if not lead:
 			new_lead = frappe.get_doc(
 				doctype="Lead", email_id=sender, lead_name=sender.split("@")[0].title()
@@ -61,18 +70,20 @@ def send_message(sender: str, message: str, subject: str = "Website Query"):
 
 	opportunity.insert(ignore_permissions=True)
 
-	comm = frappe.get_doc(
-		{
-			"doctype": "Communication",
-			"subject": subject,
-			"content": message,
-			"sender": sender,
-			"sent_or_received": "Received",
-			"reference_doctype": "Opportunity",
-			"reference_name": opportunity.name,
-		}
+	add_communication(
+		sender, subject, message, reference_doctype="Opportunity", reference_name=opportunity.name
 	)
-	comm.insert(ignore_permissions=True)
+
+
+def add_communication(sender: str, subject: str, message: str, **links):
+	frappe.get_doc(
+		doctype="Communication",
+		subject=subject,
+		content=message,
+		sender=sender,
+		sent_or_received="Received",
+		**links,
+	).insert(ignore_permissions=True)
 
 
 def get_customer_from_contact_email(sender: str):

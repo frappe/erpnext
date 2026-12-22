@@ -7,6 +7,7 @@ import frappe
 from frappe.utils import add_days, now, today
 from frappe.utils.logging import get_log_db
 
+from erpnext.accounts.default_accounts import RECEIVABLE, get_default_account, set_default_account
 from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.opening_invoice_creation_tool.opening_invoice_creation_tool import (
 	get_temporary_opening_account,
@@ -84,13 +85,20 @@ class TestOpeningInvoiceCreationTool(ERPNextTestSuite):
 		}
 		self.check_expected_values(invoices, expected_value, "Purchase")
 
+	def test_supplier_invoice_no_is_set_on_purchase_invoice(self):
+		invoices = self.make_invoices(
+			invoice_type="Purchase",
+			company="_Test Opening Invoice Company",
+			invoices=[{"party": "_Test Supplier", "supplier_invoice_no": "SUP-INV-001"}],
+		)
+
+		self.assertEqual(frappe.db.get_value("Purchase Invoice", invoices[0], "bill_no"), "SUP-INV-001")
+
 	def test_opening_sales_invoice_creation_with_missing_debit_account(self):
 		party_1, party_2 = make_customer("Customer A"), make_customer("Customer B")
 
-		old_default_receivable_account = frappe.db.get_value(
-			"Company", "_Test Opening Invoice Company", "default_receivable_account"
-		)
-		frappe.db.set_value("Company", "_Test Opening Invoice Company", "default_receivable_account", "")
+		old_default_receivable_account = get_default_account("_Test Opening Invoice Company", RECEIVABLE)
+		set_default_account("_Test Opening Invoice Company", RECEIVABLE, "")
 
 		# Error Logs are not rolled back between tests, so only count the ones logged here
 		started = now()
@@ -110,12 +118,7 @@ class TestOpeningInvoiceCreationTool(ERPNextTestSuite):
 		self.assertTrue(error_log)
 
 		# teardown
-		frappe.db.set_value(
-			"Company",
-			"_Test Opening Invoice Company",
-			"default_receivable_account",
-			old_default_receivable_account,
-		)
+		set_default_account("_Test Opening Invoice Company", RECEIVABLE, old_default_receivable_account)
 
 	def test_renaming_of_invoice_using_invoice_number_field(self):
 		party_1, party_2 = make_customer("Customer A"), make_customer("Customer B")
@@ -490,6 +493,7 @@ def get_opening_invoice_creation_dict(**args):
 				"temporary_opening_account": row.get("temporary_opening_account")
 				or get_temporary_opening_account(company),
 				"invoice_number": row.get("invoice_number"),
+				"supplier_invoice_no": row.get("supplier_invoice_no"),
 				"project": row.get("project"),
 				"cost_center": row.get("cost_center"),
 			}

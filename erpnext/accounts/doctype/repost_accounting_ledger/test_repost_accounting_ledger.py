@@ -10,9 +10,11 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, nowdate, today
 from frappe.utils.logging import get_log_db
 
+from erpnext.accounts.default_accounts import PROVISIONAL, SERVICE_EXPENSE, set_default_account
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
+from erpnext.accounts.doctype.payment_request.test_payment_request import get_company_bank_account
 from erpnext.accounts.doctype.repost_accounting_ledger.repost_accounting_ledger import (
 	_lock_vouchers,
 	_record_repost_failure,
@@ -75,6 +77,7 @@ class TestRepostAccountingLedger(ERPNextTestSuite):
 		def repost_voucher(doc, delete_cancelled_entries):
 			reposted.append(doc.name)
 			if doc.doctype in fail_for:
+				# nosemgrep: frappe-semgrep-rules.rules.frappe-missing-translate-function-python -- test-only message
 				frappe.throw(SIMULATED_FAILURE)
 			_repost_vouchers(doc, delete_cancelled_entries)
 
@@ -117,6 +120,7 @@ class TestRepostAccountingLedger(ERPNextTestSuite):
 				payment_request_type="Inward",
 				party_type="Customer",
 				party=si.customer,
+				bank_account=get_company_bank_account(),
 			)
 		)
 		preq.save().submit()
@@ -198,10 +202,7 @@ class TestRepostAccountingLedger(ERPNextTestSuite):
 	def test_06_repost_purchase_receipt(self):
 		from erpnext.accounts.doctype.account.test_account import create_account
 
-		if not frappe.db.set_value("Company", "_Test Company", "service_expense_account"):
-			frappe.db.set_value(
-				"Company", "_Test Company", "service_expense_account", "Marketing Expenses - _TC"
-			)
+		set_default_account("_Test Company", SERVICE_EXPENSE, "Marketing Expenses - _TC")
 
 		provisional_account = create_account(
 			account_name="Provision Account",
@@ -217,11 +218,11 @@ class TestRepostAccountingLedger(ERPNextTestSuite):
 
 		company = frappe.get_doc("Company", "_Test Company")
 		company.enable_provisional_accounting_for_non_stock_items = 1
-		company.default_provisional_account = provisional_account
+		company.set_default_account(PROVISIONAL, provisional_account)
 		company.save()
 
 		test_cc = company.cost_center
-		default_expense_account = company.service_expense_account
+		default_expense_account = company.get_default_account(SERVICE_EXPENSE)
 
 		item = make_item(properties={"is_stock_item": 0})
 
@@ -259,7 +260,7 @@ class TestRepostAccountingLedger(ERPNextTestSuite):
 		pr.cancel()
 
 		company.enable_provisional_accounting_for_non_stock_items = 0
-		company.default_provisional_account = None
+		company.set_default_account(PROVISIONAL, None)
 		company.save()
 
 	def test_07_voucher_validations(self):
@@ -410,6 +411,7 @@ class TestRepostAccountingLedger(ERPNextTestSuite):
 
 		# the job dies after the loop committed the invoice, e.g. killed or timed out
 		try:
+			# nosemgrep: frappe-semgrep-rules.rules.frappe-missing-translate-function-python -- test-only message
 			frappe.throw(SIMULATED_FAILURE)
 		except frappe.ValidationError:
 			_record_repost_failure(ral)

@@ -10,6 +10,16 @@ from pypika import functions as fn
 import erpnext
 import erpnext.controllers
 import erpnext.controllers.status_updater
+from erpnext.accounts.default_accounts import (
+	ASSET_RECEIVED_BUT_NOT_BILLED,
+	EXCHANGE_GAIN_LOSS,
+	INVENTORY,
+	PROVISIONAL,
+	STOCK_ADJUSTMENT,
+	STOCK_RECEIVED_BUT_NOT_BILLED,
+	get_default_account,
+	set_default_account,
+)
 from erpnext.accounts.doctype.account.test_account import get_inventory_account
 from erpnext.buying.doctype.supplier.test_supplier import create_supplier
 from erpnext.controllers.accounts_controller import InvalidQtyError
@@ -29,16 +39,38 @@ from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle 
 	get_serial_numbers_from_bundle,
 	make_serial_batch_bundle,
 )
-from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse, get_warehouse
 from erpnext.stock.get_item_details import get_conversion_factor
 from erpnext.tests.assertions import assert_raises_with_savepoint
-from erpnext.tests.utils import ERPNextTestSuite
+from erpnext.tests.utils import ERPNextTestSuite, get_query_texts
 
 
 class TestPurchaseReceipt(ERPNextTestSuite):
 	def setUp(self):
+		# Database rollback does not reset the perpetual-inventory cache.
+		self.addCleanup(setattr, frappe.local, "enable_perpetual_inventory", {})
 		frappe.local.future_sle = {}
 		self.load_test_records("Purchase Receipt")
+
+	def test_bin_lock_includes_parent_warehouses(self):
+		receipt = frappe.get_doc(
+			{
+				"doctype": "Purchase Receipt",
+				"set_warehouse": "_Test Warehouse - _TC",
+				"supplier_warehouse": "_Test Warehouse 1 - _TC",
+				"items": [{"item_code": "_Test Item"}],
+				"supplied_items": [{"rm_item_code": "_Test Item Home Desktop 100"}],
+			}
+		)
+
+		self.assertEqual(
+			receipt.get_item_warehouses(),
+			{
+				(item_code, warehouse)
+				for item_code in ("_Test Item", "_Test Item Home Desktop 100")
+				for warehouse in ("_Test Warehouse - _TC", "_Test Warehouse 1 - _TC")
+			},
+		)
 
 	def test_purchase_receipt_skips_validation(self):
 		"""
@@ -366,6 +398,39 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		# Raise the error for backdated deliver note entry cancel
 		# self.assertRaises(SerialNoExistsInFutureTransactionError, dn.cancel)
 
+	def test_gl_entries_read_stock_value_differences_in_one_query(self):
+		pr = make_purchase_receipt(
+			company="_Test Company with perpetual inventory",
+			warehouse="Stores - TCP1",
+			item_code=make_item(properties={"is_stock_item": 1}).name,
+			qty=5,
+			rate=100,
+			do_not_save=True,
+		)
+		for rate in (110, 120, 130, 140):
+			pr.append(
+				"items", {**pr.items[0].as_dict(), "name": None, "item_code": make_item().name, "rate": rate}
+			)
+		pr.insert()
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			pr.submit()
+
+		stock_value_reads = [
+			query
+			for query in get_query_texts(queries)
+			if "SUM(`stock_value_difference`)" in query and "`voucher_detail_no`" in query
+		]
+		self.assertEqual(len(stock_value_reads), 1)
+
+		stock_in_hand = get_inventory_account(pr.company, "Stores - TCP1")
+		debit = frappe.db.get_value(
+			"GL Entry",
+			{"voucher_no": pr.name, "account": stock_in_hand, "is_cancelled": 0},
+			[{"SUM": "debit"}],
+		)
+		self.assertEqual(flt(debit), 5 * (100 + 110 + 120 + 130 + 140))
+
 	def test_purchase_receipt_gl_entry(self):
 		pr = make_purchase_receipt(
 			company="_Test Company with perpetual inventory",
@@ -425,6 +490,22 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pr.get("items")[0].rejected_warehouse = pr.get("items")[0].warehouse
 		self.assertRaises(frappe.ValidationError, pr.save)
 
+	def test_same_serial_no_in_accepted_and_rejected_warehouse(self):
+		item_code = make_item("_Test Serial Item Accepted And Rejected", {"has_serial_no": 1}).name
+		pr = make_purchase_receipt(
+			item_code=item_code,
+			qty=1,
+			rejected_qty=1,
+			rejected_warehouse="_Test Rejected Warehouse - _TC",
+			do_not_submit=1,
+		)
+		pr.items[0].use_serial_batch_fields = 1
+		pr.items[0].serial_no = "SN-ACC-REJ-0001"
+		pr.items[0].rejected_serial_no = "SN-ACC-REJ-0001"
+		pr.save()
+
+		self.assertRaises(SerialNoDuplicateError, pr.submit)
+
 	def test_rejected_serial_no(self):
 		pr = frappe.copy_doc(self.globalTestRecords["Purchase Receipt"][0])
 		pr.get("items")[0].item_code = "_Test Serialized Item With Series"
@@ -452,6 +533,283 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			)
 
 		pr.cancel()
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	def test_returns_of_parts_of_a_receipt_add_up_to_its_received_stock_qty(self):
+		"""Returns of parts of a row whose stock qty rounds unevenly can return all of it."""
+		pr, _last_return = self.return_receipt_in_parts()
+
+		pr.reload()
+		self.assertEqual(pr.items[0].returned_qty, pr.items[0].received_stock_qty)
+		self.assertEqual(pr.per_returned, 100)
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	def test_returns_of_parts_of_a_receipt_take_back_only_its_stock_qty(self):
+		"""Returns of parts of a row take back no more stock than the row put in, and cancelling the last
+		one puts back what it took."""
+		pr, last_return = self.return_receipt_in_parts()
+		stock_bin = {"item_code": pr.items[0].item_code, "warehouse": pr.items[0].warehouse}
+		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 0)
+
+		last_return.cancel()
+		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 1.0)
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	def test_last_return_of_parts_of_a_receipt_takes_back_what_is_left(self):
+		"""The return of the rest of a row takes back all the stock left, even when its own stock qty
+		rounds below it."""
+		pr, _last_return = self.return_receipt_in_parts(0.3344)
+		stock_bin = {"item_code": pr.items[0].item_code, "warehouse": pr.items[0].warehouse}
+		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 0)
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	def test_return_in_another_uom_takes_back_only_its_stock_qty(self):
+		"""A return of part of a row in another UOM than the row is not the return of its rest."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		item = self.make_item_for_returns_of_parts(0.3356)
+		pr = make_purchase_receipt(item_code=item, qty=2.01, rate=100)
+
+		pr_return = make_return_doc("Purchase Receipt", pr.name)
+		pr_return.items[0].update({"qty": -3, "received_qty": -3, "uom": "Box", "conversion_factor": 0.3356})
+		pr_return.submit()
+
+		stock_bin = {"item_code": item, "warehouse": pr.items[0].warehouse}
+		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 1.0)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"bill_for_rejected_quantity_in_purchase_invoice": 0}
+	)
+	def test_returned_qty_is_counted_in_the_receipt_row_uom(self):
+		"""A return of 10 Nos of a row bought as 10 Box of 10 Nos returns 1 Box, leaving 9 Box to invoice."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_item_wise_returned_qty
+
+		item = make_item(
+			"_Test Item Returned In Stock UOM",
+			{"stock_uom": "Nos", "uoms": [{"uom": "Box", "conversion_factor": 10}]},
+		).name
+		pr = make_purchase_receipt(item_code=item, qty=10, uom="Box", conversion_factor=10, rate=100)
+
+		pr_return = make_return_doc("Purchase Receipt", pr.name)
+		pr_return.items[0].update({"qty": -10, "received_qty": -10, "uom": "Nos", "conversion_factor": 1})
+		pr_return.submit()
+
+		self.assertEqual(get_item_wise_returned_qty([pr.items[0].name]), {pr.items[0].name: 1})
+		self.assertEqual(make_purchase_invoice(pr.name).items[0].qty, 9)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"bill_for_rejected_quantity_in_purchase_invoice": 0}
+	)
+	def test_full_return_in_another_uom_leaves_nothing_to_invoice(self):
+		"""0.3 Kg returned of 3 Box of 0.1 Kg is all 3 Box, not 2.9999999999999996."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		item = make_item(
+			"_Test Item Fully Returned In Stock UOM",
+			{"stock_uom": "Kg", "uoms": [{"uom": "Box", "conversion_factor": 0.1}]},
+		).name
+		pr = make_purchase_receipt(item_code=item, qty=3, uom="Box", conversion_factor=0.1, rate=100)
+
+		pr_return = make_return_doc("Purchase Receipt", pr.name)
+		pr_return.items[0].update({"qty": -0.3, "received_qty": -0.3, "uom": "Kg", "conversion_factor": 1})
+		pr_return.submit()
+
+		self.assertRaises(frappe.ValidationError, make_purchase_invoice, pr.name)
+
+	def test_debit_notes_on_a_return_in_another_uom_count_in_the_receipt_row_uom(self):
+		"""1 Box returned as 10 Nos: 5 Nos invoiced on the return leaves 0.5 Box for a debit note on the invoice."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+			get_billed_qty_amount_against_purchase_receipt,
+		)
+
+		item = make_item(
+			"_Test Item Debit Noted In Stock UOM",
+			{"stock_uom": "Nos", "uoms": [{"uom": "Box", "conversion_factor": 10}]},
+		).name
+		frappe.db.set_value("UOM", "Box", "must_be_whole_number", 0)
+		pr = make_purchase_receipt(item_code=item, qty=10, uom="Box", conversion_factor=10, rate=100)
+		pi = make_purchase_invoice(pr.name)
+		pi.submit()
+
+		pr_return = make_return_doc("Purchase Receipt", pr.name)
+		pr_return.items[0].update({"qty": -10, "received_qty": -10, "uom": "Nos", "conversion_factor": 1})
+		pr_return.submit()
+
+		return_invoice = make_purchase_invoice(pr_return.name)
+		return_invoice.items[0].qty = -5
+		return_invoice.submit()
+
+		debit_note = make_return_doc("Purchase Invoice", pi.name)
+		debit_note.update_stock = 0
+		debit_note.items[0].qty = -0.5
+		debit_note.submit()
+
+		billed = get_billed_qty_amount_against_purchase_receipt([pr.items[0].name])
+		self.assertEqual(billed[pr.items[0].name]["qty"], 9.5)
+
+	def test_debit_notes_leave_no_float_residue_in_billed_qty(self):
+		"""0.2 Box invoiced and fully debited, with 0.3 Box returned and 0.1 invoiced on it, bills exactly 0."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+			get_billed_qty_amount_against_purchase_receipt,
+		)
+
+		item = make_item(
+			"_Test Item Debit Noted In Fractional Box",
+			{"stock_uom": "Nos", "uoms": [{"uom": "Box", "conversion_factor": 10}]},
+		).name
+		frappe.db.set_value("UOM", "Box", "must_be_whole_number", 0)
+		pr = make_purchase_receipt(item_code=item, qty=1, uom="Box", conversion_factor=10, rate=100)
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].qty = 0.2
+		pi.submit()
+
+		pr_return = make_return_doc("Purchase Receipt", pr.name)
+		pr_return.items[0].update({"qty": -3, "received_qty": -3, "uom": "Nos", "conversion_factor": 1})
+		pr_return.submit()
+
+		return_invoice = make_purchase_invoice(pr_return.name)
+		return_invoice.items[0].qty = -1
+		return_invoice.submit()
+
+		debit_note = make_return_doc("Purchase Invoice", pi.name)
+		debit_note.update_stock = 0
+		debit_note.items[0].qty = -0.2
+		debit_note.submit()
+
+		billed = get_billed_qty_amount_against_purchase_receipt([pr.items[0].name])
+		self.assertEqual(billed[pr.items[0].name]["qty"], 0)
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	def test_debit_notes_keep_a_billed_qty_below_qty_precision(self):
+		"""999 Nos returned of 1 Box of 1000 Nos, with the invoice fully debited, still bills 0.001 Box."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+			get_billed_qty_amount_against_purchase_receipt,
+		)
+
+		item = make_item(
+			"_Test Item Debit Noted After A Near Full Return",
+			{"stock_uom": "Nos", "uoms": [{"uom": "Box", "conversion_factor": 1000}]},
+		).name
+		frappe.db.set_value("UOM", "Box", "must_be_whole_number", 0)
+		pr = make_purchase_receipt(item_code=item, qty=1, uom="Box", conversion_factor=1000, rate=1000)
+		pi = make_purchase_invoice(pr.name)
+		pi.submit()
+
+		pr_return = make_return_doc("Purchase Receipt", pr.name)
+		pr_return.items[0].update({"qty": -999, "received_qty": -999, "uom": "Nos", "conversion_factor": 1})
+		pr_return.submit()
+
+		debit_note = make_return_doc("Purchase Invoice", pi.name)
+		debit_note.update_stock = 0
+		debit_note.items[0].qty = -1
+		debit_note.submit()
+
+		billed = get_billed_qty_amount_against_purchase_receipt([pr.items[0].name])
+		self.assertAlmostEqual(billed[pr.items[0].name]["qty"], 0.001, places=9)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	def test_rows_of_one_return_of_parts_of_a_receipt_take_back_only_its_stock_qty(self):
+		"""Rows of one return of parts of a row share what the row put in (1.01 Kg and 1.00 Kg of 2.01 Kg),
+		and cancelling the return puts back what it took."""
+		pr = self.receive_for_returns_of_parts(0.3356, 6)
+		pr_return = self.return_receipt_rows(pr, [-3, -3])
+		self.assertEqual(self.get_returns_of_parts_bin_qty(pr), 0)
+
+		pr_return.cancel()
+		self.assertEqual(self.get_returns_of_parts_bin_qty(pr), 2.01)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	def test_rows_of_one_return_of_parts_of_a_receipt_take_what_is_left_in_turn(self):
+		"""Of 7 Box at 0.004 Kg (0.03 Kg), rows of 3, 3 and 1 Box take 0.01 Kg, the 0.02 Kg left once the
+		rest of the row rounds to nothing, and nothing."""
+		pr = self.receive_for_returns_of_parts(0.004, 7)
+		pr_return = self.return_receipt_rows(pr, [-3, -3, -1])
+
+		posted_qty = [
+			frappe.db.get_value("Stock Ledger Entry", {"voucher_detail_no": d.name}, "actual_qty") or 0
+			for d in pr_return.items
+		]
+		self.assertEqual(posted_qty, [-0.01, -0.02, 0])
+		self.assertEqual(self.get_returns_of_parts_bin_qty(pr), 0)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	def test_return_takes_back_nothing_once_returns_took_all_its_receipt_row_put_in(self):
+		"""Returns of 1 Box of 3 Box at 0.006 Kg take 0.01 Kg each of 0.02 Kg, so the last one takes nothing,
+		and cancelling it puts nothing back."""
+		pr = self.receive_for_returns_of_parts(0.006, 3)
+		for _ in range(3):
+			pr_return = self.return_receipt_rows(pr, [-1])
+		self.assertEqual(self.get_returns_of_parts_bin_qty(pr), 0)
+
+		pr_return.cancel()
+		self.assertEqual(self.get_returns_of_parts_bin_qty(pr), 0)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	def test_return_that_took_nothing_counts_among_the_returns_of_its_receipt_row(self):
+		"""Of 4 Box at 0.006 Kg (0.02 Kg), a return of 2 Box after one of 1 + 1 Box takes nothing. Once the
+		first is cancelled, a return of the other 2 Box takes the 0.02 Kg left."""
+		pr = self.receive_for_returns_of_parts(0.006, 4)
+		first_return = self.return_receipt_rows(pr, [-1, -1])
+		self.return_receipt_rows(pr, [-2])
+		first_return.cancel()
+
+		self.return_receipt_rows(pr, [-2])
+		self.assertEqual(self.get_returns_of_parts_bin_qty(pr), 0)
+
+	def receive_for_returns_of_parts(self, conversion_factor, qty):
+		"""Receipt of qty Box of an item kept in Kg."""
+		item = self.make_item_for_returns_of_parts(conversion_factor)
+		return make_purchase_receipt(
+			item_code=item, qty=qty, uom="Box", conversion_factor=conversion_factor, rate=100
+		)
+
+	def return_receipt_rows(self, pr, qtys):
+		"""Submit a return of the receipt's row as rows of the given qtys."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		pr_return = make_return_doc("Purchase Receipt", pr.name)
+		row = pr_return.items[0].as_dict(no_default_fields=True)
+		pr_return.items = []
+		for qty in qtys:
+			pr_return.append("items", row | {"qty": qty, "received_qty": qty})
+		pr_return.submit()
+		return pr_return
+
+	def get_returns_of_parts_bin_qty(self, pr):
+		stock_bin = {"item_code": pr.items[0].item_code, "warehouse": pr.items[0].warehouse}
+		return frappe.db.get_value("Bin", stock_bin, "actual_qty")
+
+	def return_receipt_in_parts(self, conversion_factor=0.3356):
+		"""Receipt of 6 Box, returned as two parts of 3 Box, whose stock qty rounds unevenly: at 0.3356 Kg
+		the parts round up (1.01 Kg each of 2.01 Kg), at 0.3344 Kg they round down (1.00 Kg each of 2.01 Kg)."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		item = self.make_item_for_returns_of_parts(conversion_factor)
+		pr = make_purchase_receipt(
+			item_code=item, qty=6, uom="Box", conversion_factor=conversion_factor, rate=100
+		)
+
+		first_return = make_return_doc("Purchase Receipt", pr.name)
+		first_return.items[0].update({"qty": -3, "received_qty": -3})
+		first_return.submit()
+		last_return = make_return_doc("Purchase Receipt", pr.name)
+		last_return.submit()
+		return pr, last_return
+
+	def make_item_for_returns_of_parts(self, conversion_factor):
+		"""Item kept in Kg and bought in Box."""
+		return make_item(
+			"_Test Item For Returns Of Parts",
+			{"stock_uom": "Kg", "uoms": [{"uom": "Box", "conversion_factor": conversion_factor}]},
+		).name
 
 	def test_purchase_return_partial(self):
 		pr = make_purchase_receipt(
@@ -612,6 +970,19 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pr.load_from_db()
 		pr.cancel()
 
+	def test_return_cannot_return_rejected_qty_when_none_was_rejected(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		pr = make_purchase_receipt(qty=5)
+
+		return_pr = make_return_doc("Purchase Receipt", pr.name)
+		return_pr.items[0].qty = -3
+		return_pr.items[0].rejected_qty = -2
+		return_pr.items[0].received_qty = -5
+		return_pr.items[0].rejected_warehouse = "_Test Warehouse 1 - _TC"
+
+		self.assertRaises(StockOverReturnError, return_pr.save)
+
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"bill_for_rejected_quantity_in_purchase_invoice": 1}
 	)
@@ -708,6 +1079,66 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		return_pr.cancel()
 		pr.reload()
 		pr.cancel()
+
+	def test_return_rows_against_same_row_pick_different_serial_nos(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		pr = make_purchase_receipt(item_code="_Test Serialized Item With Series", qty=2)
+
+		return_pr = make_return_doc("Purchase Receipt", pr.name)
+		return_pr.items[0].qty = return_pr.items[0].received_qty = -1
+		return_pr.append("items", {**return_pr.items[0].as_dict(), "name": None, "idx": None})
+		return_pr.submit()
+
+		returned = [get_serial_nos_from_bundle(row.serial_and_batch_bundle) for row in return_pr.items]
+		self.assertCountEqual(
+			returned[0] + returned[1], get_serial_nos_from_bundle(pr.items[0].serial_and_batch_bundle)
+		)
+
+	def test_return_rows_against_same_row_pick_the_remaining_batch_qty(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		item_code = make_item(properties={"is_stock_item": 1, "has_batch_no": 1}).name
+		batches = [
+			frappe.get_doc(
+				{"doctype": "Batch", "item": item_code, "batch_id": frappe.generate_hash(length=10)}
+			)
+			.insert()
+			.name
+			for _ in range(2)
+		]
+
+		pr = make_purchase_receipt(item_code=item_code, qty=10, do_not_submit=True)
+		pr.items[0].use_serial_batch_fields = 0
+		pr.items[0].serial_and_batch_bundle = make_serial_batch_bundle(
+			frappe._dict(
+				{
+					"item_code": item_code,
+					"warehouse": pr.items[0].warehouse,
+					"qty": 10,
+					"batches": {batches[0]: 5, batches[1]: 5},
+					"voucher_type": "Purchase Receipt",
+					"do_not_submit": True,
+					"posting_date": pr.posting_date,
+					"posting_time": pr.posting_time,
+				}
+			)
+		).name
+		pr.submit()
+
+		return_pr = make_return_doc("Purchase Receipt", pr.name)
+		return_pr.items[0].qty = return_pr.items[0].received_qty = -3
+		return_pr.append("items", {**return_pr.items[0].as_dict(), "name": None, "idx": None})
+		return_pr.items[1].qty = return_pr.items[1].received_qty = -7
+		return_pr.submit()
+
+		returned = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": ["in", [row.serial_and_batch_bundle for row in return_pr.items]]},
+			fields=["batch_no", {"SUM": "qty", "as": "qty"}],
+			group_by="batch_no",
+		)
+		self.assertEqual({row.batch_no: row.qty for row in returned}, {batches[0]: -5, batches[1]: -5})
 
 	def test_purchase_return_for_multi_uom(self):
 		item_code = "_Test Purchase Return For Multi-UOM"
@@ -1079,6 +1510,48 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(pr2.status, "Completed")
 
 	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 1, "maintain_same_rate_action": "Stop"}
+	)
+	def test_maintain_same_rate_for_inter_company_supplier(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_internal_supplier
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_receipt_from_order,
+		)
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		supplier = create_internal_supplier("_Test Sister Supplier", "_Test Company 1", "_Test Company")
+		po = create_purchase_order(supplier=supplier, rate=100)
+		pr = frappe.get_doc(make_receipt_from_order(po.name))
+		pr.items[0].rate = 150
+
+		self.assertRaisesRegex(frappe.ValidationError, "Rate must be same as Purchase Order", pr.insert)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 1, "maintain_same_rate_action": "Stop"}
+	)
+	def test_maintain_same_rate_error_hides_rate_of_unreadable_order(self):
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_receipt_from_order,
+		)
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		po = create_purchase_order(rate=100)
+		pr = frappe.get_doc(make_receipt_from_order(po.name))
+		pr.items[0].rate = 150
+
+		self.assertRaisesRegex(frappe.ValidationError, r"\(150.0 / 100.0\)", pr.insert)
+		with (
+			patch(
+				"erpnext.utilities.transaction_base.has_source_doc_permission", return_value=False
+			) as has_permission,
+			self.assertRaises(frappe.ValidationError) as error,
+		):
+			pr.insert()
+		has_permission.assert_called_with("Purchase Order", po.name, frappe.session.user)
+		self.assertIn(f"Rate must be same as Purchase Order: {po.name}", str(error.exception))
+		self.assertNotIn(" / ", str(error.exception))
+
+	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_per_billed_by_qty_when_landed_cost_follows_invoice_rate(self):
@@ -1219,6 +1692,131 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pr.reload()
 		self.assertEqual(pr.per_billed, 100)
 
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"over_billing_allowance": 0})
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 0,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_non_updating_debit_note_kept_out_of_amount_billing(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note
+
+		pr = make_purchase_receipt(qty=10, rate=100)
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].qty = 6
+		pi.submit()
+
+		debit_note = make_debit_note(pi.name)
+		debit_note.items[0].qty = -2
+		debit_note.update_billed_amount_in_purchase_receipt = 0
+		debit_note.submit()
+
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].qty = 5
+		self.assertRaisesRegex(frappe.ValidationError, "Cannot overbill", pi.submit)
+
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].qty = 4
+		pi.submit()
+
+		pr.reload()
+		self.assertEqual(pr.per_billed, 100)
+
+		pi.reload()
+		pi.cancel()
+		pr.reload()
+		self.assertEqual(pr.per_billed, 60)
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"over_billing_allowance": 0})
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 0,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_billing_repair_patch_leaves_out_receipt_neutral_debit_notes(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note
+		from erpnext.patches.v16_0 import (
+			recalculate_purchase_receipt_billing_without_receipt_neutral_debit_notes as repair_patch,
+		)
+
+		pr = make_purchase_receipt(qty=10, rate=100)
+		# mapped now: once the receipt is fully invoiced, it has nothing left to map
+		extra_invoice = make_purchase_invoice(pr.name)
+		extra_invoice.items[0].qty = 2
+		pi = make_purchase_invoice(pr.name)
+		pi.submit()
+
+		debit_note = make_debit_note(pi.name)
+		debit_note.items[0].qty = -2
+		debit_note.update_billed_amount_in_purchase_receipt = 0
+		debit_note.submit()
+
+		# the old rule counted the debit note, so it let 2 more units through
+		with self.change_settings("Accounts Settings", {"over_billing_allowance": 20}):
+			extra_invoice.submit()
+
+		frappe.db.set_value("Purchase Receipt Item", pr.items[0].name, "billed_amt", 1000)
+
+		repair_patch.execute()
+
+		pr.reload()
+		self.assertEqual(pr.items[0].billed_amt, 1200)
+		self.assertEqual(pr.per_billed, 100)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 0,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_billing_repair_patch_recalculates_order_billed_receipts(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_invoice as make_purchase_invoice_from_po,
+		)
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_purchase_receipt_from_po,
+		)
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+		from erpnext.patches.v16_0 import (
+			recalculate_purchase_receipt_billing_without_receipt_neutral_debit_notes as repair_patch,
+		)
+
+		po = create_purchase_order(qty=10, rate=100)
+		pr = make_purchase_receipt_from_po(po.name)
+		pr.submit()
+
+		pi = make_purchase_invoice_from_po(po.name)
+		pi.items[0].qty = 6
+		pi.submit()
+
+		debit_note = make_debit_note(pi.name)
+		debit_note.items[0].qty = -2
+		debit_note.update_billed_amount_in_purchase_receipt = 0
+		debit_note.submit()
+
+		pi = make_purchase_invoice_from_po(po.name)
+		pi.items[0].qty = 2
+		pi.submit()
+
+		# as stored by the old rule, which counted the debit note
+		frappe.db.set_value("Purchase Receipt Item", pr.items[0].name, "billed_amt", 600)
+		frappe.db.set_value("Purchase Receipt", pr.name, "per_billed", 60)
+
+		repair_patch.execute()
+
+		pr.reload()
+		self.assertEqual(pr.items[0].billed_amt, 800)
+		self.assertEqual(pr.per_billed, 80)
+
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
@@ -1253,6 +1851,117 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		pr.reload()
 		self.assertEqual(pr.per_billed, 100)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_receipt_neutral_debit_note_stays_out_of_later_billing(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note
+
+		pr = make_purchase_receipt(qty=10, rate=100)
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].qty = 6
+		pi.submit()
+
+		debit_note = make_debit_note(pi.name)
+		debit_note.items[0].qty = -2
+		debit_note.update_billed_amount_in_purchase_receipt = 0
+		debit_note.submit()
+
+		pi = make_purchase_invoice(pr.name)
+		self.assertEqual(pi.items[0].qty, 4)
+		pi.submit()
+
+		pr.reload()
+		self.assertEqual(pr.per_billed, 100)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_rate_debit_note_lowers_landed_cost(self):
+		pr, pi = make_invoiced_receipt(invoice_rate=120)
+		make_debit_note_against_invoice(pi.name, qty=-6, rate=10.5)
+
+		pr.reload()
+		self.assertEqual(get_amount_differences([pr]), [57])
+		self.assertEqual(pr.per_billed, 100)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry", {"voucher_no": pr.name, "is_cancelled": 0}, "stock_value_difference"
+			),
+			657,
+		)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_rate_debit_note_on_part_of_invoiced_qty(self):
+		pr, pi = make_invoiced_receipt(invoice_rate=120)
+		make_debit_note_against_invoice(pi.name, qty=-2, rate=10.5)
+
+		self.assertEqual(get_amount_differences([pr]), [99])
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 0}
+	)
+	def test_rate_debit_note_leaves_receipt_cost_without_invoice_rate_landed_cost(self):
+		pr, pi = make_invoiced_receipt(invoice_rate=100)
+		make_debit_note_against_invoice(pi.name, qty=-6, rate=10.5)
+
+		self.assertEqual(get_amount_differences([pr]), [0])
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_debit_note_for_returned_goods_keeps_landed_cost(self):
+		pr, pi = make_invoiced_receipt(invoice_rate=120)
+		make_receipt_return(pr.name, qty=2)
+		make_debit_note_against_invoice(pi.name, qty=-2, rate=120)
+
+		self.assertEqual(get_amount_differences([pr]), [120])
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_receipt_return_after_debit_note_keeps_landed_cost(self):
+		pr, pi = make_invoiced_receipt(invoice_rate=120)
+		make_debit_note_against_invoice(pi.name, qty=-2, rate=120)
+		make_receipt_return(pr.name, qty=2)
+
+		self.assertEqual(get_amount_differences([pr]), [120])
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_debit_note_of_receipt_return_leaves_rate_debit_note_a_rate_change(self):
+		pr, pi = make_invoiced_receipt(invoice_rate=120)
+		receipt_return = make_receipt_return(pr.name, qty=2)
+		make_debit_note_against_invoice(pi.name, qty=-4, rate=10.5)
+
+		return_debit_note = make_purchase_invoice(receipt_return.name)
+		return_debit_note.items[0].rate = 120
+		return_debit_note.submit()
+
+		self.assertEqual(get_amount_differences([pr]), [78])
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_receipt_return_row_without_reference_skips_other_debit_notes(self):
+		from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+			get_returned_receipts_with_invoice_debit_notes,
+		)
+
+		_, pi = make_invoiced_receipt(invoice_rate=120)
+		debit_note = make_debit_note_against_invoice(pi.name, qty=-6, rate=10.5)
+		frappe.db.set_value("Purchase Invoice Item", debit_note.items[0].name, "pr_detail", "")
+
+		receipt_return = make_receipt_return(make_purchase_receipt(qty=6, rate=100).name, qty=2)
+		frappe.db.set_value(
+			"Purchase Receipt Item", receipt_return.items[0].name, "purchase_receipt_item", ""
+		)
+
+		self.assertEqual(get_returned_receipts_with_invoice_debit_notes([receipt_return.name]), [])
 
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
@@ -1506,6 +2215,17 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(location, "Test Location")
 
 		pr.cancel()
+
+	@ERPNextTestSuite.change_settings("Buying Settings", {"set_valuation_rate_for_rejected_materials": 1})
+	def test_rejected_qty_of_fixed_asset_item_with_rejected_materials_valued(self):
+		from erpnext.assets.doctype.asset.test_asset import create_fixed_asset_item
+
+		asset_item = create_fixed_asset_item().name
+		pr = make_purchase_receipt(item_code=asset_item, qty=2, rejected_qty=1, rate=100)
+
+		gl_entries = get_gl_entries("Purchase Receipt", pr.name)
+		self.assertEqual(sum(entry.debit for entry in gl_entries), 200)
+		self.assertEqual(sum(entry.credit for entry in gl_entries), 200)
 
 	def test_purchase_return_with_submitted_asset(self):
 		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
@@ -1795,6 +2515,340 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			},
 		)
 
+	def test_internal_transfer_receipt_cannot_be_posted_before_delivery(self):
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
+
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(
+			item_code=item,
+			target="Stores - TCP1",
+			qty=7,
+			basic_rate=13.37,
+			posting_date=add_days(today(), -3),
+		)
+		dn = create_delivery_note(
+			item_code=item,
+			company="_Test Company with perpetual inventory",
+			customer="_Test Internal Customer 2",
+			cost_center="Main - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			qty=3,
+			warehouse="Stores - TCP1",
+			target_warehouse="Work In Progress - TCP1",
+			posting_date=add_days(today(), -1),
+			posting_time="10:30:00",
+		)
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].warehouse = "Finished Goods - TCP1"
+		pr.update({"set_posting_time": 1, "posting_date": dn.posting_date, "posting_time": "10:29:59"})
+		self.assertRaisesRegex(frappe.ValidationError, "cannot be before", pr.save)
+
+		# received at the same time as the delivery
+		pr.posting_time = "10:30:00"
+		pr.submit()
+		self.assertEqual(pr.items[0].valuation_rate, 13.37)
+
+	def test_get_items_from_internal_delivery_note(self):
+		from frappe.model.mapper import map_docs
+
+		from erpnext.controllers.queries import get_delivery_notes_to_be_received
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		customer = "_Test Internal Customer 2"
+		company = "_Test Company with perpetual inventory"
+
+		pr1 = make_purchase_receipt(warehouse="Stores - TCP1", company=company)
+
+		dn = create_delivery_note(
+			item_code=pr1.items[0].item_code,
+			company=company,
+			customer=customer,
+			cost_center="Main - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			qty=5,
+			rate=500,
+			warehouse="Stores - TCP1",
+			target_warehouse="Work In Progress - TCP1",
+		)
+
+		# 1. Test get_delivery_notes_to_be_received query finds the submitted internal Delivery Note
+		results = get_delivery_notes_to_be_received(
+			doctype="Delivery Note",
+			txt="",
+			searchfield="name",
+			start=0,
+			page_len=20,
+			filters={"company": company},
+			as_dict=True,
+		)
+		matching_dns = [d.name for d in results if d.name == dn.name]
+		self.assertTrue(matching_dns, f"Delivery Note {dn.name} was not returned by query")
+
+		# 2. Test mapping items from Delivery Note to Purchase Receipt
+		target_pr = make_inter_company_purchase_receipt(dn.name)
+		self.assertEqual(len(target_pr.items), 1)
+		self.assertEqual(target_pr.inter_company_reference, dn.name)
+		self.assertEqual(target_pr.items[0].qty, 5)
+		self.assertEqual(target_pr.items[0].delivery_note_item, dn.items[0].name)
+		self.assertEqual(target_pr.items[0].from_warehouse, "Work In Progress - TCP1")
+
+		# the Get Items From dialog maps through map_docs and always sends args
+		dialog_pr = map_docs(
+			"erpnext.stock.doctype.delivery_note.mapper.make_inter_company_purchase_receipt",
+			frappe.as_json([dn.name]),
+			frappe.as_json({"doctype": "Purchase Receipt", "company": company}),
+			frappe.as_json({"supplier": target_pr.supplier, "filtered_children": []}),
+		)
+		self.assertEqual([d.delivery_note_item for d in dialog_pr.items], [dn.items[0].name])
+
+		# 3. Test deduplication / idempotency when called on target_doc with already mapped rows
+		target_pr_updated = make_inter_company_purchase_receipt(dn.name, target_pr)
+		self.assertEqual(len(target_pr_updated.items), 1, "Duplicate items were appended when re-mapping")
+
+		# rejected qty is received as well, so re-mapping must not add it again
+		target_pr.items[0].qty = 3
+		target_pr.items[0].rejected_qty = 2
+		target_pr_updated = make_inter_company_purchase_receipt(dn.name, target_pr)
+		self.assertEqual(len(target_pr_updated.items), 1, "Rejected qty was mapped again")
+
+		# the draft row may be in another uom, so compare in stock units
+		target_pr.items[0].update({"qty": 1, "rejected_qty": 0, "conversion_factor": 5})
+		target_pr_updated = make_inter_company_purchase_receipt(dn.name, target_pr)
+		self.assertEqual(len(target_pr_updated.items), 1, "Qty in another uom was mapped again")
+
+		# 4. Test the search can be narrowed to the Delivery Note already linked to the Purchase Receipt
+		results = get_delivery_notes_to_be_received(
+			"Delivery Note", "", "name", 0, 20, {"company": company, "delivery_note": dn.name}, as_dict=True
+		)
+		self.assertEqual([d.name for d in results], [dn.name])
+
+		# 5. Test rejection of multiple delivery notes
+		target_pr.inter_company_reference = "OTHER-DN-00001"
+		self.assertRaises(frappe.ValidationError, make_inter_company_purchase_receipt, dn.name, target_pr)
+
+		dn.cancel()
+		pr1.cancel()
+
+	def test_stock_user_can_save_purchase_receipt(self):
+		from erpnext.buying.test_utils import create_user_with_roles
+
+		user = create_user_with_roles("pr-stock-user@example.com", "Stock User").name
+		with self.set_user(user):
+			pr = make_purchase_receipt(do_not_submit=True)
+
+		self.assertTrue(pr.name)
+
+	def test_purchase_user_can_submit_receipt_of_an_item_that_auto_creates_batches(self):
+		from erpnext.buying.test_utils import create_user_with_roles
+
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "PUAB-.#####",
+			}
+		).name
+		user = create_user_with_roles("pr-purchase-user@example.com", "Purchase User").name
+		with self.set_user(user):
+			pr = make_purchase_receipt(item_code=item, qty=1)
+
+		self.assertTrue(get_batch_from_bundle(pr.items[0].serial_and_batch_bundle))
+
+	def test_warehouse_restricted_user_gets_items_from_internal_delivery_note(self):
+		from frappe.permissions import add_user_permission
+
+		from erpnext.buying.test_utils import create_user_with_roles
+		from erpnext.controllers.queries import get_delivery_notes_to_be_received
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		company = "_Test Company with perpetual inventory"
+		pr = make_purchase_receipt(warehouse="Stores - TCP1", company=company)
+		dn = create_delivery_note(
+			item_code=pr.items[0].item_code,
+			company=company,
+			customer="_Test Internal Customer 2",
+			cost_center="Main - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			qty=5,
+			rate=500,
+			warehouse="Stores - TCP1",
+			target_warehouse="Work In Progress - TCP1",
+		)
+
+		receiver = create_user_with_roles("internal-receiver@example.com", "Purchase User").name
+		add_user_permission("Warehouse", "Work In Progress - TCP1", receiver)
+		add_user_permission("Company", company, receiver)
+		outsider = create_user_with_roles("internal-outsider@example.com", "Purchase User").name
+		add_user_permission("Warehouse", "Finished Goods - TCP1", outsider)
+
+		def search():
+			results = get_delivery_notes_to_be_received(
+				"Delivery Note", "", "name", 0, 20, {"company": company}, as_dict=True
+			)
+			return [d.name for d in results]
+
+		# the receiver cannot read the DN (source warehouse restricted) but can receive into its target
+		with self.set_user(receiver):
+			self.assertFalse(frappe.has_permission("Delivery Note", "read", dn))
+			self.assertIn(dn.name, search())
+			receipt = make_inter_company_purchase_receipt(dn.name)
+			self.assertEqual(receipt.inter_company_reference, dn.name)
+			self.assertEqual(receipt.items[0].delivery_note_item, dn.items[0].name)
+
+		with self.set_user(outsider):
+			self.assertNotIn(dn.name, search())
+			self.assertRaises(frappe.PermissionError, make_inter_company_purchase_receipt, dn.name)
+
+		# the mapped receipt's internal supplier must be allowed too
+		other_supplier_user = create_user_with_roles(
+			"internal-other-supplier@example.com", "Purchase User"
+		).name
+		add_user_permission("Supplier", "_Test Supplier", other_supplier_user)
+		with self.set_user(other_supplier_user):
+			self.assertNotIn(dn.name, search())
+			self.assertRaises(frappe.PermissionError, make_inter_company_purchase_receipt, dn.name)
+
+		# a DN that also sends rows to a warehouse the receiver is not allowed is not offered
+		other_item = make_item(properties={"is_stock_item": 1}).name
+		make_purchase_receipt(item_code=dn.items[0].item_code, warehouse="Stores - TCP1", company=company)
+		make_purchase_receipt(item_code=other_item, warehouse="Stores - TCP1", company=company)
+		mixed_dn = create_delivery_note(
+			item_code=dn.items[0].item_code,
+			company=company,
+			customer="_Test Internal Customer 2",
+			cost_center="Main - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			qty=2,
+			rate=500,
+			warehouse="Stores - TCP1",
+			target_warehouse="Work In Progress - TCP1",
+			do_not_submit=True,
+		)
+		other_row = frappe.copy_doc(mixed_dn.items[0])
+		other_row.update({"item_code": other_item, "target_warehouse": "Finished Goods - TCP1"})
+		mixed_dn.append("items", other_row)
+		mixed_dn.submit()
+
+		with self.set_user(receiver):
+			self.assertNotIn(mixed_dn.name, search())
+			self.assertRaises(frappe.PermissionError, make_inter_company_purchase_receipt, mixed_dn.name)
+			self.assertRaises(
+				frappe.PermissionError,
+				get_delivery_notes_to_be_received,
+				"Delivery Note",
+				"",
+				"name",
+				0,
+				20,
+				{"company": "_Test Company"},
+			)
+
+		# strict user permissions must not reject the search for its empty warehouse fields
+		with self.change_settings("System Settings", {"apply_strict_user_permissions": 1}):
+			with self.set_user(receiver):
+				self.assertIn(dn.name, search())
+
+	def test_internal_receipt_in_another_uom_marks_delivery_note_received(self):
+		from erpnext.controllers.queries import get_delivery_notes_to_be_received
+		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		company = "_Test Company with perpetual inventory"
+		frappe.get_doc({"doctype": "UOM", "uom_name": "_Test Box"}).insert(ignore_if_duplicate=True)
+		box = [{"uom": "_Test Box", "conversion_factor": 5}]
+		item = make_item(properties={"is_stock_item": 1}, uoms=box).name
+		component = make_item(properties={"is_stock_item": 1}, uoms=box).name
+		bundle_item = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle_item, [component], qty=2)
+		for item_code in (item, component):
+			make_purchase_receipt(item_code=item_code, warehouse="Stores - TCP1", company=company, qty=10)
+
+		def receive_in_boxes(item_code, qty, boxes):
+			dn = create_delivery_note(
+				item_code=item_code,
+				company=company,
+				customer="_Test Internal Customer 2",
+				cost_center="Main - TCP1",
+				expense_account="Cost of Goods Sold - TCP1",
+				qty=qty,
+				rate=500,
+				warehouse="Stores - TCP1",
+				target_warehouse="Work In Progress - TCP1",
+			)
+			receipt = make_inter_company_purchase_receipt(dn.name)
+			receipt.items[0].update(
+				{"uom": "_Test Box", "conversion_factor": 5, "qty": boxes, "warehouse": "Stores - TCP1"}
+			)
+			receipt.submit()
+			return dn
+
+		item_dn = receive_in_boxes(item, 5, 1)
+		bundle_dn = receive_in_boxes(bundle_item, 5, 2)
+
+		self.assertEqual(frappe.db.get_value("Delivery Note Item", item_dn.items[0].name, "received_qty"), 5)
+		self.assertEqual(
+			frappe.db.get_value("Packed Item", bundle_dn.packed_items[0].name, "received_qty"), 10
+		)
+
+		results = get_delivery_notes_to_be_received(
+			"Delivery Note", "", "name", 0, 50, {"company": company}, as_dict=True
+		)
+		self.assertNotIn(item_dn.name, [d.name for d in results])
+		self.assertNotIn(bundle_dn.name, [d.name for d in results])
+
+	def test_internal_delivery_note_search_skips_received_bundles(self):
+		from erpnext.controllers.queries import get_delivery_notes_to_be_received
+		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+		from erpnext.stock.doctype.delivery_note.mapper import (
+			make_inter_company_purchase_receipt,
+			make_sales_return,
+		)
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		company = "_Test Company with perpetual inventory"
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle_item = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle_item, [component], qty=2)
+		make_purchase_receipt(item_code=component, warehouse="Stores - TCP1", company=company, qty=20)
+
+		def make_bundle_dn():
+			return create_delivery_note(
+				item_code=bundle_item,
+				company=company,
+				customer="_Test Internal Customer 2",
+				cost_center="Main - TCP1",
+				expense_account="Cost of Goods Sold - TCP1",
+				qty=3,
+				rate=500,
+				warehouse="Stores - TCP1",
+				target_warehouse="Work In Progress - TCP1",
+			)
+
+		def search():
+			results = get_delivery_notes_to_be_received(
+				"Delivery Note", "", "name", 0, 50, {"company": company}, as_dict=True
+			)
+			return [d.name for d in results]
+
+		received_dn = make_bundle_dn()
+		self.assertIn(received_dn.name, search())
+		receipt = make_inter_company_purchase_receipt(received_dn.name)
+		receipt.items[0].warehouse = "Stores - TCP1"
+		receipt.submit()
+		self.assertNotIn(received_dn.name, search())
+
+		returned_dn = make_bundle_dn()
+		sales_return = make_sales_return(returned_dn.name).insert()
+		# reload so the return's status updater sees is_return
+		frappe.get_doc("Delivery Note", sales_return.name).submit()
+		self.assertNotIn(returned_dn.name, search())
+
 	def test_valuation_spreads_over_the_stock_qty_the_ledger_posts(self):
 		frappe.get_doc({"doctype": "UOM", "uom_name": "_Test Lb"}).insert(ignore_if_duplicate=True)
 		item = make_item(
@@ -1848,6 +2902,154 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		supplier = frappe.get_doc("Supplier", "_Test Internal Supplier 2")
 		self.assertEqual(pr.tax_category or None, supplier.tax_category or None)
 		self.assertEqual(pr.language or None, supplier.language or None)
+
+	def test_inter_company_purchase_receipt_drops_selling_only_terms(self):
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		frappe.get_doc(
+			doctype="Terms and Conditions", title="_Test Sell Only Terms", selling=1, buying=0, terms="Net 30"
+		).insert()
+		dn = create_delivery_note(
+			company="_Test Company with perpetual inventory",
+			customer="_Test Internal Customer 2",
+			cost_center="Main - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			qty=1,
+			rate=100,
+			warehouse="Stores - TCP1",
+			target_warehouse="Work In Progress - TCP1",
+			do_not_submit=True,
+		)
+		dn.tc_name = "_Test Sell Only Terms"
+		dn.submit()
+
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].from_warehouse = "Work In Progress - TCP1"
+		pr.items[0].warehouse = "Stores - TCP1"
+		pr.insert()
+
+		self.assertFalse(pr.tc_name)
+		self.assertFalse(pr.terms)
+
+	def test_purchase_invoice_from_internal_receipt_links_its_sales_invoice(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import setup_accounts
+		from erpnext.stock.doctype.delivery_note.mapper import (
+			make_inter_company_purchase_receipt,
+			make_sales_invoice,
+		)
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		setup_accounts()
+		company = "_Test Company with perpetual inventory"
+		receipt = make_purchase_receipt(warehouse="Stores - TCP1", company=company, qty=5)
+		dn = create_delivery_note(
+			item_code=receipt.items[0].item_code,
+			company=company,
+			customer="_Test Internal Customer 2",
+			cost_center="Main - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			qty=5,
+			rate=100,
+			warehouse="Stores - TCP1",
+			target_warehouse="Work In Progress - TCP1",
+		)
+		si = make_sales_invoice(dn.name)
+		si.submit()
+
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].update({"from_warehouse": "Work In Progress - TCP1", "warehouse": "Stores - TCP1"})
+		pr.submit()
+
+		pi = make_purchase_invoice(pr.name)
+		pi.submit()
+
+		self.assertEqual(pi.inter_company_invoice_reference, si.name)
+		self.assertEqual(pi.items[0].sales_invoice_item, si.items[0].name)
+		self.assertEqual(frappe.db.get_value("Purchase Receipt", pr.name, "per_billed"), 100)
+
+	def test_inter_company_receipt_keeps_delivered_batches(self):
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+
+		dn = make_inter_company_delivery_note(stock=[(5, 100)])
+		batch_no = get_batch_from_bundle(dn.items[0].serial_and_batch_bundle)
+
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].update(
+			{
+				"warehouse": "Stores - _TC",
+				"rejected_warehouse": create_warehouse("_Test Rejected", company="_Test Company"),
+				"qty": 3,
+				"rejected_qty": 2,
+				"received_qty": 5,
+			}
+		)
+		pr.insert()
+		# the package follows a later change of the rejected warehouse and qty
+		rejected_warehouse = create_warehouse("_Test Rejected Two", company="_Test Company")
+		pr.items[0].update({"rejected_warehouse": rejected_warehouse, "qty": 2, "rejected_qty": 3})
+		pr.save()
+		pr.submit()
+
+		for bundle, warehouse, qty in (
+			(pr.items[0].serial_and_batch_bundle, "Stores - _TC", 2),
+			(pr.items[0].rejected_serial_and_batch_bundle, rejected_warehouse, 3),
+		):
+			package = frappe.get_doc("Serial and Batch Bundle", bundle)
+			self.assertEqual((package.warehouse, package.company), (warehouse, "_Test Company"))
+			self.assertEqual([(d.batch_no, d.qty) for d in package.entries], [(batch_no, qty)])
+
+	def test_inter_company_receipt_values_delivered_batches_at_receipt_rate(self):
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+
+		dn = make_inter_company_delivery_note(stock=[(3, 100), (2, 120)])
+		delivered = frappe.get_doc("Serial and Batch Bundle", dn.items[0].serial_and_batch_bundle)
+		self.assertEqual(len(delivered.entries), 2)
+
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].warehouse = "_Test Warehouse - _TC"
+		pr.insert()
+		# the package follows a later change of the accepted warehouse
+		pr.items[0].warehouse = "Stores - _TC"
+		pr.save()
+		pr.submit()
+
+		package = frappe.get_doc("Serial and Batch Bundle", pr.items[0].serial_and_batch_bundle)
+		self.assertEqual((package.warehouse, package.company), ("Stores - _TC", "_Test Company"))
+		self.assertEqual(
+			sorted((d.batch_no, d.qty) for d in package.entries),
+			sorted((d.batch_no, abs(d.qty)) for d in delivered.entries),
+		)
+		self.assertEqual({d.incoming_rate for d in package.entries}, {500})
+
+		sle = frappe.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": pr.name, "is_cancelled": 0},
+			["warehouse", "actual_qty", "stock_value_difference"],
+			as_dict=True,
+		)
+		self.assertEqual(
+			(sle.warehouse, sle.actual_qty, sle.stock_value_difference), ("Stores - _TC", 5, 2500)
+		)
+
+	def test_inter_company_receipt_keeps_picked_batches_when_warehouse_changes(self):
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+
+		dn = make_inter_company_delivery_note(stock=[(3, 100), (2, 120)])
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].warehouse = "_Test Warehouse - _TC"
+		pr.insert()
+		# a partial receipt picks 1 of the first batch and all of the second
+		package = frappe.get_doc("Serial and Batch Bundle", pr.items[0].serial_and_batch_bundle)
+		frappe.db.set_value("Serial and Batch Entry", package.entries[0].name, "qty", 1)
+		picked = [(package.entries[0].batch_no, 1), (package.entries[1].batch_no, package.entries[1].qty)]
+
+		pr.items[0].update({"warehouse": "Stores - _TC", "qty": 3, "received_qty": 3})
+		pr.save()
+
+		package = frappe.get_doc("Serial and Batch Bundle", pr.items[0].serial_and_batch_bundle)
+		self.assertEqual(package.warehouse, "Stores - _TC")
+		self.assertEqual([(d.batch_no, d.qty) for d in package.entries], picked)
 
 	def test_lcv_for_internal_transfer(self):
 		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
@@ -2127,6 +3329,133 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		for item in pr.items:
 			self.assertEqual(item.item_tax_amount, -100)
 			self.assertEqual(item.valuation_rate, 90)
+
+	def test_item_valuation_with_quantity_based_charge(self):
+		company = "_Test Company with perpetual inventory"
+		warehouse = "Stores - TCP1"
+		stock_account = get_warehouse_account_map(company)[warehouse]["account"]
+		items = [make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name for i in range(2)]
+		service_item = make_item(properties={"is_stock_item": 0}).name
+
+		for doctype in ("Purchase Receipt", "Purchase Invoice"):
+			for add_deduct_tax, quantities, conversion_rate, include_service in (
+				("Add", (10, 10), 1, False),
+				("Deduct", (5, 15), 1, False),
+				("Add", (10, 10), 80, False),
+				("Add", (10, 10), 1, True),
+			):
+				with self.subTest(
+					doctype=doctype,
+					add_deduct_tax=add_deduct_tax,
+					conversion_rate=conversion_rate,
+					include_service=include_service,
+				):
+					doc = frappe.get_doc(
+						{
+							"doctype": doctype,
+							"company": company,
+							"supplier": "_Test Supplier",
+							"currency": "INR" if conversion_rate == 1 else "USD",
+							"conversion_rate": conversion_rate,
+							"items": [
+								{
+									"item_code": item_code,
+									"qty": qty,
+									"rate": rate,
+									"warehouse": warehouse,
+									"cost_center": "Main - TCP1",
+									"expense_account": "Cost of Goods Sold - TCP1",
+								}
+								for item_code, qty, rate in zip(items, quantities, (100, 900), strict=True)
+							],
+							"taxes": [
+								{
+									"charge_type": "On Item Quantity",
+									"add_deduct_tax": add_deduct_tax,
+									"account_head": "_Test Account Shipping Charges - TCP1",
+									"category": "Valuation and Total",
+									"cost_center": "Main - TCP1",
+									"description": "Handling per kilogram",
+									"rate": 5,
+								}
+							],
+						}
+					)
+					if include_service:
+						doc.append(
+							"items",
+							{
+								"item_code": service_item,
+								"qty": 10,
+								"rate": 500,
+								"cost_center": "Main - TCP1",
+								"expense_account": "Cost of Goods Sold - TCP1",
+							},
+						)
+						doc.append(
+							"taxes",
+							{
+								"charge_type": "Actual",
+								"account_head": "_Test Account Customs Duty - TCP1",
+								"category": "Valuation and Total",
+								"cost_center": "Main - TCP1",
+								"description": "Freight",
+								"tax_amount": 60,
+								"allocate_full_amount_to_stock_items": 0,
+							},
+						)
+					if doctype == "Purchase Invoice":
+						doc.update_stock = 1
+						if conversion_rate != 1:
+							doc.credit_to = "_Test Payable USD - TCP1"
+					doc.insert()
+					doc.submit()
+					doc = frappe.get_doc(doc.doctype, doc.name)
+
+					for row in doc.items[:2]:
+						item_tax_amount = (
+							row.qty * 5 * conversion_rate * (-1 if add_deduct_tax == "Deduct" else 1)
+						)
+						if include_service:
+							item_tax_amount += 4 if row.idx == 1 else 36
+						self.assertEqual(row.item_tax_amount, item_tax_amount)
+						self.assertEqual(
+							row.valuation_rate, (row.base_net_amount + item_tax_amount) / row.qty
+						)
+						self.assertEqual(
+							frappe.db.get_value(
+								"Stock Ledger Entry",
+								{"voucher_detail_no": row.name, "is_cancelled": 0},
+								"stock_value_difference",
+							),
+							row.base_net_amount + item_tax_amount,
+						)
+					gl_entries = get_gl_entries(doc.doctype, doc.name, skip_cancelled=True)
+					self.assertEqual(
+						sum(d.debit - d.credit for d in gl_entries if d.account == stock_account),
+						10140 if include_service else doc.base_grand_total,
+					)
+					self.assertEqual(sum(d.debit - d.credit for d in gl_entries), 0)
+					if include_service:
+						self.assertEqual(doc.items[2].valuation_rate, 0)
+						self.assertEqual(doc.items[2].item_tax_amount, 0)
+						self.assertEqual(
+							doc.get_capitalized_valuation_tax(),
+							{doc.taxes[0].name: 100, doc.taxes[1].name: 40},
+						)
+
+					# Revaluation of a saved receipt must retain the same per-item allocation.
+					item_tax_amounts = [row.item_tax_amount for row in doc.items]
+					doc.update_valuation_rate()
+					self.assertEqual([row.item_tax_amount for row in doc.items], item_tax_amounts)
+					doc.cancel()
+					for item_code in items:
+						self.assertEqual(
+							frappe.db.get_value(
+								"Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"
+							),
+							0,
+						)
 
 	def test_valuation_tax_distribution_with_non_stock_item(self):
 		"""When "Allocate Full Amount to Stock Items" is unchecked, a "Valuation and Total"
@@ -2435,7 +3764,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pr.submit()
 
 		# Get exchnage gain and loss account
-		exchange_gain_loss_account = frappe.db.get_value("Company", pr.company, "exchange_gain_loss_account")
+		exchange_gain_loss_account = get_default_account(pr.company, EXCHANGE_GAIN_LOSS)
 
 		# fetching the latest GL Entry with exchange gain and loss account account
 		amount = frappe.db.get_value(
@@ -2816,6 +4145,232 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(booked_value[get_inventory_account(company, to_warehouse)], 700)
 		self.assertEqual(booked_value[get_inventory_account(company, rejected_warehouse)], 300)
 
+	def test_internal_transfer_rejected_qty_takes_the_delivered_stock_qty_out_of_transit(self):
+		"""Accepted and rejected qty that round up on their own still take only the delivered stock
+		qty out of the in-transit warehouse."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+
+		dn, transit_warehouse = make_internal_delivery_of_fractional_boxes()
+		company = dn.company
+
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].update(
+			{
+				"warehouse": create_warehouse("_Test Transfer To", company=company),
+				"qty": 3,
+				"rejected_qty": 3,
+				"received_qty": 6,
+				"rejected_warehouse": create_warehouse("_Test Transfer Rejected", company=company),
+			}
+		)
+		pr.submit()
+
+		sle_filters = {"warehouse": transit_warehouse, "is_cancelled": 0}
+		delivered_qty = frappe.db.get_value(
+			"Stock Ledger Entry", {**sle_filters, "voucher_no": dn.name}, "actual_qty"
+		)
+		received_qty = frappe.db.get_value(
+			"Stock Ledger Entry", {**sle_filters, "voucher_no": pr.name}, "actual_qty"
+		)
+		self.assertEqual(received_qty, -delivered_qty)
+
+	def test_internal_transfer_that_rejects_material_into_transit(self):
+		"""Material rejected back into the in-transit warehouse stays there, so the receipt and its
+		return book transit with the net stock value that moved through it."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+
+		dn, transit_warehouse = make_internal_delivery_of_fractional_boxes()
+		company = dn.company
+
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].update(
+			{
+				"warehouse": create_warehouse("_Test Transfer To", company=company),
+				"qty": 4,
+				"rejected_qty": 2,
+				"received_qty": 6,
+				"rejected_warehouse": transit_warehouse,
+			}
+		)
+		pr.submit()
+		purchase_return = make_purchase_return(pr.name)
+		purchase_return.submit()
+
+		for voucher in (pr, purchase_return):
+			booked_value = {}
+			for entry in get_gl_entries("Purchase Receipt", voucher.name, skip_cancelled=True):
+				booked_value.setdefault(entry.account, 0)
+				booked_value[entry.account] += flt(entry.debit) - flt(entry.credit)
+
+			stock_value = {}
+			for entry in frappe.get_all(
+				"Stock Ledger Entry",
+				filters={"voucher_no": voucher.name, "is_cancelled": 0},
+				fields=["warehouse", "stock_value_difference"],
+			):
+				account = get_inventory_account(company, entry.warehouse)
+				stock_value.setdefault(account, 0)
+				stock_value[account] += flt(entry.stock_value_difference)
+
+			self.assertEqual(
+				{account: flt(value, 2) for account, value in booked_value.items()},
+				{account: flt(value, 2) for account, value in stock_value.items()},
+			)
+
+	def test_internal_transfer_rejected_batch_takes_the_delivered_stock_qty_out_of_transit(self):
+		"""The in-transit package of a batch item holds the stock qty the receipt, and its return, move
+		in or out of transit, also when the accepted and rejected qty round up on their own."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+
+		company = "_Test Company with perpetual inventory"
+		from_warehouse = create_warehouse("_Test Transfer From", company=company)
+		transit_warehouse = create_warehouse("_Test Transfer Transit", company=company)
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Kg",
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "BT-RFB-.####",
+			},
+			uoms=[{"uom": "Box", "conversion_factor": 0.3356}],
+		).name
+
+		receipt = make_purchase_receipt(
+			item_code=item, company=company, warehouse=from_warehouse, qty=10, rate=100, uom="Kg"
+		)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+
+		dn = create_delivery_note(
+			item_code=item,
+			company=company,
+			customer="_Test Internal Customer 2",
+			cost_center="Main - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			qty=6,
+			warehouse=from_warehouse,
+			target_warehouse=transit_warehouse,
+			batch_no=batch_no,
+			use_serial_batch_fields=1,
+			do_not_submit=True,
+		)
+		dn.items[0].update({"uom": "Box", "conversion_factor": 0.3356})
+		dn.submit()
+
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].update(
+			{
+				"warehouse": create_warehouse("_Test Transfer To", company=company),
+				"qty": 3,
+				"rejected_qty": 3,
+				"received_qty": 6,
+				"rejected_warehouse": create_warehouse("_Test Transfer Rejected", company=company),
+			}
+		)
+		pr.submit()
+		purchase_return = make_purchase_return(pr.name)
+		purchase_return.submit()
+
+		for voucher_no in (pr.name, purchase_return.name):
+			transit_entry = frappe.db.get_value(
+				"Stock Ledger Entry",
+				{"voucher_no": voucher_no, "warehouse": transit_warehouse, "is_cancelled": 0},
+				["actual_qty", "serial_and_batch_bundle"],
+				as_dict=True,
+			)
+			self.assertEqual(
+				frappe.db.get_value(
+					"Serial and Batch Bundle", transit_entry.serial_and_batch_bundle, "total_qty"
+				),
+				transit_entry.actual_qty,
+			)
+
+	def test_internal_transfer_partial_receipts_take_only_the_delivered_stock_qty_out_of_transit(self):
+		"""Partial receipts whose stock qty rounds up take no more out of the in-transit warehouse
+		than the delivery put there, and cancelling them puts back what they took."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+
+		dn, transit_warehouse = make_internal_delivery_of_fractional_boxes()
+		transit_bin = {"item_code": dn.items[0].item_code, "warehouse": transit_warehouse}
+		delivered_qty = frappe.db.get_value("Bin", transit_bin, "actual_qty")
+
+		receipts = []
+		for _ in range(2):
+			pr = make_inter_company_purchase_receipt(dn.name)
+			pr.items[0].update(
+				{"warehouse": create_warehouse("_Test Transfer To", company=dn.company), "qty": 3}
+			)
+			pr.submit()
+			receipts.append(pr)
+
+		self.assertEqual(frappe.db.get_value("Bin", transit_bin, "actual_qty"), 0)
+
+		for pr in receipts:
+			pr.cancel()
+
+		self.assertEqual(frappe.db.get_value("Bin", transit_bin, "actual_qty"), delivered_qty)
+
+	def test_internal_transfer_receipt_after_a_return_takes_what_the_return_put_back(self):
+		"""A return of a partial receipt puts its stock qty back in transit, so the next receipt can
+		take it again."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+
+		dn, transit_warehouse = make_internal_delivery_of_fractional_boxes()
+		to_warehouse = create_warehouse("_Test Transfer To", company=dn.company)
+
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].update({"warehouse": to_warehouse, "qty": 3})
+		pr.submit()
+		make_return_doc("Purchase Receipt", pr.name).submit()
+
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.set_posting_time = 0
+		pr.items[0].update({"warehouse": to_warehouse, "qty": 3})
+		pr.submit()
+
+		sle_filters = {"voucher_no": pr.name, "warehouse": transit_warehouse, "is_cancelled": 0}
+		self.assertEqual(frappe.db.get_value("Stock Ledger Entry", sle_filters, "actual_qty"), -1.01)
+
+	def test_internal_transfer_returns_put_back_only_what_the_receipts_took(self):
+		"""Returns of partial receipts put back what each receipt took out of transit, not their own
+		rounded stock qty."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+
+		dn, transit_warehouse = make_internal_delivery_of_fractional_boxes()
+		transit_bin = {"item_code": dn.items[0].item_code, "warehouse": transit_warehouse}
+		delivered_qty = frappe.db.get_value("Bin", transit_bin, "actual_qty")
+
+		receipts = []
+		for _ in range(2):
+			pr = make_inter_company_purchase_receipt(dn.name)
+			pr.items[0].update(
+				{"warehouse": create_warehouse("_Test Transfer To", company=dn.company), "qty": 3}
+			)
+			pr.submit()
+			receipts.append(pr)
+
+		for pr in receipts:
+			make_return_doc("Purchase Receipt", pr.name).submit()
+
+		self.assertEqual(frappe.db.get_value("Bin", transit_bin, "actual_qty"), delivered_qty)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"over_delivery_receipt_allowance": 50})
+	def test_internal_transfer_over_receipt_takes_its_own_stock_qty_out_of_transit(self):
+		"""Over-received stock did not come from the delivery, so it is not capped to what is in transit."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+		from erpnext.stock.stock_ledger import NegativeStockError
+
+		dn, _ = make_internal_delivery_of_fractional_boxes()
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].update({"warehouse": create_warehouse("_Test Transfer To", company=dn.company), "qty": 7})
+
+		self.assertRaises(NegativeStockError, pr.submit)
+
 	def test_internal_transfer_rejected_qty_for_serial_item(self):
 		"""Rejected serial numbers leave the in-transit warehouse and stay out of the package of
 		accepted material."""
@@ -3062,6 +4617,62 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			10,
 		)
 
+	def test_internal_transfer_rejects_part_of_a_delivered_batch_package(self):
+		"""Rejected material of a delivery that moved several batches leaves transit with the accepted
+		material, and the rejected warehouse gets the delivered batches the row does not accept."""
+		item_code, batches, delivery_note = make_internal_delivery_of_two_batches()
+		pr = make_internal_receipt(delivery_note, accepted_qty=3, rejected_qty=1)
+		pr.submit()
+
+		self.assertEqual(
+			get_stock_qty_by_warehouse(pr.name),
+			{"Work In Progress - TCP1": -4, "Finished Goods - TCP1": 3, "_Test Warehouse 1 - TCP1": 1},
+		)
+		self.assertEqual(
+			get_batch_qty_by_warehouse(pr.name),
+			{
+				"Work In Progress - TCP1": {batches[0]: -2, batches[1]: -2},
+				"Finished Goods - TCP1": {batches[0]: 2, batches[1]: 1},
+				"_Test Warehouse 1 - TCP1": {batches[1]: 1},
+			},
+		)
+
+	def test_internal_transfer_rejection_added_after_save_takes_delivered_batches(self):
+		"""A saved receipt of a delivery with several batches that later rejects part of it takes the
+		received qty out of transit."""
+		item_code, batches, delivery_note = make_internal_delivery_of_two_batches()
+		pr = make_internal_receipt(delivery_note, accepted_qty=4, rejected_qty=0)
+		pr.save()
+		pr.items[0].update({"qty": 1, "rejected_qty": 3, "received_qty": 4})
+		pr.save()
+		pr.submit()
+
+		self.assertEqual(
+			get_batch_qty_by_warehouse(pr.name),
+			{
+				"Work In Progress - TCP1": {batches[0]: -2, batches[1]: -2},
+				"Finished Goods - TCP1": {batches[0]: 1},
+				"_Test Warehouse 1 - TCP1": {batches[0]: 1, batches[1]: 2},
+			},
+		)
+
+	def test_internal_partial_receipts_of_a_delivered_batch_package(self):
+		"""Partial receipts of a delivery that moved several batches each take only the batches still in
+		transit."""
+		item_code, batches, delivery_note = make_internal_delivery_of_two_batches()
+		first_receipt = make_internal_receipt(delivery_note, accepted_qty=3, rejected_qty=0)
+		first_receipt.submit()
+		second_receipt = make_internal_receipt(delivery_note, accepted_qty=1, rejected_qty=0)
+		second_receipt.submit()
+
+		self.assertEqual(
+			get_batch_qty_by_warehouse(first_receipt.name)["Finished Goods - TCP1"],
+			{batches[0]: 2, batches[1]: 1},
+		)
+		self.assertEqual(
+			get_batch_qty_by_warehouse(second_receipt.name)["Finished Goods - TCP1"], {batches[1]: 1}
+		)
+
 	def test_internal_transfer_of_batch_item_bought_in_another_uom(self):
 		"""The package of the in-transit warehouse is sized in stock UOM, which is what the row is
 		validated against."""
@@ -3184,6 +4795,79 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(moved_qty[to_warehouse], 12)
 		self.assertEqual(moved_qty[rejected_warehouse], 12)
 
+	def test_rejected_batch_of_a_transfer_bought_in_another_uom_keeps_its_value(self):
+		"""Rejected material is valued per stock unit at the rate it had in transit. The row's
+		sales_incoming_rate is per purchase UOM, so a row in Box must not value each Nos at it."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
+			create_landed_cost_voucher,
+		)
+
+		company = "_Test Company with perpetual inventory"
+
+		from_warehouse = create_warehouse("_Test Transfer From", company=company)
+		transit_warehouse = create_warehouse("_Test Transfer Transit", company=company)
+		to_warehouse = create_warehouse("_Test Transfer To", company=company)
+		rejected_warehouse = create_warehouse("_Test Transfer Rejected", company=company)
+
+		item_doc = make_item(
+			"_Test Box Batch Item For Rejected Value",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BT-BOXV-.####"},
+			uoms=[{"uom": "Box", "conversion_factor": 10}],
+		)
+
+		receipt = make_purchase_receipt(
+			item_code=item_doc.name, company=company, warehouse=from_warehouse, qty=50, rate=7
+		)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+
+		dn = create_delivery_note(
+			item_code=item_doc.name,
+			company=company,
+			customer="_Test Internal Customer 2",
+			cost_center="Main - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			qty=30,
+			rate=7,
+			warehouse=from_warehouse,
+			target_warehouse=transit_warehouse,
+			batch_no=batch_no,
+		)
+
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].warehouse = to_warehouse
+		pr.items[0].rejected_warehouse = rejected_warehouse
+		pr.items[0].uom = "Box"
+		pr.items[0].conversion_factor = 10
+		pr.items[0].qty = 2
+		pr.items[0].rejected_qty = 1
+		pr.items[0].received_qty = 3
+		pr.submit()
+		pr.reload()
+
+		self.assertEqual(
+			get_stock_value_by_warehouse(pr.name),
+			{transit_warehouse: -210, to_warehouse: 140, rejected_warehouse: 70},
+		)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Serial and Batch Bundle", pr.items[0].rejected_serial_and_batch_bundle, "total_amount"
+			),
+			70,
+		)
+		self.assertFalse(
+			frappe.db.exists(
+				"GL Entry",
+				{"voucher_no": pr.name, "account": "Cost of Goods Sold - TCP1", "is_cancelled": 0},
+			)
+		)
+
+		# a repost reads the rate from the database, without the row
+		create_landed_cost_voucher("Purchase Receipt", pr.name, pr.company, charges=120)
+
+		self.assertEqual(get_stock_value_by_warehouse(pr.name)[rejected_warehouse], 70)
+
 	def test_landed_cost_voucher_on_a_receipt_with_rejected_batch_material(self):
 		"""A landed cost voucher rebuilds the entries of the receipt; the package of the in-transit
 		warehouse has to be reused, or the batch is counted twice."""
@@ -3268,6 +4952,18 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	def test_landed_cost_voucher_leaves_the_rejected_material_of_a_transfer_alone(self):
 		"""A charge is spread over the material the receipt accepted; what was rejected keeps the
 		value it arrived in transit with."""
+		item_doc = make_item(
+			"_Test Batch Item For Charged Transfer",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BT-BIFCT-.####"},
+		)
+		self.assert_rejected_material_of_a_charged_transfer_keeps_its_value(item_doc.name, has_batch=True)
+
+	def test_landed_cost_voucher_leaves_the_rejected_material_of_a_plain_transfer_alone(self):
+		"""Same as above for an item without batches, valued outside a bundle."""
+		item_code = make_item(properties={"is_stock_item": 1}).name
+		self.assert_rejected_material_of_a_charged_transfer_keeps_its_value(item_code)
+
+	def assert_rejected_material_of_a_charged_transfer_keeps_its_value(self, item_code, has_batch=False):
 		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
@@ -3281,18 +4977,13 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		to_warehouse = create_warehouse("_Test Transfer To", company=company)
 		rejected_warehouse = create_warehouse("_Test Transfer Rejected", company=company)
 
-		item_doc = make_item(
-			"_Test Batch Item For Charged Transfer",
-			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BT-BIFCT-.####"},
-		)
-
 		receipt = make_purchase_receipt(
-			item_code=item_doc.name, company=company, warehouse=from_warehouse, qty=10, rate=100
+			item_code=item_code, company=company, warehouse=from_warehouse, qty=10, rate=100
 		)
-		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle) if has_batch else None
 
 		dn = create_delivery_note(
-			item_code=item_doc.name,
+			item_code=item_code,
 			company=company,
 			customer="_Test Internal Customer 2",
 			cost_center="Main - TCP1",
@@ -3324,7 +5015,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		}
 
 		self.assertEqual(moved_value[transit_warehouse], -1000)
-		self.assertEqual(moved_value[to_warehouse], 784)
+		self.assertEqual(moved_value[to_warehouse], 820)
 		self.assertEqual(moved_value[rejected_warehouse], 300)
 
 		booked = {}
@@ -3337,6 +5028,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			booked[entry.account] += flt(entry.debit) - flt(entry.credit)
 
 		self.assertEqual(flt(sum(booked.values()), 2), 0)
+		self.assertNotIn("Cost of Goods Sold - TCP1", booked)
 
 	def test_return_of_a_fully_rejected_receipt(self):
 		"""A receipt that rejected every unit can be sent back."""
@@ -3374,6 +5066,171 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			)
 		}
 		self.assertEqual(moved_qty, {rejected_warehouse: -10})
+
+	def test_return_of_only_rejected_qty_of_a_batch_item(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+
+		item = make_item(
+			"_Test PR Batch Item For Rejected Only Return",
+			{
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRORR-.#####",
+			},
+		).name
+		pr = make_purchase_receipt(item_code=item, qty=3, rejected_qty=2, rate=100)
+
+		returned = make_purchase_return(pr.name)
+		returned.items[0].update({"qty": 0, "rejected_qty": -1, "received_qty": -1})
+		returned.submit()
+
+		self.assertFalse(returned.items[0].serial_and_batch_bundle)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Serial and Batch Bundle", returned.items[0].rejected_serial_and_batch_bundle, "total_qty"
+			),
+			-1,
+		)
+
+	def test_return_of_rejected_qty_bought_in_another_uom(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRRUOM-.#####",
+				"uoms": [{"uom": "Box", "conversion_factor": 10}],
+			},
+		).name
+		pr = make_purchase_receipt(
+			item_code=item,
+			qty=5,
+			rejected_qty=1,
+			uom="Box",
+			conversion_factor=10,
+			rate=100,
+		)
+
+		returned = make_purchase_return(pr.name)
+		returned.submit()
+
+		self.assertEqual(
+			frappe.db.get_value(
+				"Serial and Batch Bundle", returned.items[0].rejected_serial_and_batch_bundle, "total_qty"
+			),
+			-10,
+		)
+
+	def test_return_from_rejected_warehouse_bought_in_another_uom(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import (
+			make_purchase_return_against_rejected_warehouse,
+		)
+
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRWUOM-.#####",
+				"uoms": [{"uom": "Box", "conversion_factor": 10}],
+			},
+		).name
+		pr = make_purchase_receipt(
+			item_code=item, qty=5, rejected_qty=1, uom="Box", conversion_factor=10, rate=100
+		)
+
+		returned = make_purchase_return_against_rejected_warehouse(pr.name)
+		returned.submit()
+
+		self.assertEqual(
+			frappe.db.get_value(
+				"Serial and Batch Bundle", returned.items[0].serial_and_batch_bundle, "total_qty"
+			),
+			-10,
+		)
+
+	def test_return_reverses_only_the_actual_valuation_charge_it_carried(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import (
+			make_purchase_return,
+			make_purchase_return_against_rejected_warehouse,
+		)
+
+		company = "_Test Company with perpetual inventory"
+		rejected_warehouse = get_warehouse(
+			company=company, abbr="TCP1", warehouse_name="_Test Rejected Warehouse"
+		).name
+		pr = make_purchase_receipt(
+			company=company,
+			warehouse="Stores - TCP1",
+			supplier_warehouse="Work In Progress - TCP1",
+			qty=3,
+			rejected_qty=2,
+			rejected_warehouse=rejected_warehouse,
+			rate=100,
+			do_not_submit=True,
+		)
+		pr.append(
+			"taxes",
+			{
+				"category": "Valuation",
+				"charge_type": "Actual",
+				"account_head": "Expenses Included In Valuation - TCP1",
+				"description": "Freight",
+				"tax_amount": 30,
+			},
+		)
+		pr.submit()
+
+		# the receipt put the whole charge on the accepted stock
+		rejected_return = make_purchase_return_against_rejected_warehouse(pr.name)
+		rejected_return.submit()
+		self.assertEqual(rejected_return.taxes[0].tax_amount, 0)
+
+		partial_return = make_purchase_return(pr.name)
+		partial_return.items[0].update({"qty": -1, "received_qty": -1})
+		partial_return.submit()
+		self.assertEqual(partial_return.taxes[0].tax_amount, -10)
+		self.assertFalse(
+			frappe.db.exists(
+				"GL Entry",
+				{
+					"voucher_no": partial_return.name,
+					"account": "Cost of Goods Sold - TCP1",
+					"is_cancelled": 0,
+				},
+			)
+		)
+
+	def test_return_of_a_fully_rejected_batch_receipt(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+
+		item = make_item(
+			"_Test PR Batch Item For Fully Rejected Return",
+			{
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TFRBR-.#####",
+			},
+		).name
+		pr = make_purchase_receipt(
+			item_code=item, qty=0, rejected_qty=2, received_qty=2, rate=100, do_not_save=True
+		)
+		pr.submit()
+
+		returned = make_purchase_return(pr.name)
+		returned.items[0].update({"rejected_qty": -1, "received_qty": -1})
+		returned.submit()
+
+		self.assertEqual(
+			frappe.db.get_value(
+				"Serial and Batch Bundle", returned.items[0].rejected_serial_and_batch_bundle, "total_qty"
+			),
+			-1,
+		)
 
 	def test_return_of_a_transfer_that_rejected_batch_material(self):
 		"""Returning the whole receipt puts the accepted and the rejected material back into the
@@ -3683,7 +5540,35 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(booked_value[get_inventory_account(company, transit_warehouse)], 1000)
 		self.assertEqual(booked_value[get_inventory_account(company, rejected_warehouse)], -1000)
 
-	def make_transfer_receipt(self, item_doc, qty, rejected):
+	def test_internal_transfer_package_holds_the_rounded_stock_qty(self):
+		"""The accepted package of an internal receipt with a UOM holds the stock qty its ledger entry posts."""
+		item_doc = make_item(
+			"_Test Batch Item For Rounded Transfer Package",
+			{
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "BT-BIFRTP-.####",
+				"stock_uom": "Kg",
+				"uoms": [{"uom": "Box", "conversion_factor": 0.3356}],
+			},
+		)
+		pr, warehouses, *_ = self.make_transfer_receipt(item_doc, 4, 2)
+		pr.items[0].uom = "Box"
+		pr.items[0].conversion_factor = 0.3356
+		pr.submit()
+
+		sle = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": pr.name, "warehouse": warehouses.accepted, "is_cancelled": 0},
+			["actual_qty", "serial_and_batch_bundle"],
+			as_dict=True,
+		)
+		self.assertEqual(
+			frappe.db.get_value("Serial and Batch Bundle", sle.serial_and_batch_bundle, "total_qty"),
+			sle.actual_qty,
+		)
+
+	def make_transfer_receipt(self, item_doc, qty, rejected, uom=None, conversion_factor=None):
 		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 
@@ -3711,7 +5596,13 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			warehouse=wh.source,
 			target_warehouse=wh.transit,
 			batch_no=batch_no,
+			use_serial_batch_fields=bool(uom),
+			do_not_submit=bool(uom),
 		)
+		if uom:
+			dn.items[0].update({"uom": uom, "conversion_factor": conversion_factor})
+			dn.submit()
+
 		pr = make_inter_company_purchase_receipt(dn.name)
 		pr.items[0].warehouse = wh.accepted
 		pr.items[0].qty = qty
@@ -3719,6 +5610,59 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pr.items[0].received_qty = qty + rejected
 		pr.items[0].rejected_warehouse = wh.rejected
 		return pr, wh, company, batch_no
+
+	def test_return_of_only_the_rejected_batch_of_an_internal_transfer(self):
+		"""A return of only the rejected qty of an internal batch receipt puts it back in transit."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		item_doc = make_item(
+			properties={
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "BT-RORB-.####",
+				"stock_uom": "Kg",
+			},
+			uoms=[{"uom": "Box", "conversion_factor": 0.5}],
+		)
+		pr, warehouses, *_ = self.make_transfer_receipt(item_doc, 3, 3, uom="Box", conversion_factor=0.5)
+		pr.submit()
+
+		pr_return = make_return_doc("Purchase Receipt", pr.name)
+		pr_return.items[0].update({"qty": 0, "rejected_qty": -3, "received_qty": -3})
+		pr_return.submit()
+
+		stock_qty = {d.warehouse: d.actual_qty for d in get_sl_entries("Purchase Receipt", pr_return.name)}
+		self.assertEqual(stock_qty, {warehouses.transit: 1.5, warehouses.rejected: -1.5})
+		self.assertEqual(
+			get_stock_value_by_warehouse(pr_return.name), {warehouses.transit: 150, warehouses.rejected: -150}
+		)
+
+	def test_internal_pr_with_rejected_stock_qty_rounding_to_zero(self):
+		"""A rejected qty that rounds to 0 in the stock UOM posts no rejected stock, and can be returned."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		for tag, properties in (
+			("Plain", {}),
+			("Batch", {"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BT-BIRZ-.####"}),
+		):
+			with self.subTest(tag):
+				item_doc = make_item(
+					f"_Test {tag} Item For Zero Rejected Stock Qty",
+					{"stock_uom": "Kg", "uoms": [{"uom": "Gram", "conversion_factor": 0.001}], **properties},
+				)
+				pr, warehouses, *_ = self.make_transfer_receipt(
+					item_doc, 999, 1, uom="Gram", conversion_factor=0.001
+				)
+				pr.submit()
+
+				self.assertFalse(pr.items[0].rejected_serial_and_batch_bundle)
+				self.assertFalse(
+					frappe.db.exists(
+						"Stock Ledger Entry", {"voucher_no": pr.name, "warehouse": warehouses.rejected}
+					)
+				)
+
+				make_return_doc("Purchase Receipt", pr.name).submit()
 
 	def test_removing_the_rejection_moves_the_package_back(self):
 		"""A row that no longer rejects anything carries the package of the in-transit warehouse
@@ -4588,7 +6532,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		)
 		company = frappe.get_doc("Company", "_Test Company")
 		company.enable_provisional_accounting_for_non_stock_items = 1
-		company.default_provisional_account = provisional_account
+		company.set_default_account(PROVISIONAL, provisional_account)
 		company.save()
 
 		# Step - 3: Create Non-Stock Item
@@ -4933,15 +6877,11 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		old_perpetual_inventory = erpnext.is_perpetual_inventory_enabled("_Test Company")
 		frappe.local.enable_perpetual_inventory["_Test Company"] = 1
-		old_inventory_account = frappe.db.get_value("Company", "_Test Company", "default_inventory_account")
-		frappe.db.set_value(
-			"Company",
-			"_Test Company",
-			{
-				"stock_received_but_not_billed": "Stock Received But Not Billed - _TC",
-				"default_inventory_account": "Stock In Hand - _TC",
-			},
+		old_inventory_account = get_default_account("_Test Company", INVENTORY)
+		set_default_account(
+			"_Test Company", STOCK_RECEIVED_BUT_NOT_BILLED, "Stock Received But Not Billed - _TC"
 		)
+		set_default_account("_Test Company", INVENTORY, "Stock In Hand - _TC")
 
 		pr = make_purchase_receipt(qty=10, rate=1000, do_not_submit=1)
 		pr.append(
@@ -4976,7 +6916,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		)
 		self.assertCountEqual(expected_gle, gl_entries)
 		frappe.local.enable_perpetual_inventory["_Test Company"] = old_perpetual_inventory
-		frappe.db.set_value("Company", "_Test Company", "default_inventory_account", old_inventory_account)
+		set_default_account("_Test Company", INVENTORY, old_inventory_account)
 
 	def test_purchase_receipt_with_use_serial_batch_field_for_rejected_qty(self):
 		batch_item = make_item(
@@ -6434,6 +8374,30 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		batch_return.save()
 		batch_return.submit()
 
+	def test_return_of_a_disabled_batch(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+
+		item = make_item(
+			"_Test PR Disabled Batch Return Item",
+			{
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TPDBR-.#####",
+			},
+		).name
+		pr = make_purchase_receipt(item_code=item, qty=10, rate=100)
+		batch_no = get_batch_from_bundle(pr.items[0].serial_and_batch_bundle)
+		frappe.db.set_value("Batch", batch_no, "disabled", 1)
+
+		pr_return = make_purchase_return(pr.name)
+		pr_return.items[0].update({"qty": -4, "received_qty": -4})
+		pr_return.submit()
+
+		bundle = pr_return.items[0].serial_and_batch_bundle
+		self.assertEqual(get_batch_from_bundle(bundle), batch_no)
+		self.assertEqual(frappe.db.get_value("Serial and Batch Bundle", bundle, "total_qty"), -4)
+
 	def test_pr_status_based_on_invoices_with_update_stock(self):
 		from erpnext.buying.doctype.purchase_order.mapper import (
 			make_purchase_invoice as _make_purchase_invoice,
@@ -6540,6 +8504,28 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		self.assertRaises(frappe.ValidationError, repost_doc.save)
 
+	def test_validate_recreate_stock_ledgers_for_batch_item_without_stock_ledger_entries(self):
+		item_code = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BT-TRSLR-.#####"}
+		).name
+		pr = make_purchase_receipt(item_code=item_code, qty=10, rate=100)
+		frappe.db.delete("Stock Ledger Entry", {"voucher_type": pr.doctype, "voucher_no": pr.name})
+
+		repost_doc = frappe.get_doc(
+			{
+				"doctype": "Repost Item Valuation",
+				"based_on": "Transaction",
+				"voucher_type": pr.doctype,
+				"voucher_no": pr.name,
+				"posting_date": pr.posting_date,
+				"posting_time": pr.posting_time,
+				"company": pr.company,
+				"recreate_stock_ledgers": 1,
+			}
+		)
+
+		self.assertRaises(frappe.ValidationError, repost_doc.save)
+
 	def test_internal_pr_qty_change_only_single_batch(self):
 		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
@@ -6591,6 +8577,247 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		# Test 3 - OverAllowanceError should be thrown as qty is greater than qty in DN
 		self.assertRaises(erpnext.controllers.status_updater.OverAllowanceError, pr.submit)
 
+	def test_internal_pr_of_batch_item_takes_the_value_that_leaves_transit(self):
+		"""A batch item received from transit in another UOM is valued at the stock qty that moved."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		company = "_Test Company with perpetual inventory"
+		item = make_item(
+			"_Test Kg Batch Item For Transit Value",
+			{
+				"stock_uom": "Kg",
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "BT-KGTV-.####",
+				"uoms": [{"uom": "Kg", "conversion_factor": 1}, {"uom": "Box", "conversion_factor": 0.3356}],
+			},
+		).name
+		make_purchase_receipt(
+			item_code=item,
+			company=company,
+			warehouse="Stores - TCP1",
+			qty=20,
+			rate=100,
+			uom="Kg",
+			posting_date=add_days(today(), -2),
+		)
+		dn = create_delivery_note(
+			item_code=item,
+			company=company,
+			customer="_Test Internal Customer 2",
+			cost_center="Main - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			qty=4,
+			rate=100,
+			warehouse="Stores - TCP1",
+			target_warehouse="Work In Progress - TCP1",
+			posting_date=add_days(today(), -1),
+			do_not_submit=True,
+		)
+		dn.items[0].update({"uom": "Box", "conversion_factor": 0.3356})
+		dn.submit()
+
+		# received after the delivery, so no repost revalues it
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.update({"set_posting_time": 1, "posting_date": today(), "posting_time": nowtime()})
+		pr.items[0].warehouse = "Finished Goods - TCP1"
+		pr.submit()
+
+		stock_value = dict(
+			frappe.get_all(
+				"Stock Ledger Entry",
+				filters={"voucher_no": pr.name, "is_cancelled": 0},
+				fields=["warehouse", "stock_value_difference"],
+				as_list=True,
+			)
+		)
+		self.assertEqual(stock_value["Finished Goods - TCP1"], -stock_value["Work In Progress - TCP1"])
+		self.assertFalse(get_gl_entries("Purchase Receipt", pr.name))
+
+	def test_landed_cost_keeps_what_internal_pr_took_out_of_transit(self):
+		"""A Landed Cost Voucher posts an internal receipt again with the qty it took out of transit."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
+			create_landed_cost_voucher,
+		)
+
+		company = "_Test Company with perpetual inventory"
+		transit = "Work In Progress - TCP1"
+		item = make_item(
+			"_Test Kg Item For Landed Cost On Transit",
+			{
+				"stock_uom": "Kg",
+				"uoms": [{"uom": "Kg", "conversion_factor": 1}, {"uom": "Box", "conversion_factor": 0.3356}],
+			},
+		).name
+		make_purchase_receipt(
+			item_code=item,
+			company=company,
+			warehouse="Stores - TCP1",
+			qty=20,
+			rate=100,
+			uom="Kg",
+			posting_date=add_days(today(), -2),
+		)
+		dn = create_delivery_note(
+			item_code=item,
+			company=company,
+			customer="_Test Internal Customer 2",
+			cost_center="Main - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			qty=6,
+			rate=100,
+			warehouse="Stores - TCP1",
+			target_warehouse=transit,
+			posting_date=add_days(today(), -1),
+			do_not_submit=True,
+		)
+		dn.items[0].update({"uom": "Box", "conversion_factor": 0.3356})
+		dn.submit()
+
+		receipts = []
+		for _ in range(2):
+			pr = make_inter_company_purchase_receipt(dn.name)
+			pr.items[0].update({"qty": 3, "received_qty": 3, "warehouse": "Finished Goods - TCP1"})
+			pr.submit()
+			receipts.append(pr)
+
+		make_return_doc("Purchase Receipt", receipts[0].name).submit()
+		create_landed_cost_voucher("Purchase Receipt", receipts[1].name, company)
+
+		taken_qty = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": receipts[1].name, "warehouse": transit, "is_cancelled": 0},
+			"actual_qty",
+		)
+		self.assertEqual(taken_qty, -1.0)
+
+	def test_landed_cost_keeps_internal_pr_that_rejects_into_transit(self):
+		"""A Landed Cost Voucher posts again what an internal receipt that rejects into transit moved."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
+			create_landed_cost_voucher,
+		)
+
+		dn, transit_warehouse = make_internal_delivery_of_fractional_boxes()
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].update(
+			{
+				"warehouse": create_warehouse("_Test Transfer To", company=dn.company),
+				"qty": 4,
+				"rejected_qty": 2,
+				"received_qty": 6,
+				"rejected_warehouse": transit_warehouse,
+			}
+		)
+		pr.submit()
+		create_landed_cost_voucher("Purchase Receipt", pr.name, dn.company)
+
+		transit_qty = frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"voucher_no": pr.name, "warehouse": transit_warehouse, "is_cancelled": 0},
+			pluck="actual_qty",
+			order_by="actual_qty",
+		)
+		self.assertEqual(transit_qty, [-2.01, 0.67])
+
+	def test_internal_pr_qty_change_in_another_uom(self):
+		"""Changing the qty of a draft internal receipt resizes its package in stock UOM."""
+		item = make_item(
+			"_Test Box Batch Item For Qty Change",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BT-BOXQ-.####"},
+		)
+		make_uom_conversion_factor("Box", "Nos", 12)
+
+		pr, *_ = self.make_transfer_receipt(item, 24, 0)
+		pr.items[0].update({"uom": "Box", "conversion_factor": 12, "qty": 2, "received_qty": 2})
+		pr.save()
+
+		pr.items[0].update({"qty": 1, "received_qty": 1})
+		pr.save()
+
+		total_qty = frappe.db.get_value(
+			"Serial and Batch Bundle", pr.items[0].serial_and_batch_bundle, "total_qty"
+		)
+		self.assertEqual(abs(total_qty), 12)
+
+	def test_internal_pr_uom_change_resizes_package(self):
+		"""Changing only the UOM of a draft internal receipt resizes its package."""
+		item = make_item(
+			"_Test Box Batch Item For UOM Change",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BT-BOXU-.####"},
+		)
+		make_uom_conversion_factor("Box", "Nos", 12)
+
+		pr, *_ = self.make_transfer_receipt(item, 24, 0)
+		pr.items[0].update({"uom": "Box", "conversion_factor": 12, "qty": 2, "received_qty": 2})
+		pr.save()
+
+		pr.items[0].update({"uom": "Nos", "conversion_factor": 1})
+		pr.save()
+
+		total_qty = frappe.db.get_value(
+			"Serial and Batch Bundle", pr.items[0].serial_and_batch_bundle, "total_qty"
+		)
+		self.assertEqual(abs(total_qty), 2)
+
+	def test_internal_pr_rejected_qty_change_resizes_rejected_package(self):
+		"""Changing the rejected qty of a draft internal receipt resizes its rejected package."""
+		item = make_item(
+			"_Test Batch Item For Rejected Qty Change",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BT-BIRQC-.####"},
+		)
+
+		pr, *_ = self.make_transfer_receipt(item, 1, 2)
+		pr.save()
+
+		pr.items[0].update({"rejected_qty": 1, "received_qty": 2})
+		pr.save()
+
+		total_qty = frappe.db.get_value(
+			"Serial and Batch Bundle", pr.items[0].rejected_serial_and_batch_bundle, "total_qty"
+		)
+		self.assertEqual(abs(total_qty), 1)
+
+	def test_internal_pr_rejected_qty_cleared_removes_rejected_package(self):
+		"""Setting the rejected qty of a draft internal receipt to 0 removes its rejected package."""
+		item = make_item(
+			"_Test Batch Item For Rejected Qty Cleared",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BT-BIRQX-.####"},
+		)
+
+		pr, *_ = self.make_transfer_receipt(item, 1, 2)
+		pr.save()
+		package = pr.items[0].rejected_serial_and_batch_bundle
+		self.assertTrue(package)
+
+		pr.items[0].update({"rejected_qty": 0, "received_qty": 1})
+		pr.save()
+
+		self.assertFalse(pr.items[0].rejected_serial_and_batch_bundle)
+		self.assertFalse(frappe.db.exists("Serial and Batch Bundle", package))
+
+	def test_internal_pr_accepted_qty_cleared_removes_accepted_package(self):
+		"""Rejecting all of a draft internal receipt removes its accepted package."""
+		item = make_item(
+			"_Test Batch Item For Accepted Qty Cleared",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BT-BIAQX-.####"},
+		)
+
+		pr, *_ = self.make_transfer_receipt(item, 1, 2)
+		pr.save()
+		package = pr.items[0].serial_and_batch_bundle
+		self.assertTrue(package)
+
+		pr.items[0].update({"qty": 0, "rejected_qty": 3})
+		pr.save()
+
+		self.assertFalse(pr.items[0].serial_and_batch_bundle)
+		self.assertFalse(frappe.db.exists("Serial and Batch Bundle", package))
+
 	def test_valuation_rate_for_rejected_materials(self):
 		item = make_item("Test Item with Rej Material Valuation", {"is_stock_item": 1})
 		company = "_Test Company with perpetual inventory"
@@ -6619,11 +8846,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			rejected_warehouse=rej_warehouse,
 		)
 
-		stock_received_but_not_billed_account = frappe.get_value(
-			"Company",
-			company,
-			"stock_received_but_not_billed",
-		)
+		stock_received_but_not_billed_account = get_default_account(company, STOCK_RECEIVED_BUT_NOT_BILLED)
 
 		rejected_item_cost = frappe.db.get_value(
 			"Stock Ledger Entry",
@@ -6684,11 +8907,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			rejected_warehouse=rej_warehouse,
 		)
 
-		stock_received_but_not_billed_account = frappe.get_value(
-			"Company",
-			company,
-			"stock_received_but_not_billed",
-		)
+		stock_received_but_not_billed_account = get_default_account(company, STOCK_RECEIVED_BUT_NOT_BILLED)
 
 		rejected_item_cost = frappe.db.get_value(
 			"Stock Ledger Entry",
@@ -6726,7 +8945,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		company = "_Test Company with perpetual inventory"
 		rej_warehouse = create_warehouse("_Test Warehouse - Rejected Material", company=company)
 		stock_account = get_inventory_account(company, rej_warehouse)
-		accrual_account = frappe.get_cached_value("Company", company, "stock_received_but_not_billed")
+		accrual_account = get_default_account(company, STOCK_RECEIVED_BUT_NOT_BILLED)
 
 		for currency, exchange_rate, uom, conversion_factor in (
 			("INR", 1, "Nos", 1),
@@ -6805,11 +9024,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			rejected_warehouse=rej_warehouse,
 		)
 
-		stock_received_but_not_billed_account = frappe.get_value(
-			"Company",
-			company,
-			"stock_received_but_not_billed",
-		)
+		stock_received_but_not_billed_account = get_default_account(company, STOCK_RECEIVED_BUT_NOT_BILLED)
 
 		rejected_item_cost = frappe.db.get_value(
 			"Stock Ledger Entry",
@@ -7180,12 +9395,63 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		accepted_return.submit()
 
 		rejected_return = make_purchase_return_against_rejected_warehouse(pr.name)
+		over_return = make_purchase_return_against_rejected_warehouse(pr.name)
 		rejected_return.submit()
 
-		over_return = make_purchase_return_against_rejected_warehouse(pr.name)
 		over_return.items[0].qty = -1
 		over_return.items[0].received_qty = -1
 		self.assertRaises(StockOverReturnError, over_return.save)
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	@ERPNextTestSuite.change_settings("Buying Settings", {"set_valuation_rate_for_rejected_materials": 1})
+	def test_rejected_warehouse_return_takes_back_the_rejected_stock_value(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import (
+			make_purchase_return_against_rejected_warehouse,
+		)
+
+		company = "_Test Company with perpetual inventory"
+		item = make_item(
+			"_Test Item Rejected In Rounded Boxes",
+			{"stock_uom": "Kg", "uoms": [{"uom": "Box", "conversion_factor": 0.3356}]},
+		).name
+		pr = make_purchase_receipt(
+			company=company,
+			item_code=item,
+			warehouse="Stores - TCP1",
+			rejected_warehouse=create_warehouse("_Test Warehouse - Rejected Material", company=company),
+			qty=4,
+			rejected_qty=2,
+			rate=100,
+			do_not_save=1,
+		)
+		pr.items[0].uom = "Box"
+		pr.items[0].conversion_factor = 0.3356
+		pr.append(
+			"taxes",
+			{
+				"account_head": "_Test Account Customs Duty - TCP1",
+				"add_deduct_tax": "Add",
+				"category": "Valuation",
+				"charge_type": "On Net Total",
+				"cost_center": "Main - TCP1",
+				"description": "Freight",
+				"rate": 10,
+			},
+		)
+		pr.submit()
+
+		rejected_return = make_purchase_return_against_rejected_warehouse(pr.name)
+		rejected_return.submit()
+
+		srbnb_account = get_default_account(company, STOCK_RECEIVED_BUT_NOT_BILLED)
+		srbnb_debit = frappe.db.get_value(
+			"GL Entry",
+			{"voucher_no": rejected_return.name, "account": srbnb_account, "is_cancelled": 0},
+			"debit",
+		)
+
+		# 0.67 Kg rejected at 100 per 0.3356 Kg, as the receipt credited it
+		self.assertEqual(srbnb_debit, 199.64)
 
 	def test_rejected_qty_return_after_accepted_qty_return(self):
 		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
@@ -7752,14 +10018,14 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		).insert()
 
 		stock_accounts = (
-			company.default_inventory_account,
-			company.stock_adjustment_account,
-			company.stock_received_but_not_billed,
+			company.get_default_account(INVENTORY),
+			company.get_default_account(STOCK_ADJUSTMENT),
+			company.get_default_account(STOCK_RECEIVED_BUT_NOT_BILLED),
 		)
 
-		company.update(
-			{"stock_in_hand_account": "", "stock_adjustment_account": "", "stock_received_but_not_billed": ""}
-		).save()
+		company.set_default_account(STOCK_ADJUSTMENT, "")
+		company.set_default_account(STOCK_RECEIVED_BUT_NOT_BILLED, "")
+		company.update({"stock_in_hand_account": ""}).save()
 
 		for account in stock_accounts:
 			frappe.db.delete("Account", account)
@@ -7768,7 +10034,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		asset_item = create_fixed_asset_item(
 			item_code="Test Fixed Asset Item for PR GL Test", asset_category=asset_category.name
 		)
-		arnb_account = frappe.db.get_value("Company", company.name, "asset_received_but_not_billed")
+		arnb_account = get_default_account(company.name, ASSET_RECEIVED_BUT_NOT_BILLED)
 
 		# Purchase Receipt should be able to create even without any stock accounts linked to company
 		pr = make_purchase_receipt(
@@ -7809,7 +10075,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		asset_item = create_fixed_asset_item(
 			item_code="Test Fixed Asset Item for PR GL Test", asset_category=asset_category.name
 		)
-		arnb_account = frappe.db.get_value("Company", company.name, "asset_received_but_not_billed")
+		arnb_account = get_default_account(company.name, ASSET_RECEIVED_BUT_NOT_BILLED)
 
 		pr = make_purchase_receipt(
 			item_code=asset_item.name,
@@ -7851,8 +10117,8 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertIn(asset_category.accounts[0].fixed_asset_account, gl_accounts)
 
 		# Stock Accounts should be used for Stock Items
-		self.assertIn(company.stock_received_but_not_billed, gl_accounts)
-		self.assertIn(company.default_inventory_account, gl_accounts)
+		self.assertIn(company.get_default_account(STOCK_RECEIVED_BUT_NOT_BILLED), gl_accounts)
+		self.assertIn(company.get_default_account(INVENTORY), gl_accounts)
 
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": 1, "maintain_same_rate": 0}
@@ -8348,7 +10614,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			filters={"voucher_no": receipt.name, "is_cancelled": 0},
 			pluck="stock_value_difference",
 		)
-		srbnb_account = frappe.get_cached_value("Company", company, "stock_received_but_not_billed")
+		srbnb_account = get_default_account(company, STOCK_RECEIVED_BUT_NOT_BILLED)
 		srbnb_credit = frappe.db.get_value(
 			"GL Entry",
 			{"voucher_no": receipt.name, "account": srbnb_account, "is_cancelled": 0},
@@ -8357,6 +10623,149 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		self.assertEqual(sorted(stock_value), [200, 900])
 		self.assertEqual(srbnb_credit, 1000)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", {"set_valuation_rate_for_rejected_materials": 1})
+	def test_valuation_charge_on_receipt_with_only_rejected_qty(self):
+		company = "_Test Company with perpetual inventory"
+		rejected_warehouse = create_warehouse("_Test Warehouse - Rejected Material", company=company)
+		receipt = make_purchase_receipt(
+			company=company,
+			warehouse=create_warehouse("_Test In-ward Warehouse", company=company),
+			rejected_warehouse=rejected_warehouse,
+			qty=0,
+			rejected_qty=2,
+			rate=100,
+			do_not_save=1,
+		)
+		receipt.append(
+			"taxes",
+			{
+				"account_head": "Expenses Included In Valuation - TCP1",
+				"add_deduct_tax": "Add",
+				"category": "Valuation",
+				"charge_type": "Actual",
+				"cost_center": "Main - TCP1",
+				"description": "Freight",
+				"tax_amount": 10,
+			},
+		)
+		receipt.insert()
+		receipt.submit()
+
+		stock_value = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": receipt.name, "warehouse": rejected_warehouse, "is_cancelled": 0},
+			"stock_value_difference",
+		)
+		gl_entries = frappe.get_all(
+			"GL Entry",
+			filters={"voucher_no": receipt.name, "is_cancelled": 0},
+			fields=["account", "debit", "credit"],
+		)
+		srbnb_account = get_default_account(company, STOCK_RECEIVED_BUT_NOT_BILLED)
+		credits = {d.account: d.credit for d in gl_entries if d.credit}
+
+		self.assertEqual(stock_value, 210)
+		self.assertEqual(sum(d.debit for d in gl_entries), 210)
+		self.assertEqual(credits, {srbnb_account: 200, "Expenses Included In Valuation - TCP1": 10})
+
+	@ERPNextTestSuite.change_settings("Buying Settings", {"set_valuation_rate_for_rejected_materials": 1})
+	def test_return_of_rejected_qty_leaves_out_the_accepted_valuation_charge(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		company = "_Test Company with perpetual inventory"
+		receipt = make_purchase_receipt(
+			company=company,
+			warehouse=create_warehouse("_Test In-ward Warehouse", company=company),
+			rejected_warehouse=create_warehouse("_Test Warehouse - Rejected Material", company=company),
+			qty=3,
+			rejected_qty=2,
+			rate=100,
+			do_not_save=1,
+		)
+		add_valuation_freight(receipt, 40)
+		receipt.insert()
+		receipt.submit()
+
+		return_receipt = make_return_doc("Purchase Receipt", receipt.name)
+		return_receipt.items[0].qty = 0
+		return_receipt.items[0].received_qty = -2
+		return_receipt.items[0].rejected_qty = -2
+		return_receipt.submit()
+
+		gl_entries = frappe.get_all(
+			"GL Entry",
+			filters={"voucher_no": return_receipt.name, "is_cancelled": 0},
+			fields=["account", "debit", "credit"],
+		)
+		srbnb_account = get_default_account(company, STOCK_RECEIVED_BUT_NOT_BILLED)
+		debits = {d.account: d.debit for d in gl_entries if d.debit}
+
+		self.assertEqual(return_receipt.items[0].item_tax_amount, 0)
+		self.assertEqual(debits, {srbnb_account: 200})
+		self.assertEqual(sum(d.credit for d in gl_entries), 200)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", {"set_valuation_rate_for_rejected_materials": 1})
+	def test_return_of_rejected_only_row_leaves_out_the_charge_of_other_rows(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		company = "_Test Company with perpetual inventory"
+		receipt = make_purchase_receipt(
+			company=company,
+			warehouse=create_warehouse("_Test In-ward Warehouse", company=company),
+			qty=3,
+			rate=100,
+			do_not_save=1,
+		)
+		receipt.append("items", receipt.items[0].as_dict(no_default_fields=True)).update(
+			{
+				"qty": 0,
+				"received_qty": 2,
+				"rejected_qty": 2,
+				"rejected_warehouse": create_warehouse(
+					"_Test Warehouse - Rejected Material", company=company
+				),
+			}
+		)
+		add_valuation_freight(receipt, 40)
+		receipt.insert()
+		receipt.submit()
+
+		return_receipt = make_return_doc("Purchase Receipt", receipt.name)
+		return_receipt.remove(return_receipt.items[0])
+		return_receipt.submit()
+
+		srbnb_account = get_default_account(company, STOCK_RECEIVED_BUT_NOT_BILLED)
+		debits = frappe.get_all(
+			"GL Entry",
+			filters={"voucher_no": return_receipt.name, "is_cancelled": 0, "debit": [">", 0]},
+			fields=["account", "debit"],
+		)
+
+		self.assertEqual(return_receipt.items[0].item_tax_amount, 0)
+		self.assertEqual({d.account: d.debit for d in debits}, {srbnb_account: 200})
+
+	def test_valuation_charge_remainder_skips_rows_without_a_share(self):
+		receipt = make_purchase_receipt(qty=1, rate=100, do_not_save=1)
+		receipt.append("items", receipt.items[0].as_dict(no_default_fields=True))
+		receipt.append("items", receipt.items[0].as_dict(no_default_fields=True)).update(
+			{"rate": 0, "price_list_rate": 0, "is_free_item": 1}
+		)
+		receipt.append(
+			"taxes",
+			{
+				"account_head": "_Test Account Shipping Charges - _TC",
+				"add_deduct_tax": "Add",
+				"category": "Valuation",
+				"charge_type": "Actual",
+				"cost_center": "Main - _TC",
+				"description": "Freight",
+				"tax_amount": 0.05,
+			},
+		)
+		receipt.insert()
+
+		self.assertEqual([d.item_tax_amount for d in receipt.items], [0.02, 0.03, 0])
 
 	def test_landed_cost_of_returned_goods_is_not_posted_to_srbnb(self):
 		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
@@ -8378,7 +10787,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		receipt_return.insert()
 		frappe.get_doc("Purchase Receipt", receipt_return.name).submit()
 
-		srbnb_account = frappe.get_cached_value("Company", company, "stock_received_but_not_billed")
+		srbnb_account = get_default_account(company, STOCK_RECEIVED_BUT_NOT_BILLED)
 		srbnb_debit = frappe.db.get_value(
 			"GL Entry",
 			{"voucher_no": receipt_return.name, "account": srbnb_account, "is_cancelled": 0},
@@ -8588,6 +10997,149 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		self.assertTrue(frappe.db.exists("Repost Item Valuation", {"voucher_no": receipt.name}))
 
+	def test_received_stock_qty_set_on_first_save_without_received_qty(self):
+		item = make_item(
+			properties={
+				"stock_uom": "_Test UOM",
+				"uoms": [
+					{"uom": "_Test UOM", "conversion_factor": 1},
+					{"uom": "_Test UOM 1", "conversion_factor": 12},
+				],
+			}
+		)
+		receipt = make_purchase_receipt(
+			item_code=item.name,
+			qty=2,
+			rejected_qty=1,
+			uom="_Test UOM 1",
+			conversion_factor=12,
+			do_not_save=True,
+		)
+		receipt.items[0].received_qty = 0
+		receipt.insert()
+
+		self.assertEqual(receipt.items[0].received_qty, 3)
+		self.assertEqual(receipt.items[0].received_stock_qty, 36)
+
+	def test_previous_row_valuation_charge_follows_each_item_tax(self):
+		receipt = self.make_receipt_with_previous_row_charge()
+
+		self.assertEqual([d.item_tax_amount for d in receipt.items], [0, 50])
+		self.assertEqual([d.valuation_rate for d in receipt.items], [100, 105])
+
+	def test_previous_row_charge_keeps_split_of_older_receipts(self):
+		receipt = self.make_receipt_with_previous_row_charge()
+		charge = receipt.taxes[1]
+
+		receipt.reload()
+		receipt.update_valuation_rate(reset_outgoing_rate=False)
+		self.assertEqual([d.item_tax_amount for d in receipt.items], [0, 50])
+
+		# a receipt valued before the flag existed was split by net amount
+		charge.db_set("allocate_by_item_wise_tax", 0)
+		receipt.reload()
+		receipt.update_valuation_rate(reset_outgoing_rate=False)
+		self.assertEqual([d.item_tax_amount for d in receipt.items], [25, 25])
+		self.assertEqual(receipt.get_capitalized_valuation_tax()[charge.name], 50)
+
+	def test_return_values_previous_row_charge_as_its_receipt(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+
+		receipt = self.make_receipt_with_previous_row_charge()
+		receipt.submit()
+		receipt.taxes[1].db_set("allocate_by_item_wise_tax", 0)
+
+		return_receipt = make_purchase_return(receipt.name)
+		return_receipt.insert()
+		self.assertEqual([d.item_tax_amount for d in return_receipt.items], [-25, -25])
+
+	def test_charge_added_on_return_follows_each_item_tax(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+
+		receipt = self.make_receipt_with_previous_row_charge(with_charge=False)
+		receipt.submit()
+
+		return_receipt = make_purchase_return(receipt.name)
+		return_receipt.append("taxes", self.get_previous_row_charge())
+		return_receipt.insert()
+		self.assertEqual([d.item_tax_amount for d in return_receipt.items], [0, -50])
+
+	def test_previous_row_charge_that_totals_zero_spreads_nothing(self):
+		frappe.local.enable_perpetual_inventory["_Test Company"] = 1
+		set_default_account(
+			"_Test Company", STOCK_RECEIVED_BUT_NOT_BILLED, "Stock Received But Not Billed - _TC"
+		)
+		set_default_account("_Test Company", INVENTORY, "Stock In Hand - _TC")
+		receipt = self.make_receipt_with_previous_row_charge(tax_rates=(10, -10), second_is_stock=0)
+		receipt.submit()
+
+		self.assertEqual(receipt.taxes[1].base_tax_amount, 0)
+		self.assertEqual(receipt.items[0].item_tax_amount, 0)
+		gl_entries = get_gl_entries("Purchase Receipt", receipt.name)
+		self.assertEqual(sum(d.debit for d in gl_entries), 1000)
+		self.assertEqual(sum(d.credit for d in gl_entries), 1000)
+
+	def make_receipt_with_previous_row_charge(self, tax_rates=(0, None), second_is_stock=1, with_charge=True):
+		"""Two items at 1000 under a 10% tax, each at its Item Tax Template rate (None: no template),
+		and a 50% Previous Row valuation charge on that tax."""
+		items = [
+			make_item("_Test Excise Exempt Item", {"is_stock_item": 1}).name,
+			make_item(
+				"_Test Excise Taxed Item" if second_is_stock else "_Test Excise Non Stock Item",
+				{"is_stock_item": second_is_stock},
+			).name,
+		]
+
+		receipt = make_purchase_receipt(item_code=items[0], qty=10, rate=100, do_not_save=True)
+		row = receipt.items[0]
+		receipt.append(
+			"items",
+			{"item_code": items[1], "qty": 10, "rate": 100, "warehouse": row.warehouse, "uom": row.uom},
+		)
+		for item, rate in zip(receipt.items, tax_rates, strict=True):
+			if rate is not None:
+				item.item_tax_template = self.get_excise_tax_template(rate)
+
+		receipt.append(
+			"taxes",
+			{
+				"category": "Total",
+				"charge_type": "On Net Total",
+				"account_head": "_Test Account Excise Duty - _TC",
+				"description": "Excise",
+				"rate": 10,
+			},
+		)
+		if with_charge:
+			receipt.append("taxes", self.get_previous_row_charge())
+
+		return receipt.insert()
+
+	def get_excise_tax_template(self, rate):
+		title = f"_Test Excise Rate {rate}"
+		if not frappe.db.exists("Item Tax Template", f"{title} - _TC"):
+			frappe.get_doc(
+				{
+					"doctype": "Item Tax Template",
+					"title": title,
+					"company": "_Test Company",
+					"taxes": [{"tax_type": "_Test Account Excise Duty - _TC", "tax_rate": rate}],
+				}
+			).insert()
+
+		return f"{title} - _TC"
+
+	def get_previous_row_charge(self):
+		return {
+			"category": "Valuation and Total",
+			"charge_type": "On Previous Row Amount",
+			"row_id": 1,
+			"account_head": "_Test Account Shipping Charges - _TC",
+			"cost_center": "Main - _TC",
+			"description": "Freight on excise",
+			"rate": 50,
+		}
+
 	def make_receipt_at_rate(self, purchase_order, qty, rate, posting_time):
 		from erpnext.buying.doctype.purchase_order.mapper import (
 			make_purchase_receipt as make_receipt_from_order,
@@ -8599,6 +11151,285 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		receipt.items[0].update({"received_qty": qty, "qty": qty, "rate": rate})
 		receipt.submit()
 		return receipt
+
+	def make_receipt_from_usd_invoice(self, receipt_conversion_rate):
+		"""Receipt at another exchange rate from a USD invoice of 3 @ 10.33 at 85.37."""
+		from erpnext.accounts.doctype.purchase_invoice.mapper import make_purchase_receipt as make_receipt
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+
+		pi = make_purchase_invoice(
+			company="_Test Company with perpetual inventory",
+			supplier="_Test Supplier USD",
+			currency="USD",
+			conversion_rate=85.37,
+			qty=3,
+			rate=10.33,
+			warehouse="Stores - TCP1",
+			cost_center="Main - TCP1",
+			expense_account="Stock Received But Not Billed - TCP1",
+			item_code=make_item(properties={"is_stock_item": 1}).name,
+			do_not_save=True,
+		)
+		pi.credit_to = "_Test Payable USD - TCP1"
+		pi.submit()
+
+		pr = frappe.get_doc(make_receipt(pi.name))
+		pr.conversion_rate = receipt_conversion_rate
+		pr.submit()
+		return pr
+
+	def test_receipt_from_invoice_at_another_rate_books_matching_account_currency_amounts(self):
+		"""The exchange difference rows of a receipt made from a foreign currency invoice book the same
+		amounts in an account in the company currency."""
+		pr = self.make_receipt_from_usd_invoice(83.11)
+
+		gl_entries = frappe.get_all(
+			"GL Entry",
+			{"voucher_no": pr.name, "is_cancelled": 0},
+			["account", "debit", "credit", "debit_in_account_currency", "credit_in_account_currency"],
+		)
+		gain_loss_account = get_default_account(pr.company, EXCHANGE_GAIN_LOSS)
+		self.assertEqual({entry.account: entry.debit for entry in gl_entries}.get(gain_loss_account), 70.04)
+
+		for entry in gl_entries:
+			self.assertEqual(entry.debit, entry.debit_in_account_currency)
+			self.assertEqual(entry.credit, entry.credit_in_account_currency)
+
+	def test_moving_average_purchase_return_leaves_no_negative_stock_value(self):
+		"""A purchase return at a rate above the moving average takes out at most what is in stock."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		item_code = make_item(properties={"is_stock_item": 1, "valuation_method": "Moving Average"}).name
+		make_stock_entry(item_code=item_code, qty=10, rate=100, to_warehouse="Stores - TCP1")
+		pr = make_purchase_receipt(
+			item_code=item_code,
+			qty=10,
+			rate=300,
+			warehouse="Stores - TCP1",
+			company="_Test Company with perpetual inventory",
+		)
+		make_stock_entry(item_code=item_code, qty=15, from_warehouse="Stores - TCP1")
+
+		purchase_return = make_return_doc("Purchase Receipt", pr.name)
+		purchase_return.items[0].qty = -4
+		purchase_return.items[0].received_qty = -4
+		purchase_return.submit()
+
+		stock_value, valuation_rate = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": purchase_return.name, "is_cancelled": 0},
+			["stock_value", "valuation_rate"],
+		)
+		self.assertEqual(stock_value, 0)
+		self.assertEqual(valuation_rate, 0)
+
+		gl_entries = get_gl_entries("Purchase Receipt", purchase_return.name, skip_cancelled=True)
+		self.assertEqual(
+			{gle.account: (gle.debit, gle.credit) for gle in gl_entries},
+			{
+				"Stock In Hand - TCP1": (0, 1000),
+				"Stock Received But Not Billed - TCP1": (1200, 0),
+				"Cost of Goods Sold - TCP1": (0, 200),
+			},
+		)
+
+	def test_internal_receipt_return_takes_back_the_lot_it_received(self):
+		"""A return of an internal receipt with no delivery row link still takes back the lot it received."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		company = "_Test Company with perpetual inventory"
+		item_code = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO"}).name
+		make_stock_entry(item_code=item_code, qty=3, rate=100, to_warehouse="Stores - TCP1", company=company)
+		make_stock_entry(
+			item_code=item_code, qty=10, rate=300, to_warehouse="Finished Goods - TCP1", company=company
+		)
+		dn = create_delivery_note(
+			item_code=item_code,
+			company=company,
+			customer="_Test Internal Customer 2",
+			cost_center="Main - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			qty=3,
+			rate=100,
+			warehouse="Stores - TCP1",
+			target_warehouse="Goods In Transit - TCP1",
+		)
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].warehouse = "Finished Goods - TCP1"
+		pr.submit()
+
+		purchase_return = make_return_doc("Purchase Receipt", pr.name)
+		# as on a return made before the delivery row link was copied onto it
+		purchase_return.items[0].delivery_note_item = None
+		purchase_return.submit()
+
+		stock_value_difference = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": purchase_return.name, "warehouse": "Finished Goods - TCP1", "is_cancelled": 0},
+			"stock_value_difference",
+		)
+		self.assertEqual(stock_value_difference, -300)
+		self.assertFalse(
+			frappe.db.exists(
+				"GL Entry", {"voucher_no": purchase_return.name, "account": "Cost of Goods Sold - TCP1"}
+			)
+		)
+
+	def test_return_of_receipt_from_invoice_at_another_rate_reverses_exchange_difference(self):
+		self.assert_return_reverses_exchange_difference()
+
+	def test_return_in_another_uom_reverses_exchange_difference(self):
+		self.assert_return_reverses_exchange_difference(
+			{"uom": "Box", "conversion_factor": 3, "qty": -1, "received_qty": -1, "rate": 30.99}
+		)
+
+	def assert_return_reverses_exchange_difference(self, return_row=None):
+		"""Full return of a receipt made at 83.11 from a USD invoice at 85.37 reverses its 70.04."""
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+
+		pr = self.make_receipt_from_usd_invoice(83.11)
+		pr_return = make_purchase_return(pr.name)
+		if return_row:
+			item = frappe.get_doc("Item", pr.items[0].item_code)
+			item.append(
+				"uoms", {"uom": return_row["uom"], "conversion_factor": return_row["conversion_factor"]}
+			)
+			item.save()
+			pr_return.items[0].update(return_row)
+		pr_return.submit()
+
+		gain_loss_account = get_default_account(pr.company, EXCHANGE_GAIN_LOSS)
+		reversed_amount = frappe.db.get_value(
+			"GL Entry",
+			{"voucher_no": pr_return.name, "account": gain_loss_account, "is_cancelled": 0},
+			"credit",
+		)
+		self.assertEqual(reversed_amount, 70.04)
+
+	def test_landed_cost_on_internal_receipt_stays_out_of_transit(self):
+		"""The transit leg of an internal receipt gives back what the delivery put in transit; the
+		landed cost goes only to the stock received."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
+			make_landed_cost_voucher,
+		)
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		company = "_Test Company with perpetual inventory"
+		transit_warehouse = "Goods In Transit - TCP1"
+		item_code = make_item(properties={"is_stock_item": 1, "valuation_method": "Moving Average"}).name
+		make_stock_entry(item_code=item_code, qty=6, rate=100, to_warehouse="Stores - TCP1", company=company)
+		for _ in range(2):
+			dn = create_delivery_note(
+				item_code=item_code,
+				company=company,
+				customer="_Test Internal Customer 2",
+				cost_center="Main - TCP1",
+				expense_account="Cost of Goods Sold - TCP1",
+				qty=3,
+				rate=100,
+				warehouse="Stores - TCP1",
+				target_warehouse=transit_warehouse,
+			)
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].warehouse = "Finished Goods - TCP1"
+		pr.submit()
+
+		make_landed_cost_voucher(
+			company=company,
+			receipt_document_type="Purchase Receipt",
+			receipt_document=pr.name,
+			charges=30,
+			distribute_charges_based_on="Qty",
+			expense_account="Expenses Included In Valuation - TCP1",
+		)
+
+		bin_value = {
+			warehouse: frappe.db.get_value(
+				"Bin", {"item_code": item_code, "warehouse": warehouse}, "stock_value"
+			)
+			for warehouse in (transit_warehouse, "Finished Goods - TCP1")
+		}
+		self.assertEqual(bin_value, {transit_warehouse: 300, "Finished Goods - TCP1": 330})
+		self.assertFalse(
+			frappe.db.exists(
+				"GL Entry",
+				{"voucher_no": pr.name, "account": "Cost of Goods Sold - TCP1", "is_cancelled": 0},
+			)
+		)
+
+	def test_internal_receipt_keeps_the_cost_of_each_serial_no(self):
+		"""Serial Nos that leave in one internal delivery row keep their own cost in the receiving warehouse."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+
+		item = make_item(properties={"has_serial_no": 1, "serial_no_series": "SN-ITC-.#####"}).name
+		lots = [get_serial_nos_from_bundle(bundle) for bundle in receive_lots(item, (101, 133))]
+		dn = make_internal_delivery_of_lots(item, {"serial_nos": [lots[0][0], *lots[1]]})
+
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].warehouse = "Finished Goods - TCP1"
+		pr.submit()
+
+		self.assertEqual(
+			get_stock_value_by_warehouse(pr.name),
+			{"Work In Progress - TCP1": -367.0, "Finished Goods - TCP1": 367.0},
+		)
+		self.assertEqual(
+			get_package_rates(pr.name, "Finished Goods - TCP1"),
+			{lots[0][0]: 101.0, lots[1][0]: 133.0, lots[1][1]: 133.0},
+		)
+
+	def test_internal_receipt_keeps_the_cost_of_each_batch(self):
+		"""Batches that leave in one internal delivery row keep their own cost in the receiving warehouse."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+
+		item = make_item(properties={"has_batch_no": 1, "create_new_batch": 1}).name
+		batches = [get_batch_from_bundle(bundle) for bundle in receive_lots(item, (101, 133))]
+		dn = make_internal_delivery_of_lots(item, {"batches": {batches[0]: 1, batches[1]: 2}})
+
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].warehouse = "Finished Goods - TCP1"
+		pr.submit()
+
+		self.assertEqual(
+			get_stock_value_by_warehouse(pr.name),
+			{"Work In Progress - TCP1": -367.0, "Finished Goods - TCP1": 367.0},
+		)
+		self.assertEqual(
+			get_package_rates(pr.name, "Finished Goods - TCP1"), {batches[0]: 101.0, batches[1]: 133.0}
+		)
+
+	def test_second_internal_receipt_of_a_batch_takes_the_rest_of_transit(self):
+		"""A second internal receipt of a batch item takes what the first one left in transit."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		item = make_item(properties={"has_batch_no": 1, "create_new_batch": 1}).name
+		dn = create_delivery_note(
+			item_code=item,
+			company="_Test Company with perpetual inventory",
+			customer="_Test Internal Customer 2",
+			cost_center="Main - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			qty=2,
+			warehouse="Stores - TCP1",
+			target_warehouse="Work In Progress - TCP1",
+			batch_no=get_batch_from_bundle(receive_lots(item, (101,))[0]),
+			use_serial_batch_fields=1,
+		)
+
+		for qty in (1, 1):
+			pr = make_inter_company_purchase_receipt(dn.name)
+			pr.items[0].update({"warehouse": "Finished Goods - TCP1", "qty": qty})
+			pr.submit()
+
+		transit = {"item_code": item, "warehouse": "Work In Progress - TCP1"}
+		self.assertEqual(frappe.db.get_value("Bin", transit, ["actual_qty", "stock_value"]), (0.0, 0.0))
 
 
 def create_asset_category_for_pr_test():
@@ -8630,6 +11461,17 @@ def get_sl_entries(voucher_type, voucher_no):
 		fields=["actual_qty", "warehouse", "stock_value_difference"],
 		order_by="posting_time desc",
 	)
+
+
+def get_stock_value_by_warehouse(voucher_no):
+	return {
+		d.warehouse: flt(d.stock_value_difference, 2)
+		for d in frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"voucher_no": voucher_no, "is_cancelled": 0},
+			fields=["warehouse", "stock_value_difference"],
+		)
+	}
 
 
 def get_gl_entries(voucher_type, voucher_no, skip_cancelled=False, as_dict=True):
@@ -8760,6 +11602,37 @@ def get_amount_differences(receipts: list) -> list:
 	]
 
 
+def make_invoiced_receipt(invoice_rate: float):
+	pr = make_purchase_receipt(qty=6, rate=100)
+	pi = make_purchase_invoice(pr.name)
+	pi.items[0].rate = invoice_rate
+	pi.submit()
+
+	return pr, pi
+
+
+def make_debit_note_against_invoice(purchase_invoice: str, qty: float, rate: float):
+	from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note
+
+	debit_note = make_debit_note(purchase_invoice)
+	debit_note.items[0].qty = qty
+	debit_note.items[0].rate = rate
+	debit_note.submit()
+
+	return debit_note
+
+
+def make_receipt_return(purchase_receipt: str, qty: float):
+	from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+
+	receipt_return = make_purchase_return(purchase_receipt)
+	receipt_return.items[0].qty = -qty
+	receipt_return.items[0].received_qty = -qty
+	receipt_return.submit()
+
+	return receipt_return
+
+
 def make_invoice_against_order(purchase_order: str, qty: float, rate: float):
 	from erpnext.buying.doctype.purchase_order.mapper import make_purchase_invoice as make_invoice_from_order
 
@@ -8769,6 +11642,188 @@ def make_invoice_against_order(purchase_order: str, qty: float, rate: float):
 	pi.submit()
 
 	return pi
+
+
+def add_valuation_freight(doc, amount):
+	doc.append(
+		"taxes",
+		{
+			"account_head": "Expenses Included In Valuation - TCP1",
+			"add_deduct_tax": "Add",
+			"category": "Valuation",
+			"charge_type": "Actual",
+			"cost_center": "Main - TCP1",
+			"description": "Freight",
+			"tax_amount": amount,
+		},
+	)
+
+
+def make_internal_delivery_of_fractional_boxes():
+	"""Internal Delivery Note of 6 Box at 0.3356 Kg into an in-transit warehouse, so its stock qty (2.01 Kg)
+	is less than the rounded stock qty of two halves (1.01 Kg each)."""
+	from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+	company = "_Test Company with perpetual inventory"
+	from_warehouse = create_warehouse("_Test Transfer From", company=company)
+	transit_warehouse = create_warehouse("_Test Transfer Transit", company=company)
+	item = make_item(
+		properties={"is_stock_item": 1, "stock_uom": "Kg"},
+		uoms=[{"uom": "Box", "conversion_factor": 0.3356}],
+	).name
+
+	make_purchase_receipt(
+		item_code=item, company=company, warehouse=from_warehouse, qty=10, rate=100, uom="Kg"
+	)
+
+	dn = create_delivery_note(
+		item_code=item,
+		company=company,
+		customer="_Test Internal Customer 2",
+		cost_center="Main - TCP1",
+		expense_account="Cost of Goods Sold - TCP1",
+		qty=6,
+		warehouse=from_warehouse,
+		target_warehouse=transit_warehouse,
+		do_not_submit=True,
+	)
+	dn.items[0].update({"uom": "Box", "conversion_factor": 0.3356})
+	dn.submit()
+	return dn, transit_warehouse
+
+
+def receive_lots(item_code, rates):
+	"""Receive 2 units of the item into Stores - TCP1 at each rate; returns the package of each receipt."""
+	return [
+		make_purchase_receipt(
+			item_code=item_code,
+			company="_Test Company with perpetual inventory",
+			warehouse="Stores - TCP1",
+			qty=2,
+			rate=rate,
+			posting_date=add_days(today(), -2),
+		)
+		.items[0]
+		.serial_and_batch_bundle
+		for rate in rates
+	]
+
+
+def make_internal_delivery_of_lots(item_code, lots, doctype="Delivery Note"):
+	"""Internal delivery of the given serial nos or batches in one row from Stores to Work In Progress."""
+	company = "_Test Company with perpetual inventory"
+	qty = len(lots.get("serial_nos") or []) or sum(lots["batches"].values())
+	package = make_serial_batch_bundle(
+		{
+			"item_code": item_code,
+			"warehouse": "Stores - TCP1",
+			"company": company,
+			"qty": -qty,
+			"voucher_type": doctype,
+			"serial_nos": lots.get("serial_nos"),
+			"batches": frappe._dict({batch: -qty for batch, qty in (lots.get("batches") or {}).items()}),
+			"type_of_transaction": "Outward",
+			"do_not_submit": True,
+		}
+	).name
+
+	doc = frappe.new_doc(doctype)
+	doc.update({"company": company, "customer": "_Test Internal Customer 2", "currency": "INR"})
+	if doctype == "Sales Invoice":
+		doc.update({"update_stock": 1, "debit_to": "Debtors - TCP1"})
+
+	doc.append(
+		"items",
+		{
+			"item_code": item_code,
+			"qty": qty,
+			"rate": 500,
+			"warehouse": "Stores - TCP1",
+			"target_warehouse": "Work In Progress - TCP1",
+			"serial_and_batch_bundle": package,
+			"cost_center": "Main - TCP1",
+			"expense_account": "Cost of Goods Sold - TCP1",
+			"income_account": "Sales - TCP1",
+		},
+	)
+	doc.submit()
+	return doc
+
+
+def make_internal_delivery_of_two_batches():
+	"""Internal delivery of 2 units each of two batches into Work In Progress - TCP1."""
+	item_code = make_item(
+		properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BT-ITB-.####"}
+	).name
+	batches = [get_batch_from_bundle(package) for package in receive_lots(item_code, [100, 200])]
+	delivery_note = make_internal_delivery_of_lots(item_code, {"batches": {batches[0]: 2, batches[1]: 2}})
+	return item_code, batches, delivery_note
+
+
+def make_internal_receipt(delivery_note, accepted_qty, rejected_qty):
+	"""Receipt of the delivery into Finished Goods - TCP1, rejecting into _Test Warehouse 1 - TCP1."""
+	from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+
+	pr = make_inter_company_purchase_receipt(delivery_note.name)
+	pr.items[0].update(
+		{
+			"warehouse": "Finished Goods - TCP1",
+			"qty": accepted_qty,
+			"rejected_qty": rejected_qty,
+			"received_qty": accepted_qty + rejected_qty,
+			"rejected_warehouse": create_warehouse("_Test Warehouse 1", company=pr.company),
+		}
+	)
+	return pr
+
+
+def get_stock_qty_by_warehouse(voucher_no):
+	return dict(
+		frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"voucher_no": voucher_no, "is_cancelled": 0},
+			fields=["warehouse", "actual_qty"],
+			as_list=True,
+		)
+	)
+
+
+def get_batch_qty_by_warehouse(voucher_no):
+	"""Batch qty of each stock ledger entry of the voucher, by warehouse."""
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	entry = frappe.qb.DocType("Serial and Batch Entry")
+	data = (
+		frappe.qb.from_(sle)
+		.inner_join(entry)
+		.on(entry.parent == sle.serial_and_batch_bundle)
+		.select(sle.warehouse, entry.batch_no, fn.Sum(entry.qty))
+		.where((sle.voucher_no == voucher_no) & (sle.is_cancelled == 0))
+		.groupby(sle.warehouse, entry.batch_no)
+		.run()
+	)
+
+	batch_qty = {}
+	for warehouse, batch_no, qty in data:
+		batch_qty.setdefault(warehouse, {})[batch_no] = qty
+
+	return batch_qty
+
+
+def get_package_rates(voucher_no, warehouse):
+	"""Rate of each serial no or batch in the package of the voucher's entry into the warehouse."""
+	package = frappe.db.get_value(
+		"Stock Ledger Entry",
+		{"voucher_no": voucher_no, "warehouse": warehouse, "is_cancelled": 0},
+		"serial_and_batch_bundle",
+	)
+	return {
+		entry.serial_no or entry.batch_no: entry.incoming_rate
+		for entry in frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": package},
+			fields=["serial_no", "batch_no", "incoming_rate"],
+		)
+	}
 
 
 def make_purchase_receipt(**args):
@@ -8868,3 +11923,41 @@ def make_purchase_receipt(**args):
 		pr.load_from_db()
 
 	return pr
+
+
+def make_inter_company_delivery_note(stock):
+	"""Delivery of a new batch item to _Test Company; stock is the (qty, rate) of each received batch."""
+	from erpnext.selling.doctype.customer.test_customer import create_internal_customer
+	from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+	from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
+
+	seller = "_Test Company with perpetual inventory"
+	customer = create_internal_customer(represents_company="_Test Company")
+	allow_party_to_transact_with("Customer", customer, seller)
+	allow_party_to_transact_with("Supplier", "_Test Internal Supplier 2", "_Test Company")
+
+	item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1, "create_new_batch": 1}).name
+	for qty, rate in stock:
+		make_stock_entry(item_code=item, target="Stores - TCP1", qty=qty, basic_rate=rate, company=seller)
+
+	dn = create_delivery_note(
+		item_code=item,
+		company=seller,
+		customer=customer,
+		cost_center="Main - TCP1",
+		expense_account="Cost of Goods Sold - TCP1",
+		qty=sum(qty for qty, _ in stock),
+		rate=500,
+		warehouse="Stores - TCP1",
+		do_not_submit=True,
+	)
+	dn.selling_price_list = "_Test Price List"
+	dn.submit()
+	return dn.reload()
+
+
+def allow_party_to_transact_with(doctype, party, company):
+	doc = frappe.get_doc(doctype, party)
+	if company not in [d.company for d in doc.companies]:
+		doc.append("companies", {"company": company})
+		doc.save()

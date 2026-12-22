@@ -88,17 +88,18 @@ frappe.ui.form.on("Batch", {
 		const request_id = frm.batch_dashboard_request_id;
 
 		if (!frm.is_new()) {
-			let for_stock_levels = 0;
-			if (!frm.doc.batch_qty && frm.doc.expiry_date) {
-				for_stock_levels = 1;
-			}
+			// the server checks expiry against the site's date, not the user's
+			const site_today = frappe.datetime.system_datetime().split(" ")[0];
+			const expired = frm.doc.expiry_date && frm.doc.expiry_date < site_today;
 
 			frappe.call({
 				method: "erpnext.stock.doctype.batch.batch.get_batch_qty",
+				type: "GET",
 				args: {
 					batch_no: frm.doc.name,
 					item_code: frm.doc.item,
-					for_stock_levels: for_stock_levels,
+					// stock levels include expired and disabled batches but ignore POS sales, so ask only for those
+					for_stock_levels: frm.doc.disabled || expired ? 1 : 0,
 					consider_negative_batches: 1,
 					ignore_reserved_stock: 1,
 				},
@@ -107,7 +108,7 @@ frappe.ui.form.on("Batch", {
 						return;
 					}
 
-					if (!r.message || r.message.length === 0) {
+					if (!r.message?.some((d) => d.qty != 0)) {
 						frm.dashboard.add_comment(__("No stock available for this batch."), "Blue", true);
 						return;
 					}
@@ -124,22 +125,27 @@ frappe.ui.form.on("Batch", {
 					// show
 					(r.message || []).forEach(function (d) {
 						if (d.qty != 0) {
+							const warehouse = frappe.utils.escape_html(d.warehouse);
 							$(`<div class='row' style='margin-bottom: 10px;'>
-								<div class='col-sm-3 small' style='padding-top: 3px;'>${d.warehouse}</div>
+								<div class='col-sm-3 small' style='padding-top: 3px;'>${warehouse}</div>
 								<div class='col-sm-3 small text-right' style='padding-top: 3px;'>${d.qty}</div>
 								<div class='col-sm-6'>
 									<button class='btn btn-default btn-xs btn-move' style='margin-right: 7px;'
 										data-qty = "${d.qty}"
-										data-warehouse = "${d.warehouse}">
+										data-warehouse = "${warehouse}">
 										${__("Move")}</button>
 									<button class='btn btn-default btn-xs btn-split'
 										data-qty = "${d.qty}"
-										data-warehouse = "${d.warehouse}">
+										data-warehouse = "${warehouse}">
 										${__("Split")}</button>
 								</div>
 							</div>`).appendTo(rows);
 						}
 					});
+
+					// a disabled batch cannot be moved, and a split of an expired one is rejected
+					if (frm.doc.disabled) rows.find(".btn-move").remove();
+					if (frm.doc.disabled || expired) rows.find(".btn-split").remove();
 
 					// move - ask for target warehouse and make stock entry
 					rows.find(".btn-move").on("click", function () {

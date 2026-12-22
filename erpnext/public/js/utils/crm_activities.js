@@ -23,13 +23,12 @@ erpnext.utils.CRMActivities = class CRMActivities {
 			$(".timeline-actions").find(".btn-default").hide();
 			// hide new comment box
 			$(".comment-box").hide();
-			// show only communications by default
-			$($(".timeline-content").find(".nav-link")[0]).tab("show");
 		}
 
 		// open activities
 		frappe.call({
 			method: "erpnext.crm.utils.get_open_activities",
+			type: "GET",
 			args: {
 				ref_doctype: this.frm.doc.doctype,
 				ref_docname: this.frm.doc.name,

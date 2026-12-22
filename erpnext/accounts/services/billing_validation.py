@@ -22,8 +22,12 @@ class BillingValidationService:
 		billing_flag: str | None = None,
 	) -> None:
 		"""`reference_field` is the reference row's field to bill against, `based_on` by default.
-		With `billing_flag`, debit notes that have that invoice field off do not count as billing."""
+		With `billing_flag`, debit notes that have that invoice field off do not count as billing,
+		except against return rows."""
 		from erpnext.controllers.status_updater import get_allowance_for
+
+		if billing_flag and self.has_return_reference(ref_dt, item_ref_dn, reference_field or based_on):
+			billing_flag = None
 
 		if billing_flag and self.doc.get("is_return") and not self.doc.get(billing_flag):
 			return
@@ -69,6 +73,17 @@ class BillingValidationService:
 				indicator="orange",
 				alert=True,
 			)
+
+	def has_return_reference(self, ref_dt: str, item_ref_dn: str, reference_field: str) -> bool:
+		"""A debit note made from a return, e.g. a Purchase Return, is capped by it whatever its billing flag."""
+		reference_names = [d.get(item_ref_dn) for d in self.doc.items if d.get(item_ref_dn)]
+		return bool(
+			self.doc.get("is_return")
+			and reference_names
+			and frappe.db.exists(
+				ref_dt + " Item", {"name": ("in", reference_names), reference_field: ("<", 0)}
+			)
+		)
 
 	def is_rejected_qty_billed_by_amount(self, based_on: str) -> bool:
 		"""Billed rejected qty has no value on the receipt, so an amount check cannot hold it."""

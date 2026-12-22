@@ -5,7 +5,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.query_builder.functions import Sum
+from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import comma_or, flt, get_link_to_form, getdate, now, nowdate, safe_div
 
 from erpnext.controllers.item_close import closed_rows_settle, has_closable_items
@@ -229,27 +229,40 @@ class StatusUpdater(Document):
 		instead, so their invoices declare the link in `closed_source_links`.
 		"""
 		links = [
-			(args["source_dt"], args["join_field"], args["target_dt"], args["target_parent_dt"])
+			(
+				args["source_dt"],
+				args["join_field"],
+				args["target_dt"],
+				args["target_parent_dt"],
+				args.get("closed_check_exclude_if_field"),
+			)
 			for args in self.status_updater
 			if args.get("target_dt")
 			and args.get("target_parent_dt")
 			and has_closable_items(args["target_parent_dt"])
 		]
 
-		return links + list(getattr(self, "closed_source_links", []))
+		return links + [(*link, None) for link in getattr(self, "closed_source_links", [])]
 
 	def validate_closed_source_items(self):
 		"""Block submitting against rows that were closed on the source document."""
-		if self.docstatus != 1:
+		# returns are allowed against a closed document too
+		if self.docstatus != 1 or self.get("is_return"):
 			return
 
-		for source_dt, join_field, target_dt, target_parent_dt in self.get_closed_source_links():
+		for (
+			source_dt,
+			join_field,
+			target_dt,
+			target_parent_dt,
+			exclude_if_field,
+		) in self.get_closed_source_links():
 			if not frappe.get_meta(target_dt).has_field("closed"):
 				continue
 
 			row_idx = {}
 			for d in self.get_all_children(source_dt):
-				if d.get(join_field):
+				if d.get(join_field) and not (exclude_if_field and d.get(exclude_if_field)):
 					row_idx[d.get(join_field)] = d.idx
 
 			if not row_idx:
@@ -318,6 +331,8 @@ class StatusUpdater(Document):
 
 		sl = status_map[self.doctype][:]
 		sl.reverse()
+		# status conditions read parent fields only, so don't load child tables of a lazy doc
+		doc = self.get_valid_dict()
 
 		for s in sl:
 			if not s[1]:
@@ -327,7 +342,7 @@ class StatusUpdater(Document):
 					s[1][5:],
 					None,
 					{
-						"self": self.as_dict(),
+						"self": doc,
 						"getdate": getdate,
 						"nowdate": nowdate,
 						"get_value": frappe.db.get_value,
@@ -345,8 +360,7 @@ class StatusUpdater(Document):
 		buying_doctypes = ("Purchase Order", "Purchase Invoice", "Purchase Receipt")
 
 		for args in self.status_updater:
-			if "target_ref_field" not in args or args.get("validate_qty") is False:
-				# if target_ref_field is not specified or validate_qty is explicitly set to False, skip validation
+			if "target_ref_field" not in args:
 				continue
 
 			# Reset per-args so each config block uses its own allowance source without
@@ -526,11 +540,12 @@ class StatusUpdater(Document):
 				.select(bundle.new_item_code)
 				.where((bundle.is_active == 1) & (bundle.docstatus == 1) & (bundle.disabled == 0))
 			)
-			query = (
-				query.join(item_table)
-				.on(item_table.name == item_field_col)
-				.where((item_table.is_stock_item == 1) | item_field_col.isin(active_bundle_items))
-			)
+			is_limited = (item_table.is_stock_item == 1) | item_field_col.isin(active_bundle_items)
+			if args["target_dt"] == "Purchase Order Item":
+				# a subcontracted service row is received with its finished goods, so limit it too
+				is_limited |= IfNull(doctype.fg_item, "") != ""
+
+			query = query.join(item_table).on(item_table.name == item_field_col).where(is_limited)
 
 		return query.run(as_dict=True)
 
@@ -549,19 +564,15 @@ class StatusUpdater(Document):
 			self.item_allowance,
 			self.global_qty_allowance,
 			self.global_amount_allowance,
-		) = (
-			get_allowance_for(
-				item["item_code"],
-				self.item_allowance,
-				self.global_qty_allowance,
-				self.global_amount_allowance,
-				qty_or_amount,
-				global_qty_allowance_field,
-				global_qty_allowance_doctype,
-				item_qty_allowance_field,
-			)
-			if args["source_dt"] != "Pick List Item"
-			else (0, {}, None, None)
+		) = get_allowance_for(
+			item["item_code"],
+			self.item_allowance,
+			self.global_qty_allowance,
+			self.global_amount_allowance,
+			qty_or_amount,
+			global_qty_allowance_field,
+			global_qty_allowance_doctype,
+			item_qty_allowance_field,
 		)
 
 		role = None
@@ -600,11 +611,7 @@ class StatusUpdater(Document):
 		):
 			return
 
-		if args["source_dt"] != "Pick List Item" and args["target_dt"] not in [
-			"Quotation Item",
-			"Supplier Quotation Item",
-			"Packed Item",
-		]:
+		if args["target_dt"] != "Packed Item":
 			if args.get("target_dt") == "Material Request Item":
 				action_msg = _('To allow over ordering, update "Over Order Allowance" in Buying Settings.')
 			elif qty_or_amount == "qty":
@@ -632,6 +639,56 @@ class StatusUpdater(Document):
 			OverAllowanceError,
 			title=_("Limit Crossed"),
 		)
+
+	def warn_about_overflow(self):
+		"""Warn about rows over the target qty where going over is allowed."""
+		for args in self.status_updater:
+			if args.get("warn_on_overflow"):
+				self.warn_about_rows_over_target_qty(args)
+
+	def warn_about_rows_over_target_qty(self, args):
+		join_field = args["join_field"]
+		# the source row holds its qty in the same field as the target row
+		qty_field = args["target_ref_field"]
+		rows_by_target = {}
+		for row in self.get("items"):
+			if row.get(join_field):
+				rows_by_target.setdefault(row.get(join_field), []).append(row)
+
+		if not rows_by_target:
+			return
+
+		targets = frappe.get_all(
+			args["target_dt"],
+			filters={"name": ("in", list(rows_by_target))},
+			fields=["name", "parent", "parenttype", qty_field, args["target_field"]],
+		)
+		precision = frappe.get_precision(args["target_dt"], qty_field)
+
+		for target in sorted(targets, key=lambda target: rows_by_target[target.name][0].idx):
+			rows = rows_by_target[target.name]
+			ordered_qty = flt(target[args["target_field"]])
+			# a submitted document's rows are already in the target's ordered qty
+			if self.docstatus.is_draft():
+				ordered_qty += sum(flt(row.get(qty_field)) for row in rows)
+
+			over_qty = flt(ordered_qty - flt(target[qty_field]), precision)
+			if over_qty > 0:
+				uom = rows[0].stock_uom if qty_field == "stock_qty" else rows[0].uom
+				frappe.msgprint(
+					_(
+						"Row #{0}: Item {1} exceeds the quantity in {2} {3} by {4} {5}, counting all documents made against it."
+					).format(
+						rows[0].idx,
+						frappe.bold(rows[0].item_code),
+						_(target.parenttype),
+						get_link_to_form(target.parenttype, target.parent),
+						frappe.bold(over_qty),
+						uom,
+					),
+					title=_("Quantity Exceeded"),
+					indicator="orange",
+				)
 
 	def warn_about_bypassing_with_role(self, item, qty_or_amount, role):
 		if qty_or_amount == "qty":
@@ -675,62 +732,87 @@ class StatusUpdater(Document):
 
 	def _update_children(self, args, update_modified):
 		"""Update quantities or amount in child table"""
-		for d in self.get_all_children():
-			if d.doctype != args["source_dt"]:
-				continue
+		rows = [d for d in self.get_all_children() if d.doctype == args["source_dt"]]
+		detail_ids = {d.get(args["join_field"]) for d in rows if d.get(args["join_field"])}
+		source_values = self._get_source_values(args, detail_ids)
+		second_source_values = self._get_second_source_values(args, detail_ids)
 
+		for d in rows:
 			self._update_modified(args, update_modified)
 
 			# updates qty in the child table
 			args["detail_id"] = d.get(args["join_field"])
 
-			args["second_source_condition"] = ""
-			if (
-				args.get("second_source_dt")
-				and args.get("second_source_field")
-				and args.get("second_join_field")
-			):
-				if not args.get("second_source_extra_cond"):
-					args["second_source_extra_cond"] = ""
-
-				args["second_source_condition"] = frappe.db.sql(
-					""" select coalesce((select sum({second_source_field})
-					from `tab{second_source_dt}`
-					where `{second_join_field}`=%(detail_id)s
-					and (`tab{second_source_dt}`.docstatus=1)
-					{second_source_extra_cond}), 0) """.format(**args),
-					{"detail_id": args["detail_id"]},
-				)[0][0]
-
 			if args["detail_id"]:
-				if not args.get("extra_cond"):
-					args["extra_cond"] = ""
+				args["source_dt_value"] = source_values.get(args["detail_id"]) or 0.0
+				if second_source_value := second_source_values.get(args["detail_id"]):
+					args["source_dt_value"] += flt(second_source_value)
 
-				args["source_dt_value"] = (
-					frappe.db.sql(
-						"""
-						(select coalesce(sum({source_field}), 0)
-							from `tab{source_dt}` where `{join_field}`=%(detail_id)s
-							and (docstatus=1 {cond}) {extra_cond})
-				""".format(**args),
-						{"detail_id": args["detail_id"]},
-					)[0][0]
-					or 0.0
-				)
+				round_total = args.get("round_to_target_precision")
+				if callable(round_total):
+					round_total = round_total(d)
 
-				if args["second_source_condition"]:
-					args["source_dt_value"] += flt(args["second_source_condition"])
+				if round_total:
+					args["source_dt_value"] = flt(
+						args["source_dt_value"], frappe.get_precision(args["target_dt"], args["target_field"])
+					)
 
 				target_value = args["source_dt_value"]
 				if args.get("target_conversion_factor"):
 					target_value = f"{target_value} / {args['target_conversion_factor']}"
 
+				# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- fields come from the controller's status_updater config
 				frappe.db.sql(
 					"""update `tab{target_dt}`
 					set {target_field} = {target_value} {update_modified}
 					where name=%(detail_id)s""".format(target_value=target_value, **args),
 					{"detail_id": args["detail_id"]},
 				)
+
+	@staticmethod
+	def _get_source_values(args, detail_ids) -> dict:
+		"""Sum of the source field of submitted rows, by join field."""
+		if not detail_ids:
+			return {}
+
+		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- fields come from the controller's status_updater config
+		return dict(
+			frappe.db.sql(
+				"""
+				select `{join_field}`, sum({source_field})
+					from `tab{source_dt}` where `{join_field}` in %(detail_ids)s
+					and (docstatus=1 {cond}) {extra_cond}
+					group by `{join_field}`
+				""".format(**{**args, "extra_cond": args.get("extra_cond") or ""}),
+				{"detail_ids": tuple(detail_ids)},
+			)
+		)
+
+	@staticmethod
+	def _get_second_source_values(args, detail_ids) -> dict:
+		"""Sum of the second source field of submitted rows, by second join field."""
+		if not (
+			detail_ids
+			and args.get("second_source_dt")
+			and args.get("second_source_field")
+			and args.get("second_join_field")
+		):
+			return {}
+
+		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- fields come from the controller's status_updater config
+		return dict(
+			frappe.db.sql(
+				"""
+				select `{second_join_field}`, sum({second_source_field})
+					from `tab{second_source_dt}` where `{second_join_field}` in %(detail_ids)s
+					and (`tab{second_source_dt}`.docstatus=1) {second_source_extra_cond}
+					group by `{second_join_field}`
+				""".format(
+					**{**args, "second_source_extra_cond": args.get("second_source_extra_cond") or ""}
+				),
+				{"detail_ids": tuple(detail_ids)},
+			)
+		)
 
 	@staticmethod
 	def _calculate_target_parent_percentage(
@@ -816,8 +898,12 @@ class StatusUpdater(Document):
 					args["name"] = name
 					self._update_percent_field(args, update_modified)
 
-	def _update_percent_field(self, args, update_modified=True):
-		"""Update percent field in parent transaction"""
+	def _update_percent_field(self, args, update_modified=True, target=None):
+		"""Update percent field in parent transaction.
+
+		Pass `target` when the caller already holds the document to update, loaded from the
+		database and not changed in memory since.
+		"""
 
 		update_data = {}
 
@@ -844,11 +930,19 @@ class StatusUpdater(Document):
 				)
 
 		if update_data:
-			target = frappe.get_lazy_doc(args["target_parent_dt"], args["name"])
+			target = target or frappe.get_lazy_doc(args["target_parent_dt"], args["name"])
+			previous_data = {fieldname: target.get(fieldname) for fieldname in update_data}
 			target.update(update_data)  # status calculus might depend on it
 			status = target.get_status()
 			if status.get("status"):
+				for fieldname in status:
+					previous_data.setdefault(fieldname, target.get(fieldname))
 				update_data.update(status)
+
+			# Nothing to write, and the write would lock and load the full document again.
+			if not update_modified and update_data == previous_data:
+				return
+
 			target.db_set(update_data, update_modified=update_modified, notify=True)
 
 	def _update_modified(self, args, update_modified):

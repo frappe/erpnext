@@ -11,12 +11,23 @@ from frappe.contacts.address_and_contact import (
 	delete_contact_and_address,
 	load_address_and_contact,
 )
+from frappe.contacts.doctype.address.address import render_address
 from frappe.model.document import Document
 from frappe.model.naming import set_name_by_naming_series, set_name_from_naming_options
 from frappe.model.utils.rename_doc import update_linked_doctypes
 from frappe.query_builder import CustomFunction, Field, functions
 from frappe.query_builder.functions import Cast, Coalesce, Max
-from frappe.utils import cint, cstr, flt, fmt_money, get_formatted_email, get_link_to_form, getdate, today
+from frappe.utils import (
+	cint,
+	cstr,
+	flt,
+	fmt_money,
+	get_email_addresses,
+	get_formatted_email,
+	get_link_to_form,
+	getdate,
+	today,
+)
 from frappe.utils.user import get_users_with_role
 
 from erpnext import get_company_currency
@@ -118,6 +129,10 @@ class Customer(TransactionBase):
 		"""Load address and contacts in `__onload`"""
 		load_address_and_contact(self)
 		self.load_dashboard_info()
+		self.set_onload(
+			"defer_overview",
+			not frappe.get_single_value("Selling Settings", "load_customer_overview"),
+		)
 
 	def load_dashboard_info(self):
 		info = get_dashboard_info(self.doctype, self.name, self.loyalty_program)
@@ -137,19 +152,22 @@ class Customer(TransactionBase):
 			set_name_from_naming_options(frappe.get_meta(self.doctype).autoname, self)
 
 	def get_customer_name(self):
-		self.customer_name = self.customer_name.strip()
+		self.customer_name = cstr(self.customer_name).strip()
+		if not self.customer_name:
+			frappe.throw(_("Customer Name is mandatory"), frappe.MandatoryError)
+
 		if frappe.db.get_value("Customer", self.customer_name) and not frappe.flags.in_import:
 			name_prefix = f"{self.customer_name} - %"
 			Customer = frappe.qb.DocType("Customer")
 
-			if frappe.db.db_type == "postgres":
+			if frappe.db.db_type in {"postgres", "sqlite"}:
 				# Mirror MariaDB's CAST(SUBSTRING_INDEX(name, ' ', -1) AS UNSIGNED): take the last
 				# whitespace-delimited token, then its LEADING digits, and cast to int. So "X - 3" -> 3,
 				# "X - 3a" -> 3, "X - 1.5" -> 1, matching MariaDB exactly. A non-numeric token (e.g.
 				# "X - Foo") strips to '' which NULLIF turns into NULL: MAX() skips it and COALESCE floors
 				# to 0, matching MariaDB's CAST(... AS UNSIGNED) -> 0. (pypika's Substring is start/length,
-				# not a regex; UNSIGNED doesn't exist on postgres, and a raw CAST of a non-numeric token to
-				# INTEGER would raise instead of yielding NULL.)
+				# not a regex; UNSIGNED doesn't exist on these databases, and a raw CAST of a non-numeric
+				# token to INTEGER would either raise or produce backend-specific results.)
 				regexp_replace = CustomFunction("regexp_replace", ["source", "pattern", "replacement"])
 				nullif = CustomFunction("NULLIF", ["expr", "value"])
 				last_token = regexp_replace(Customer.name, r"^.*\s", "")
@@ -192,6 +210,10 @@ class Customer(TransactionBase):
 		self.flags.is_new_doc = self.is_new()
 		self.flags.old_lead = self.lead_name
 		self.validate_customer_group()
+		if self.has_value_changed("customer_primary_address"):
+			self.primary_address = render_address(
+				self.customer_primary_address, check_permissions=not self.flags.ignore_permissions
+			)
 		self.validate_lead_not_converted()
 		validate_party_accounts(self)
 		self.validate_duplicate_credit_limit_company()
@@ -200,6 +222,7 @@ class Customer(TransactionBase):
 		self.check_customer_group_change()
 		self.validate_default_bank_account()
 		self.validate_internal_customer()
+		self.validate_primary_contact_and_address()
 		self.validate_prospect_not_converted()
 		self.add_role_for_user()
 		self.validate_currency_for_receivable_payable_and_advance_account()
@@ -279,11 +302,15 @@ class Customer(TransactionBase):
 			self.represents_company = ""
 			return
 
+		if self.disabled:
+			return
+
 		internal_customer = frappe.db.get_value(
 			"Customer",
 			{
 				"is_internal_customer": 1,
 				"represents_company": self.represents_company,
+				"disabled": 0,
 				"name": ("!=", self.name),
 			},
 			"name",
@@ -300,6 +327,36 @@ class Customer(TransactionBase):
 				),
 				title=_("Internal Customer Already Exists"),
 			)
+
+	def validate_primary_contact_and_address(self):
+		for fieldname, doctype in (
+			("customer_primary_contact", "Contact"),
+			("customer_primary_address", "Address"),
+		):
+			name = self.get(fieldname)
+			if name and self.has_value_changed(fieldname) and not self.is_linked_to_self(doctype, name):
+				frappe.throw(
+					_("{0} {1} is not linked to Customer {2}").format(
+						_(doctype), frappe.bold(name), frappe.bold(self.name)
+					)
+				)
+
+	def is_linked_to_self(self, doctype, name):
+		allowed_links = {("Customer", self.name)}
+		if self.is_new():
+			# Lead, Opportunity and Prospect contacts and addresses get linked to the customer on insert.
+			allowed_links |= {
+				("Lead", self.lead_name),
+				("Opportunity", self.opportunity_name),
+				("Prospect", self.prospect_name),
+			}
+
+		links = frappe.get_all(
+			"Dynamic Link",
+			filters={"parenttype": doctype, "parent": name},
+			fields=["link_doctype", "link_name"],
+		)
+		return any((link.link_doctype, link.link_name) in allowed_links for link in links)
 
 	def on_update(self):
 		self.validate_name_with_customer_group()
@@ -424,8 +481,8 @@ class Customer(TransactionBase):
 		copy_comments("Lead", self.lead_name, self, self.flags.ignore_permissions)
 		link_communications("Lead", self.lead_name, self, self.flags.ignore_permissions)
 
-	def validate_name_with_customer_group(self):
-		if frappe.db.exists("Customer Group", self.name):
+	def validate_name_with_customer_group(self, name=None):
+		if frappe.db.exists("Customer Group", name or self.name):
 			frappe.throw(
 				_(
 					"A Customer Group exists with the same name. Please change the Customer name or rename the Customer Group"
@@ -510,6 +567,7 @@ class Customer(TransactionBase):
 			frappe.db.set_value("Lead", self.lead_name, "status", "Interested")
 
 	def before_rename(self, olddn, newdn, merge=False):
+		self.validate_name_with_customer_group(newdn)
 		if merge:
 			validate_party_currency_before_merging("Customer", olddn, newdn)
 
@@ -560,14 +618,10 @@ def get_loyalty_programs(doc: Document):
 	for loyalty_program in loyalty_programs:
 		if (
 			not loyalty_program.customer_group
-			or doc.customer_group
-			in get_nested_links(
-				"Customer Group", loyalty_program.customer_group, doc.flags.ignore_permissions
-			)
+			or doc.customer_group in get_nested_links("Customer Group", loyalty_program.customer_group)
 		) and (
 			not loyalty_program.customer_territory
-			or doc.territory
-			in get_nested_links("Territory", loyalty_program.customer_territory, doc.flags.ignore_permissions)
+			or doc.territory in get_nested_links("Territory", loyalty_program.customer_territory)
 		):
 			lp_details.append(loyalty_program.name)
 
@@ -575,13 +629,8 @@ def get_loyalty_programs(doc: Document):
 
 
 def get_nested_links(link_doctype, link_name, ignore_permissions=False):
-	from frappe.desk.treeview import _get_children
-
-	links = [link_name]
-	for d in _get_children(link_doctype, link_name, ignore_permissions):
-		links.append(d.value)
-
-	return links
+	# ignore_permissions is kept for existing callers; eligibility must not depend on the viewer
+	return [link_name, *frappe.db.get_descendants(link_doctype, link_name)]
 
 
 def is_customer_blocked(customer: str) -> bool:
@@ -614,8 +663,7 @@ def check_credit_limit(customer, company, ignore_outstanding_sales_order=False, 
 		# If not authorized person raise exception
 		credit_controller_role = frappe.get_single_value("Accounts Settings", "credit_controller")
 		if not credit_controller_role or credit_controller_role not in frappe.get_roles():
-			# form a list of emails for the credit controller users
-			credit_controller_users = get_users_with_role(credit_controller_role or "Sales Master Manager")
+			credit_controller_users = get_credit_controller_users()
 
 			# form a list of emails and names to show to the user
 			credit_controller_users_formatted = [
@@ -642,12 +690,7 @@ def check_credit_limit(customer, company, ignore_outstanding_sales_order=False, 
 					"label": "Send Email",
 					"server_action": "erpnext.selling.doctype.customer.customer.send_emails",
 					"hide_on_success": True,
-					"args": {
-						"customer": customer,
-						"customer_outstanding": customer_outstanding,
-						"credit_limit": credit_limit,
-						"credit_controller_users_list": credit_controller_users,
-					},
+					"args": {"customer": customer, "company": company},
 				}
 				if frappe.has_permission("Customer", ptype="email", doc=customer)
 				else None
@@ -661,17 +704,29 @@ def check_credit_limit(customer, company, ignore_outstanding_sales_order=False, 
 			)
 
 
-@frappe.whitelist()
-def send_emails(
-	customer: str, customer_outstanding: float, credit_limit: float, credit_controller_users_list: str | list
-):
+@frappe.whitelist(methods=["POST"])
+def send_emails(customer: str, company: str):
 	frappe.has_permission("Customer", ptype="email", doc=customer, throw=True)
-	credit_controller_users_list = frappe.parse_json(credit_controller_users_list)
-	subject = _("Credit limit reached for customer {0}").format(customer)
-	message = _("Credit limit has been crossed for customer {0} ({1}/{2})").format(
-		customer, customer_outstanding, credit_limit
+	currency = get_company_currency(company)
+	outstanding = get_customer_outstanding(
+		customer, company, is_sales_order_credit_check_bypassed(customer, company)
 	)
-	frappe.sendmail(recipients=credit_controller_users_list, subject=subject, message=message)
+	subject = _("Credit limit reached for customer {0}").format(customer)
+	message = _(
+		"A transaction for customer {0} is blocked by its credit limit. Current outstanding: {1}, credit limit: {2}"
+	).format(
+		customer,
+		fmt_money(outstanding, currency=currency),
+		fmt_money(get_credit_limit(customer, company), currency=currency),
+	)
+	frappe.sendmail(
+		recipients=get_email_addresses(get_credit_controller_users()), subject=subject, message=message
+	)
+
+
+def get_credit_controller_users():
+	credit_controller_role = frappe.get_single_value("Accounts Settings", "credit_controller")
+	return get_users_with_role(credit_controller_role or "Sales Master Manager")
 
 
 def check_overdue_billing_threshold(customer: str, company: str) -> None:
@@ -851,6 +906,8 @@ def get_customer_outstanding(customer, company, ignore_outstanding_sales_order=F
 		.on((returned_items.name == SalesInvoiceItem.dn_detail) & (SalesInvoice.is_return == 1))
 		.select(billed_dn_detail.as_("dn_detail"), Sum(SalesInvoiceItem.stock_qty).as_("billed_qty"))
 		.where(SalesInvoiceItem.docstatus == 1)
+		.where(SalesInvoice.customer == customer)
+		.where(SalesInvoice.company == company)
 		.where((SalesInvoice.is_return == 0) | (SalesInvoice.update_billed_amount_in_delivery_note == 1))
 		.groupby(billed_dn_detail)
 	)

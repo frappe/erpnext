@@ -300,6 +300,28 @@ class TestLead(ERPNextTestSuite):
 		self.assertFalse(frappe.db.get_value("Lead", lead.name, "phone"))
 		self.assertEqual(frappe.db.get_value("Lead", lead.name, "mobile_no"), "9800011111")
 
+		contact.phone_nos = []
+		contact.save()
+		self.assertFalse(frappe.db.get_value("Lead", lead.name, "phone"))
+		self.assertFalse(frappe.db.get_value("Lead", lead.name, "mobile_no"))
+
+	def test_contact_number_not_marked_primary_fills_the_lead(self):
+		frappe.db.set_single_value("CRM Settings", "auto_creation_of_contact", 1)
+		lead = frappe.get_doc(
+			{"doctype": "Lead", "lead_name": "_Test Email Lead", "email_id": "phone_sync_lead@example.com"}
+		).insert()
+		contact_name = frappe.db.get_value(
+			"Dynamic Link",
+			{"parenttype": "Contact", "link_doctype": "Lead", "link_name": lead.name},
+			"parent",
+		)
+		contact = frappe.get_doc("Contact", contact_name)
+		contact.add_phone("9800022222")
+		contact.save()
+
+		self.assertEqual(frappe.db.get_value("Lead", lead.name, "phone"), "9800022222")
+		self.assertEqual(frappe.db.get_value("Lead", lead.name, "mobile_no"), "9800022222")
+
 	def test_do_not_contact_is_kept_on_a_lead_with_an_opportunity(self):
 		lead = make_lead()
 		opportunity = make_opportunity(lead.name)
@@ -424,6 +446,20 @@ class TestLead(ERPNextTestSuite):
 		# otherwise a lead with no name source is rejected
 		lead = frappe.new_doc("Lead")
 		self.assertRaises(frappe.ValidationError, lead.set_lead_name)
+
+	def test_lead_owner_cannot_be_the_lead_email_of_a_user_with_a_generated_id(self):
+		from frappe.core.doctype.user.test_user import test_user
+
+		with test_user(roles=["Sales User"], generated_id=True) as user:
+			lead = frappe.get_doc(
+				{
+					"doctype": "Lead",
+					"first_name": "_Test Owner Lead",
+					"email_id": user.email,
+					"lead_owner": user.name,
+				}
+			)
+			self.assertRaisesRegex(frappe.ValidationError, "Lead Owner cannot be same", lead.insert)
 
 
 def create_event(subject, starts_on, reference_type, reference_name):

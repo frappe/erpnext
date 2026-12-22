@@ -199,8 +199,6 @@ class SupplierQuotation(BuyingController):
 		return {item.request_for_quotation for item in self.items if item.request_for_quotation}
 
 	def update_rfq_supplier_status(self, include_me, previous_rfqs: set[str] | None = None):
-		from frappe.query_builder.functions import Count
-
 		for rfq in self.get_request_for_quotations() | (previous_rfqs or set()):
 			doc = frappe.get_doc("Request for Quotation", rfq)
 			doc_sup = frappe.get_all(
@@ -220,37 +218,28 @@ class SupplierQuotation(BuyingController):
 					)
 				)
 
-			quote_status = _("Received")
-
 			SQ = frappe.qb.DocType("Supplier Quotation")
 			SQ_Item = frappe.qb.DocType("Supplier Quotation Item")
 
-			for item in doc.items:
-				query = (
-					frappe.qb.from_(SQ_Item)
-					.join(SQ)
-					.on(SQ_Item.parent == SQ.name)
-					.select(Count(SQ_Item.name).as_("count"))
-					.where(SQ.supplier == self.supplier)
-					.where(SQ_Item.docstatus == 1)
-					.where(SQ.name != self.name)
-					.where(SQ_Item.request_for_quotation_item == item.name)
-				)
+			quoted_items = set(
+				frappe.qb.from_(SQ_Item)
+				.join(SQ)
+				.on(SQ_Item.parent == SQ.name)
+				.select(SQ_Item.request_for_quotation_item)
+				.distinct()
+				.where(SQ.supplier == self.supplier)
+				.where(SQ_Item.docstatus == 1)
+				.where(SQ.name != self.name)
+				.where(SQ_Item.request_for_quotation_item.isin([item.name for item in doc.items]))
+				.run(pluck=True)
+			)
+			if include_me:
+				quoted_items.update(my_item.request_for_quotation_item for my_item in self.items)
 
-				result = query.run(as_dict=True)
-				sqi_count = result[0] if result else frappe._dict(count=0)
-
-				self_count = (
-					sum(my_item.request_for_quotation_item == item.name for my_item in self.items)
-					if include_me
-					else 0
-				)
-				if (sqi_count.count + self_count) == 0:
-					quote_status = _("Pending")
-
-				frappe.db.set_value(
-					"Request for Quotation Supplier", doc_sup.name, "quote_status", quote_status
-				)
+			quote_status = (
+				_("Received") if all(item.name in quoted_items for item in doc.items) else _("Pending")
+			)
+			frappe.db.set_value("Request for Quotation Supplier", doc_sup.name, "quote_status", quote_status)
 
 
 def get_list_context(context=None):
@@ -263,7 +252,6 @@ def get_list_context(context=None):
 			"show_search": True,
 			"no_breadcrumbs": True,
 			"title": _("Supplier Quotation"),
-			"list_template": "templates/includes/list/list.html",
 		}
 	)
 

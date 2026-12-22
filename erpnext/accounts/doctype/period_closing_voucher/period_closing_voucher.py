@@ -497,7 +497,7 @@ class PeriodClosingVoucher(AccountsController):
 				"company": self.company,
 				"posting_date": self.period_end_date,
 				"account": self.closing_account_head,
-				"account_currency": frappe.db.get_value(
+				"account_currency": frappe.get_cached_value(
 					"Account", self.closing_account_head, "account_currency"
 				),
 				"debit_in_account_currency": debit,
@@ -653,8 +653,7 @@ class PeriodClosingVoucher(AccountsController):
 
 		for dimensions, account_balances in balance_sheet_account_balances.items():
 			for acc, balances in account_balances.items():
-				balance_in_company_currency = flt(balances.debit) - flt(balances.credit)
-				if acc != "balances" and balance_in_company_currency:
+				if acc != "balances" and has_balance(balances):
 					closing_entries.append(self.get_closing_entry(acc, balances, dimensions))
 
 		return closing_entries
@@ -770,6 +769,7 @@ class PeriodClosingVoucher(AccountsController):
 		correction_factor = 2
 		if frappe.db.db_type == "postgres":
 			analyzer = frappe.json.loads(
+				# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- explains a query built with frappe.qb
 				(
 					frappe.db.sql(
 						f"explain (format json) {raw_query}",
@@ -781,6 +781,7 @@ class PeriodClosingVoucher(AccountsController):
 		else:
 			estimated_count = (
 				cint(
+					# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- explains a query built with frappe.qb
 					frappe.db.sql(
 						f"explain {raw_query}",
 						as_dict=True,
@@ -818,6 +819,7 @@ class PeriodClosingVoucher(AccountsController):
 			correction_factor = 2
 			if frappe.db.db_type == "postgres":
 				analyzer = frappe.json.loads(
+					# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- explains a query built with frappe.qb
 					(
 						frappe.db.sql(
 							f"explain (format json) {raw_query}",
@@ -829,6 +831,7 @@ class PeriodClosingVoucher(AccountsController):
 			else:
 				estimated_count = (
 					cint(
+						# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- explains a query built with frappe.qb
 						frappe.db.sql(
 							f"explain {raw_query};",
 							as_dict=True,

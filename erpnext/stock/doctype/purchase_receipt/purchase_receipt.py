@@ -6,13 +6,22 @@ import frappe
 from frappe import _, throw
 from frappe.desk.notifications import clear_doctype_notifications
 from frappe.model.document import Document
-from frappe.utils import cint, flt, getdate, now, nowdate
+from frappe.query_builder.functions import Sum
+from frappe.utils import cint, flt, getdate, nowdate
 
 import erpnext
+from erpnext.accounts.default_accounts import ASSET_RECEIVED_BUT_NOT_BILLED, get_default_account
 from erpnext.assets.doctype.asset.asset import get_asset_account, is_cwip_accounting_enabled
-from erpnext.controllers.buying_controller import BuyingController
+from erpnext.controllers.buying_controller import (
+	BuyingController,
+	get_received_stock_qty_status_args,
+	get_returned_stock_qty_status_args,
+)
 from erpnext.controllers.item_close import validate_parent_reopen
-from erpnext.stock.doctype.purchase_receipt.services.billing_status import BillingStatusService
+from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+	BillingStatusService,
+	adjust_incoming_rate_for_scr,
+)
 from erpnext.stock.doctype.purchase_receipt.services.provisional_accounting import (
 	ProvisionalAccountingService,
 )
@@ -180,14 +189,14 @@ class PurchaseReceipt(BuyingController):
 				"target_parent_dt": "Material Request",
 				"target_parent_field": "per_received",
 				"target_ref_field": "stock_qty",
-				"source_field": "stock_qty",
+				**get_received_stock_qty_status_args(),
 				"second_source_dt": "Purchase Invoice Item",
-				"second_source_field": "stock_qty",
+				"second_source_field": "qty * conversion_factor",
 				"second_join_field": "material_request_item",
 				"second_source_extra_cond": """ and exists(select name from `tabPurchase Invoice`
 				where name=`tabPurchase Invoice Item`.parent and update_stock = 1)""",
 				"percent_join_field": "material_request",
-				"validate_qty": False,
+				"validate_overflow": False,
 			},
 			{
 				"source_dt": "Purchase Receipt Item",
@@ -205,7 +214,8 @@ class PurchaseReceipt(BuyingController):
 				"source_dt": "Purchase Receipt Item",
 				"target_dt": "Delivery Note Item",
 				"join_field": "delivery_note_item",
-				"source_field": "received_qty",
+				"source_field": "received_qty * conversion_factor",
+				"target_conversion_factor": "conversion_factor",
 				"target_field": "received_qty",
 				"target_parent_dt": "Delivery Note",
 				"target_ref_field": "qty",
@@ -215,7 +225,7 @@ class PurchaseReceipt(BuyingController):
 				"source_dt": "Purchase Receipt Item",
 				"target_dt": "Packed Item",
 				"join_field": "delivery_note_packed_item",
-				"source_field": "received_qty",
+				"source_field": "received_qty * conversion_factor",
 				"target_field": "received_qty",
 				"target_parent_dt": "Delivery Note",
 				"target_ref_field": "qty",
@@ -254,7 +264,7 @@ class PurchaseReceipt(BuyingController):
 				"target_parent_dt": "Purchase Receipt",
 				"target_parent_field": "per_returned",
 				"target_ref_field": "received_stock_qty",
-				"source_field": "-1 * received_stock_qty",
+				**get_returned_stock_qty_status_args(),
 				"percent_join_field_parent": "return_against",
 			},
 		]
@@ -303,7 +313,7 @@ class PurchaseReceipt(BuyingController):
 			if item.is_fixed_asset and is_cwip_accounting_enabled(item.asset_category):
 				# check cwip accounts before making auto assets
 				# Improves UX by not giving messages of "Assets Created" before throwing error of not finding arbnb account
-				self.get_company_default("asset_received_but_not_billed")
+				get_default_account(self.company, ASSET_RECEIVED_BUT_NOT_BILLED, required=True)
 				get_asset_account(
 					"capital_work_in_progress_account",
 					asset_category=item.asset_category,
@@ -327,11 +337,7 @@ class PurchaseReceipt(BuyingController):
 			}
 		)
 
-		if (
-			cint(frappe.db.get_single_value("Buying Settings", "maintain_same_rate"))
-			and not self.is_return
-			and not self.is_internal_supplier
-		):
+		if cint(frappe.db.get_single_value("Buying Settings", "maintain_same_rate")) and not self.is_return:
 			self.validate_rate_with_reference_doc(
 				[["Purchase Order", "purchase_order", "purchase_order_item"]]
 			)
@@ -394,59 +400,6 @@ class PurchaseReceipt(BuyingController):
 		self.repost_future_sle_and_gle()
 		self.set_consumed_qty_in_subcontract_order()
 		PurchaseReceiptStockReservation(self).reserve_stock()
-		self.update_received_qty_if_from_pp()
-
-	def update_received_qty_if_from_pp(self):
-		from frappe.query_builder.functions import Coalesce, NullIf, Sum
-
-		items_from_po = [item.purchase_order_item for item in self.items if item.purchase_order_item]
-		if items_from_po:
-			table = frappe.qb.DocType("Purchase Order Item")
-			subquery = (
-				frappe.qb.from_(table)
-				.select(table.production_plan_sub_assembly_item)
-				.distinct()
-				.where(
-					table.name.isin(items_from_po)
-					& Coalesce(table.production_plan_sub_assembly_item, "").ne("")
-				)
-			)
-			result = subquery.run(as_dict=True)
-			if result:
-				result = [item.production_plan_sub_assembly_item for item in result]
-				production_plan_names = set(
-					frappe.db.get_all(
-						"Production Plan Sub Assembly Item",
-						filters={"name": ("in", result)},
-						pluck="parent",
-					)
-				)
-				query = (
-					frappe.qb.from_(table)
-					.select(
-						table.production_plan_sub_assembly_item,
-						Sum(table.received_qty / NullIf(table.qty / NullIf(table.fg_item_qty, 0), 0)).as_(
-							"received_qty"
-						),
-					)
-					.where(table.production_plan_sub_assembly_item.isin(result))
-					.groupby(table.production_plan_sub_assembly_item)
-				)
-				for row in query.run(as_dict=True):
-					frappe.db.set_value(
-						"Production Plan Sub Assembly Item",
-						row.production_plan_sub_assembly_item,
-						"received_qty",
-						row.received_qty,
-					)
-
-				for production_plan_name in production_plan_names:
-					frappe.db.set_value(
-						"Production Plan",
-						production_plan_name,
-						{"modified": now(), "modified_by": frappe.session.user},
-						update_modified=False,
-					)
 
 	def on_cancel(self):
 		super().on_cancel()
@@ -470,7 +423,16 @@ class PurchaseReceipt(BuyingController):
 		)
 		self.delete_auto_created_batches()
 		self.set_consumed_qty_in_subcontract_order()
-		self.update_received_qty_if_from_pp()
+		self.revalue_subcontracting_receipt_on_cancel()
+
+	def revalue_subcontracting_receipt_on_cancel(self):
+		"""Its Subcontracting Receipt drops the service's invoice difference this receipt held."""
+		if self.subcontracting_receipt and any(
+			flt(item.amount_difference_with_purchase_invoice) for item in self.get_doc_before_save().items
+		):
+			adjust_incoming_rate_for_scr(
+				frappe.get_doc("Subcontracting Receipt", self.subcontracting_receipt)
+			)
 
 	def before_cancel(self):
 		super().before_cancel()
@@ -562,18 +524,20 @@ class PurchaseReceipt(BuyingController):
 		).run()
 
 
-def get_stock_value_difference(voucher_no, voucher_detail_no, warehouse):
-	return frappe.db.get_value(
-		"Stock Ledger Entry",
-		{
-			"voucher_type": "Purchase Receipt",
-			"voucher_no": voucher_no,
-			"voucher_detail_no": voucher_detail_no,
-			"warehouse": warehouse,
-			"is_cancelled": 0,
-		},
-		"stock_value_difference",
+def get_stock_value_differences(voucher_no):
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	rows = (
+		frappe.qb.from_(sle)
+		.select(sle.voucher_detail_no, sle.warehouse, Sum(sle.stock_value_difference))
+		.where(
+			(sle.voucher_type == "Purchase Receipt")
+			& (sle.voucher_no == voucher_no)
+			& (sle.is_cancelled == 0)
+		)
+		.groupby(sle.voucher_detail_no, sle.warehouse)
+		.run()
 	)
+	return {(voucher_detail_no, warehouse): value for voucher_detail_no, warehouse, value in rows}
 
 
 @frappe.whitelist()

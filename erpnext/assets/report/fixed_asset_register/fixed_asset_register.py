@@ -9,13 +9,14 @@ from frappe import _
 from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import add_months, cstr, flt, formatdate, getdate, nowdate, today
 
+from erpnext.accounts.default_accounts import DEPRECIATION_EXPENSE, get_default_account
 from erpnext.accounts.report.financial_statements import (
 	get_cost_centers_with_children,
 	get_fiscal_year_data,
 	get_period_list,
 	validate_fiscal_year,
 )
-from erpnext.accounts.report.utils import get_filter_values
+from erpnext.accounts.report.utils import get_filter_values, validate_date_range
 from erpnext.accounts.utils import get_fiscal_year
 
 
@@ -160,6 +161,7 @@ def get_conditions(filters):
 		conditions["company"] = filters.company
 
 	if filters.filter_based_on == "Date Range":
+		validate_date_range(filters)
 		if not filters.from_date and not filters.to_date:
 			filters.from_date = add_months(nowdate(), -12)
 			filters.to_date = nowdate()
@@ -323,6 +325,7 @@ def get_asset_depreciation_amount_map(filters, finance_book):
 	gle = frappe.qb.DocType("GL Entry")
 	aca = frappe.qb.DocType("Asset Category Account")
 	company = frappe.qb.DocType("Company")
+	company_depreciation_expense_account = get_default_account(filters.company, DEPRECIATION_EXPENSE)
 
 	query = (
 		frappe.qb.from_(gle)
@@ -333,7 +336,7 @@ def get_asset_depreciation_amount_map(filters, finance_book):
 		.join(company)
 		.on(company.name == asset.company)
 		.select(asset.name.as_("asset"), Sum(gle.debit - gle.credit).as_("depreciation_amount"))
-		.where(gle.account == IfNull(aca.depreciation_expense_account, company.depreciation_expense_account))
+		.where(gle.account == IfNull(aca.depreciation_expense_account, company_depreciation_expense_account))
 		.where(gle.is_cancelled == 0)
 		.where(gle.is_opening == "No")
 		.where(company.name == filters.company)
@@ -493,7 +496,7 @@ def get_columns(filters):
 	if filters.get("group_by") in ["Asset Category", "Location"]:
 		return [
 			{
-				"label": _("{}").format(filters.get("group_by")),
+				"label": _(filters.get("group_by")),
 				"fieldtype": "Link",
 				"fieldname": frappe.scrub(filters.get("group_by")),
 				"options": filters.get("group_by"),

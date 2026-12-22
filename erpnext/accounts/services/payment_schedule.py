@@ -180,7 +180,6 @@ class PaymentScheduleService:
 				"invoice_portion": schedule.invoice_portion,
 				"mode_of_payment": schedule.mode_of_payment,
 				"description": schedule.description,
-				"paid_amount": schedule.paid_amount,
 				"discount_type": schedule.discount_type,
 				"discount": schedule.discount,
 				"discount_date": schedule.discount_date,
@@ -344,8 +343,8 @@ class PaymentScheduleService:
 			return
 
 		self.validate_payment_schedule_dates()
-		self.set_due_date()
 		self.set_payment_schedule()
+		self.set_due_date()
 		if not doc.get("ignore_default_payment_terms_template"):
 			self.validate_payment_schedule_amount()
 			doc.validate_due_date()
@@ -445,8 +444,8 @@ def get_payment_term_details(
 		term_details.due_date = get_due_date(term, date)
 		term_details.discount_date = get_discount_date(term, date) if has_discount else None
 
-	if posting_date and getdate(term_details.due_date) < getdate(posting_date):
-		term_details.due_date = posting_date
+	if date and getdate(term_details.due_date) < getdate(date):
+		term_details.due_date = date
 
 	return term_details
 

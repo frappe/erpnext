@@ -5,8 +5,9 @@ import json
 import os
 
 import frappe
+from frappe.query_builder import Order
 from frappe.utils import cstr
-from frappe.utils.nestedset import rebuild_tree
+from frappe.utils.nestedset import rebuild_node
 from unidecode import unidecode
 
 
@@ -66,12 +67,36 @@ def create_charts(
 
 					_import_accounts(child, account.name, root_type)
 
-		# Rebuild NestedSet HSM tree for Account Doctype
-		# after all accounts are already inserted.
+		# Rebuild the NestedSet HSM tree of this company's accounts after all are inserted
 		frappe.local.flags.ignore_update_nsm = True
-		_import_accounts(chart, None, None, root_account=True)
-		rebuild_tree("Account")
-		frappe.local.flags.ignore_update_nsm = False
+		try:
+			_import_accounts(chart, None, None, root_account=True)
+			rebuild_company_accounts_tree(company)
+		finally:
+			frappe.local.flags.ignore_update_nsm = False
+
+
+def rebuild_company_accounts_tree(company):
+	account = frappe.qb.DocType("Account")
+	last_rgt = (
+		frappe.qb.from_(account)
+		.select(account.rgt)
+		.where(account.company != company)
+		.orderby(account.rgt, order=Order.desc)
+		.limit(1)
+		.for_update()
+		.run(pluck=True)
+	)
+	left = (last_rgt[0] or 0) + 1 if last_rgt else 1
+
+	roots = frappe.get_all(
+		"Account",
+		filters={"company": company, "parent_account": ("is", "not set")},
+		order_by="name asc",
+		pluck="name",
+	)
+	for root in roots:
+		left = rebuild_node("Account", root, left, "parent_account")
 
 
 def add_suffix_if_duplicate(account_name, account_number, accounts):
@@ -127,6 +152,7 @@ def get_chart(chart_template: str | None, existing_company: str | None = None):
 			for fname in os.listdir(path):
 				fname = frappe.as_unicode(fname)
 				if fname.endswith(".json"):
+					# nosemgrep: frappe-semgrep-rules.rules.security.frappe-security-file-traversal -- path is inside the app
 					with open(os.path.join(path, fname)) as f:
 						chart = f.read()
 						if chart and json.loads(chart).get("name") == chart_template:
@@ -159,6 +185,7 @@ def get_charts_for_country(country: str, with_standard: bool = False):
 			for fname in os.listdir(path):
 				fname = frappe.as_unicode(fname)
 				if (fname.startswith(country_code) or fname.startswith(country)) and fname.endswith(".json"):
+					# nosemgrep: frappe-semgrep-rules.rules.security.frappe-security-file-traversal -- path is inside the app
 					with open(os.path.join(path, fname)) as f:
 						_get_chart_name(f.read())
 

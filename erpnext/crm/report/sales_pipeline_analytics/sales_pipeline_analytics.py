@@ -12,10 +12,13 @@ from frappe.query_builder.custom import Month, Quarter, Year
 from frappe.utils import cint, flt, getdate
 
 import erpnext
+from erpnext.accounts.report.utils import validate_date_range
 from erpnext.setup.utils import get_exchange_rate
 
 
 def execute(filters=None):
+	validate_date_range(filters)
+
 	return SalesPipelineAnalytics(filters).run()
 
 
@@ -56,7 +59,15 @@ class SalesPipelineAnalytics:
 	def set_pipeline_based_on_column(self):
 		if self.filters.get("pipeline_by") == "Owner":
 			self.columns.insert(
-				0, {"fieldname": "opportunity_owner", "label": _("Opportunity Owner"), "width": 200}
+				0,
+				{
+					"fieldname": "opportunity_owner",
+					"label": _("Opportunity Owner"),
+					"fieldtype": "Link",
+					"options": "User",
+					"ignore_user_permissions": 1,
+					"width": 200,
+				},
 			)
 
 		elif self.filters.get("pipeline_by") == "Sales Stage":

@@ -11,6 +11,11 @@ from frappe.utils import cint, flt, get_link_to_form, getdate, now
 from frappe.utils.caching import request_cache
 
 import erpnext
+from erpnext.accounts.default_accounts import (
+	ROUND_OFF,
+	ROUND_OFF_FOR_OPENING,
+	get_default_account,
+)
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_accounting_dimensions,
 	get_checks_for_pl_and_bs_accounts,
@@ -89,6 +94,8 @@ def make_acc_dimensions_offsetting_entry(gl_map):
 			offsetting_entry = gle.copy()
 			debit = flt(gle.credit) / no_of_dimensions if gle.credit != 0 else 0
 			credit = flt(gle.debit) / no_of_dimensions if gle.debit != 0 else 0
+			debit_in_transaction_currency = flt(gle.get("credit_in_transaction_currency")) / no_of_dimensions
+			credit_in_transaction_currency = flt(gle.get("debit_in_transaction_currency")) / no_of_dimensions
 			offsetting_entry.update(
 				{
 					"account": dimension.offsetting_account,
@@ -96,6 +103,8 @@ def make_acc_dimensions_offsetting_entry(gl_map):
 					"credit": credit,
 					"debit_in_account_currency": debit,
 					"credit_in_account_currency": credit,
+					"debit_in_transaction_currency": debit_in_transaction_currency,
+					"credit_in_transaction_currency": credit_in_transaction_currency,
 					"remarks": _("Offsetting for Accounting Dimension") + f" - {dimension.name}",
 					"against_voucher": None,
 					"account_currency": dimension.account_currency,
@@ -154,9 +163,8 @@ def process_gl_map(gl_map, merge_entries=True, precision=None, from_repost=False
 
 
 def distribute_gl_based_on_cost_center_allocation(gl_map, precision=None, from_repost=False):
-	round_off_account, default_currency = frappe.get_cached_value(
-		"Company", gl_map[0].company, ["round_off_account", "default_currency"]
-	)
+	default_currency = frappe.get_cached_value("Company", gl_map[0].company, "default_currency")
+	round_off_account = get_default_account(gl_map[0].company, ROUND_OFF)
 	if not precision:
 		precision = get_field_precision(
 			frappe.get_meta("GL Entry").get_field("debit"),
@@ -393,13 +401,13 @@ def save_entries(gl_map, adv_adj, update_outstanding, from_repost=False):
 
 	process_debit_credit_difference(gl_map)
 
-	dimension_filter_map = get_dimension_filter_map()
-	if gl_map:
-		check_freezing_date(gl_map[0]["posting_date"], gl_map[0]["company"], adv_adj)
-		is_opening = any(d.get("is_opening") == "Yes" for d in gl_map)
-		if gl_map[0]["voucher_type"] != "Period Closing Voucher":
-			validate_against_pcv(is_opening, gl_map[0]["posting_date"], gl_map[0]["company"])
+	is_period_closing_voucher = gl_map[0]["voucher_type"] == "Period Closing Voucher"
+	check_freezing_date(gl_map[0]["posting_date"], gl_map[0]["company"], adv_adj)
+	is_opening = any(d.get("is_opening") == "Yes" for d in gl_map)
+	if not is_period_closing_voucher:
+		validate_against_pcv(is_opening, gl_map[0]["posting_date"], gl_map[0]["company"])
 
+	dimension_filter_map = {} if is_period_closing_voucher else get_dimension_filter_map()
 	for entry in gl_map:
 		validate_allowed_dimensions(entry, dimension_filter_map)
 		make_entry(entry, adv_adj, update_outstanding, from_repost)
@@ -611,13 +619,9 @@ def update_accounting_dimensions(round_off_gle):
 
 
 def get_round_off_account_and_cost_center(company, voucher_type, voucher_no, use_company_default=False):
-	round_off_account, round_off_cost_center, round_off_for_opening = frappe.get_cached_value(
-		"Company", company, ["round_off_account", "round_off_cost_center", "round_off_for_opening"]
-	) or [None, None, None]
-
-	# Use expense account as fallback
-	if not round_off_account:
-		round_off_account = frappe.get_cached_value("Company", company, "default_expense_account")
+	round_off_cost_center = frappe.get_cached_value("Company", company, "round_off_cost_center")
+	round_off_for_opening = get_default_account(company, ROUND_OFF_FOR_OPENING)
+	round_off_account = get_default_account(company, ROUND_OFF)
 
 	meta = frappe.get_meta(voucher_type)
 
@@ -672,21 +676,23 @@ def make_reverse_gl_entries(
 		).run(as_dict=1)
 
 	if gl_entries:
+		if immutable_ledger_enabled:
+			# reversals are booked on the day of cancellation
+			posting_date = posting_date or getdate()
+
 		create_payment_ledger_entry(
 			gl_entries,
 			cancel=1,
 			adv_adj=adv_adj,
 			update_outstanding=update_outstanding,
 			partial_cancel=partial_cancel,
+			posting_date=posting_date,
 		)
 		validate_accounting_period(gl_entries)
 
 		is_opening = any(d.get("is_opening") == "Yes" for d in gl_entries)
 
-		if immutable_ledger_enabled:
-			validation_date = posting_date or frappe.form_dict.get("posting_date") or getdate()
-		else:
-			validation_date = posting_date if posting_date else gl_entries[0]["posting_date"]
+		validation_date = posting_date or gl_entries[0]["posting_date"]
 
 		check_freezing_date(validation_date, gl_entries[0]["company"], adv_adj)
 		validate_against_pcv(is_opening, validation_date, gl_entries[0]["company"])
@@ -757,8 +763,8 @@ def make_reverse_gl_entries(
 
 			if immutable_ledger_enabled:
 				new_gle["is_cancelled"] = 0
-				new_gle["posting_date"] = posting_date or frappe.form_dict.get("posting_date") or getdate()
-			elif posting_date:
+
+			if posting_date:
 				new_gle["posting_date"] = posting_date
 
 			if any([debit, credit, debit_in_account_currency, credit_in_account_currency]):

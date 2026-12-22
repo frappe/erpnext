@@ -1,12 +1,14 @@
 # Copyright (c) 2022, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
 
+from functools import partial
 from unittest.mock import patch
 
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_field
 from frappe.utils import nowdate, nowtime
 
+from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 	CanNotBeChildDoc,
@@ -14,6 +16,8 @@ from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 	DoNotChangeError,
 	delete_dimension,
 	get_evaluated_inventory_dimension,
+	get_mandatory_dimension_fields,
+	get_parent_fields,
 )
 from erpnext.stock.doctype.item.test_item import create_item, make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
@@ -51,6 +55,18 @@ class TestInventoryDimension(ERPNextTestSuite):
 		)
 
 		self.assertRaises(CanNotBeDefaultDimension, inv_dim1.insert)
+
+	def test_fetch_from_parent_must_be_a_parent_field(self):
+		doc = frappe.get_doc(
+			{
+				"doctype": "Inventory Dimension",
+				"dimension_name": "_Test Fetch From Parent",
+				"reference_document": "Project",
+				"apply_to_all_doctypes": 1,
+				"fetch_from_parent": "customer",
+			}
+		)
+		self.assertRaises(frappe.ValidationError, doc.insert)
 
 	def test_delete_inventory_dimension(self):
 		inv_dim1 = create_inventory_dimension(
@@ -132,6 +148,20 @@ class TestInventoryDimension(ERPNextTestSuite):
 			self.assertEqual(frappe.session.user, user.name)
 		finally:
 			frappe.set_user("Administrator")
+
+	def test_parent_fields_need_inventory_dimension_access(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		projects_user = create_user("dimension-parent-fields-projects@example.com", "Projects User").name
+		stock_user = create_user("dimension-parent-fields-stock@example.com", "Stock User").name
+		self.addCleanup(frappe.set_user, "Administrator")
+
+		frappe.set_user(projects_user)
+		self.assertRaises(frappe.PermissionError, get_parent_fields, "Stock Entry Detail", "Warehouse")
+
+		frappe.set_user(stock_user)
+		fields = [field.value for field in get_parent_fields("Stock Entry Detail", "Warehouse")]
+		self.assertIn("from_warehouse", fields)
 
 	def test_inventory_dimension(self):
 		create_warehouse("Shelf Warehouse")
@@ -279,16 +309,41 @@ class TestInventoryDimension(ERPNextTestSuite):
 		doc.reqd = 1
 		doc.save()
 
-		self.assertTrue(
+		# Mandatory enforcement is now done server-side, so the custom field must NOT be `reqd`.
+		self.assertFalse(
 			frappe.db.get_value(
-				"Custom Field", {"fieldname": "pallet_75", "dt": "Delivery Note Item", "reqd": 1}, "name"
+				"Custom Field", {"fieldname": "pallet_75", "dt": "Delivery Note Item"}, "reqd"
 			)
 		)
+
+		item_code = "Test Mandatory Dimension Item"
+		create_item(item_code)
+		warehouse = create_warehouse("Mandatory Dimension Warehouse")
+
+		dn_doc = create_delivery_note(item_code=item_code, qty=5, warehouse=warehouse, do_not_save=True)
+
+		# Dimension value missing -> server-side validation should block the document.
+		self.assertRaises(frappe.ValidationError, dn_doc.save)
+
+		draft = create_delivery_note(item_code=item_code, qty=5, warehouse=warehouse, do_not_save=True)
+		draft.flags.ignore_mandatory = True
+		draft.save()
+		self.assertRaisesRegex(
+			frappe.ValidationError, "is mandatory for the Inventory Dimension", draft.submit
+		)
+
+		if not frappe.db.exists("Pallet", "Pallet 75 Value"):
+			frappe.get_doc({"doctype": "Pallet", "pallet_name": "Pallet 75 Value"}).insert(
+				ignore_permissions=True
+			)
+
+		dn_doc.items[0].pallet_75 = "Pallet 75 Value"
+		dn_doc.save()
 
 		doc.reqd = 0
 		doc.save()
 
-	def test_new_mandatory_dimension_keeps_document_field_mandatory(self):
+	def test_new_mandatory_dimension_leaves_fields_optional(self):
 		doc = create_inventory_dimension(
 			reference_document="Pallet",
 			dimension_name="Pallet Mandatory New",
@@ -306,8 +361,42 @@ class TestInventoryDimension(ERPNextTestSuite):
 		custom_fields = create_custom_fields.call_args[0][0]
 		document_field = custom_fields["Delivery Note Item"][1]
 		ledger_field = custom_fields["Stock Ledger Entry"][0]
-		self.assertEqual((document_field["fieldname"], document_field["reqd"]), ("pallet_mandatory_new", 1))
-		self.assertEqual(ledger_field["reqd"], 0)
+		self.assertEqual(document_field["fieldname"], "pallet_mandatory_new")
+		self.assertFalse(document_field.get("reqd") or document_field.get("mandatory_depends_on"))
+		self.assertFalse(ledger_field.get("reqd") or ledger_field.get("mandatory_depends_on"))
+
+	def test_mandatory_dimension_skipped_on_invoice_without_update_stock(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		dimension = create_inventory_dimension(
+			reference_document="Pallet",
+			dimension_name="Pallet Invoice",
+			apply_to_all_doctypes=0,
+			document_type="Sales Invoice Item",
+		)
+		dimension.reqd = 1
+		dimension.save()
+		# Custom field DDL commits, so keep later invoice tests free of this mandatory dimension
+		try:
+			self.assertEqual(
+				frappe.db.get_value(
+					"Custom Field",
+					{"fieldname": "inventory_dimension", "dt": "Sales Invoice Item"},
+					"depends_on",
+				),
+				"eval:parent.update_stock",
+			)
+
+			invoice = create_sales_invoice(do_not_save=True)
+			invoice.save()
+
+			invoice.update_stock = 1
+			self.assertRaisesRegex(
+				frappe.ValidationError, "is mandatory for the Inventory Dimension", invoice.save
+			)
+		finally:
+			dimension.reqd = 0
+			dimension.save()
 
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
@@ -319,25 +408,78 @@ class TestInventoryDimension(ERPNextTestSuite):
 					get_evaluated_inventory_dimension(row, frappe._dict(actual_qty=qty)), expected
 				)
 
-	def test_check_mandatory_depends_on_dimensions(self):
+	def test_dimension_condition_reads_field_values_only(self):
+		stock_entry = make_stock_entry(
+			item_code="_Test Item", target="_Test Warehouse - _TC", qty=7, basic_rate=100, do_not_submit=True
+		)
+		row = stock_entry.items[0]
+		dimension = frappe._dict(
+			name="Pallet",
+			condition="parent.purpose == 'Material Receipt' and doc.qty == 7 and doc.doctype == 'Stock Entry Detail'",
+			type_of_transaction="Both",
+		)
+		module = "erpnext.stock.doctype.inventory_dimension.inventory_dimension"
+		with patch(f"{module}.get_document_wise_inventory_dimensions", return_value=[dimension]):
+			evaluate = partial(
+				get_evaluated_inventory_dimension, row, frappe._dict(actual_qty=7), stock_entry
+			)
+			self.assertEqual(evaluate(), [dimension])
+
+			dimension.condition = "parent.db_set('remarks', 'Changed by condition') or True"
+			self.assertRaises(TypeError, evaluate)
+
+		self.assertNotEqual(
+			frappe.db.get_value("Stock Entry", stock_entry.name, "remarks"), "Changed by condition"
+		)
+
+	def test_check_mandatory_depends_on_backend(self):
 		doc = create_inventory_dimension(
 			reference_document="Pallet",
 			type_of_transaction="Outward",
-			dimension_name="Pallet",
+			dimension_name="Pallet Backend",
 			apply_to_all_doctypes=0,
-			document_type="Stock Entry Detail",
+			document_type="Delivery Note Item",
 		)
 
-		doc.mandatory_depends_on = "t_warehouse"
+		doc.reqd = 0
+		doc.mandatory_depends_on_backend = "doc.qty > 0"
 		doc.save()
 
-		self.assertTrue(
+		# The condition is enforced server-side, the custom field must not carry field-level `reqd`.
+		self.assertFalse(
 			frappe.db.get_value(
-				"Custom Field",
-				{"fieldname": "pallet", "dt": "Stock Entry Detail", "mandatory_depends_on": "t_warehouse"},
-				"name",
+				"Custom Field", {"fieldname": "pallet_backend", "dt": "Delivery Note Item"}, "reqd"
 			)
 		)
+
+		item_code = "Test Backend Dimension Item"
+		create_item(item_code)
+		warehouse = create_warehouse("Backend Dimension Warehouse")
+
+		dn_doc = create_delivery_note(item_code=item_code, qty=5, warehouse=warehouse, do_not_save=True)
+
+		# qty > 0 -> backend condition is met, so the dimension is mandatory and blocks the save.
+		self.assertRaises(frappe.ValidationError, dn_doc.save)
+
+		if not frappe.db.exists("Pallet", "Pallet Backend Value"):
+			frappe.get_doc({"doctype": "Pallet", "pallet_name": "Pallet Backend Value"}).insert(
+				ignore_permissions=True
+			)
+
+		dn_doc.items[0].pallet_backend = "Pallet Backend Value"
+		dn_doc.save()
+
+		# Reset so the always-true condition does not make the dimension mandatory for
+		# subsequent Delivery Note tests sharing the same test database.
+		doc.mandatory_depends_on_backend = ""
+		doc.save()
+
+	def test_backend_condition_keeps_the_source_field_gate(self):
+		dimension = frappe._dict(
+			source_fieldname="pallet", reqd=0, mandatory_depends_on_backend="doc.qty > 0"
+		)
+		fields = dict(get_mandatory_dimension_fields("Stock Entry Detail", dimension))
+		self.assertEqual(fields["pallet"], "(doc.s_warehouse) and (doc.qty > 0)")
 
 	def test_for_purchase_sales_and_stock_transaction(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
@@ -728,6 +870,102 @@ class TestInventoryDimension(ERPNextTestSuite):
 			)
 		)
 
+	def test_end_transit_takes_serial_no_from_transit_inventory_dimension(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry import make_stock_in_entry
+
+		item = make_item(
+			"Test Serialized Transit Inventory Dimension Item",
+			{"has_serial_no": 1, "is_stock_item": 1},
+		)
+		serial_no = "Test Serialized Transit Inventory Dimension Serial No"
+		warehouse = create_warehouse("Serialized Transit Dimension Source Warehouse")
+		transit_warehouse = create_warehouse(
+			"Serialized Transit Dimension Transit Warehouse", properties={"warehouse_type": "Transit"}
+		)
+		target_warehouse = create_warehouse("Serialized Transit Dimension Target Warehouse")
+
+		create_inventory_dimension(
+			apply_to_all_doctypes=0,
+			document_type="Stock Entry Detail",
+			dimension_name="Serial Rack",
+			reference_document="Rack",
+			validate_negative_stock=0,
+		)
+
+		receipt = make_stock_entry(
+			item_code=item.name,
+			to_warehouse=warehouse,
+			qty=1,
+			serial_no=serial_no,
+			use_serial_batch_fields=1,
+			do_not_submit=True,
+		)
+		receipt.items[0].to_serial_rack = "Rack 1"
+		receipt.save()
+		receipt.submit()
+
+		# the serial no reaches transit without a rack
+		transit_entry = make_stock_entry(
+			item_code=item.name,
+			from_warehouse=warehouse,
+			to_warehouse=transit_warehouse,
+			qty=1,
+			serial_no=serial_no,
+			use_serial_batch_fields=1,
+			add_to_transit=1,
+			do_not_submit=True,
+		)
+		transit_entry.items[0].serial_rack = "Rack 1"
+		transit_entry.save()
+		transit_entry.submit()
+
+		end_transit_entry = make_stock_in_entry(transit_entry.name)
+		self.assertFalse(end_transit_entry.items[0].serial_rack)
+
+		end_transit_entry.items[0].t_warehouse = target_warehouse
+		end_transit_entry.save()
+		end_transit_entry.submit()
+
+		self.assertEqual(end_transit_entry.docstatus, 1)
+
+	def test_blank_inventory_dimension_matches_unset_dimension(self):
+		item = make_item(
+			"Test Serialized Blank Inventory Dimension Item",
+			{"has_serial_no": 1, "is_stock_item": 1},
+		)
+		serial_no = "Test Serialized Blank Inventory Dimension Serial No"
+		warehouse = create_warehouse("Serialized Blank Inventory Dimension Warehouse")
+
+		create_inventory_dimension(
+			apply_to_all_doctypes=0,
+			document_type="Stock Entry Detail",
+			dimension_name="Serial Rack",
+			reference_document="Rack",
+			validate_negative_stock=0,
+		)
+
+		make_stock_entry(
+			item_code=item.name,
+			to_warehouse=warehouse,
+			qty=1,
+			serial_no=serial_no,
+			use_serial_batch_fields=1,
+		)
+
+		issue = make_stock_entry(
+			item_code=item.name,
+			from_warehouse=warehouse,
+			qty=1,
+			serial_no=serial_no,
+			use_serial_batch_fields=1,
+			do_not_submit=True,
+		)
+		issue.items[0].serial_rack = ""
+		issue.save()
+		issue.submit()
+
+		self.assertEqual(issue.docstatus, 1)
+
 	def test_serial_no_inventory_dimension_with_legacy_inward_sle(self):
 		item = make_item(
 			"Test Serialized Legacy Inventory Dimension Item",
@@ -1037,9 +1275,9 @@ def prepare_data_for_internal_transfer():
 		"Cost Center", {"company": company}, "name"
 	)
 
-	expene_account = frappe.db.get_value(
-		"Company", company, "stock_adjustment_account"
-	) or frappe.db.get_value("Account", {"company": company, "account_type": "Expense Account"}, "name")
+	expene_account = get_default_account(company, STOCK_ADJUSTMENT) or frappe.db.get_value(
+		"Account", {"company": company, "account_type": "Expense Account"}, "name"
+	)
 
 	return frappe._dict(
 		{

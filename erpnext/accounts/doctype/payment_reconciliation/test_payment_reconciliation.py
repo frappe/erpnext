@@ -3,9 +3,19 @@
 
 
 import frappe
+from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, add_years, cint, flt, getdate, nowdate, today
 from frappe.utils.data import getdate as convert_to_date
 
+from erpnext.accounts.default_accounts import (
+	ADVANCE_PAID,
+	ADVANCE_RECEIVED,
+	EXCHANGE_GAIN,
+	EXCHANGE_LOSS,
+	PAYMENT_DISCOUNT,
+	get_default_account,
+	set_default_account,
+)
 from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
@@ -15,6 +25,7 @@ from erpnext.accounts.party import get_party_account
 from erpnext.accounts.utils import get_fiscal_year
 from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
+from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 from erpnext.setup.doctype.employee.test_employee import make_employee
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -34,7 +45,7 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		self.advance_payable_account = "Advance Paid - _TC"
 		self.income_account = "Sales - _TC"
 		self.expense_account = "Cost of Goods Sold - _TC"
-		self.warehouse = "All Warehouses - _TC"
+		self.warehouse = "_Test Warehouse - _TC"
 		self.customer_usd = "_Test Customer USD"
 		self.debtors_usd = "_Test Receivable USD - _TC"
 		self.creditors_usd = "_Test Payable USD - _TC"
@@ -238,8 +249,8 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			parent_account="Indirect Expenses - _TC",
 			company=self.company,
 		)
-		frappe.db.set_value("Company", self.company, "exchange_gain_account", gain_account)
-		frappe.db.set_value("Company", self.company, "exchange_loss_account", loss_account)
+		set_default_account(self.company, EXCHANGE_GAIN, gain_account)
+		set_default_account(self.company, EXCHANGE_LOSS, loss_account)
 		return gain_account, loss_account
 
 	def create_foreign_currency_sales_invoice(self, conversion_rate):
@@ -271,6 +282,21 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		je.save()
 		je.submit()
 		return je
+
+	def create_foreign_currency_payment_entry(self, debtors_account, exchange_rate):
+		pe = create_payment_entry(
+			company=self.company,
+			payment_type="Receive",
+			party_type="Customer",
+			party=self.customer_usd,
+			paid_from=debtors_account,
+			paid_to=self.bank,
+			paid_amount=100,
+		)
+		pe.source_exchange_rate = exchange_rate
+		pe.received_amount = 100 * exchange_rate
+		pe.save().submit()
+		return pe
 
 	def test_voucher_outstanding_metadata_comes_from_one_ledger_entry(self):
 		"""cost_center and remarks must describe the same Payment Ledger Entry.
@@ -920,7 +946,7 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 					],
 				}
 			).insert()
-		frappe.db.set_value("Company", self.company, "default_discount_account", "Write Off - _TC")
+		set_default_account(self.company, PAYMENT_DISCOUNT, "Write Off - _TC")
 
 		si = self.create_sales_invoice(rate=200, do_not_submit=True)
 		si.payment_terms_template = "_Test Template With Discount On Second Term"
@@ -1445,6 +1471,116 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		self.assertEqual(pr.payments[0].amount, amount)
 		self.assertEqual(pr.payments[0].currency, "USD")
 
+	def test_exchange_gain_for_order_advance_and_unallocated_payment_on_one_invoice(self):
+		so = make_sales_order(customer=self.customer_usd, currency="USD", qty=1, rate=200, do_not_save=True)
+		so.conversion_rate = 85
+		so.save().submit()
+
+		pay = self.create_payment_entry(amount=200, customer=self.customer_usd)
+		pay.paid_from = self.debtors_usd
+		pay.paid_from_account_currency = "USD"
+		pay.source_exchange_rate = 85
+		pay.received_amount = 17000
+		pay.append(
+			"references",
+			{"reference_doctype": "Sales Order", "reference_name": so.name, "allocated_amount": 100},
+		)
+		pay.save().submit()
+
+		si = self.create_sales_invoice(qty=1, rate=200, do_not_save=True, do_not_submit=True)
+		si.customer = self.customer_usd
+		si.currency = "USD"
+		si.conversion_rate = 80
+		si.debit_to = self.debtors_usd
+		si.save().submit()
+
+		pr = self.create_payment_reconciliation()
+		pr.party = self.customer_usd
+		pr.receivable_payable_account = self.debtors_usd
+		# the order advance first, then the unallocated part of the same payment
+		for is_order_advance in (True, False):
+			pr.get_unreconciled_entries()
+			payments = [p.as_dict() for p in pr.payments if bool(p.reference_row) == is_order_advance]
+			invoices = [x.as_dict() for x in pr.invoices if x.invoice_number == si.name]
+			pr.allocate_entries(frappe._dict({"payments": payments, "invoices": invoices}))
+			pr.reconcile()
+
+		ple = frappe.qb.DocType("Payment Ledger Entry")
+		balance = (
+			frappe.qb.from_(ple)
+			.select(Sum(ple.amount), Sum(ple.amount_in_account_currency))
+			.where(
+				(ple.delinked == 0)
+				& (ple.against_voucher_type == "Sales Invoice")
+				& (ple.against_voucher_no == si.name)
+			)
+		).run()[0]
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount"), 0)
+		self.assertEqual([flt(x) for x in balance], [0, 0])
+
+	def test_exchange_gain_of_booked_invoice_row_not_rebooked_after_order_advance_reconciliation(self):
+		so = make_sales_order(customer=self.customer_usd, currency="USD", qty=1, rate=100, do_not_save=True)
+		so.conversion_rate = 85
+		so.save().submit()
+
+		invoices = []
+		for _i in range(2):
+			si = self.create_sales_invoice(qty=1, rate=100, do_not_save=True, do_not_submit=True)
+			si.customer = self.customer_usd
+			si.currency = "USD"
+			si.conversion_rate = 80
+			si.debit_to = self.debtors_usd
+			invoices.append(si.save().submit().name)
+
+		# the order row comes before the invoice row, whose gain is booked on submit
+		pay = self.create_payment_entry(amount=200, customer=self.customer_usd)
+		pay.paid_from = self.debtors_usd
+		pay.paid_from_account_currency = "USD"
+		pay.source_exchange_rate = 85
+		pay.received_amount = 17000
+		pay.append(
+			"references",
+			{"reference_doctype": "Sales Order", "reference_name": so.name, "allocated_amount": 100},
+		)
+		pay.append(
+			"references",
+			{"reference_doctype": "Sales Invoice", "reference_name": invoices[0], "allocated_amount": 100},
+		)
+		pay.save().submit()
+
+		pr = self.create_payment_reconciliation()
+		pr.party = self.customer_usd
+		pr.receivable_payable_account = self.debtors_usd
+		pr.get_unreconciled_entries()
+		payments = [p.as_dict() for p in pr.payments if p.reference_row]
+		pr.allocate_entries(
+			frappe._dict(
+				{
+					"payments": payments,
+					"invoices": [x.as_dict() for x in pr.invoices if x.invoice_number == invoices[1]],
+				}
+			)
+		)
+		pr.reconcile()
+
+		pay.reload()
+		self.assertEqual(
+			[(row.idx, row.reference_name) for row in pay.references],
+			[(2, invoices[0]), (3, invoices[1])],
+		)
+		for invoice in invoices:
+			gain_journals = frappe.get_all(
+				"Journal Entry",
+				filters=[
+					["voucher_type", "=", "Exchange Gain Or Loss"],
+					["docstatus", "=", 1],
+					["Journal Entry Account", "reference_name", "=", invoice],
+				],
+				pluck="name",
+				distinct=True,
+			)
+			self.assertEqual(len(gain_journals), 1)
+
 	def test_difference_amount_via_journal_entry(self):
 		# Make Sale Invoice
 		si = self.create_sales_invoice(
@@ -1581,8 +1717,16 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			company=self.company,
 		)
 
+		for make_payment in (
+			self.create_foreign_currency_journal_payment,
+			self.create_foreign_currency_payment_entry,
+		):
+			with self.subTest(payment=make_payment.__name__):
+				self.assert_difference_account_override(make_payment, loss_account, override_account)
+
+	def assert_difference_account_override(self, make_payment, loss_account, override_account):
 		si = self.create_foreign_currency_sales_invoice(conversion_rate=85)
-		self.create_foreign_currency_journal_payment(self.debtors_usd, exchange_rate=80)
+		make_payment(self.debtors_usd, exchange_rate=80)
 
 		pr = self.create_payment_reconciliation()
 		pr.party = self.customer_usd
@@ -2162,6 +2306,42 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		self.assertEqual(pay.unallocated_amount, 1000)
 		self.assertEqual(pay.difference_amount, 0)
 
+	def test_split_order_advance_with_fractional_amounts(self):
+		from erpnext.accounts.utils import update_reference_in_payment_entry
+
+		self.supplier = "_Test Supplier"
+		pi1 = self.create_purchase_invoice(rate=127.54, do_not_save=True)
+		pi2 = self.create_purchase_invoice(rate=247.72, do_not_save=True)
+		po = self.create_purchase_order(rate=375.26, do_not_save=True)
+		for doc in (pi1, pi2, po):
+			doc.disable_rounded_total = 1
+			doc.save().submit()
+
+		pay = get_payment_entry(po.doctype, po.name).save().submit()
+
+		over_allocation = frappe._dict(
+			voucher_detail_no=pay.references[0].name,
+			against_voucher_type=pi1.doctype,
+			against_voucher=pi1.name,
+			allocated_amount=375.27,
+		)
+		with self.assertRaisesRegex(frappe.ValidationError, "only .* is remaining"):
+			update_reference_in_payment_entry(over_allocation, frappe.get_doc(pay.doctype, pay.name))
+
+		pr = self.create_payment_reconciliation(party_is_customer=False)
+		pr.get_unreconciled_entries()
+		invoices = [x.as_dict() for x in pr.invoices]
+		payments = [x.as_dict() for x in pr.payments]
+		pr.allocate_entries(frappe._dict({"invoices": invoices, "payments": payments}))
+		self.assertEqual([x.allocated_amount for x in pr.allocation], [127.54, 247.72])
+		pr.reconcile()
+
+		pay.reload()
+		self.assertEqual(
+			[(x.reference_name, x.allocated_amount) for x in pay.references],
+			[(pi1.name, 127.54), (pi2.name, 247.72)],
+		)
+
 	def test_rounding_of_unallocated_amount(self):
 		self.supplier = "_Test Supplier USD"
 		pi = self.create_purchase_invoice(qty=1, rate=10, do_not_submit=True)
@@ -2323,14 +2503,8 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		"""
 		Reconcile an Advance payment against reverse payment, for a supplier.
 		"""
-		frappe.db.set_value(
-			"Company",
-			self.company,
-			{
-				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_paid_account": self.advance_payable_account,
-			},
-		)
+		frappe.db.set_value("Company", self.company, "book_advance_payments_in_separate_party_account", 1)
+		set_default_account(self.company, ADVANCE_PAID, self.advance_payable_account)
 
 		self.supplier = "_Test Supplier"
 		amount = 4000
@@ -2454,10 +2628,10 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			self.company,
 			{
 				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_paid_account": self.advance_payable_account,
 				"reconciliation_takes_effect_on": "Advance Payment Date",
 			},
 		)
+		set_default_account(self.company, ADVANCE_PAID, self.advance_payable_account)
 
 		self.supplier = "_Test Supplier"
 		amount = 1500
@@ -2503,20 +2677,20 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			self.company,
 			[
 				"reconciliation_takes_effect_on",
-				"default_advance_paid_account",
 				"book_advance_payments_in_separate_party_account",
 			],
 			as_dict=True,
 		)
+		old_advance_paid_account = get_default_account(self.company, ADVANCE_PAID)
 		frappe.db.set_value(
 			"Company",
 			self.company,
 			{
 				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_paid_account": self.advance_payable_account,
 				"reconciliation_takes_effect_on": "Oldest Of Invoice Or Advance",
 			},
 		)
+		set_default_account(self.company, ADVANCE_PAID, self.advance_payable_account)
 
 		self.supplier = "_Test Supplier"
 
@@ -2557,6 +2731,7 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		po.cancel()
 
 		frappe.db.set_value("Company", self.company, old_settings)
+		set_default_account(self.company, ADVANCE_PAID, old_advance_paid_account)
 
 	def test_advance_payment_reconciliation_against_journal_for_customer(self):
 		frappe.db.set_value(
@@ -2564,10 +2739,10 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			self.company,
 			{
 				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_received_account": self.advance_receivable_account,
 				"reconciliation_takes_effect_on": "Oldest Of Invoice Or Advance",
 			},
 		)
+		set_default_account(self.company, ADVANCE_RECEIVED, self.advance_receivable_account)
 		amount = 200.0
 		je = self.create_journal_entry(self.debit_to, self.bank, amount)
 		je.accounts[0].cost_center = self.main_cc
@@ -2673,10 +2848,10 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			self.company,
 			{
 				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_paid_account": self.advance_payable_account,
 				"reconciliation_takes_effect_on": "Oldest Of Invoice Or Advance",
 			},
 		)
+		set_default_account(self.company, ADVANCE_PAID, self.advance_payable_account)
 		amount = 200.0
 		je = self.create_journal_entry(self.creditors, self.bank, -amount)
 		je.accounts[0].cost_center = self.main_cc
@@ -2901,10 +3076,10 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			self.company,
 			{
 				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_received_account": self.advance_receivable_account,
 				"reconciliation_takes_effect_on": "Reconciliation Date",
 			},
 		)
+		set_default_account(self.company, ADVANCE_RECEIVED, self.advance_receivable_account)
 		inv_date = convert_to_date(add_days(nowdate(), -1))
 		adv_date = convert_to_date(add_days(nowdate(), -2))
 
@@ -3000,11 +3175,11 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			self.company,
 			[
 				"book_advance_payments_in_separate_party_account",
-				"default_advance_paid_account",
 				"reconciliation_takes_effect_on",
 			],
 			as_dict=True,
 		)
+		default_advance_paid_account = get_default_account(self.company, ADVANCE_PAID)
 		first_fy_start_date = frappe.db.get_value(
 			"Fiscal Year", {"disabled": 0}, [{"MIN": "year_start_date"}]
 		)
@@ -3020,10 +3195,10 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			self.company,
 			{
 				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_paid_account": self.advance_payable_account,
 				"reconciliation_takes_effect_on": "Oldest Of Invoice Or Advance",
 			},
 		)
+		set_default_account(self.company, ADVANCE_PAID, self.advance_payable_account)
 
 		self.supplier = "_Test Supplier"
 
@@ -3122,6 +3297,7 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		self.assertEqual(getdate(pe.references[1].reconcile_effect_on), getdate(pi2.posting_date))
 
 		frappe.db.set_value("Company", self.company, default_settings)
+		set_default_account(self.company, ADVANCE_PAID, default_advance_paid_account)
 
 	def test_foreign_currency_reverse_payment_entry_against_payment_entry_for_customer(self):
 		transaction_date = nowdate()
@@ -3301,6 +3477,56 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			fields=["debit", "credit"],
 		)
 		self.assertEqual(flt(sum(row.debit - row.credit for row in party_gl_entries)), 0)
+
+	def test_foreign_currency_reverse_payment_entry_at_same_rate_has_no_gain_loss(self):
+		amount, rate = 100, 90
+		self.supplier = "_Test Supplier USD"
+		for is_customer, party, party_account in (
+			(False, self.supplier, self.creditors_usd),
+			(True, self.customer_usd, self.debtors_usd),
+		):
+			payment_type = "Receive" if is_customer else "Pay"
+			entries = []
+			for ptype in (payment_type, "Pay" if payment_type == "Receive" else "Receive"):
+				pe = self.create_payment_entry(amount=amount, posting_date=nowdate())
+				pe.update(
+					{
+						"payment_type": ptype,
+						"party_type": "Customer" if is_customer else "Supplier",
+						"party": party,
+						"paid_from": party_account if ptype == "Receive" else self.cash,
+						"paid_to": self.cash if ptype == "Receive" else party_account,
+						"paid_from_account_currency": "USD" if ptype == "Receive" else "INR",
+						"paid_to_account_currency": "INR" if ptype == "Receive" else "USD",
+						"source_exchange_rate": rate if ptype == "Receive" else 1,
+						"target_exchange_rate": 1 if ptype == "Receive" else rate,
+						"paid_amount": amount if ptype == "Receive" else amount * rate,
+						"received_amount": amount * rate if ptype == "Receive" else amount,
+					}
+				)
+				entries.append(pe.save().submit())
+			payment, reverse_payment = entries
+
+			pr = self.create_payment_reconciliation(party_is_customer=is_customer)
+			pr.party = party
+			pr.receivable_payable_account = party_account
+			pr.get_unreconciled_entries()
+			invoices = [row.as_dict() for row in pr.invoices if row.invoice_number == reverse_payment.name]
+			payments = [row.as_dict() for row in pr.payments if row.reference_name == payment.name]
+			pr.allocate_entries(frappe._dict({"invoices": invoices, "payments": payments}))
+			self.assertEqual(flt(pr.allocation[0].difference_amount), 0)
+			pr.reconcile()
+
+			payment.reload()
+			reference = next(row for row in payment.references if row.reference_name == reverse_payment.name)
+			self.assertEqual(reference.exchange_rate, rate)
+			self.assertEqual(reference.exchange_gain_loss, 0)
+			self.assertFalse(
+				frappe.db.exists(
+					"Journal Entry Account",
+					{"reference_name": payment.name, "docstatus": 1},
+				)
+			)
 
 	def test_foreign_currency_reverse_journal_entry_against_journal_entry_for_customer(self):
 		transaction_date = nowdate()
@@ -3587,6 +3813,45 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		self.assertEqual(si_b.outstanding_amount, 0)
 		# si_c is only partially settled: 72.57 - 50.83 = 21.74
 		self.assertAlmostEqual(si_c.outstanding_amount, 21.74, places=2)
+
+	def test_payment_reconciliation_limits_validation(self):
+		pr = self.create_payment_reconciliation()
+
+		# Negative invoice limit must raise ValidationError
+		pr.invoice_limit = -1
+		pr.payment_limit = 10
+		with self.assertRaisesRegex(frappe.ValidationError, "Invoice Limit must be a non-negative integer"):
+			pr.get_unreconciled_entries()
+
+		# Invalid invoice limit string must raise ValidationError
+		pr.invoice_limit = "not-an-int"
+		with self.assertRaisesRegex(frappe.ValidationError, "Invoice Limit must be a non-negative integer"):
+			pr.get_unreconciled_entries()
+
+		# Negative payment limit must raise ValidationError
+		pr.invoice_limit = 10
+		pr.payment_limit = -1
+		with self.assertRaisesRegex(frappe.ValidationError, "Payment Limit must be a non-negative integer"):
+			pr.get_unreconciled_entries()
+
+		# Invalid payment limit string must raise ValidationError
+		pr.payment_limit = "not-an-int"
+		with self.assertRaisesRegex(frappe.ValidationError, "Payment Limit must be a non-negative integer"):
+			pr.get_unreconciled_entries()
+
+		# Zero limit should be accepted without error (fetches all entries)
+		pr.invoice_limit = 0
+		pr.payment_limit = 0
+		pr.get_unreconciled_entries()
+		self.assertEqual(pr.invoice_limit, 0)
+		self.assertEqual(pr.payment_limit, 0)
+
+		# Valid string integers should be normalized to int
+		pr.invoice_limit = "15"
+		pr.payment_limit = "25"
+		pr.get_unreconciled_entries()
+		self.assertEqual(pr.invoice_limit, 15)
+		self.assertEqual(pr.payment_limit, 25)
 
 
 def create_fiscal_year(company, year_start_date, year_end_date):

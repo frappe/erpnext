@@ -5,16 +5,20 @@
 
 from collections import defaultdict
 from functools import cached_property
+from types import SimpleNamespace
 
 import frappe
 from frappe import _
 from frappe.model.workflow import get_workflow_name
-from frappe.utils import flt, get_link_to_form, getdate
+from frappe.utils import flt, get_link_to_form, getdate, sanitize_html
 
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_accounting_dimensions
 from erpnext.buying.utils import update_last_purchase_rate
 from erpnext.stock.doctype.item.item import validate_item_uoms
-from erpnext.stock.doctype.packed_item.packed_item import make_packing_list
+from erpnext.stock.doctype.packed_item.packed_item import (
+	get_packed_items_of_order_rows,
+	make_packing_list,
+)
 from erpnext.stock.get_item_details import (
 	_get_bin_details,
 	get_conversion_factor,
@@ -40,6 +44,8 @@ class ChildItemUpdater:
 		self._blanket_order_change = defaultdict(float)
 		self._transacted_stock_qty: dict | None = None
 		self._rfqs_before_update: set[str] = set()
+		self._packed_items_before_update: dict = {}
+		self._projects_before_update: set[str] = set()
 
 	@cached_property
 	def _rows_with_kept_reservation(self) -> set[str]:
@@ -60,7 +66,17 @@ class ChildItemUpdater:
 
 		self._check_permissions("write")
 		self._validate_parent_status()
+		self._validate_rows_belong_to_parent(data)
+		self._validate_item_codes_unchanged(data)
+		self._validate_new_item_types(data)
 		self._validate_changed_uoms(data)
+
+		if self.parent_doctype == "Sales Order":
+			self._packed_items_before_update = get_packed_items_of_order_rows(
+				{row.name for row in self.parent.items}
+			)
+			# a removed row's project drops its amount too
+			self._projects_before_update = self.parent.get_projects()
 
 		if self.parent_doctype == "Quotation":
 			self._transacted_stock_qty = get_ordered_items(self.parent.name)
@@ -125,7 +141,7 @@ class ChildItemUpdater:
 						child_item.fg_item = d["fg_item"]
 
 				child_item.qty = flt(d.get("qty"))
-				child_item.description = d.get("description")
+				child_item.description = sanitize_html(d.get("description"))
 				update_child_item_rate_and_discount(
 					self.parent_doctype, child_item, d, self.allow_zero_qty, rate_unchanged=rate_unchanged
 				)
@@ -191,7 +207,7 @@ class ChildItemUpdater:
 		parent.set_total_in_words()
 
 		if self.parent_doctype == "Sales Order" and not parent.is_subcontracted:
-			make_packing_list(parent)
+			make_packing_list(parent, self._packed_items_before_update)
 			parent.set_gross_profit()
 		elif self.parent_doctype == "Quotation":
 			make_packing_list(parent)
@@ -199,6 +215,11 @@ class ChildItemUpdater:
 		frappe.get_cached_doc("Authorization Control").validate_approving_authority(
 			parent.doctype, parent.company, parent.base_grand_total, parent
 		)
+
+		if self.parent_doctype in ("Sales Order", "Quotation"):
+			parent.validate_max_discount()
+		if self.parent_doctype in ("Sales Order", "Purchase Order"):
+			parent.validate_maintain_same_rate()
 
 		if self.parent_doctype != "Supplier Quotation":
 			from erpnext.accounts.services.payment_schedule import PaymentScheduleService
@@ -229,6 +250,7 @@ class ChildItemUpdater:
 
 			if any_qty_changed or items_added_or_removed or any_conversion_factor_changed:
 				parent.update_prevdoc_status()
+				parent.warn_about_overflow()
 
 			parent.update_requested_qty()
 			parent.update_ordered_qty()
@@ -253,8 +275,10 @@ class ChildItemUpdater:
 			parent.validate_for_duplicate_items()
 			parent.validate_warehouse()
 			parent.update_reserved_qty()
-			parent.update_project()
+			parent.update_project(self._projects_before_update)
 			parent.update_prevdoc_status("submit", update_quotation_qty=True)
+			if any_qty_changed or items_added_or_removed or any_conversion_factor_changed:
+				parent.warn_about_overflow()
 			parent.update_delivery_status()
 
 		elif self.parent_doctype == "Supplier Quotation":
@@ -367,6 +391,39 @@ class ChildItemUpdater:
 			if quotation.valid_till and getdate(quotation.valid_till) < getdate():
 				frappe.throw(
 					_("Cannot update items of Quotation {0} because it has expired.").format(quotation.name)
+				)
+
+	def _validate_rows_belong_to_parent(self, data: list) -> None:
+		item_row_names = {row.name for row in self.parent.items}
+		for d in data:
+			if d.get("docname") and d.get("docname") not in item_row_names:
+				frappe.throw(
+					_("Item row {0} does not belong to {1} {2}.").format(
+						frappe.bold(d.get("docname")), _(self.parent_doctype), frappe.bold(self.parent.name)
+					)
+				)
+
+	def _validate_new_item_types(self, data: list) -> None:
+		"""Added rows must be items this order can sell or buy, as a normal save checks."""
+		from erpnext.controllers.buying_controller import validate_item_type
+
+		new_rows = SimpleNamespace(
+			items=[frappe._dict(item_code=d.get("item_code")) for d in data if not d.get("docname")]
+		)
+		if self.parent_doctype in ("Sales Order", "Quotation"):
+			validate_item_type(new_rows, "is_sales_item", "sales")
+		else:
+			validate_item_type(new_rows, "is_purchase_item", "purchase")
+
+	def _validate_item_codes_unchanged(self, data: list) -> None:
+		current_rows = {row.name: row for row in self.parent.items}
+		for d in data:
+			row = current_rows.get(d.get("docname"))
+			if row and d.get("item_code") and d.get("item_code") != row.item_code:
+				frappe.throw(
+					_(
+						"Row #{0}: Cannot change the item of an existing row from {1} to {2}. Remove the row and add a new one instead."
+					).format(row.idx, frappe.bold(row.item_code), frappe.bold(d.get("item_code")))
 				)
 
 	def _validate_changed_uoms(self, data: list) -> None:
@@ -565,6 +622,9 @@ def set_order_defaults(
 	child_item.warehouse = get_new_child_item_warehouse(p_doc, item, trans_item, child_doctype)
 	conversion_factor = flt(get_conversion_factor(item.item_code, child_item.uom).get("conversion_factor"))
 	child_item.conversion_factor = flt(trans_item.get("conversion_factor")) or conversion_factor
+	if "rate" not in trans_item:
+		set_rate_from_price_list(p_doc, child_item, trans_item)
+
 	child_item.price_list_rate = flt(trans_item.get("price_list_rate"))
 	child_item.update(_get_bin_details(child_item.item_code, child_item.warehouse, p_doc.get("company")))
 
@@ -575,6 +635,13 @@ def set_order_defaults(
 	set_child_tax_template_and_map(item, child_item, p_doc)
 	add_taxes_from_tax_template(child_item, p_doc)
 	return child_item
+
+
+def set_rate_from_price_list(p_doc, child_item, trans_item: dict) -> None:
+	"""Price a new row sent without a rate at its price list rate, as the Update Items dialog does."""
+	details = p_doc.fetch_item_details({**child_item.as_dict(), "qty": trans_item.get("qty")})
+	price_list_rate = flt(details.price_list_rate, child_item.precision("price_list_rate"))
+	trans_item["price_list_rate"] = trans_item["rate"] = price_list_rate
 
 
 def get_new_child_item_warehouse(p_doc, item, trans_item: dict, child_doctype: str) -> str | None:
@@ -627,7 +694,7 @@ def get_rows_with_kept_reservation(parent) -> set[str]:
 def validate_child_on_delete(row, parent, ordered_item=None) -> None:
 	"""Raise if a partially transacted child item is being deleted."""
 	if parent.doctype == "Sales Order":
-		if flt(row.delivered_qty):
+		if flt(row.delivered_qty) or flt(row.returned_qty):
 			frappe.throw(
 				_("Row #{0}: Cannot delete item {1} which has already been delivered").format(
 					row.idx, row.item_code
@@ -646,7 +713,7 @@ def validate_child_on_delete(row, parent, ordered_item=None) -> None:
 				).format(row.idx, row.item_code)
 			)
 
-	if parent.doctype == "Purchase Order" and flt(row.received_qty):
+	if parent.doctype == "Purchase Order" and (flt(row.received_qty) or flt(row.returned_qty)):
 		frappe.throw(
 			_("Row #{0}: Cannot delete item {1} which has already been received").format(
 				row.idx, row.item_code
@@ -664,26 +731,23 @@ def validate_child_on_delete(row, parent, ordered_item=None) -> None:
 		frappe.throw(_("Cannot delete an item which has been ordered"))
 
 
-def update_bin_on_delete(row, doctype: str) -> None:
-	"""Update bin quantities after a child item row is deleted."""
-	from erpnext.stock.stock_balance import (
-		get_indented_qty,
-		get_ordered_qty,
-		get_reserved_qty,
-		update_bin_qty,
-	)
+def update_bin_on_delete(rows, parent) -> None:
+	"""Update bin quantities after child item rows are deleted."""
+	row_names = [row.name for row in rows]
+	if parent.doctype == "Sales Order":
+		# covers a bundle row's components too
+		parent.update_reserved_qty(row_names)
+		return
 
-	qty_dict = {}
-
-	if doctype == "Sales Order":
-		qty_dict["reserved_qty"] = get_reserved_qty(row.item_code, row.warehouse)
-	else:
+	parent.update_ordered_qty(row_names)
+	# the request's warehouse, which the order row may have changed
+	request_items = {}
+	for row in rows:
 		if row.material_request_item:
-			qty_dict["indented_qty"] = get_indented_qty(row.item_code, row.warehouse)
-		qty_dict["ordered_qty"] = get_ordered_qty(row.item_code, row.warehouse)
+			request_items.setdefault(row.material_request, []).append(row.material_request_item)
 
-	if row.warehouse:
-		update_bin_qty(row.item_code, row.warehouse, qty_dict)
+	for material_request, items in request_items.items():
+		frappe.get_doc("Material Request", material_request).update_requested_qty(items)
 
 
 def validate_no_issued_proforma(rows) -> None:
@@ -703,6 +767,69 @@ def validate_no_issued_proforma(rows) -> None:
 			frappe.throw(
 				_("Row #{0}: Cannot delete item {1} which has an issued Proforma Invoice.").format(
 					row.idx, row.item_code
+				)
+			)
+
+
+def validate_no_linked_order(rows, parent, linked_doctype) -> None:
+	"""Raise if a row being deleted is linked by a draft or submitted `linked_doctype` row."""
+	if not rows:
+		return
+
+	link_field = frappe.scrub(parent.doctype)
+	linked_orders = dict(
+		frappe.get_all(
+			f"{linked_doctype} Item",
+			filters={
+				link_field: parent.name,
+				f"{link_field}_item": ["in", [row.name for row in rows]],
+				"docstatus": ["<", 2],
+			},
+			fields=[f"{link_field}_item", "parent"],
+			as_list=True,
+		)
+	)
+	for row in rows:
+		if linked_order := linked_orders.get(row.name):
+			frappe.throw(
+				_("Row #{0}: Cannot delete item {1} which is already ordered on {2} {3}.").format(
+					row.idx, row.item_code, _(linked_doctype), get_link_to_form(linked_doctype, linked_order)
+				)
+			)
+
+
+def validate_no_ordered_packed_item(rows, parent) -> None:
+	"""Raise if a Sales Order bundle row being deleted has a packed item on a draft or submitted Purchase Order."""
+	deleted_rows = {row.name for row in rows}
+	row_by_packed_item = {
+		packed.name: packed.parent_detail_docname
+		for packed in parent.get("packed_items")
+		if packed.parent_detail_docname in deleted_rows
+	}
+	if not row_by_packed_item:
+		return
+
+	purchase_orders = dict(
+		frappe.get_all(
+			"Purchase Order Item",
+			filters={
+				"sales_order": parent.name,
+				"sales_order_packed_item": ["in", list(row_by_packed_item)],
+				"docstatus": ["<", 2],
+			},
+			fields=["sales_order_packed_item", "parent"],
+			as_list=True,
+		)
+	)
+	ordered_rows = {row_by_packed_item[packed]: order for packed, order in purchase_orders.items()}
+	for row in rows:
+		if purchase_order := ordered_rows.get(row.name):
+			frappe.throw(
+				_("Row #{0}: Cannot delete item {1} which is already ordered on {2} {3}.").format(
+					row.idx,
+					row.item_code,
+					_("Purchase Order"),
+					get_link_to_form("Purchase Order", purchase_order),
 				)
 			)
 
@@ -735,6 +862,10 @@ def validate_and_delete_children(parent, data, ordered_item=None) -> bool:
 	if parent.doctype == "Sales Order":
 		validate_no_issued_proforma(deleted_children)
 		validate_no_kept_reservation(deleted_children, parent)
+		validate_no_linked_order(deleted_children, parent, "Purchase Order")
+		validate_no_ordered_packed_item(deleted_children, parent)
+	elif parent.doctype == "Purchase Order":
+		validate_no_linked_order(deleted_children, parent, "Sales Order")
 
 	for d in deleted_children:
 		validate_child_on_delete(d, parent, ordered_item)
@@ -756,8 +887,8 @@ def validate_and_delete_children(parent, data, ordered_item=None) -> bool:
 
 	if parent.doctype not in ("Quotation", "Supplier Quotation"):
 		parent.update_prevdoc_status()
-		for d in deleted_children:
-			update_bin_on_delete(d, parent.doctype)
+		if deleted_children:
+			update_bin_on_delete(deleted_children, parent)
 
 	return bool(deleted_children)
 

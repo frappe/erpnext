@@ -9,15 +9,18 @@ from frappe.utils.nestedset import get_descendants_of
 from pypika.terms import Bracket, LiteralValue
 
 import erpnext
+from erpnext.accounts.default_accounts import STOCK_RECEIVED_BUT_NOT_BILLED, get_default_account
 from erpnext.accounts.report.item_wise_sales_register.item_wise_sales_register import (
 	apply_order_by_conditions,
 	get_grouped_data,
 	get_tax_accounts,
 )
-from erpnext.accounts.report.utils import get_values_for_columns
+from erpnext.accounts.report.utils import get_values_for_columns, validate_date_range
 
 
 def execute(filters=None):
+	validate_date_range(filters)
+
 	return _execute(filters)
 
 
@@ -113,6 +116,11 @@ def _execute(filters=None, additional_table_columns=None):
 		return columns, get_grouped_data(filters, rows, tax_columns), None, None, None, 1
 
 	return columns, [row for _item, row in rows], None, None, None, 0
+
+
+def formatter(value, column, data, default_formatter):
+	"""Lets the server build the PDF; the print grid already bolds subtotal rows."""
+	return default_formatter(value, column, data)
 
 
 def get_columns(additional_table_columns, filters):
@@ -357,7 +365,10 @@ def get_items(filters, additional_table_columns):
 
 
 def get_aii_accounts():
-	return dict(frappe.get_all("Company", fields=["name", "stock_received_but_not_billed"], as_list=True))
+	return {
+		company: get_default_account(company, STOCK_RECEIVED_BUT_NOT_BILLED)
+		for company in frappe.get_all("Company", pluck="name")
+	}
 
 
 def get_purchase_receipts_against_purchase_order(item_list):

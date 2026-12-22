@@ -76,15 +76,18 @@ def build_budget_map(budget_records, filters):
 	Structure: {dimension_name: {account_name: {fiscal_year: {month_name: {"budget": amount, "actual": amount}}}}}
 	"""
 	budget_map = {}
+	distributions_by_budget = get_budget_distributions(budget_records)
+	actuals_by_dimension = {}
 
 	for budget in budget_records:
-		actual_amt = get_actual_transactions(budget.dimension, filters)
+		if budget.dimension not in actuals_by_dimension:
+			actuals_by_dimension[budget.dimension] = get_actual_transactions(budget.dimension, filters)
+
+		actual_amt = actuals_by_dimension[budget.dimension]
 		budget_map.setdefault(budget.dimension, {})
 		budget_map[budget.dimension].setdefault(budget.account, {})
 
-		budget_distributions = get_budget_distributions(budget)
-
-		for row in budget_distributions:
+		for row in distributions_by_budget.get(budget.name, []):
 			if not row.start_date or not row.end_date:
 				continue
 
@@ -169,13 +172,17 @@ def get_actual_transactions(dimension_name, filters):
 	return actual_transactions_map
 
 
-def get_budget_distributions(budget):
-	return frappe.get_all(
+def get_budget_distributions(budget_records):
+	distributions_by_budget = {}
+	for row in frappe.get_all(
 		"Budget Distribution",
-		filters={"parent": budget.name},
-		fields=["start_date", "end_date", "amount", "percent"],
+		filters={"parent": ["in", [budget.name for budget in budget_records]]},
+		fields=["parent", "start_date", "end_date", "amount", "percent"],
 		order_by="start_date asc",
-	)
+	):
+		distributions_by_budget.setdefault(row.parent, []).append(row)
+
+	return distributions_by_budget
 
 
 def get_months_in_range(start_date, end_date):

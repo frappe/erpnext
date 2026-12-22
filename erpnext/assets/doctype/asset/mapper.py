@@ -11,8 +11,8 @@ from frappe.utils import cint, cstr, flt, get_link_to_form
 from erpnext import _refuse
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimensions
 from erpnext.assets.doctype.asset.depreciation import (
+	_get_disposal_account_and_cost_center,
 	get_depreciation_accounts,
-	get_disposal_account_and_cost_center,
 )
 from erpnext.assets.doctype.asset_activity.asset_activity import add_asset_activity
 from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_schedule import (
@@ -23,11 +23,12 @@ from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_sched
 
 @frappe.whitelist()
 def make_sales_invoice(asset: str, item_code: str, company: str, sell_qty: int, serial_no: str | None = None):
+	frappe.has_permission("Asset", "read", asset, throw=True)
 	asset_doc = frappe.get_doc("Asset", asset)
 	si = frappe.new_doc("Sales Invoice")
 	si.company = company
 	si.currency = frappe.get_cached_value("Company", company, "default_currency")
-	disposal_account, depreciation_cost_center = get_disposal_account_and_cost_center(company)
+	disposal_account, depreciation_cost_center = _get_disposal_account_and_cost_center(company)
 	si.append(
 		"items",
 		{
@@ -169,21 +170,31 @@ def make_asset_movement(
 	if len(assets) == 0:
 		frappe.throw(_("At least one asset has to be selected."))
 
-	asset_movement = frappe.new_doc("Asset Movement")
-	asset_movement.purpose = purpose
-	for asset in assets:
-		asset["name"] = cstr(asset.get("name"))
-		if not asset["name"] or not frappe.has_permission("Asset", "select", doc=asset["name"]):
+	asset_names = [cstr(asset.get("name")) for asset in assets]
+	for name in asset_names:
+		if not name or not frappe.has_permission("Asset", "select", doc=name):
 			_refuse()
 
-		asset = frappe.get_doc("Asset", asset.get("name"))
-		asset_movement.company = asset.get("company")
+	asset_details = {
+		asset.name: asset
+		for asset in frappe.get_all(
+			"Asset",
+			filters={"name": ["in", asset_names]},
+			fields=["name", "company", "location", "custodian"],
+		)
+	}
+
+	asset_movement = frappe.new_doc("Asset Movement")
+	asset_movement.purpose = purpose
+	for name in asset_names:
+		asset = asset_details.get(name) or frappe.get_doc("Asset", name)
+		asset_movement.company = asset.company
 		asset_movement.append(
 			"assets",
 			{
-				"asset": asset.get("name"),
-				"source_location": asset.get("location"),
-				"from_employee": asset.get("custodian"),
+				"asset": asset.name,
+				"source_location": asset.location,
+				"from_employee": asset.custodian,
 			},
 		)
 

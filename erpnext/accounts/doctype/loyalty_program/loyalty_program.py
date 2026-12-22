@@ -42,8 +42,8 @@ class LoyaltyProgram(Document):
 		self.validate_lowest_tier()
 
 	def validate_lowest_tier(self):
-		tiers = sorted(self.collection_rules, key=lambda x: x.min_spent)
-		if tiers and tiers[0].min_spent != 0:
+		tiers = sorted(self.collection_rules, key=lambda x: flt(x.min_spent))
+		if tiers and flt(tiers[0].min_spent) != 0:
 			frappe.throw(
 				_(
 					"The lowest tier must have a minimum spent amount of 0. Customers need to be part of a tier as soon as they are enrolled in the program."
@@ -153,14 +153,13 @@ def get_loyalty_program_details(
 	return lp_details
 
 
-@frappe.whitelist()
+@frappe.whitelist(allow_website_user=True)
 def get_redeemption_factor(loyalty_program: str | None = None, customer: str | None = None):
-	# both call sites send only `loyalty_program`, so the calling form is the boundary; the customer branch stays guarded
-	if not (frappe.has_permission("Sales Invoice") or frappe.has_permission("POS Invoice")):
-		frappe.throw(_("Not permitted"), frappe.PermissionError)
-
-	if customer:
-		frappe.has_permission("Customer", doc=customer, throw=True)
+	if is_portal_user_of_customer(customer):
+		# the webshop order page asks for the factor of the user's own customer
+		loyalty_program = None
+	else:
+		validate_desk_access(customer)
 
 	customer_loyalty_program = None
 	if not loyalty_program:
@@ -172,8 +171,25 @@ def get_redeemption_factor(loyalty_program: str | None = None, customer: str | N
 		frappe.throw(_("Customer isn't enrolled in any Loyalty Program"))
 
 
+def is_portal_user_of_customer(customer: str | None) -> bool:
+	from erpnext.controllers.website_list_for_contact import get_parents_for_user
+
+	if not customer or "Customer" not in frappe.get_roles():
+		return False
+
+	return customer in get_parents_for_user("Customer")
+
+
+def validate_desk_access(customer: str | None) -> None:
+	# both desk call sites send only `loyalty_program`, so the calling form is the boundary
+	if not (frappe.has_permission("Sales Invoice") or frappe.has_permission("POS Invoice")):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+	if customer:
+		frappe.has_permission("Customer", doc=customer, throw=True)
+
+
 def validate_loyalty_points(ref_doc, points_to_redeem):
-	loyalty_program = None
 	posting_date = None
 
 	if ref_doc.doctype == "Sales Invoice":
@@ -181,10 +197,7 @@ def validate_loyalty_points(ref_doc, points_to_redeem):
 	else:
 		posting_date = today()
 
-	if hasattr(ref_doc, "loyalty_program") and ref_doc.loyalty_program:
-		loyalty_program = ref_doc.loyalty_program
-	else:
-		loyalty_program = frappe.db.get_value("Customer", ref_doc.customer, ["loyalty_program"])
+	loyalty_program = get_loyalty_program(ref_doc)
 
 	if (
 		loyalty_program
@@ -203,7 +216,7 @@ def validate_loyalty_points(ref_doc, points_to_redeem):
 		if points_to_redeem > loyalty_program_details.loyalty_points:
 			frappe.throw(_("You don't have enough Loyalty Points to redeem"))
 
-		loyalty_amount = flt(points_to_redeem * loyalty_program_details.conversion_factor)
+		loyalty_amount = get_loyalty_amount(loyalty_program, points_to_redeem)
 
 		total_amount = ref_doc.grand_total if ref_doc.is_rounded_total_disabled() else ref_doc.rounded_total
 		if loyalty_amount > total_amount:
@@ -223,3 +236,14 @@ def validate_loyalty_points(ref_doc, points_to_redeem):
 
 		elif ref_doc.doctype == "Sales Order":
 			return loyalty_amount
+
+
+def get_loyalty_program(ref_doc):
+	return ref_doc.get("loyalty_program") or frappe.db.get_value(
+		"Customer", ref_doc.customer, "loyalty_program"
+	)
+
+
+def get_loyalty_amount(loyalty_program, points_to_redeem):
+	conversion_factor = frappe.get_cached_value("Loyalty Program", loyalty_program, "conversion_factor")
+	return flt(points_to_redeem * conversion_factor)

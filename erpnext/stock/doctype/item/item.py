@@ -36,6 +36,7 @@ from erpnext.controllers.item_variant import (
 from erpnext.setup.doctype.uom.uom import validate_uoms_are_enabled
 from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.item.item_search import queue_item
+from erpnext.stock.doctype.item.item_series import validate_item_series
 from erpnext.stock.doctype.item_default.item_default import ItemDefault
 from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
@@ -218,6 +219,7 @@ class Item(Document):
 					queue="long",
 					timeout=600,
 					job_name=f"set_opening_stock_for_{self.name}",
+					enqueue_after_commit=True,
 				)
 				frappe.msgprint(
 					_(
@@ -239,6 +241,7 @@ class Item(Document):
 		self.validate_description()
 		self.add_default_uom_in_conversion_factor_table()
 		self.validate_conversion_factor()
+		self.validate_removed_uoms_not_in_item_price()
 		self.validate_item_type()
 		self.validate_naming_series()
 		if self.is_new():
@@ -341,7 +344,10 @@ class Item(Document):
 			if not exchange_rate:
 				return False
 
-			price_list_rate = price_list_rate / exchange_rate
+			price_list_rate = flt(
+				price_list_rate / exchange_rate,
+				frappe.get_precision("Item Price", "price_list_rate", currency),
+			)
 
 		frappe.get_doc(
 			{
@@ -502,26 +508,6 @@ class Item(Document):
 					)
 				)
 
-	def update_template_tables(self):
-		template = frappe.get_cached_doc("Item", self.variant_of)
-
-		# add item taxes from template
-		for d in template.get("taxes"):
-			self.append("taxes", d)
-
-		# copy re-order table if empty
-		if not self.get("reorder_levels"):
-			for d in template.get("reorder_levels"):
-				n = {}
-				for k in (
-					"warehouse",
-					"warehouse_reorder_level",
-					"warehouse_reorder_qty",
-					"material_request_type",
-				):
-					n[k] = d.get(k)
-				self.append("reorder_levels", n)
-
 	def validate_conversion_factor(self):
 		check_list = []
 		for d in self.get("uoms"):
@@ -539,23 +525,46 @@ class Item(Document):
 					_("Conversion factor for default Unit of Measure must be 1 in row {0}").format(d.idx)
 				)
 
+	def validate_removed_uoms_not_in_item_price(self):
+		"""An Item Price is per one of the Item's UOMs, so that UOM cannot be removed while one uses it."""
+		doc_before_save = self.get_doc_before_save()
+		if not doc_before_save:
+			return
+
+		removed_uoms = {d.uom for d in doc_before_save.uoms} - {d.uom for d in self.uoms}
+		if not removed_uoms:
+			return
+
+		item_price = frappe.db.get_value(
+			"Item Price",
+			{"item_code": self.name, "uom": ("in", list(removed_uoms))},
+			["name", "uom"],
+			as_dict=True,
+		)
+		if item_price:
+			frappe.throw(
+				_("UOM {0} cannot be removed from the Item as Item Price {1} uses it.").format(
+					bold(item_price.uom), get_link_to_form("Item Price", item_price.name)
+				)
+			)
+
 	def validate_item_type(self):
 		if self.has_serial_no == 1 and self.is_stock_item == 0 and not self.is_fixed_asset:
 			frappe.throw(_("'Has Serial No' cannot be 'Yes' for non-stock item"))
+
+		if not cint(self.is_stock_item):
+			for field in ("has_batch_no", "create_new_batch"):
+				if self.has_value_changed(field) or self.has_value_changed("is_stock_item"):
+					self.set(field, 0)
 
 		if self.has_serial_no == 0 and self.serial_no_series:
 			self.serial_no_series = None
 
 	def validate_naming_series(self):
+		validate_item_series(self)
+
 		for field in ["serial_no_series", "batch_number_series"]:
 			series = self.get(field)
-			if series and "#" in series and "." not in series:
-				frappe.throw(
-					_("Invalid naming series (. missing) for {0}").format(
-						frappe.bold(self.meta.get_field(field).label)
-					)
-				)
-
 			if self.is_new() and series:
 				obj = NamingSeries(series)
 				prefix = obj.get_prefix()
@@ -731,12 +740,19 @@ class Item(Document):
 			)
 
 		frappe.db.set_value("Item", new_name, "item_code", new_name)
+		self.rename_lead_time(new_name)
 
 		if merge:
 			self.set_last_purchase_rate(new_name)
 			self.recalculate_bin_qty(new_name)
 
 		queue_item(new_name, drop=old_name)
+
+	def rename_lead_time(self, new_name):
+		"""Keep Item Lead Time named after its item."""
+		lead_time = frappe.db.get_value("Item Lead Time", {"item_code": new_name})
+		if lead_time and lead_time != new_name:
+			frappe.rename_doc("Item Lead Time", lead_time, new_name, show_alert=False)
 
 	def delete_old_bins(self, old_name, new_name=None):
 		if not new_name:
@@ -774,7 +790,7 @@ class Item(Document):
 			"Note: To merge the items, create a separate Stock Reconciliation for the old item {0}"
 		).format(frappe.bold(old_name))
 
-		frappe.throw(_(msg), title=_("Cannot Merge"), exc=DataValidationError)
+		frappe.throw(msg, title=_("Cannot Merge"), exc=DataValidationError)
 
 	def validate_properties_before_merge(self, new_name):
 		# Validate properties before merging
@@ -786,8 +802,6 @@ class Item(Document):
 			"is_stock_item",
 			"has_serial_no",
 			"has_batch_no",
-			"has_variants",
-			"variant_of",
 		]
 		new_properties = [cstr(d) for d in frappe.db.get_value("Item", new_name, field_list)]
 
@@ -912,19 +926,7 @@ class Item(Document):
 		item_group = frappe.get_cached_doc("Item Group", self.item_group)
 		if item_group.item_group_defaults:
 			for item in item_group.item_group_defaults:
-				self.append(
-					"item_defaults",
-					{
-						"company": item.company,
-						"default_warehouse": item.default_warehouse,
-						"default_price_list": item.default_price_list,
-						"buying_cost_center": item.buying_cost_center,
-						"default_supplier": item.default_supplier,
-						"expense_account": item.expense_account,
-						"selling_cost_center": item.selling_cost_center,
-						"income_account": item.income_account,
-					},
-				)
+				self.append("item_defaults", frappe.copy_doc(item))
 		else:
 			defaults = frappe.defaults.get_defaults() or {}
 
@@ -938,19 +940,6 @@ class Item(Document):
 				self.append(
 					"item_defaults",
 					{"company": defaults.get("company"), "default_warehouse": defaults.default_warehouse},
-				)
-
-		if not self.taxes and item_group.taxes:
-			for tax in item_group.taxes:
-				self.append(
-					"taxes",
-					{
-						"item_tax_template": tax.item_tax_template,
-						"tax_category": tax.tax_category,
-						"valid_from": tax.valid_from,
-						"minimum_net_rate": tax.minimum_net_rate,
-						"maximum_net_rate": tax.maximum_net_rate,
-					},
 				)
 
 	def update_variants(self):
@@ -1140,8 +1129,11 @@ class Item(Document):
 		if not self.is_new():
 			check_stock_uom_with_bin(self.name, self.stock_uom)
 		if self.has_variants and not allow_different_uom:
-			for d in frappe.db.get_all("Item", filters={"variant_of": self.name}):
-				check_stock_uom_with_bin(d.name, self.stock_uom)
+			for d in frappe.db.get_all(
+				"Item", filters={"variant_of": self.name}, fields=["name", "stock_uom"]
+			):
+				if d.stock_uom != self.stock_uom:
+					check_stock_uom_with_bin(d.name, self.stock_uom)
 		if self.variant_of:
 			if not allow_different_uom:
 				template_uom = frappe.db.get_value("Item", self.variant_of, "stock_uom")
@@ -1264,6 +1256,7 @@ class Item(Document):
 		restricted_fields = (
 			"has_serial_no",
 			"is_stock_item",
+			"is_customer_provided_item",
 			"valuation_method",
 			"has_batch_no",
 		)
@@ -1530,48 +1523,26 @@ def validate_cancelled_item(item_code, docstatus=None):
 
 
 @frappe.request_cache
-def get_last_purchase_details(item_code, doc_name=None, conversion_rate=1.0):
-	"""returns last purchase details in stock uom"""
-	# get last purchase order item details
+def get_last_purchase_details(item_code, doc_name=None, conversion_rate=1.0, conversion_factor=1.0):
+	"""returns last purchase details per stock uom, or per the uom of `conversion_factor`"""
+	# the latest by date wins, a Purchase Order before a Receipt before an Invoice on the same date
+	last_purchases = []
+	for doctype in ("Purchase Order", "Purchase Receipt", "Purchase Invoice"):
+		if details := get_purchase_voucher_details(doctype, item_code, doc_name):
+			purchase_date = getdate(details[0].get("posting_date") or details[0].get("transaction_date"))
+			last_purchases.append((purchase_date, details[0]))
 
-	last_purchase_order = get_purchase_voucher_details("Purchase Order", item_code, doc_name)
+	if not last_purchases:
+		return frappe._dict()
 
-	# get last purchase receipt item details
-	last_purchase_receipt = get_purchase_voucher_details("Purchase Receipt", item_code, doc_name)
+	purchase_date, last_purchase = max(last_purchases, key=lambda purchase: purchase[0])
 
-	purchase_order_date = getdate(
-		last_purchase_order and last_purchase_order[0].transaction_date or "1900-01-01"
-	)
-	purchase_receipt_date = getdate(
-		last_purchase_receipt and last_purchase_receipt[0].posting_date or "1900-01-01"
-	)
-
-	if last_purchase_order and (purchase_order_date >= purchase_receipt_date or not last_purchase_receipt):
-		# use purchase order
-
-		last_purchase = last_purchase_order[0]
-		purchase_date = purchase_order_date
-
-	elif last_purchase_receipt and (purchase_receipt_date > purchase_order_date or not last_purchase_order):
-		# use purchase receipt
-		last_purchase = last_purchase_receipt[0]
-		purchase_date = purchase_receipt_date
-
-	else:
-		last_purchase_invoice = get_purchase_voucher_details("Purchase Invoice", item_code, doc_name)
-
-		if last_purchase_invoice:
-			last_purchase = last_purchase_invoice[0]
-			purchase_date = getdate(last_purchase.posting_date)
-		else:
-			return frappe._dict()
-
-	conversion_factor = flt(last_purchase.conversion_factor)
+	uom_factor = (flt(conversion_factor) or 1.0) / flt(last_purchase.conversion_factor)
 	out = frappe._dict(
 		{
-			"base_price_list_rate": flt(last_purchase.base_price_list_rate) / conversion_factor,
-			"base_rate": flt(last_purchase.base_rate) / conversion_factor,
-			"base_net_rate": flt(last_purchase.base_net_rate) / conversion_factor,
+			"base_price_list_rate": flt(last_purchase.base_price_list_rate) * uom_factor,
+			"base_rate": flt(last_purchase.base_rate) * uom_factor,
+			"base_net_rate": flt(last_purchase.base_net_rate) * uom_factor,
 			"discount_percentage": flt(last_purchase.discount_percentage),
 			"purchase_date": purchase_date,
 		}
@@ -1582,6 +1553,8 @@ def get_last_purchase_details(item_code, doc_name=None, conversion_rate=1.0):
 		{
 			"price_list_rate": out.base_price_list_rate / conversion_rate,
 			"rate": out.base_rate / conversion_rate,
+			# a rate above the price list rate is a margin, not a discount
+			"discount_amount": max(out.base_price_list_rate - out.base_rate, 0) / conversion_rate,
 			"base_rate": out.base_rate,
 			"base_net_rate": out.base_net_rate,
 		}
@@ -1609,6 +1582,9 @@ def get_purchase_voucher_details(doctype, item_code, document_name=None):
 		)
 		.where(parent_doc.docstatus == 1)
 		.where(child_doc.item_code == item_code)
+		# skipped when the last purchase rate is updated on submit
+		.where(child_doc.is_free_item == 0)
+		.where(parent_doc.is_internal_supplier == 0)
 	)
 
 	if document_name:
@@ -1933,6 +1909,32 @@ def validate_item_default_company_links(item_defaults: list[ItemDefault]) -> Non
 					)
 
 		validate_default_inventory_account(item_default)
+		validate_expense_pair_account_currency(item_default)
+
+
+def validate_expense_pair_account_currency(item_default: ItemDefault) -> None:
+	"""The expense pairs post the stock value in company currency, as the Company defaults do."""
+	company_currency = frappe.get_cached_value("Company", item_default.company, "default_currency")
+	for field in (
+		"purchase_expense_account",
+		"purchase_expense_contra_account",
+		"expenses_added_to_stock_account",
+		"expenses_added_to_stock_contra_account",
+	):
+		account = item_default.get(field)
+		if not account:
+			continue
+
+		if frappe.get_cached_value("Account", account, "account_currency") != company_currency:
+			frappe.throw(
+				_("Row #{0}: {1} {2} must be in the company currency {3}.").format(
+					item_default.idx,
+					_(item_default.meta.get_label(field)),
+					frappe.bold(account),
+					frappe.bold(company_currency),
+				),
+				title=_("Invalid Item Defaults"),
+			)
 
 
 def validate_default_inventory_account(item_default) -> None:
@@ -2164,10 +2166,5 @@ def get_default_warehouse_for_opening_stock(item, company: str, warehouse: str |
 
 
 def on_doctype_update():
-	if frappe.db.db_type == "postgres":
-		# The Item link-search (erpnext.controllers.queries.item_query) filters
-		# `item_code/item_name LIKE '%txt%'` -- a leading-wildcard LIKE no btree can serve. pg_trgm
-		# GIN indexes accelerate it. Item is read-heavy/write-light master data, so GIN maintenance
-		# cost is negligible. Postgres-only (`using` is a no-op on MariaDB, which has its own FULLTEXT).
-		frappe.db.add_index("Item", ["item_code"], using="gin_trgm")
-		frappe.db.add_index("Item", ["item_name"], using="gin_trgm")
+	for field in ("name", "item_code", "item_name", "item_group", "description", "customer_code"):
+		frappe.db.add_index("Item", [field], using="gin_trgm")

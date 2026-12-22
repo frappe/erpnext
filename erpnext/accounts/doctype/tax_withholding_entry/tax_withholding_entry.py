@@ -267,6 +267,7 @@ class TaxWithholdingEntry(Document):
 		}
 
 		if self.is_taxable_different:
+			self._validate_no_return_reversed_tax()
 			frappe.db.set_value(
 				DOCTYPE,
 				filters,
@@ -296,6 +297,51 @@ class TaxWithholdingEntry(Document):
 						"status": "Over Withheld",
 					},
 				)
+
+	def _validate_no_return_reversed_tax(self):
+		"""
+		A return against the taxable document reverses the tax this document withheld for it.
+		Cancelling would leave that reversal with no tax to reverse.
+		"""
+		if not self.withholding_amount or not frappe.get_meta(self.taxable_doctype).has_field(
+			"return_against"
+		):
+			return
+
+		returns = frappe.get_all(
+			self.taxable_doctype,
+			filters={"return_against": self.taxable_name, "is_return": 1, "docstatus": 1},
+			pluck="name",
+		)
+		if not returns:
+			return
+
+		reversed_in = frappe.get_all(
+			DOCTYPE,
+			filters={
+				"parenttype": self.taxable_doctype,
+				"parent": ["in", returns],
+				"tax_withholding_category": self.tax_withholding_category,
+				"withholding_amount": ["!=", 0],
+				"docstatus": 1,
+			},
+			pluck="parent",
+			distinct=True,
+		)
+		if not reversed_in:
+			return
+
+		frappe.throw(
+			_(
+				"Cannot cancel {0} {1} because it withheld tax for {2} {3}, and the return {4} reversed that tax. Cancel the return first."
+			).format(
+				_(self.withholding_doctype),
+				frappe.bold(self.withholding_name),
+				_(self.taxable_doctype),
+				frappe.bold(self.taxable_name),
+				", ".join(frappe.bold(name) for name in reversed_in),
+			)
+		)
 
 	def _handle_return_invoice_cancellation(self, filters):
 		# Get old entries that need adjustment - inspired by _adjust_against_old_entries
@@ -636,6 +682,10 @@ class TaxWithholdingController:
 			if row.tax.is_tax_withholding_account:
 				continue
 
+			# a Valuation charge is not billed by this party, it only adds to the stock value
+			if row.tax.get("category") == "Valuation":
+				continue
+
 			item._item_total_tax_amount = flt(item._item_total_tax_amount + row.amount, precision)
 
 	def _evaluate_thresholds(self):
@@ -786,7 +836,7 @@ class TaxWithholdingController:
 		category_withholding_map = self._get_category_withholding_map()
 		existing_taxes = {row.account_head: row for row in self.doc.taxes if row.is_tax_withholding_account}
 		precision = self.doc.precision("tax_amount", "taxes")
-		conversion_rate = self.get_conversion_rate()
+		conversion_rate = self.get_tax_row_conversion_rate()
 		add_deduct_tax = "Deduct"
 
 		if self.party_type == "Customer":
@@ -808,6 +858,7 @@ class TaxWithholdingController:
 				for_update = False
 
 			tax_row.add_deduct_tax = add_deduct_tax
+			tax_row._fixed_base_tax_amount = base_amount
 			# Set item-wise tax breakup for this tax row
 			self._set_item_wise_tax_for_tds(
 				tax_row, account_head, category_withholding_map, for_update=for_update
@@ -1178,15 +1229,19 @@ class TaxWithholdingController:
 
 	def _clear_existing_tax_amounts(self):
 		for row in self.doc.taxes:
-			if row.is_tax_withholding_account and row.tax_amount:
+			if row.is_tax_withholding_account:
 				row.tax_amount = 0
 				row.base_tax_amount_after_discount_amount = 0
+				row._fixed_base_tax_amount = None
 
 	def calculate_taxes_and_totals(self):
 		self.doc.calculate_taxes_and_totals()
 
 	def get_conversion_rate(self):
 		return self.doc.get("conversion_rate") or 1
+
+	def get_tax_row_conversion_rate(self):
+		return self.get_conversion_rate()
 
 	def on_validate(self):
 		if self._is_tax_withholding_applicable():
@@ -1245,6 +1300,10 @@ class PaymentTaxWithholding(TaxWithholdingController):
 			return self.doc.source_exchange_rate or 1
 		else:
 			return self.doc.target_exchange_rate or 1
+
+	def get_tax_row_conversion_rate(self):
+		# Advance Taxes and Charges rows are in company currency
+		return 1
 
 	def calculate_taxes_and_totals(self):
 		self.doc.apply_taxes()
@@ -1349,7 +1408,9 @@ class JournalTaxWithholding(TaxWithholdingController):
 			sum(
 				d.get(self.reverse_field) - d.get(self.party_field)
 				for d in self.doc.get("accounts")
-				if account_type_map.get(d.account) not in ("Tax", "Chargeable")
+				# GST and other taxes are not part of the base. "Chargeable" is the type of
+				# ordinary expense accounts too (Freight, Marketing), so it must stay in.
+				if account_type_map.get(d.account) != "Tax"
 				and d.account != self.party_account
 				and not d.get("is_tax_withholding_account")
 			),
@@ -1366,30 +1427,39 @@ class JournalTaxWithholding(TaxWithholdingController):
 
 	def update_tax_rows(self):
 		if not self._should_apply_tds():
-			self._cleanup_duplicate_tds_rows(None)
+			self._remove_tds_rows()
 			return
 
 		if self.has_multiple_parties:
 			frappe.throw(_("Cannot apply TDS against multiple parties in one entry"))
 
-		account_amount_map = self._calculate_account_wise_amount()
-
-		if not account_amount_map:
-			return
-
 		self._reset_existing_tds()
 
-		for account_head, tax_amount in account_amount_map.items():
+		tax_row = None
+		for account_head, tax_amount in self._calculate_account_wise_amount().items():
 			if not tax_amount:
 				continue
 
-			self._create_or_update_tds_row(account_head, tax_amount)
+			tax_row = self._create_or_update_tds_row(account_head, tax_amount)
 			self._update_party_amount(tax_amount, is_reversal=False)
+
+		# no tax is due now, so the row of an earlier save must go
+		if not tax_row:
+			self._cleanup_duplicate_tds_rows(None)
 
 		self._recalculate_totals()
 
 	def _should_apply_tds(self):
 		return self.doc.apply_tds and self.doc.voucher_type in ("Debit Note", "Credit Note")
+
+	def _remove_tds_rows(self):
+		"""Give the TDS of an earlier save back to the party and remove its row"""
+		if not (self.existing_tds_rows and self.party_row):
+			return
+
+		self._reset_existing_tds()
+		self._cleanup_duplicate_tds_rows(None)
+		self._recalculate_totals()
 
 	def _reset_existing_tds(self):
 		for row in self.existing_tds_rows:
@@ -1491,6 +1561,7 @@ class JournalTaxWithholding(TaxWithholdingController):
 		)
 
 		self._cleanup_duplicate_tds_rows(tax_row)
+		return tax_row
 
 	def _cleanup_duplicate_tds_rows(self, current_tax_row):
 		rows_to_remove = [
@@ -1508,15 +1579,12 @@ class JournalTaxWithholding(TaxWithholdingController):
 		self.doc.set_against_account()
 
 	def _is_tax_withholding_applicable(self):
-		if not self._should_apply_tds():
-			self.doc.tax_withholding_entries = []
-			return False
+		if self._should_apply_tds() and self.doc.tax_withholding_category:
+			return True
 
-		if not self.doc.tax_withholding_category:
-			self.doc.tax_withholding_entries = []
-			return False
-
-		return True
+		self.doc.tax_withholding_entries = []
+		self._remove_tds_rows()
+		return False
 
 	def _get_linked_payments(self):
 		"""Journal Entry doesn't have advances like invoices"""

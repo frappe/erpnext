@@ -7,9 +7,9 @@ from frappe import _, msgprint
 from frappe.model.meta import get_field_precision
 from frappe.query_builder.custom import ConstantColumn
 from frappe.utils import flt, getdate
-from frappe.utils.nestedset import get_descendants_of
 from pypika.terms import Bracket, LiteralValue, Order
 
+from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimension_filter_condition
 from erpnext.accounts.party import get_party_account
 from erpnext.accounts.report.utils import (
 	apply_common_conditions,
@@ -21,10 +21,13 @@ from erpnext.accounts.report.utils import (
 	get_query_columns,
 	get_taxes_query,
 	get_values_for_columns,
+	validate_date_range,
 )
 
 
 def execute(filters=None):
+	validate_date_range(filters)
+
 	return _execute(filters)
 
 
@@ -203,7 +206,13 @@ def get_in_invoice_receivable_credit(inv):
 	# amount the invoice settles against its own receivable, matching the invoice's GL entries
 	credit = flt(inv.loyalty_amount)  # loyalty redemption, POS or not
 	if inv.is_pos:  # POS payments and write-off credit the receivable only on POS invoices
-		credit += flt(inv.base_paid_amount) - flt(inv.base_change_amount) + flt(inv.base_write_off_amount)
+		credit += (
+			flt(inv.base_paid_amount)
+			- flt(inv.base_change_amount)
+			# change kept by the store (or extra change given) does not settle the invoice
+			- flt(inv.base_change_adjustment)
+			+ flt(inv.base_write_off_amount)
+		)
 	return credit
 
 
@@ -275,7 +284,14 @@ def get_columns(invoice_list, additional_table_columns, include_payments=False):
 				"options": "Project",
 				"width": 80,
 			},
-			{"label": _("Owner"), "fieldname": "owner", "fieldtype": "Data", "width": 100},
+			{
+				"label": _("Owner"),
+				"fieldname": "owner",
+				"fieldtype": "Link",
+				"options": "User",
+				"ignore_user_permissions": 1,
+				"width": 100,
+			},
 			{
 				"label": _("Sales Order"),
 				"fieldname": "sales_order",
@@ -490,6 +506,7 @@ def get_invoices(filters, additional_query_columns):
 			si.is_pos,
 			si.base_paid_amount,
 			si.base_change_amount,
+			si.base_change_adjustment,
 			si.base_write_off_amount,
 			si.loyalty_amount,
 			si.outstanding_amount,
@@ -507,14 +524,12 @@ def get_invoices(filters, additional_query_columns):
 			query = query.select(col)
 
 	if filters.get("customer"):
-		query = query.where(si.customer == filters.customer)
+		query = query.where(get_dimension_filter_condition(si.customer, filters.customer))
 
 	if filters.get("customer_group"):
-		customer_groups = [
-			filters.customer_group,
-			*get_descendants_of("Customer Group", filters.customer_group, ignore_permissions=True),
-		]
-		query = query.where(si.customer_group.isin(customer_groups))
+		query = query.where(
+			get_dimension_filter_condition(si.customer_group, filters.customer_group, "Customer Group")
+		)
 
 	query = get_conditions(filters, query, "Sales Invoice")
 	query = apply_common_conditions(
@@ -539,8 +554,12 @@ def get_conditions(filters, query, doctype):
 
 	if filters.get("mode_of_payment"):
 		payment_doc = frappe.qb.DocType("Sales Invoice Payment")
-		query = query.inner_join(payment_doc).on(parent_doc.name == payment_doc.parent)
-		query = query.where(payment_doc.mode_of_payment == filters.mode_of_payment).distinct()
+		query = query.left_join(payment_doc).on(
+			(parent_doc.name == payment_doc.parent) & (payment_doc.parenttype == doctype)
+		)
+		query = query.where(
+			get_dimension_filter_condition(payment_doc.mode_of_payment, filters.mode_of_payment)
+		).distinct()
 
 	return query
 
@@ -631,6 +650,8 @@ def get_invoice_so_dn_map(invoice_list):
 		fields=["parent", "sales_order", "delivery_note", "so_detail"],
 	)
 
+	delivery_notes_by_so_item = get_delivery_notes_by_so_item(si_items)
+
 	invoice_so_dn_map = {}
 	for d in si_items:
 		if d.sales_order:
@@ -642,12 +663,7 @@ def get_invoice_so_dn_map(invoice_list):
 		if d.delivery_note:
 			delivery_note_list = [d.delivery_note]
 		elif d.sales_order:
-			delivery_note_list = frappe.get_all(
-				"Delivery Note Item",
-				filters={"docstatus": 1, "so_detail": d.so_detail},
-				pluck="parent",
-				distinct=True,
-			)
+			delivery_note_list = delivery_notes_by_so_item.get(d.so_detail)
 
 		if delivery_note_list:
 			invoice_so_dn_map.setdefault(d.parent, frappe._dict()).setdefault(
@@ -655,6 +671,23 @@ def get_invoice_so_dn_map(invoice_list):
 			)
 
 	return invoice_so_dn_map
+
+
+def get_delivery_notes_by_so_item(si_items):
+	so_items = [d.so_detail for d in si_items if d.so_detail and d.sales_order and not d.delivery_note]
+	if not so_items:
+		return {}
+
+	delivery_notes_by_so_item = {}
+	for d in frappe.get_all(
+		"Delivery Note Item",
+		filters={"docstatus": 1, "so_detail": ["in", so_items]},
+		fields=["so_detail", "parent"],
+		distinct=True,
+	):
+		delivery_notes_by_so_item.setdefault(d.so_detail, []).append(d.parent)
+
+	return delivery_notes_by_so_item
 
 
 def get_invoice_cc_wh_map(invoice_list):
@@ -691,6 +724,7 @@ def get_mode_of_payments(invoice_list):
 		)
 
 		for d in inv_mop:
-			mode_of_payments.setdefault(d.parent, []).append(d.mode_of_payment)
+			if d.mode_of_payment:
+				mode_of_payments.setdefault(d.parent, []).append(d.mode_of_payment)
 
 	return mode_of_payments

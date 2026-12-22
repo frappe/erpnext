@@ -41,7 +41,7 @@ frappe.ui.form.on("Asset", {
 	},
 
 	setup: function (frm) {
-		frm.ignore_doctypes_on_cancel_all = ["Journal Entry"];
+		frm.ignore_doctypes_on_cancel_all = ["Journal Entry", "Asset Capitalization"];
 
 		frm.make_methods = {
 			"Asset Movement": () => {
@@ -188,9 +188,14 @@ frappe.ui.form.on("Asset", {
 					__("Actions")
 				);
 			} else if (frm.doc.status == "Scrapped") {
-				frm.add_custom_button(__("Restore Asset"), function () {
-					erpnext.asset.restore_asset(frm);
-				}).addClass("btn-primary");
+				frm.add_custom_button(
+					__("Restore Asset"),
+					function () {
+						erpnext.asset.restore_asset(frm);
+					},
+					null,
+					"primary"
+				);
 			}
 
 			if (await frm.events.should_show_accounting_ledger(frm)) {
@@ -224,6 +229,7 @@ frappe.ui.form.on("Asset", {
 			if (frm.doc.asset_type == "Composite Asset") {
 				frappe.call({
 					method: "erpnext.assets.doctype.asset.asset.has_active_capitalization",
+					type: "GET",
 					args: {
 						asset: frm.doc.name,
 					},
@@ -462,14 +468,15 @@ frappe.ui.form.on("Asset", {
 			}
 
 			let asset_depr_schedule_doc = (
-				await frappe.call(
-					"erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_schedule.get_asset_depreciation_schedule",
-					{
+				await frappe.call({
+					method: "erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_schedule.get_asset_depreciation_schedule",
+					type: "GET",
+					args: {
 						asset_name: frm.doc.name,
 						status: "Active",
 						finance_book: frm.doc.finance_books[0].finance_book || null,
-					}
-				)
+					},
+				})
 			).message;
 
 			$.each(asset_depr_schedule_doc.depreciation_schedule || [], function (i, v) {
@@ -503,10 +510,7 @@ frappe.ui.form.on("Asset", {
 			}
 
 			let depr_entries = (
-				await frappe.call({
-					method: "get_manual_depreciation_entries",
-					doc: frm.doc,
-				})
+				await frappe.call({ type: "QUERY", method: "get_manual_depreciation_entries", doc: frm.doc })
 			).message;
 
 			$.each(depr_entries || [], function (i, v) {
@@ -551,6 +555,7 @@ frappe.ui.form.on("Asset", {
 
 		frappe.call({
 			method: "erpnext.assets.doctype.asset.asset.get_item_details",
+			type: "GET",
 			args: {
 				item_code: item_code,
 				asset_category: frm.doc.asset_category,
@@ -759,8 +764,15 @@ frappe.ui.form.on("Asset", {
 	net_purchase_amount: function (frm) {
 		if (frm.doc.finance_books && frm.doc.finance_books.length) {
 			frm.doc.finance_books.forEach((d) => {
+				if (d.salvage_value_percentage) {
+					d.expected_value_after_useful_life = flt(
+						frm.doc.net_purchase_amount * (d.salvage_value_percentage / 100),
+						precision("net_purchase_amount")
+					);
+				}
 				frm.events.set_depreciation_rate(frm, d);
 			});
+			frm.refresh_field("finance_books");
 		} else if (frm.doc.item_code && frm.doc.calculate_depreciation && frm.doc.net_purchase_amount) {
 			frm.trigger("set_finance_book");
 		}
@@ -799,6 +811,7 @@ frappe.ui.form.on("Asset", {
 	set_values_from_purchase_doc: (frm, doctype) => {
 		frappe.call({
 			method: "erpnext.assets.doctype.asset.asset.get_values_from_purchase_doc",
+			type: "GET",
 			args: {
 				purchase_doc_name: frm.doc.purchase_receipt || frm.doc.purchase_invoice,
 				item_code: frm.doc.item_code,
@@ -829,24 +842,33 @@ frappe.ui.form.on("Asset", {
 	},
 
 	set_depreciation_rate: function (frm, row) {
+		if (row.depreciation_method === "Written Down Value" && row.is_rate_of_depreciation_entered) {
+			return;
+		}
+
 		if (
 			row.total_number_of_depreciations &&
 			row.frequency_of_depreciation &&
 			row.expected_value_after_useful_life
 		) {
 			frappe.call({
+				type: "QUERY",
 				method: "get_depreciation_rate",
 				doc: frm.doc,
 				args: row,
 				callback: function (r) {
 					if (r.message) {
-						frappe.flags.dont_change_rate = true;
-						frappe.model.set_value(
-							row.doctype,
-							row.name,
-							"rate_of_depreciation",
-							flt(r.message, precision("rate_of_depreciation", row))
-						);
+						const rate = flt(r.message, precision("rate_of_depreciation", row));
+						frappe.model
+							.set_value(row.doctype, row.name, "rate_of_depreciation", rate)
+							.then(() => {
+								frappe.model.set_value(
+									row.doctype,
+									row.name,
+									"is_rate_of_depreciation_entered",
+									0
+								);
+							});
 					}
 				},
 			});
@@ -931,11 +953,8 @@ frappe.ui.form.on("Asset Finance Book", {
 	},
 
 	rate_of_depreciation: function (frm, cdt, cdn) {
-		if (!frappe.flags.dont_change_rate) {
-			frappe.model.set_value(cdt, cdn, "expected_value_after_useful_life", 0);
-		}
-
-		frappe.flags.dont_change_rate = false;
+		const row = locals[cdt][cdn];
+		frappe.model.set_value(cdt, cdn, "is_rate_of_depreciation_entered", row.rate_of_depreciation ? 1 : 0);
 	},
 
 	depreciation_start_date: function (frm, cdt, cdn) {
@@ -960,7 +979,6 @@ erpnext.asset.scrap_asset = function (frm) {
 			},
 		],
 		size: "medium",
-		primary_action_label: "Submit",
 		primary_action(values) {
 			frappe.call({
 				args: {

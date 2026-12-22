@@ -1,7 +1,7 @@
 import frappe
 from frappe.desk.notifications import notify_mentions
 from frappe.model.document import Document
-from frappe.utils import cstr, now, today
+from frappe.utils import cstr, get_datetime, now, today
 from pypika import functions
 
 # pre-sales statuses an event today moves to Open; others (Converted, Lost, ...) are kept
@@ -14,22 +14,32 @@ def disable_opportunity_creation_on_contact_us_disabled(doc, method):
 
 
 def update_lead_phone_numbers(contact, method):
-	"""Copy the contact's primary phone and mobile number to its Lead, including ones cleared on edit."""
+	"""Copy the contact's phone and mobile number to its Lead, including ones cleared on edit."""
 	lead = contact.get_link_for("Lead")
-	numbers = {
-		field: contact.get(field) or ""
-		for field in ("phone", "mobile_no")
-		if contact.get(field) or (not contact.is_new() and contact.has_value_changed(field))
-	}
-	if not (lead and numbers):
+	if not (lead and (contact.phone_nos or had_phone_numbers(contact))):
 		return
 
+	numbers = get_lead_phone_numbers(contact)
 	current = frappe.db.get_value("Lead", lead, list(numbers), as_dict=True)
 	if changed := {
 		field: number for field, number in numbers.items() if (current.get(field) or "") != number
 	}:
 		frappe.db.set_value("Lead", lead, changed, update_modified=False)
 		link_existing_conversations_of_lead(lead)
+
+
+def get_lead_phone_numbers(contact) -> dict[str, str]:
+	"""The primary phone and mobile number, or the first number for both when none is marked primary."""
+	if contact.phone or contact.mobile_no or not contact.phone_nos:
+		return {"phone": contact.phone or "", "mobile_no": contact.mobile_no or ""}
+
+	first_number = contact.phone_nos[0].phone
+	return {"phone": first_number, "mobile_no": first_number}
+
+
+def had_phone_numbers(contact) -> bool:
+	previous = contact.get_doc_before_save()
+	return bool(previous and previous.phone_nos)
 
 
 def link_existing_conversations_of_lead(lead: str):
@@ -280,7 +290,7 @@ def open_leads_opportunities_based_on_todays_event():
 class CRMNote(Document):
 	@frappe.whitelist()
 	def add_note(self, note: str):
-		self.append("notes", {"note": note, "added_by": frappe.session.user, "added_on": now()})
+		self.append("notes", {"note": note})
 		self.save()
 		notify_mentions(self.doctype, self.name, note)
 
@@ -299,3 +309,39 @@ class CRMNote(Document):
 				self.remove(d)
 				break
 		self.save()
+
+	def set_note_authors(self):
+		saved_notes = {}
+		if previous := self.get_doc_before_save():
+			saved_notes = {cstr(row.name): row for row in previous.notes}
+
+		new_notes = []
+		for row in self.notes:
+			if saved := saved_notes.get(cstr(row.name)):
+				row.added_by, row.added_on = saved.added_by, saved.added_on
+			else:
+				new_notes.append(row)
+
+		lead_notes = self.get_lead_notes(new_notes)
+		for row in new_notes:
+			if not (row.added_by and row.added_on and get_note_key(row) in lead_notes):
+				row.added_by, row.added_on = frappe.session.user, now()
+
+	def get_lead_notes(self, new_notes: list[Document]) -> set[tuple]:
+		leads = self.get_source_leads()
+		if not (leads and any(row.added_by and row.added_on for row in new_notes)):
+			return set()
+
+		notes = frappe.get_all(
+			"CRM Note",
+			filters={"parenttype": "Lead", "parent": ("in", leads)},
+			fields=["note", "added_by", "added_on"],
+		)
+		return {get_note_key(note) for note in notes}
+
+	def get_source_leads(self) -> list[str]:
+		return []
+
+
+def get_note_key(row) -> tuple:
+	return (row.note, row.added_by, get_datetime(row.added_on))

@@ -7,8 +7,12 @@ from frappe.query_builder import Case
 from frappe.query_builder.functions import Coalesce, Min, Sum
 from frappe.utils import cstr
 
+from erpnext.accounts.report.utils import validate_date_range
+
 
 def execute(filters=None):
+	validate_date_range(filters)
+
 	columns, data = [], []
 	columns = get_columns(filters)
 	data = (
@@ -22,7 +26,14 @@ def execute(filters=None):
 def get_pos_columns():
 	return [
 		_("Date") + ":Date:80",
-		_("Owner") + ":Data:200",
+		{
+			"label": _("Owner"),
+			"fieldname": "owner",
+			"fieldtype": "Link",
+			"options": "User",
+			"ignore_user_permissions": 1,
+			"width": 200,
+		},
 		_("Payment Mode") + ":Data:240",
 		_("Sales and Returns") + ":Currency/currency:120",
 		_("Taxes") + ":Currency/currency:120",
@@ -38,7 +49,14 @@ def get_columns(filters):
 	else:
 		return [
 			_("Date") + ":Date:80",
-			_("Owner") + ":Data:200",
+			{
+				"label": _("Owner"),
+				"fieldname": "owner",
+				"fieldtype": "Link",
+				"options": "User",
+				"ignore_user_permissions": 1,
+				"width": 200,
+			},
 			_("Payment Mode") + ":Data:240",
 			_("Sales and Returns") + ":Currency/currency:120",
 			_("Taxes") + ":Currency/currency:120",
@@ -256,6 +274,7 @@ def get_pos_invoice_data(filters):
 		)
 		.where(a.docstatus == 1)
 		.groupby(a.owner, a.posting_date, t1.warehouse)
+		.orderby(a.owner, a.posting_date, t1.warehouse.isnotnull(), t1.warehouse)
 	)
 	query = apply_conditions(query, a, filters)
 
@@ -277,6 +296,7 @@ def get_sales_invoice_data(filters):
 		.where(a.docstatus == 1)
 		.where(a.name.isin(get_permitted_invoices()))
 		.groupby(a.owner, a.posting_date)
+		.orderby(a.owner, a.posting_date)
 	)
 	query = apply_conditions(query, a, filters)
 	return query.run(as_dict=True)
@@ -428,6 +448,7 @@ def get_mode_of_payment_details(filters):
 				Sum(t.paid_amount).as_("paid_amount"),
 			)
 			.groupby(t.owner, t.posting_date, t.mode_of_payment)
+			.orderby(t.owner, t.posting_date, t.mode_of_payment.isnotnull(), t.mode_of_payment)
 			.run(as_dict=True)
 		)
 

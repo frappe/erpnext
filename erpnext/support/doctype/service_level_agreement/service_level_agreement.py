@@ -845,7 +845,6 @@ def reset_service_level_agreement(doctype: str, docname: str, reason: str, user:
 			"comment_type": "Info",
 			"reference_doctype": doc.doctype,
 			"reference_name": doc.name,
-			"comment_email": frappe.session.user,
 			"content": f" resetted Service Level Agreement - {_(reason)}",
 		}
 	).insert(ignore_permissions=True)
@@ -1172,7 +1171,7 @@ def fail_agreement_if_overdue(doctype: str, name: str) -> None:
 	"""Rechecks the locked document, since a save or reset may have moved it after the query."""
 	doc = frappe.get_doc(doctype, name, for_update=True)
 	if is_overdue(doc):
-		doc.db_set("agreement_status", "Failed", notify=True)
+		doc.db_set("agreement_status", "Failed", update_modified=False, notify=True)
 
 
 def is_overdue(doc) -> bool:

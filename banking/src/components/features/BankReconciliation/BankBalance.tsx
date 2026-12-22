@@ -1,7 +1,8 @@
 import { useAtomValue, useSetAtom } from "jotai"
 import { bankRecClosingBalanceAtom, bankRecDateAtom, SelectedBank, selectedBankAccountAtom } from "./bankRecAtoms"
-import { FrappeConfig, FrappeContext, useFrappeGetDocCount, useFrappeGetDocList, useFrappePostCall, useSWRConfig } from "frappe-react-sdk"
+import { FrappeConfig, FrappeContext, useFrappeGetDocList, useFrappePostCall, useSWRConfig } from "frappe-react-sdk"
 import { BankTransaction } from "@/types/Accounts/BankTransaction"
+import { useDocCount } from "@/hooks/useDocCount"
 import { Progress } from "@/components/ui/progress"
 import { useGetAccountClosingBalance, useGetAccountClosingBalanceAsPerStatement, useGetAccountOpeningBalance, useGetUnreconciledTransactions } from "./utils"
 import { flt, formatCurrency } from "@/lib/numbers"
@@ -271,12 +272,12 @@ const ReconciledRow = () => {
 
     const dates = useAtomValue(bankRecDateAtom)
 
-    const { data: totalCount } = useFrappeGetDocCount<BankTransaction>('Bank Transaction', [
+    const { data: totalCount } = useDocCount<BankTransaction>('Bank Transaction', [
         ["bank_account", "=", bankAccount?.name ?? ''],
         ['docstatus', '=', 1],
         ['date', '<=', dates?.toDate],
         ['date', '>=', dates?.fromDate]
-    ], false, undefined, {
+    ], {
         revalidateOnFocus: false
     })
 

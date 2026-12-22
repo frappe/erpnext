@@ -27,8 +27,17 @@ class FixedAssetService:
 		if doc.doctype != "Sales Invoice":
 			return
 
+		seen_assets = set()
 		for item in doc.get("items"):
 			if item.is_fixed_asset:
+				if not doc.is_return and item.asset:
+					if item.asset in seen_assets:
+						frappe.throw(
+							_("Row #{0}: Asset {1} is already added in another row").format(
+								item.idx, item.asset
+							)
+						)
+					seen_assets.add(item.asset)
 				self._validate_fixed_asset_item(item)
 
 	def _validate_fixed_asset_item(self, item) -> None:
@@ -47,7 +56,15 @@ class FixedAssetService:
 		if doc.update_stock:
 			frappe.throw(_("'Update Stock' cannot be checked for fixed asset sale"))
 
-		asset_status, asset_docstatus = frappe.db.get_value("Asset", item.asset, ["status", "docstatus"])
+		asset_status, asset_docstatus, asset_item, asset_company = frappe.db.get_value(
+			"Asset", item.asset, ["status", "docstatus", "item_code", "company"]
+		)
+		if asset_item != item.item_code or asset_company != doc.company:
+			frappe.throw(
+				_("Row #{0}: Asset {1} is not an asset of Item {2} in Company {3}").format(
+					item.idx, item.asset, item.item_code, doc.company
+				)
+			)
 		if asset_docstatus == 0:
 			frappe.throw(_("Row #{0}: Asset {1} must be submitted").format(item.idx, item.asset))
 		if asset_status in ("Scrapped", "Cancelled", "Capitalized"):
@@ -69,6 +86,31 @@ class FixedAssetService:
 					item.idx, item.asset, frappe.format(last_depreciation_date, "Date")
 				)
 			)
+
+	def validate_return_cancellation(self) -> None:
+		"""Cancelling a return sells the asset again on the sale date, so no depreciation may be booked after it."""
+		doc = self.doc
+		if not doc.is_return or doc.is_internal_transfer():
+			return
+
+		sale_date = getdate(self.get_disposal_date())
+		for item in doc.get("items"):
+			if not item.is_fixed_asset or not item.asset:
+				continue
+
+			last_depreciation_date = get_last_depreciation_date(item.asset)
+			if last_depreciation_date and getdate(last_depreciation_date) > sale_date:
+				frappe.throw(
+					_(
+						"Row #{0}: Asset {1} has a depreciation entry dated {2}, after its sale date {3}. Cancel the depreciation entries made after the sale before you cancel this return."
+					).format(
+						item.idx,
+						get_link_to_form("Asset", item.asset),
+						frappe.format(last_depreciation_date, "Date"),
+						frappe.format(sale_date, "Date"),
+					),
+					title=_("Depreciation After Sale"),
+				)
 
 	def set_income_account_for_fixed_assets(self) -> None:
 		for item in self.doc.items:

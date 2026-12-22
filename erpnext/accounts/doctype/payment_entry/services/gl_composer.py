@@ -7,7 +7,7 @@ from frappe.utils import flt
 
 from erpnext.accounts.general_ledger import make_round_off_gle
 from erpnext.accounts.services.base_gl_composer import BaseGLComposer
-from erpnext.accounts.utils import get_account_currency, get_advance_payment_doctypes
+from erpnext.accounts.utils import get_account_currency, get_advance_payment_doctypes, get_voucher_values
 
 
 class PaymentEntryGLComposer(BaseGLComposer):
@@ -50,6 +50,20 @@ class PaymentEntryGLComposer(BaseGLComposer):
 			gle.setdefault("transaction_currency", doc.transaction_currency)
 			gle.setdefault("transaction_exchange_rate", doc.transaction_exchange_rate)
 
+	def get_invoice_cost_centers(self) -> dict:
+		"""Cost centers of referenced Sales Invoices, needed when the Payment Entry has none."""
+		if self.doc.cost_center:
+			return {}
+
+		return get_voucher_values(
+			[
+				(d.reference_doctype, d.reference_name)
+				for d in self.doc.get("references")
+				if d.reference_doctype == "Sales Invoice"
+			],
+			["cost_center"],
+		)
+
 	def add_party_gl_entries(self, gl_entries):
 		doc = self.doc
 		if not doc.party_account:
@@ -62,6 +76,7 @@ class PaymentEntryGLComposer(BaseGLComposer):
 			against_account = doc.paid_from
 
 		party_account_type = frappe.db.get_value("Party Type", doc.party_type, "account_type")
+		invoice_cost_centers = self.get_invoice_cost_centers()
 
 		party_gl_dict = self.get_gl_dict(
 			{
@@ -80,7 +95,8 @@ class PaymentEntryGLComposer(BaseGLComposer):
 			dr_or_cr = "credit" if doc.payment_type == "Receive" else "debit"
 			cost_center = doc.cost_center
 			if d.reference_doctype == "Sales Invoice" and not cost_center:
-				cost_center = frappe.db.get_value(d.reference_doctype, d.reference_name, "cost_center")
+				invoice = invoice_cost_centers.get((d.reference_doctype, d.reference_name), {})
+				cost_center = invoice.get("cost_center")
 
 			gle = party_gl_dict.copy()
 

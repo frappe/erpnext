@@ -16,6 +16,7 @@ from pypika import Order
 from pypika.analytics import RowNumber
 
 import erpnext
+from erpnext.accounts.report.utils import validate_date_range
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import StockClosing
 from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
@@ -46,13 +47,28 @@ SLEntry = dict[str, Any]
 
 
 def execute(filters: StockBalanceFilter | None = None):
+	validate_date_range(filters)
+
 	return StockBalanceReport(filters).run()
 
 
 def execute_snapshot_report(filters: StockBalanceFilter | None = None):
 	from erpnext.stock.report.stock_balance.stock_balance_snapshot import execute as execute_from_snapshot
 
+	validate_date_range(filters)
+
 	return execute_from_snapshot(filters)
+
+
+def formatter(value, column, data, default_formatter):
+	value = default_formatter(value, column, data)
+
+	if column.fieldname == "out_qty" and data.out_qty > 0:
+		value = f"<span style='color:red'>{value}</span>"
+	elif column.fieldname == "in_qty" and data.in_qty > 0:
+		value = f"<span style='color:green'>{value}</span>"
+
+	return value
 
 
 class StockBalanceReport:
@@ -421,20 +437,17 @@ class StockBalanceReport:
 			if childrens:
 				query = query.where(doctype.warehouse.isin(childrens))
 
-		data = query.run(as_dict=True)
-		if not data:
+		voucher_detail_nos = [row.voucher_detail_no for row in query.run(as_dict=True) if row.count == 1]
+		if not voucher_detail_nos:
 			return
 
-		for row in data:
-			if row.count != 1:
-				continue
-
-			sr_item = frappe.db.get_value(
-				"Stock Reconciliation Item", row.voucher_detail_no, ["current_qty", "qty"], as_dict=True
-			)
-
+		for sr_item in frappe.get_all(
+			"Stock Reconciliation Item",
+			filters={"name": ("in", voucher_detail_nos)},
+			fields=["name", "current_qty", "qty"],
+		):
 			if sr_item.qty and sr_item.current_qty:
-				self.stock_reco_voucher_wise_count[row.voucher_detail_no] = sr_item.current_qty
+				self.stock_reco_voucher_wise_count[sr_item.name] = sr_item.current_qty
 
 	def prepare_new_data(self):
 		if self.filters.get("show_stock_ageing_data"):
@@ -995,12 +1008,13 @@ def filter_items_with_no_transactions(
 				"project",
 				"stock_uom",
 				"company",
+				"val_rate",
 			]:
 				continue
 
 			val = flt(val, float_precision)
 			qty_dict[key] = val
-			if key != "val_rate" and val:
+			if val:
 				no_transactions = False
 
 		if no_transactions:

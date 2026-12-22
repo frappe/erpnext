@@ -6,6 +6,7 @@ frappe.listview_settings["Purchase Invoice"] = {
 	add_fields: [
 		"supplier",
 		"supplier_name",
+		"credit_to",
 		"base_grand_total",
 		"outstanding_amount",
 		"due_date",
@@ -19,12 +20,12 @@ frappe.listview_settings["Purchase Invoice"] = {
 	],
 	get_indicator(doc) {
 		if (doc.status == "Debit Note Issued") {
-			return [__(doc.status), "gray", "status,=," + doc.status];
+			return [__(doc.status, null, "Purchase Invoice"), "gray", "status,=," + doc.status];
 		}
 
 		if (flt(doc.outstanding_amount) > 0 && doc.docstatus == 1 && cint(doc.on_hold)) {
 			if (!doc.release_date) {
-				return [__("On Hold"), "darkgrey"];
+				return [__("On Hold", null, "Purchase Invoice"), "darkgrey"];
 			} else if (frappe.datetime.get_diff(doc.release_date, frappe.datetime.nowdate()) > 0) {
 				return [__("Temporarily on Hold"), "darkgrey"];
 			}
@@ -40,7 +41,11 @@ frappe.listview_settings["Purchase Invoice"] = {
 		};
 
 		if (status_colors[doc.status]) {
-			return [__(doc.status), status_colors[doc.status], "status,=," + doc.status];
+			return [
+				__(doc.status, null, "Purchase Invoice"),
+				status_colors[doc.status],
+				"status,=," + doc.status,
+			];
 		}
 	},
 
@@ -53,7 +58,7 @@ frappe.listview_settings["Purchase Invoice"] = {
 
 		if (frappe.model.can_create("Payment Entry")) {
 			listview.page.add_action_item(__("Payment"), () => {
-				erpnext.bulk_transaction_processing.create(listview, "Purchase Invoice", "Payment Entry");
+				erpnext.accounts.RecordPaymentDialog.record_from_list(listview);
 			});
 		}
 	},

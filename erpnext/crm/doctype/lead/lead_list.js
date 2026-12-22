@@ -1,6 +1,10 @@
 frappe.listview_settings["Lead"] = {
 	get_indicator: function (doc) {
-		var indicator = [__(doc.status), frappe.utils.guess_colour(doc.status), "status,=," + doc.status];
+		var indicator = [
+			__(doc.status, null, "Lead"),
+			frappe.utils.guess_colour(doc.status),
+			"status,=," + doc.status,
+		];
 		return indicator;
 	},
 	onload: function (listview) {

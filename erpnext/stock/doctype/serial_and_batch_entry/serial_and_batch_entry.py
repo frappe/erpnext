@@ -39,9 +39,9 @@ class SerialandBatchEntry(Document):
 		warehouse: DF.Link | None
 	# end: auto-generated types
 
-	pass
+	insert_in_bulk = True
 
 
 def on_doctype_update():
 	frappe.db.add_index("Serial and Batch Entry", ["warehouse", "batch_no", "posting_datetime"])
-	frappe.db.add_index("Serial and Batch Entry", ["warehouse", "serial_no", "posting_datetime"])
+	frappe.db.add_index("Serial and Batch Entry", ["serial_no", "posting_datetime"])

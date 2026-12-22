@@ -68,7 +68,8 @@ def make_purchase_receipt(
 
 		target.update(
 			{
-				"qty": ratio * sum(flt(item.qty) for item in sr_items),
+				# the job worker did the work on the units lost in process too
+				"qty": ratio * sum(flt(item.qty) + flt(item.process_loss_qty) for item in sr_items),
 				"rejected_qty": ratio * sum(flt(item.rejected_qty) for item in sr_items),
 				"warehouse": sr_items[0].warehouse,
 				"rejected_warehouse": next(
@@ -299,10 +300,10 @@ def validate_single_purchase_receipt(subcontracting_receipt, purchase_receipt=No
 
 def add_po_items_to_pr(scr_doc, target_doc):
 	fg_items = {(item.item_code, item.purchase_order): item.qty for item in scr_doc.items}
+	po_docs = {po_name: frappe.get_doc("Purchase Order", po_name) for _item_code, po_name in fg_items}
 
 	for (item_code, po_name), fg_qty in fg_items.items():
-		po_doc = frappe.get_doc("Purchase Order", po_name)
-		for item in po_doc.items:
+		for item in po_docs[po_name].items:
 			if item.fg_item != item_code:
 				continue
 

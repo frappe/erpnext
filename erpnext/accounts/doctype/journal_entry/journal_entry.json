@@ -8,6 +8,7 @@
  "doctype": "DocType",
  "document_type": "Document",
  "documentation": "https://docs.frappe.io/erpnext/user/manual/en/journal-entry",
+ "enable_upload_first_workflow": 1,
  "engine": "InnoDB",
  "field_order": [
   "entry_type_and_date",
@@ -104,6 +105,7 @@
    "default": "Journal Entry",
    "fieldname": "voucher_type",
    "fieldtype": "Select",
+   "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Entry Type",
    "oldfieldname": "voucher_type",
@@ -330,7 +332,8 @@
    "fieldtype": "Link",
    "label": "Inter Company Journal Entry Reference",
    "options": "Journal Entry",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "column_break98",
@@ -481,7 +484,8 @@
    "fieldtype": "Link",
    "label": "Stock Entry",
    "options": "Stock Entry",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "allow_on_submit": 1,
@@ -535,7 +539,8 @@
    "fieldtype": "Link",
    "label": "Reversal Of",
    "options": "Journal Entry",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "process_deferred_accounting",
@@ -670,6 +675,7 @@
  "icon": "notebook-pen",
  "idx": 176,
  "is_submittable": 1,
+ "link_display_mode": "Search",
  "links": [
   {
    "is_child_table": 1,
@@ -679,7 +685,7 @@
    "table_fieldname": "payment_entries"
   }
  ],
- "modified": "2026-09-30 23:24:44.044604",
+ "modified": "2026-12-18 15:27:02.419376",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Journal Entry",

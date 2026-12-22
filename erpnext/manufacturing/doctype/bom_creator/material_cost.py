@@ -19,7 +19,7 @@ class MaterialCost:
 		self.set_exchange_rates()
 		self.set_conversion_factors()
 		self.set_part_rates()
-		if self.design.track_semi_finished_goods:
+		if self.design.is_process_manufacturing:
 			self.design.raw_material_cost = self.get_operation_plan_cost()
 
 	def set_exchange_rates(self):
@@ -55,14 +55,12 @@ class MaterialCost:
 		stock_uoms = self.get_stock_uoms([row.item_code for row in rows])
 		for row in rows:
 			row.stock_uom = stock_uoms.get(row.item_code)
-			row.uom = row.uom or row.stock_uom
-			row.conversion_factor = (
-				1.0
-				if row.uom == row.stock_uom
-				else flt(uom_factors.get((row.item_code, row.uom))) or flt(row.conversion_factor) or 1.0
-			)
+			factor = flt(uom_factors.get((row.item_code, row.uom))) or flt(row.conversion_factor)
+			if not row.uom or row.uom == row.stock_uom or not factor:
+				row.uom, factor = row.stock_uom, 1.0
 
-			row.stock_qty = flt(row.qty) * flt(row.conversion_factor)
+			row.conversion_factor = factor
+			row.stock_qty = flt(row.qty) * factor
 
 	def set_part_rates(self):
 		self.bom_costs = self.get_bom_costs()
@@ -95,8 +93,9 @@ class MaterialCost:
 				)
 
 			row.amount = flt(row.rate) * flt(row.qty)
-			row.base_rate = flt(row.rate) * flt(self.design.conversion_rate or 1)
-			row.base_amount = flt(row.amount) * flt(self.design.conversion_rate or 1)
+			conversion_rate = flt(self.design.conversion_rate or 1)
+			row.base_rate = flt(flt(row.rate) * conversion_rate, row.precision("base_rate"))
+			row.base_amount = flt(flt(row.amount) * conversion_rate, row.precision("base_amount"))
 			cost += row.amount
 
 		return cost

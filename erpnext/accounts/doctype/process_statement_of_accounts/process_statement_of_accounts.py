@@ -7,7 +7,7 @@ import copy
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import add_days, add_months, format_date, getdate, today
+from frappe.utils import add_days, add_months, format_date, get_mail_sender, getdate, today
 from frappe.utils.jinja import validate_template
 from frappe.utils.pdf import get_pdf
 from frappe.www.printview import get_print_style
@@ -346,6 +346,7 @@ def get_html(doc, filters, entry, col, res, ageing):
 		if letter_head.get("footer"):
 			# nosemgrep: frappe-semgrep-rules.rules.security.frappe-ssti
 			letter_head["footer"] = frappe.render_template(letter_head["footer"], {"doc": doc})
+	# nosemgrep: frappe-semgrep-rules.rules.security.frappe-ssti -- template is a file path or a Print Format
 	html = frappe.render_template(
 		template_path,
 		{
@@ -543,7 +544,7 @@ def download_statements(document_name: str):
 		frappe.local.response.type = "download"
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def send_emails(document_name: str, from_scheduler: bool = False, posting_date: str | None = None):
 	doc = frappe.get_doc("Process Statement Of Accounts", document_name)
 	doc.check_permission()
@@ -565,7 +566,7 @@ def send_emails(document_name: str, from_scheduler: bool = False, posting_date: 
 			if doc.sender:
 				sender_email = frappe.db.get_value("Email Account", doc.sender, "email_id")
 			else:
-				sender_email = frappe.session.user
+				sender_email = get_mail_sender()
 
 			frappe.enqueue(
 				queue="short",
@@ -603,7 +604,7 @@ def send_emails(document_name: str, from_scheduler: bool = False, posting_date: 
 		return False
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def send_auto_email():
 	frappe.has_permission("Process Statement Of Accounts", throw=True)
 	for report, date_field in (("General Ledger", "to_date"), ("Accounts Receivable", "posting_date")):
