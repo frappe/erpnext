@@ -911,7 +911,6 @@ frappe.ui.form.on("Stock Entry", {
 					args: args,
 				},
 				callback: function (r) {
-					// skip a reply for an item or warehouse the row no longer has
 					if (
 						item.item_code !== args.item_code ||
 						(cstr(item.s_warehouse) || cstr(item.t_warehouse)) !== args.warehouse
@@ -950,7 +949,6 @@ frappe.ui.form.on("Stock Entry", {
 					},
 				},
 				callback: function (r) {
-					// skip a reply for an item or warehouse the row no longer has
 					if (
 						child.item_code !== item_code ||
 						(cstr(child.s_warehouse) || cstr(child.t_warehouse)) !== warehouse
@@ -1368,7 +1366,6 @@ frappe.ui.form.on("Stock Entry Detail", {
 	},
 });
 
-// true when the row has no rate or still has the rate the form fetched
 var is_fetched_basic_rate = function (item) {
 	return !flt(item.basic_rate) || flt(item.basic_rate) === flt(item.__fetched_basic_rate);
 };
