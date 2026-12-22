@@ -796,26 +796,28 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 		// Experimental: This will be removed once stability is achieved.
 		if (!frappe.boot.sysdefaults.use_legacy_js_reactivity) {
-			return this.enqueue_pricing_request(
-				() =>
-					frappe.call({
-						doc: doc,
-						method: "process_item_selection",
-						args: {
-							item_idx: item.idx,
-							reset_item_details: true,
-							parentfield: item.parentfield,
-							previous_item_code,
-						},
-						callback: function (r) {
-							if (!r.exc) {
-								me.frm.refresh_fields();
-								me.show_batch_dialog_if_required(item);
-							}
-						},
-					}),
-				item
-			);
+			const { name, item_code } = item;
+			return this.enqueue_pricing_request(() => {
+				if (item.name !== name) return;
+				// The preceding response may have synchronized an older item code into this row.
+				item.item_code = item_code;
+				return frappe.call({
+					doc: doc,
+					method: "process_item_selection",
+					args: {
+						item_idx: item.idx,
+						reset_item_details: true,
+						parentfield: item.parentfield,
+						previous_item_code,
+					},
+					callback: function (r) {
+						if (!r.exc) {
+							me.frm.refresh_fields();
+							me.show_batch_dialog_if_required(item);
+						}
+					},
+				});
+			}, item);
 		} else {
 			me.process_item_selection(doc, cdt, cdn, previous_item_code);
 		}
@@ -2621,6 +2623,11 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		return item_list;
 	}
 
+	get_pricing_response_row(details) {
+		const row = frappe.get_doc(details.doctype, details.name);
+		if (!details.priced_item_code || row?.item_code === details.priced_item_code) return row;
+	}
+
 	async _set_values_for_item_list(children, { preserve_rates, from_price_list } = {}) {
 		const items_rule_dict = {};
 		const gift_removals = [];
@@ -2629,7 +2636,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		const price_list_rows = [];
 
 		for (const child of children) {
-			const row = frappe.get_doc(child.doctype, child.name);
+			const row = this.get_pricing_response_row(child);
 			if (!row) continue;
 			const existing_pricing_rule = row.pricing_rules;
 			const preserve_rate = preserve_rates && !row.is_free_item;
@@ -2648,6 +2655,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 					![
 						"doctype",
 						"name",
+						"priced_item_code",
 						"remove_free_item",
 						"removed_free_item_rules",
 						"removed_same_item_gift_rules",
@@ -2833,7 +2841,9 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 				await this._set_values_for_item_list(children, { preserve_rates, from_price_list: true });
 				if (!preserve_rates) {
 					for (const row of children) {
-						this.apply_discount_on_item(row, row.doctype, row.name, "discount_percentage");
+						if (this.get_pricing_response_row(row)) {
+							this.apply_discount_on_item(row, row.doctype, row.name, "discount_percentage");
+						}
 					}
 				}
 			}

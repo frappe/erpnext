@@ -2794,9 +2794,12 @@ class TestPricingRule(ERPNextTestSuite):
 			"has_priority": 1,
 		}
 		make_item_pricing_rule(discount_percentage=10, priority="1", **mixed_fields)
-		make_item_pricing_rule(
+		gift_rule = make_item_pricing_rule(
 			price_or_product_discount="Product", free_item=gift, free_qty=1, priority="2", **mixed_fields
 		)
+		order_with_gift = frappe.get_doc(order.as_dict())
+		order_with_gift.process_item_selection(selected.idx)
+		self.assertEqual([row.item_code for row in order_with_gift.items if row.is_free_item], [gift])
 		user = frappe.get_doc(
 			doctype="User",
 			email="pr-sibling-item-permission@example.com",
@@ -2837,6 +2840,17 @@ class TestPricingRule(ERPNextTestSuite):
 					[gift] if can_read_gift else [],
 				)
 
+				if can_read_sibling and not can_read_gift:
+					with patch.dict(frappe.response, {"docs": []}):
+						run_doc_method(
+							"process_item_selection",
+							docs=frappe.as_json(order_with_gift),
+							args={"item_idx": selected.idx},
+						)
+						[existing] = frappe.response.docs
+					self.assertIn(gift_rule.name, frappe.parse_json(existing.items[1].pricing_rules))
+					self.assertEqual([row.item_code for row in existing.items if row.is_free_item], [gift])
+
 				legacy_args = order.as_dict()
 				legacy_args.price_list = order.selling_price_list
 				legacy_args["items"] = [{**selected.as_dict(), "child_docname": selected.name}]
@@ -2850,6 +2864,7 @@ class TestPricingRule(ERPNextTestSuite):
 						[selected.name, sibling.name] if can_read_sibling else [selected.name],
 					)
 					if can_read_sibling:
+						self.assertEqual(updates[1].priced_item_code, sibling.item_code)
 						self.assertEqual(updates[1].discount_percentage, 10)
 						self.assertEqual(
 							[row["item_code"] for row in updates[1].free_item_data],
@@ -2997,6 +3012,13 @@ class TestPricingRule(ERPNextTestSuite):
 				self.assertEqual(
 					[(row.item_code, row.qty) for row in order.items if row.is_free_item], expected_gifts
 				)
+				if optional and shared_gift:
+					new_gift = next(
+						row for row in order.items if row.is_free_item and row.item_code == new_item
+					)
+					order.remove(new_gift)
+					order.process_item_selection(selected.idx, reset_item_details=True)
+					self.assertEqual([row.item_code for row in order.items if row.is_free_item], [old_item])
 
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 1})
 	def test_sibling_cross_item_discount_applies_only_to_its_targets(self):
