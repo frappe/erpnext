@@ -960,10 +960,7 @@ frappe.ui.form.on("Stock Entry", {
 					if (!r.exc) {
 						let fields = ["actual_qty", "basic_rate"];
 						// keep a receipt rate the user typed, refresh one the form fetched
-						if (
-							frm.doc.purpose == "Material Receipt" &&
-							(child.set_basic_rate_manually || !is_fetched_basic_rate(child))
-						) {
+						if (frm.doc.purpose == "Material Receipt" && !is_fetched_basic_rate(child)) {
 							fields = ["actual_qty"];
 						} else {
 							child.__fetched_basic_rate = flt(r.message.basic_rate);
