@@ -429,6 +429,9 @@ class SalesInvoice(SellingController):
 		self.validate_against_pick_list_items()
 		self.set_serial_and_batch_bundle_from_pick_list()
 		self.update_packing_list()
+		# a consolidated invoice posts returns the POS already took back
+		if self.update_stock and not self.is_consolidated:
+			self.validate_putaway_capacity()
 		self.set_billing_hours_and_amount()
 		self.update_timesheet_billing_for_project()
 		self.set_status()
