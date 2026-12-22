@@ -5825,6 +5825,42 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		self.assertEqual(scr.supplied_items[0].inv_site, "Site 1")
 
+	def test_mandatory_inventory_dimension_of_supplied_items_is_checked_on_submit(self):
+		from erpnext.stock.doctype.inventory_dimension.test_inventory_dimension import (
+			create_inventory_dimension,
+		)
+
+		create_inventory_dimension(
+			apply_to_all_doctypes=1,
+			dimension_name="Inv Site",
+			reference_document="Inv Site",
+			document_type="Inv Site",
+		)
+		set_backflush_based_on("BOM")
+
+		sco = get_subcontracting_order()
+		rm_items = get_rm_items(sco.supplied_items)
+		itemwise_details = make_stock_in_entry(rm_items=rm_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name,
+			rm_items=rm_items,
+			itemwise_details=copy.deepcopy(itemwise_details),
+		)
+
+		dimension = frappe._dict(name="Inv Site", source_fieldname="inv_site", reqd=1)
+		with patch(
+			"erpnext.controllers.stock_controller.get_mandatory_inventory_dimensions",
+			return_value=[dimension],
+		):
+			scr = make_subcontracting_receipt(sco.name)
+			scr.items[0].inv_site = "Site 1"
+			scr.save()
+
+			self.assertTrue(scr.supplied_items)
+			self.assertRaisesRegex(
+				frappe.ValidationError, "is mandatory for the Inventory Dimension", scr.submit
+			)
+
 	def make_amount_distributed_receipt_with_rejected_qty(self):
 		service_items = [
 			{
