@@ -7,7 +7,7 @@ from datetime import timedelta
 
 import frappe
 from frappe import _, bold, json, msgprint
-from frappe.model.docstatus import DocStatus
+from frappe.core.doctype.submission_queue.submission_queue import queue_submission
 from frappe.permissions import get_allowed_docs_for_doctype, get_user_permissions
 from frappe.query_builder import Criterion
 from frappe.query_builder.functions import IfNull, Sum
@@ -1602,28 +1602,14 @@ class StockReconciliation(StockController):
 		return previous_sle[0] if previous_sle else frappe._dict()
 
 	def submit(self):
-		if len(self.items) > 100:
-			# the background job loads the document from the database, so save the current version
-			self.check_permission("submit")
-			self.docstatus = DocStatus.draft()
-			self.save()
-			msgprint(
-				_(
-					"The task has been enqueued as a background job. In case there is any issue on processing in background, the system will add a comment about the error on this Stock Reconciliation and revert to the Draft stage"
-				)
-			)
-			self.queue_action("submit", timeout=4600)
+		if len(self.items) > 100 and not self.meta.queue_in_background:
+			queue_submission(self, "_submit")
 		else:
 			self._submit()
 
 	def cancel(self):
-		if len(self.items) > 100:
-			msgprint(
-				_(
-					"The task has been enqueued as a background job. In case there is any issue on processing in background, the system will add a comment about the error on this Stock Reconciliation and revert to the Submitted stage"
-				)
-			)
-			self.queue_action("cancel", timeout=2000)
+		if len(self.items) > 100 and not self.meta.queue_in_background:
+			queue_submission(self, "_cancel")
 		else:
 			self._cancel()
 
