@@ -41,12 +41,14 @@ def get_batch_rows_condition(table, warehouse, batches):
 
 
 def get_monthly_batch_totals(item_code, warehouse, batches, from_date=None, to_date=None):
+	"""The rows of one bundle are window peers, so the running batch qty changes once per bundle, as
+	posting counts it, not once per serial no row."""
 	entry = frappe.qb.DocType("Serial and Batch Entry")
 	year, month = get_month_terms(entry.posting_datetime)
 	running_qty = (
 		analytics.Sum(entry.qty)
 		.over(entry.batch_no)
-		.orderby(entry.posting_datetime, entry.creation, entry.name)
+		.orderby(entry.posting_datetime, entry.creation, entry.parent)
 		.as_("running_qty")
 	)
 	ordered = (

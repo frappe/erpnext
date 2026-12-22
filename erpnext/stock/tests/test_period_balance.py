@@ -324,6 +324,27 @@ class TestPeriodBalance(ERPNextTestSuite):
 			)[0]
 			self.assertEqual(closing, total)
 
+	@ERPNextTestSuite.change_settings("Stock Reposting Settings", PERIOD_ON)
+	def test_batch_min_qty_counts_a_serial_receipt_once_per_bundle(self):
+		item_code = make_item(
+			properties={
+				"has_serial_no": 1,
+				"serial_no_series": "TPB-SB-.####",
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TPB-SBB-.####",
+			}
+		).name
+		make_stock_entry(item_code=item_code, target=WAREHOUSE, qty=2, basic_rate=100)
+
+		min_qty = frappe.get_all(
+			"Stock Period Balance",
+			filters={"item_code": item_code, "warehouse": WAREHOUSE, "batch_no": ("!=", "")},
+			pluck="min_qty",
+		)
+		self.assertEqual(min_qty, [2])
+		self.assertEqual(verify_period_balances(item_code), [])
+
 	@ERPNextTestSuite.change_settings("Stock Settings", NEGATIVE_STOCK_OFF)
 	@ERPNextTestSuite.change_settings("Stock Reposting Settings", PERIOD_ON)
 	def test_dimension_period_balances_match_ledger_and_check_negative_stock(self):
