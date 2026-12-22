@@ -1773,12 +1773,13 @@ class StockController(AccountsController):
 
 			fieldnames = self.get_dimension_fieldnames(row, sl_dict, dimension)
 			value = next((row.get(fieldname) for fieldname in fieldnames if row.get(fieldname)), None)
+			# a value already set, such as the project of the row, comes before the parent value
+			value = value or sl_dict.get(dimension.target_fieldname)
 			if not value:
 				value = get_parent_dimension_value(self, dimension.fetch_from_parent)
 				if value and self.docstatus == 1:
 					row.db_set(fieldnames[0], value)
 
-			# an empty dimension keeps the value already set, such as the project of the document
 			if value:
 				sl_dict[dimension.target_fieldname] = value
 
