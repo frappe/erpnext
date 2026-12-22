@@ -29,6 +29,9 @@ from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_accounting_dimensions,
 	get_dimensions,
 )
+from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
+	delete_loyalty_point_entries,
+)
 from erpnext.accounts.doctype.pricing_rule.utils import (
 	apply_pricing_rule_for_free_items,
 	apply_pricing_rule_on_transaction,
@@ -562,6 +565,7 @@ class AccountsController(TransactionBase):
 			frappe.qb.from_(sle).delete().where(
 				(sle.voucher_type == self.doctype) & (sle.voucher_no == self.name)
 			).run()
+			delete_loyalty_point_entries(self.doctype, self.name)
 
 			self._remove_advance_payment_ledger_entries()
 

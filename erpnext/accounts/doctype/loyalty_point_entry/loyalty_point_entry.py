@@ -138,6 +138,10 @@ def validate_lots_not_used(voucher_type: str, voucher_no: str) -> None:
 	)
 
 
+def delete_loyalty_point_entries(voucher_type: str, voucher_no: str) -> None:
+	frappe.db.delete("Loyalty Point Entry", {"voucher_type": voucher_type, "voucher_no": voucher_no})
+
+
 def set_as_cancel(voucher_type: str, voucher_no: str) -> None:
 	lpe = frappe.qb.DocType("Loyalty Point Entry")
 	(
