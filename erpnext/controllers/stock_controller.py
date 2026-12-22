@@ -1712,7 +1712,7 @@ class StockController(AccountsController):
 		):
 			return
 
-		for table_field in ["items", "packed_items", "supplied_items"]:
+		for table_field in STOCK_ITEM_TABLES:
 			# supplied rows are rebuilt on every save, so the user fills their dimensions before submit
 			if table_field == "supplied_items" and self.docstatus == 0:
 				continue
