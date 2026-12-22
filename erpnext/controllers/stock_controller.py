@@ -1732,6 +1732,10 @@ class StockController(AccountsController):
 
 		child_meta = frappe.get_meta(child_doctype)
 		for dimension in dimensions:
+			# the ledger entries take the parent value when the row has none
+			if get_parent_dimension_value(self, dimension.fetch_from_parent):
+				continue
+
 			mandatory_fields = get_mandatory_dimension_fields(child_doctype, dimension)
 			for row in rows:
 				if not self.is_service_item_row(row):
