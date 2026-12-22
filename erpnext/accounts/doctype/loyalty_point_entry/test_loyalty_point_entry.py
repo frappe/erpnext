@@ -22,7 +22,9 @@ from erpnext.patches.v16_0.align_loyalty_point_entry_with_ledgers import (
 	set_company_in_programs,
 	submit_entries,
 )
+from erpnext.selling.doctype.sales_order.mapper import make_delivery_note, make_sales_invoice
 from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+from erpnext.stock.doctype.delivery_note.mapper import make_sales_invoice as make_invoice_from_delivery_note
 from erpnext.tests.utils import ERPNextTestSuite, change_settings
 
 
@@ -606,6 +608,36 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 		self.assertEqual([row.payment_amount for row in invoice.payment_schedule], [9950])
 		self.assertEqual([row.payment_amount for row in self.make_return(invoice).payment_schedule], [-9950])
 
+	def test_partial_invoices_redeem_the_points_of_an_order_once(self):
+		order = self.make_web_order(points=50, qty=2)
+
+		first_invoice = make_sales_invoice(order.name)
+		first_invoice.items[0].qty = 1
+		first_invoice.insert().submit()
+		self.assertEqual(first_invoice.loyalty_points, 50)
+
+		self.assertFalse(make_sales_invoice(order.name).redeem_loyalty_points)
+		# the open half of the order holds nothing any more
+		self.make_invoice(qty=1, redeem=self.get_points())
+		self.assertFalse(frappe.copy_doc(order, ignore_no_copy=False).loyalty_points)
+
+	def test_one_invoice_redeems_the_points_of_all_its_orders(self):
+		orders = [self.make_web_order(points=30), self.make_web_order(points=40)]
+
+		invoice = make_sales_invoice(orders[0].name)
+		invoice = make_sales_invoice(orders[1].name, target_doc=invoice)
+
+		self.assertEqual(invoice.loyalty_points, 70)
+
+	def test_invoice_of_a_delivered_order_redeems_its_points(self):
+		order = self.make_web_order(points=50)
+		delivery_note = make_delivery_note(order.name)
+		delivery_note.insert().submit()
+
+		invoice = make_invoice_from_delivery_note(delivery_note.name)
+
+		self.assertEqual((invoice.redeem_loyalty_points, invoice.loyalty_points), (1, 50))
+
 	def test_deleted_invoice_deletes_its_points_rows(self):
 		invoice = self.make_invoice(qty=1)
 		invoice.cancel()
@@ -614,6 +646,12 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 			frappe.delete_doc("Sales Invoice", invoice.name)
 
 		self.assertFalse(frappe.db.exists("Loyalty Point Entry", {"voucher_no": invoice.name}))
+
+	def make_web_order(self, points, qty=1):
+		self.add_points(points)
+		order = make_sales_order(customer=self.customer, qty=qty, rate=1000)
+		order.db_set({"order_type": "Shopping Cart", "loyalty_points": points, "loyalty_amount": points})
+		return order
 
 	def get_rows(self, invoice):
 		return sorted(

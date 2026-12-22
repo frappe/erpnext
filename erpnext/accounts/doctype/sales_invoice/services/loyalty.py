@@ -20,7 +20,11 @@ from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
 	validate_lots_not_used,
 )
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
+	get_amount_payable_by_points,
+	get_loyalty_amount,
+	get_loyalty_program,
 	get_loyalty_program_details_with_points,
+	get_points_left_in_orders,
 	get_whole_points,
 	is_loyalty_program_enabled,
 	set_customer_tier,
@@ -99,6 +103,23 @@ class LoyaltyService:
 	def delete_loyalty_point_entry(self) -> None:
 		# the old name, kept for apps that call it; rows are reversed now, not deleted
 		self.reverse_loyalty_point_entries()
+
+	def set_points_of_orders(self) -> None:
+		"""Redeem the points that the Shopping Cart orders of the invoice still hold."""
+		doc = self.doc
+		orders = {row.sales_order for row in doc.items if row.get("sales_order")}
+		points = get_points_left_in_orders(orders, include_drafts=True, exclude_invoice=doc.name)
+		if not points:
+			return
+
+		loyalty_program = get_loyalty_program(doc)
+		conversion_factor = frappe.get_cached_value("Loyalty Program", loyalty_program, "conversion_factor")
+		points = min(points, get_whole_points(get_amount_payable_by_points(doc), conversion_factor))
+		if points > 0:
+			doc.redeem_loyalty_points = 1
+			doc.loyalty_points = points
+			# advances are allocated next, and they cover only what the points do not
+			doc.loyalty_amount = get_loyalty_amount(loyalty_program, points)
 
 	def is_return_of_invoice(self) -> bool:
 		return bool(self.doc.is_return and self.doc.return_against)

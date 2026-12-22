@@ -14,6 +14,7 @@ from frappe.query_builder import Case
 from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, cint, flt, getdate, nowdate, strip_html
 
+from erpnext.accounts.doctype.sales_invoice.services.loyalty import LoyaltyService
 from erpnext.accounts.party import CROSS_PARTY_FIELD_NO_MAP, get_party_account
 from erpnext.buying.utils import check_on_hold_or_closed_status, get_qty_to_order
 from erpnext.controllers.item_close import is_bundle_of_closed_row
@@ -531,10 +532,7 @@ def make_sales_invoice(
 		if target.company_address:
 			target.update(get_fetch_values("Sales Invoice", "company_address", target.company_address))
 
-		# set the redeem loyalty points if provided via shopping cart
-		if source.loyalty_points and source.order_type == "Shopping Cart":
-			target.redeem_loyalty_points = 1
-			target.loyalty_points = source.loyalty_points
+		LoyaltyService(target).set_points_of_orders()
 
 		target.debit_to = get_party_account("Customer", source.customer, source.company)
 

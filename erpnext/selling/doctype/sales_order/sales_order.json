@@ -887,6 +887,7 @@
    "hide_days": 1,
    "hide_seconds": 1,
    "label": "Loyalty Points",
+   "no_copy": 1,
    "read_only": 1
   },
   {
@@ -896,6 +897,7 @@
    "hide_days": 1,
    "hide_seconds": 1,
    "label": "Loyalty Amount",
+   "no_copy": 1,
    "options": "Company:company:default_currency",
    "print_hide": 1,
    "read_only": 1
@@ -1829,7 +1831,7 @@
  "is_submittable": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-11-16 04:16:51.560603",
+ "modified": "2026-12-22 23:55:26.187536",
  "modified_by": "Administrator",
  "module": "Selling",
  "name": "Sales Order",

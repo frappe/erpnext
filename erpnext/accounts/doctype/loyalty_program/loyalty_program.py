@@ -397,13 +397,13 @@ def get_points_held_by_orders(customer, company, own_orders=None) -> int:
 	so = frappe.qb.DocType("Sales Order")
 	query = (
 		frappe.qb.from_(so)
-		.select(so.loyalty_points)
+		.select(so.name)
 		.where(
 			(so.customer == customer)
 			& (so.company == company)
 			& (so.order_type == "Shopping Cart")
 			& (so.docstatus == 1)
-			& (so.per_billed == 0)
+			& (so.per_billed < 100)
 			& (so.status != "Closed")
 			& (so.loyalty_points > 0)
 		)
@@ -412,4 +412,46 @@ def get_points_held_by_orders(customer, company, own_orders=None) -> int:
 	if own_orders:
 		query = query.where(so.name.notin(list(own_orders)))
 
-	return sum(cint(row[0]) for row in query.run())
+	return get_points_left_in_orders({row[0] for row in query.run()})
+
+
+def get_points_left_in_orders(
+	orders: set[str], include_drafts: bool = False, exclude_invoice: str | None = None
+) -> int:
+	"""Return the points of the Shopping Cart orders that their invoices have not redeemed."""
+	if not orders:
+		return 0
+
+	points_left = dict(
+		frappe.get_all(
+			"Sales Order",
+			filters={"name": ("in", orders), "order_type": "Shopping Cart", "loyalty_points": (">", 0)},
+			fields=["name", "loyalty_points"],
+			as_list=True,
+		)
+	)
+	if not points_left:
+		return 0
+
+	invoice = frappe.qb.DocType("Sales Invoice")
+	item = frappe.qb.DocType("Sales Invoice Item")
+	redemptions = (
+		frappe.qb.from_(invoice)
+		.inner_join(item)
+		.on(item.parent == invoice.name)
+		.select(invoice.name, item.sales_order, invoice.loyalty_points)
+		.distinct()
+		.where(
+			item.sales_order.isin(list(points_left))
+			& (invoice.docstatus.isin([0, 1] if include_drafts else [1]))
+			& (invoice.is_return == 0)
+			& (invoice.redeem_loyalty_points == 1)
+		)
+	)
+	if exclude_invoice:
+		redemptions = redemptions.where(invoice.name != exclude_invoice)
+
+	for _invoice, order, points in redemptions.run():
+		points_left[order] = max(points_left[order] - cint(points), 0)
+
+	return sum(points_left.values())
