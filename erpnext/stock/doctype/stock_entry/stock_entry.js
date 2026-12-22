@@ -1307,10 +1307,7 @@ frappe.ui.form.on("Stock Entry Detail", {
 				callback: function (r) {
 					if (r.message) {
 						var d = locals[cdt][cdn];
-						// the loop below skips a zero rate, so only a rate it sets is marked as fetched
-						if (flt(r.message.basic_rate)) {
-							d.__fetched_basic_rate = flt(r.message.basic_rate);
-						}
+						d.__fetched_basic_rate = flt(r.message.basic_rate);
 						$.each(r.message, function (k, v) {
 							if (v) {
 								// set_value trigger barcode function and barcode set qty to 1 in stock_controller.js, to avoid this set value manually instead of set value.
