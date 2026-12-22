@@ -7,7 +7,7 @@ from frappe.query_builder.functions import Abs, Coalesce, Sum
 from frappe.utils import cint, escape_html, flt, parse_json
 
 from erpnext.stock.doctype.serial_and_batch_bundle.services.valuation import BundleValuation
-from erpnext.stock.serial_batch_bundle import BatchNoValuation, get_batches_from_bundle
+from erpnext.stock.serial_batch_bundle import BatchNoValuation, get_batch_nos, get_batches_from_bundle
 from erpnext.stock.serial_batch_bundle import get_serial_nos as get_serial_nos_from_bundle
 from erpnext.stock.serial_batch_bundle.bundle_entries import parse_serial_nos
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
@@ -509,9 +509,10 @@ class BundleReturn(BundleValuation):
 		if not original:
 			return {}
 
-		delivered = get_batches_from_bundle(original.serial_and_batch_bundle) or {
-			original.batch_no: original.stock_qty
-		}
+		# a bundle can hold a batch in more than one entry
+		delivered = {
+			batch_no: row.qty for batch_no, row in get_batch_nos(original.serial_and_batch_bundle).items()
+		} or {original.batch_no: original.stock_qty}
 		available = {batch_no: abs(flt(qty)) for batch_no, qty in delivered.items() if batch_no}
 		if not available:
 			return available
