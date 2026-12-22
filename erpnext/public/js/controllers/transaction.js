@@ -34,6 +34,8 @@ erpnext.stock.row_requires_quality_inspection = (purpose, row) => {
 	return false;
 };
 
+const previous_pricing_item_codes = new WeakMap();
+
 erpnext.TransactionController = class TransactionController extends erpnext.taxes_and_totals {
 	setup() {
 		super.setup();
@@ -788,11 +790,12 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 	item_code(doc, cdt, cdn) {
 		var me = this;
 		frappe.flags.dialog_set = false;
+		const item = frappe.get_doc(cdt, cdn);
+		const previous_item_code = previous_pricing_item_codes.get(item);
+		previous_pricing_item_codes.delete(item);
 
 		// Experimental: This will be removed once stability is achieved.
 		if (!frappe.boot.sysdefaults.use_legacy_js_reactivity) {
-			var item = frappe.get_doc(cdt, cdn);
-
 			return this.enqueue_pricing_request(
 				() =>
 					frappe.call({
@@ -802,6 +805,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 							item_idx: item.idx,
 							reset_item_details: true,
 							parentfield: item.parentfield,
+							previous_item_code,
 						},
 						callback: function (r) {
 							if (!r.exc) {
@@ -813,11 +817,11 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 				item
 			);
 		} else {
-			me.process_item_selection(doc, cdt, cdn);
+			me.process_item_selection(doc, cdt, cdn, previous_item_code);
 		}
 	}
 
-	process_item_selection(doc, cdt, cdn) {
+	process_item_selection(doc, cdt, cdn, previous_item_code) {
 		var item = frappe.get_doc(cdt, cdn);
 		const previous_pricing_rules = item.pricing_rules || "";
 		let update_stock = ["Sales Invoice", "Purchase Invoice"].includes(doc.doctype) ? doc.update_stock : 0;
@@ -870,6 +874,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 							is_subcontracted: me.frm.doc.is_subcontracted,
 							ignore_pricing_rule: me.frm.doc.ignore_pricing_rule,
 							previous_pricing_rules,
+							previous_item_code: previous_item_code ?? null,
+							parentfield: item.parentfield,
 							coupon_code: me.frm.doc.coupon_code,
 							sales_partner: me.frm.doc.sales_partner,
 							campaign: me.frm.doc.utm_campaign,
@@ -916,8 +922,9 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 								() => {
 									var d = locals[cdt][cdn];
 									me.add_taxes_from_item_tax_template(d.item_tax_rate);
-									if (d.free_item_data && d.free_item_data.length > 0) {
-										me.apply_product_discount(d);
+									if (r.message?.free_item_data?.length) {
+										me.apply_product_discount(r.message);
+										d.free_item_data = "";
 									}
 								},
 								async () => {
@@ -2645,6 +2652,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 						"removed_free_item_rules",
 						"optional_gift_rules",
 						"retained_optional_gift_rules",
+						"obsolete_optional_gifts",
 						"rate_lock_source_fields",
 					].includes(key)
 				) {
@@ -2740,6 +2748,11 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 	apply_product_discount(args) {
 		const items = this.frm.doc.items.filter((d) => d.is_free_item);
+		for (const row of items) {
+			if (args.obsolete_optional_gifts?.[row.pricing_rules]?.includes(row.item_code)) {
+				frappe.model.clear_doc(row.doctype, row.name);
+			}
+		}
 
 		args.free_item_data.forEach(async (pr_row) => {
 			const existing_gift = items.find(
@@ -3702,6 +3715,15 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		});
 	}
 };
+
+// Form events provide the old item code before the transaction controller runs.
+frappe.ui.form.on("*", "item_code", async (frm, cdt, cdn, old_value) => {
+	if (!(frm.cscript instanceof erpnext.TransactionController) || old_value == null) return;
+	const row = frappe.get_doc(cdt, cdn);
+	if (row?.parenttype === frm.doctype && row.pricing_rules && !row.is_free_item) {
+		previous_pricing_item_codes.set(row, old_value);
+	}
+});
 
 erpnext.show_serial_batch_selector = function (frm, item_row, callback, on_close, show_dialog) {
 	let warehouse, receiving_stock, existing_stock;

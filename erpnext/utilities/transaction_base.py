@@ -495,7 +495,11 @@ class TransactionBase(StatusUpdater):
 
 	@frappe.whitelist()
 	def process_item_selection(
-		self, item_idx: int, reset_item_details: bool = False, parentfield: str = "items"
+		self,
+		item_idx: int,
+		reset_item_details: bool = False,
+		parentfield: str = "items",
+		previous_item_code: str | None = None,
 	):
 		# Server side 'item' doc. Update this to reflect in UI
 		item_obj = self.get_selected_item_row(parentfield, item_idx)
@@ -523,6 +527,8 @@ class TransactionBase(StatusUpdater):
 		# 'item_details' has latest item related values
 		ctx = self.get_item_details_context(item_obj)
 		ctx.previous_pricing_rules = previous_pricing_rules
+		if cint(reset_item_details):
+			ctx.update(previous_item_code=previous_item_code, parentfield=parentfield)
 		item_details = _get_item_details(ctx, self)
 
 		self.set_fetched_values(item_obj, item_details)
@@ -548,7 +554,6 @@ class TransactionBase(StatusUpdater):
 				[item_details],
 				self,
 				reprice_applied_mixed_rules=cint(reset_item_details),
-				for_item_selection=True,
 			):
 				row = self.get("items", {"name": details.name})[0]
 				previous_rules.update(get_applied_pricing_rules(row.get("pricing_rules")))
@@ -686,7 +691,13 @@ class TransactionBase(StatusUpdater):
 			return
 
 		parentfield = item_obj.parentfield
-		existing_free_items = [x for x in self.get(parentfield) if x.is_free_item]
+		obsolete_gifts = item_details.get("obsolete_optional_gifts", {})
+		existing_free_items = []
+		for row in [row for row in self.get(parentfield) if row.is_free_item]:
+			if row.item_code in obsolete_gifts.get(row.pricing_rules, ()):
+				self.remove(row)
+			else:
+				existing_free_items.append(row)
 		for free_item in free_items:
 			_matches = [
 				x

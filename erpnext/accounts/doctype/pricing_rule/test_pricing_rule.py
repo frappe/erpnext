@@ -2861,6 +2861,46 @@ class TestPricingRule(ERPNextTestSuite):
 		self.assertEqual(update.retained_optional_gift_rules, [rule.name])
 		self.assertEqual(update.free_item_data[0]["qty"], 1)
 
+	def test_optional_same_item_gift_follows_a_replacement_item(self):
+		for existing_gift, shared_gift in ((True, False), (False, False), (True, True)):
+			with self.subTest(existing_gift=existing_gift, shared_gift=shared_gift):
+				order = make_mixed_pricing_order(f"PR Same Item Gift {existing_gift} {shared_gift}")
+				selected, replacement = order.items
+				old_item, new_item = selected.item_code, replacement.item_code
+				order.remove(replacement)
+				rule = make_item_pricing_rule(
+					old_item,
+					price_or_product_discount="Product",
+					same_item=1,
+					free_qty=1,
+					dont_enforce_free_item_qty=1,
+				)
+				rule.append("items", {"item_code": new_item})
+				rule.save()
+				order.process_item_selection(selected.idx)
+				[gift] = [row for row in order.items if row.is_free_item]
+				self.assertEqual(gift.item_code, old_item)
+				if not existing_gift:
+					order.remove(gift)
+					order.process_item_selection(
+						selected.idx, reset_item_details=True, previous_item_code=old_item
+					)
+					self.assertFalse(any(row.is_free_item for row in order.items))
+				if shared_gift:
+					order.append("items", {**selected.as_dict(), "name": "other-qualifying-row"})
+					gift.qty = 3
+
+				selected.item_code = new_item
+				previous_item_code = old_item if not existing_gift or shared_gift else None
+				order.process_item_selection(
+					selected.idx, reset_item_details=True, previous_item_code=previous_item_code
+				)
+				self.assertEqual(frappe.parse_json(selected.pricing_rules), [rule.name])
+				expected_gifts = [(old_item, 3), (new_item, 1)] if shared_gift else [(new_item, 1)]
+				self.assertEqual(
+					[(row.item_code, row.qty) for row in order.items if row.is_free_item], expected_gifts
+				)
+
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 1})
 	def test_sibling_cross_item_discount_applies_only_to_its_targets(self):
 		from erpnext.selling.doctype.quotation.test_quotation import make_quotation
@@ -2911,15 +2951,17 @@ class TestPricingRule(ERPNextTestSuite):
 		selected_update, sibling_update = apply_price_list(args, doc=order.as_dict())["children"]
 		self.assertEqual([selected_update.name, sibling_update.name], [selected.name, sibling.name])
 		self.assertFalse(selected_update.get("apply_rule_on_other_items"))
-		self.assertEqual(
-			frappe.parse_json(sibling_update.pricing_rules), [mixed_rule.name, cross_item_rule.name]
-		)
-		self.assertEqual(frappe.parse_json(sibling_update.apply_rule_on_other_items), [locked.item_code])
-		self.assertEqual(sibling_update.rate_lock_source_fields, ["quotation_item"])
-		self.assertEqual(sibling_update.discount_percentage, 15)
+		self.assertFalse(sibling_update.get("apply_rule_on_other_items"))
+		self.assertEqual(frappe.parse_json(sibling_update.pricing_rules), [mixed_rule.name])
+		self.assertEqual(sibling_update.discount_percentage, 5)
+		args["items"] = [{**sibling.as_dict(), "child_docname": sibling.name}]
+		[direct_update, *_] = apply_price_list(args, doc=order.as_dict())["children"]
+		self.assertEqual(direct_update.name, sibling.name)
+		self.assertEqual(frappe.parse_json(direct_update.apply_rule_on_other_items), [locked.item_code])
+		self.assertEqual(direct_update.rate_lock_source_fields, ["quotation_item"])
 
 		reset = remove_pricing_rule_for_item(
-			sibling_update.pricing_rules,
+			frappe.as_json([cross_item_rule.name]),
 			sibling.as_dict(),
 			sibling.item_code,
 			sibling.price_list_rate,
@@ -2932,6 +2974,47 @@ class TestPricingRule(ERPNextTestSuite):
 		self.assertEqual(frappe.parse_json(sibling.pricing_rules), [mixed_rule.name])
 		self.assertEqual(sibling.discount_percentage, 5)
 		self.assertEqual(sibling.rate, 95)
+
+	def test_mixed_pricing_selects_each_unlocked_siblings_own_rules(self):
+		order = make_mixed_pricing_order("PR Own Cross Item Pricing")
+		selected, sibling = order.items
+		target_item = make_item(
+			"PR Own Cross Item Target", {"is_stock_item": 0, "item_group": sibling.item_group}
+		)
+		target = order.append("items", {**sibling.as_dict(), "name": "target", "item_code": target_item.name})
+		mixed = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=sibling.item_group,
+			mixed_conditions=1,
+			min_qty=3,
+			discount_percentage=5,
+		)
+		cross = make_item_pricing_rule(
+			sibling.item_code,
+			apply_rule_on_other="Item Code",
+			other_item_code=target.item_code,
+			discount_percentage=10,
+		)
+		own = make_item_pricing_rule(target.item_code, discount_percentage=20, has_priority=1, priority="2")
+		args = order.as_dict()
+		args.price_list = order.selling_price_list
+		args["items"] = [{**selected.as_dict(), "child_docname": selected.name}]
+
+		_, sibling_update, target_update = apply_price_list(args, doc=order.as_dict())["children"]
+		for update, rule, discount in ((sibling_update, mixed, 5), (target_update, own, 20)):
+			self.assertEqual(frappe.parse_json(update.pricing_rules), [rule.name])
+			self.assertEqual(update.discount_percentage, discount)
+			self.assertFalse(update.get("apply_rule_on_other_items"))
+
+		order.process_item_selection(selected.idx)
+		self.assertEqual((sibling.rate, target.rate), (95, 80))
+		own.disable = 1
+		own.save()
+		_, target_update = apply_price_list(args, doc=order.as_dict())["children"]
+		self.assertEqual(target_update.name, target.name)
+		self.assertEqual(frappe.parse_json(target_update.pricing_rules), [cross.name])
+		self.assertEqual(target_update.discount_percentage, 10)
+		self.assertFalse(target_update.get("apply_rule_on_other_items"))
 
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 1})
 	def test_mixed_pricing_does_not_change_sibling_linked_to_unreadable_source(self):

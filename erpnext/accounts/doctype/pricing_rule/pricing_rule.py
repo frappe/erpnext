@@ -464,9 +464,7 @@ def apply_pricing_rule(
 	)
 
 
-def get_mixed_rule_updates(
-	args, items, priced, doc, *, reprice_applied_mixed_rules=False, for_item_selection=False
-):
+def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_rules=False):
 	"""Reprice sibling rows with their own rules when a mixed rule covers them."""
 	from erpnext.accounts.doctype.pricing_rule.utils import (
 		MultiplePricingRuleConflict,
@@ -537,6 +535,7 @@ def get_mixed_rule_updates(
 			continue
 		row_args = frappe._dict(args)
 		row_args.pop("previous_pricing_rules", None)
+		row_args.pop("previous_item_code", None)
 		for field in (
 			"doctype",
 			"name",
@@ -583,9 +582,7 @@ def get_mixed_rule_updates(
 	updates = []
 	for row_args in siblings:
 		try:
-			details = get_pricing_rule_for_item(
-				row_args, doc=doc, batch=batch, for_item_selection=for_item_selection
-			)
+			details = get_pricing_rule_for_item(row_args, doc=doc, batch=batch)
 		except MultiplePricingRuleConflict as exc:
 			frappe.msgprint(str(exc), indicator="orange")
 			continue
@@ -615,7 +612,7 @@ def update_pricing_rule_uom(pricing_rule, args):
 			pricing_rule.uom = row.uom
 
 
-def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None, for_item_selection=False):
+def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None):
 	from erpnext.accounts.doctype.pricing_rule.utils import (
 		get_applied_pricing_rules,
 		get_pricing_rule_items,
@@ -667,16 +664,6 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None,
 		else None
 	)
 	pricing_rules = select_pricing_rules(args, doc, for_validate, batch=batch)
-	if for_item_selection and pricing_rules:
-		# Item selection writes this row directly. Other targets get their own pricing lookup.
-		pricing_rules = [
-			rule
-			for rule in pricing_rules
-			if not rule
-			or not (apply_on_other := rule.get("apply_rule_on_other"))
-			or rule.get("price_or_product_discount") != "Price"
-			or args.get(frappe.scrub(apply_on_other)) in get_pricing_rule_items(rule, other_items=True)
-		]
 
 	selected_rules = {
 		rule if isinstance(rule, str) else rule.get("name") for rule in (pricing_rules or []) if rule
@@ -748,7 +735,8 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None,
 
 			rules.append(get_pricing_rule_details(args, pricing_rule))
 
-			if pricing_rule.apply_rule_on_other:
+			# Sibling responses carry only that row's price. Targets get their own response.
+			if batch is None and pricing_rule.apply_rule_on_other:
 				item_details.apply_rule_on = frappe.scrub(pricing_rule.apply_rule_on_other)
 				if pricing_rule.apply_rule_on_other_items:
 					item_details["apply_rule_on_other_items"] = json.dumps(
@@ -762,11 +750,7 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None,
 				else:
 					get_product_discount_rule(pricing_rule, item_details, args, doc)
 					if pricing_rule.dont_enforce_free_item_qty:
-						item_details.setdefault("optional_gift_rules", []).append(pricing_rule.name)
-						if pricing_rule.name in previous_rules:
-							item_details.setdefault("retained_optional_gift_rules", []).append(
-								pricing_rule.name
-							)
+						set_optional_gift_details(pricing_rule, item_details, args, doc, previous_rules)
 
 		for pricing_rule in price_rules:
 			if pricing_rule.rate_or_discount == "Rate":
@@ -823,6 +807,38 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None,
 		item_details.rate_lock_source_fields = list(get_rate_lock_source_fields(args, doc))
 
 	return item_details
+
+
+def set_optional_gift_details(rule, item_details, args, doc, previous_rules):
+	from erpnext.accounts.doctype.pricing_rule.utils import get_applied_pricing_rules
+
+	item_details.setdefault("optional_gift_rules", []).append(rule.name)
+	if rule.name not in previous_rules:
+		return
+
+	if rule.same_item and "previous_item_code" in args and args.previous_item_code != args.item_code:
+		rows = (doc.get(args.get("parentfield") or "items") if doc else None) or []
+		paid_items = {
+			row.item_code
+			for row in rows
+			if not row.get("is_free_item")
+			and rule.name in get_applied_pricing_rules(row.get("pricing_rules"))
+		}
+		obsolete_gifts = {
+			row.item_code
+			for row in rows
+			if row.get("is_free_item")
+			and row.pricing_rules == rule.name
+			and row.item_code != args.item_code
+			and row.item_code not in paid_items
+			and (not args.previous_item_code or row.item_code == args.previous_item_code)
+		}
+		if obsolete_gifts:
+			item_details.setdefault("obsolete_optional_gifts", {})[rule.name] = sorted(obsolete_gifts)
+		if args.previous_item_code or obsolete_gifts:
+			return
+
+	item_details.setdefault("retained_optional_gift_rules", []).append(rule.name)
 
 
 def select_pricing_rules(args, doc, for_validate, *, batch=None):

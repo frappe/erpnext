@@ -67,6 +67,8 @@ def get_pricing_rules(args, doc=None, *, batch=None):
 			if batch is None
 			else batch.candidates[args.child_docname].get(apply_on, ())
 		)
+		if batch is not None:
+			matches = (rule for rule in matches if can_price_sibling(rule, args))
 		candidates = [
 			copy.copy(rule) if batch is not None else rule
 			for rule in matches
@@ -97,6 +99,13 @@ def get_pricing_rules(args, doc=None, *, batch=None):
 			rules.append(pricing_rule)
 
 	return rules
+
+
+def can_price_sibling(rule, args):
+	if rule.price_or_product_discount != "Price" or not rule.apply_rule_on_other:
+		return True
+	target = args.get(frappe.scrub(rule.apply_rule_on_other))
+	return bool(target and target in get_pricing_rule_items(rule, other_items=True))
 
 
 def sorted_by_priority(pricing_rules, args, doc=None, *, batch=None):
