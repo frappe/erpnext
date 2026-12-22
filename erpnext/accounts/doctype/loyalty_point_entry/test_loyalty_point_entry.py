@@ -14,7 +14,15 @@ from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 from erpnext.accounts.doctype.loyalty_program.test_loyalty_program import make_loyalty_program
 from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
-from erpnext.patches.v16_0.align_loyalty_point_entry_with_ledgers import label_entries, submit_entries
+from erpnext.patches.v16_0.align_loyalty_point_entry_with_ledgers import (
+	execute as align_loyalty_point_entry_with_ledgers,
+)
+from erpnext.patches.v16_0.align_loyalty_point_entry_with_ledgers import (
+	label_entries,
+	set_company_in_programs,
+	submit_entries,
+)
+from erpnext.selling.doctype.sales_order.mapper import make_delivery_note, make_sales_invoice
 from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -165,6 +173,24 @@ class TestLoyaltyPointEntry(ERPNextTestSuite):
 				order_by="entry_type",
 			),
 			[{"entry_type": "Earn", "purchase_amount": 93}, {"entry_type": "Redeem", "purchase_amount": 0}],
+		)
+
+	def test_patch_can_run_again_after_new_rows_are_added(self):
+		invoice = self.create_test_invoice()
+		vouchers = {"voucher_type": "Sales Invoice", "voucher_no": invoice.name}
+
+		align_loyalty_point_entry_with_ledgers()
+
+		self.assertTrue(frappe.db.exists("Loyalty Point Entry", vouchers))
+
+	def test_patch_sets_the_company_of_a_program_from_its_rows(self):
+		self.create_test_invoice()
+		frappe.db.set_value("Loyalty Program", self.loyalty_program_name, "company", None)
+
+		set_company_in_programs()
+
+		self.assertEqual(
+			frappe.db.get_value("Loyalty Program", self.loyalty_program_name, "company"), "_Test Company"
 		)
 
 	def test_cancel_keeps_rows_and_adds_reverse_rows(self):
