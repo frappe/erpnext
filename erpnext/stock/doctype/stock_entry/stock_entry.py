@@ -712,7 +712,6 @@ class StockEntry(StockController, SubcontractingInwardController):
 			d.validate_expense_account(self.is_opening, self.purpose)
 
 	def validate_additional_cost_accounts(self):
-		# without this the submit stops at the GL Entry with only "Account is required"
 		if not cint(erpnext.is_perpetual_inventory_enabled(self.company)):
 			return
 
