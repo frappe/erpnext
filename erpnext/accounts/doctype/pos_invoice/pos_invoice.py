@@ -1329,15 +1329,20 @@ def get_pending_pos_qty_by_sales_order_row(item_codes, warehouses):
 	p_inv = frappe.qb.DocType("POS Invoice")
 	p_item = frappe.qb.DocType("POS Invoice Item")
 	so_item = frappe.qb.DocType("Sales Order Item")
+	sale = frappe.qb.DocType("POS Invoice").as_("sale")
 	data = (
 		frappe.qb.from_(p_inv)
 		.inner_join(p_item)
 		.on(p_inv.name == p_item.parent)
 		.inner_join(so_item)
 		.on((so_item.name == p_item.so_detail) & (so_item.parent == p_item.sales_order))
+		.left_join(sale)
+		.on(sale.name == p_inv.return_against)
 		.select(p_item.so_detail, p_item.item_code, p_item.warehouse, Sum(p_item.stock_qty))
 		.where(
 			(IfNull(p_inv.consolidated_invoice, "") == "")
+			# a return of a consolidated sale no longer offsets anything held
+			& ((p_inv.is_return == 0) | (IfNull(sale.consolidated_invoice, "") == ""))
 			& (p_item.docstatus == 1)
 			& (IfNull(p_item.so_detail, "") != "")
 			& (p_item.item_code.isin(list(item_codes)))
@@ -1346,7 +1351,7 @@ def get_pending_pos_qty_by_sales_order_row(item_codes, warehouses):
 		.groupby(p_item.so_detail, p_item.item_code, p_item.warehouse)
 	).run()
 
-	# a pending return nets off its sale; one whose sale is consolidated must not give negative credit
+	# a pending return nets off its pending sale
 	return {
 		(so_detail, item_code, warehouse): flt(qty)
 		for so_detail, item_code, warehouse, qty in data
