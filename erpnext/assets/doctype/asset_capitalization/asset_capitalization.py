@@ -200,7 +200,7 @@ class AssetCapitalization(StockController):
 	def split_valuation_rate_for_grouped_stock_items(self):
 		groups = {}
 		for d in self.stock_items:
-			if d.item_code and d.warehouse and not (d.serial_no or d.batch_no or d.serial_and_batch_bundle):
+			if d.item_code and d.warehouse and self.is_valued_from_shared_queue(d):
 				groups.setdefault((d.item_code, d.warehouse), []).append(d)
 
 		for rows in groups.values():
@@ -220,6 +220,22 @@ class AssetCapitalization(StockController):
 				d.valuation_rate = flt(row_value / d.stock_qty) if flt(d.stock_qty) else 0.0
 				d.amount = flt(flt(d.stock_qty) * d.valuation_rate, d.precision("amount"))
 				prev_cumulative_value = cumulative_value
+
+	def is_valued_from_shared_queue(self, row):
+		"""Rows without serial or batch nos, and serial no rows of an item without serial no wise valuation,
+		take their rate from the item's shared FIFO/LIFO queue."""
+		if not (row.serial_no or row.batch_no or row.serial_and_batch_bundle):
+			return True
+
+		item = frappe.get_cached_value(
+			"Item",
+			row.item_code,
+			["has_serial_no", "has_batch_no", "use_serial_no_wise_valuation"],
+			as_dict=True,
+		)
+		return bool(
+			item and item.has_serial_no and not item.has_batch_no and not item.use_serial_no_wise_valuation
+		)
 
 	def validate_target_item(self):
 		target_item = frappe.get_cached_doc("Item", self.target_item_code)
