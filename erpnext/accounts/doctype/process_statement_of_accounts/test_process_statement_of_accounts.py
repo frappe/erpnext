@@ -100,6 +100,20 @@ class TestProcessStatementOfAccounts(ERPNextTestSuite, AccountsTestMixin):
 		)
 		self.check_ageing_summary(ageing_summary, expected_summary)
 
+	def test_statement_for_ar_shows_draft_payments(self):
+		from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+
+		get_payment_entry(self.si.doctype, self.si.name, party_amount=30).insert()
+		process_soa = create_process_soa(name="_Test Process SOA for AR drafts", report="Accounts Receivable")
+		process_soa.show_future_payments = 1
+
+		total_row = get_statement_dict(process_soa, get_statement_dict=True)["_Test Customer"][0][-1]
+		self.assertEqual(
+			[total_row.outstanding, total_row.draft_payment_amount, total_row.remaining_balance],
+			[100.0, 30.0, 70.0],
+		)
+		self.assertIn("PDC (Draft)", get_statement_dict(process_soa)["_Test Customer"])
+
 	def test_ageing_uses_the_statement_report_date(self):
 		with freeze_time("2026-12-02"):
 			self.create_customer(customer_name="_Test Statement Ageing Customer")
