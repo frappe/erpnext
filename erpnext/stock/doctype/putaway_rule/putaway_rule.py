@@ -168,10 +168,18 @@ def get_row_conversion_factor(item):
 
 def _apply_putaway_rule(
 	doctype: str,
+<<<<<<< HEAD
 	items: InstanceOf[list] | str,
 	company: str,
 	sync: str | bool | None = None,
 	purpose: str | None = None,
+=======
+	items: list | str,
+	company: str,
+	sync: str | bool | None = None,
+	purpose: str | None = None,
+	on_submit: bool = False,
+>>>>>>> f80c4f8 (fix: refuse submit when putaway rules no longer fit the saved qty (#72408))
 ):
 	"""Applies Putaway Rule on line items.
 
@@ -187,7 +195,29 @@ def _apply_putaway_rule(
 	sync = bool(sync and frappe.parse_json(sync))
 
 	items_not_accomodated, updated_table = [], []
+<<<<<<< HEAD
 	item_wise_rules = {}
+=======
+	row_doctype = "Stock Entry Detail" if doctype == "Stock Entry" else "Purchase Receipt Item"
+	qty_precision = frappe.get_precision(row_doctype, "qty")
+	stock_qty_precision = frappe.get_precision(
+		row_doctype, "transfer_qty" if doctype == "Stock Entry" else "stock_qty"
+	)
+
+	def is_pending(qty, stock_qty):
+		# A float residue such as 0.8 - 0.7 - 0.1 is zero in both UOMs; real qty shows in at least one
+		return flt(qty, qty_precision) > 0 or flt(stock_qty, stock_qty_precision) > 0
+
+	def get_row_stock_qty(qty, conversion_factor):
+		# Purchase Receipt rounds the qty before it sets the stock qty, Stock Entry does not
+		if doctype != "Stock Entry":
+			qty = flt(qty, qty_precision)
+		return flt(qty * conversion_factor, stock_qty_precision)
+
+	item_wise_rules = get_putaway_rules(
+		{item.get("item_code") for item in items if item.get("item_code") and flt(item.get("qty"))}, company
+	)
+>>>>>>> f80c4f8 (fix: refuse submit when putaway rules no longer fit the saved qty (#72408))
 
 	for item in items:
 		if isinstance(item, dict):
@@ -202,15 +232,11 @@ def _apply_putaway_rule(
 		pending_qty, item_code = flt(item.qty), item.item_code
 		pending_stock_qty = pending_qty * item.conversion_factor
 		uom_must_be_whole_number = frappe.get_cached_value("UOM", item.uom, "must_be_whole_number")
+		warehouse = item.get("t_warehouse") or source_warehouse or item.get("warehouse")
 
-		if not pending_qty or not item_code:
+		if not is_pending(pending_qty, pending_stock_qty) or not item_code:
 			updated_table = add_row(
-				item,
-				pending_qty,
-				source_warehouse or item.warehouse,
-				updated_table,
-				serial_nos=serial_nos,
-				keep_rejected=True,
+				item, pending_qty, warehouse, updated_table, serial_nos=serial_nos, keep_rejected=True
 			)
 			continue
 
@@ -219,12 +245,6 @@ def _apply_putaway_rule(
 		at_capacity, rules = select_vacant_rules(item_wise_rules[item_code], source_warehouse)
 
 		if not rules:
-			warehouse = (
-				(source_warehouse or item.get("warehouse"))
-				if not item.get("t_warehouse")
-				else item.get("t_warehouse")
-			)
-
 			if at_capacity:
 				# rules available, but no free space
 				items_not_accomodated.append([item_code, pending_qty])
@@ -234,9 +254,9 @@ def _apply_putaway_rule(
 				)
 			continue
 
-		keep_rejected = True
+		keep_rejected, allocated_stock_qty = True, 0
 		for rule in rules:
-			if pending_stock_qty > 0 and rule.free_space:
+			if is_pending(pending_qty, pending_stock_qty) and rule.free_space:
 				stock_qty_to_allocate = (
 					flt(rule.free_space) if pending_stock_qty >= flt(rule.free_space) else pending_stock_qty
 				)
@@ -259,20 +279,28 @@ def _apply_putaway_rule(
 					keep_rejected=keep_rejected,
 				)
 				keep_rejected = False
+				allocated_stock_qty += get_row_stock_qty(qty_to_allocate, item.conversion_factor)
 
 				pending_stock_qty -= stock_qty_to_allocate
 				pending_qty -= qty_to_allocate
 				rule["free_space"] -= stock_qty_to_allocate
 
-				if pending_stock_qty <= 0:
+				if not is_pending(pending_qty, pending_stock_qty):
 					break
 
 		# if pending qty after applying all rules, add row without warehouse
-		if pending_stock_qty > 0:
+		if is_pending(pending_qty, pending_stock_qty):
 			items_not_accomodated.append([item.item_code, pending_qty])
+		else:
+			validate_rounding_shortfall(
+				item,
+				get_row_stock_qty(flt(item.qty), item.conversion_factor),
+				flt(allocated_stock_qty, stock_qty_precision),
+			)
 
 	if items_not_accomodated:
-		show_unassigned_items_message(items_not_accomodated)
+		# On submit the saved qty must not shrink, as the user never sees the rows change
+		show_unassigned_items_message(items_not_accomodated, throw=on_submit)
 
 	if updated_table and _items_changed(items, updated_table, doctype):
 		_split_bundles(updated_table, doctype, keep_original=not sync)
@@ -281,6 +309,17 @@ def _apply_putaway_rule(
 
 	if sync:  # sync with client side
 		return items
+
+
+def validate_rounding_shortfall(item, stock_qty, allocated_stock_qty):
+	"""Split rows, each rounded, can add up to less than the row's stock qty."""
+	if allocated_stock_qty < stock_qty:
+		frappe.throw(
+			_(
+				"Row #{0}: After rounding, the Putaway Rules can put away only {1} of the {2} stock qty of Item {3}. Change the qty or untick Apply Putaway Rule."
+			).format(item.idx, allocated_stock_qty, stock_qty, frappe.bold(item.item_code)),
+			title=_("Insufficient Capacity"),
+		)
 
 
 def _items_changed(old, new, doctype: str) -> bool:
@@ -465,8 +504,13 @@ def _slice_entries(entries, qtys, precision):
 	return slices
 
 
+<<<<<<< HEAD
 def show_unassigned_items_message(items_not_accomodated):
 	msg = _("The following Items, having Putaway Rules, could not be accomodated:") + "<br><br>"
+=======
+def show_unassigned_items_message(items_not_accomodated, throw=False):
+	msg = _("The following Items, having Putaway Rules, could not be accommodated:") + "<br><br>"
+>>>>>>> f80c4f8 (fix: refuse submit when putaway rules no longer fit the saved qty (#72408))
 	formatted_item_rows = ""
 
 	for entry in items_not_accomodated:
@@ -485,6 +529,9 @@ def show_unassigned_items_message(items_not_accomodated):
 			{}
 		</table>
 	""".format(_("Item"), _("Unassigned Qty"), formatted_item_rows)
+
+	if throw:
+		frappe.throw(msg, title=_("Insufficient Capacity"), wide=True)
 
 	frappe.msgprint(msg, title=_("Insufficient Capacity"), is_minimizable=True, wide=True)
 
