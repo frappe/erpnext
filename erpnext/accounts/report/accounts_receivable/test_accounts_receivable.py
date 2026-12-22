@@ -821,6 +821,28 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 			[[30.0, 30.0, 0.0], [50.0, 20.0, 30.0], [20.0, 0.0, 20.0]],
 		)
 
+	def test_partial_refunds_keep_the_rest_of_the_credit(self):
+		for submit, expected in ((False, [0.0, -30.0, -70.0]), (True, [-30.0, 0.0, -70.0])):
+			with self.subTest(submit=submit):
+				credit_note = self.create_sales_invoice(no_payment_schedule=True, do_not_submit=True)
+				credit_note.is_return = 1
+				credit_note.items[0].qty = -1
+				credit_note.calculate_taxes_and_totals()
+				credit_note.submit()
+
+				refund = get_payment_entry(credit_note.doctype, credit_note.name, bank_account=self.cash)
+				refund.posting_date = add_days(today(), 5)
+				refund.paid_amount = refund.received_amount = 30
+				refund.references[0].allocated_amount = -30
+				refund.insert()
+				if submit:
+					refund.submit()
+
+				row = self.get_future_payment_row(credit_note)
+				self.assertEqual(
+					[row.future_amount, row.draft_payment_amount, row.remaining_balance], expected
+				)
+
 	def test_draft_payments_need_the_future_payments_filter(self):
 		si = self.create_sales_invoice(no_payment_schedule=True)
 		self.make_payment_entry(si, 30)

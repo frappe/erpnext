@@ -802,8 +802,10 @@ class ReceivablePayableReport:
 		allocated = 0.0
 		references = []
 		for payment in payments:
-			if balance != allocated and payment.get(amount_field):
-				amount = min(payment.get(amount_field), balance - allocated)
+			remaining = balance - allocated
+			if remaining and payment.get(amount_field):
+				limit = min if remaining > 0 else max
+				amount = limit(payment.get(amount_field), remaining)
 				allocated += amount
 				payment[amount_field] -= amount
 				references.append(cstr(payment.future_ref) + "/" + cstr(payment.future_date))
