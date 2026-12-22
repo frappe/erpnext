@@ -3511,6 +3511,20 @@ class TestStockEntry(ERPNextTestSuite):
 		)
 		self.assertEqual(flt(sum(cost_credit), 2), 100)
 
+	def test_submit_names_additional_cost_row_without_expense_account(self):
+		receipt = make_stock_entry(
+			item_code=make_item(properties={"is_stock_item": 1}).name,
+			company="_Test Company with perpetual inventory",
+			target="Stores - TCP1",
+			qty=1,
+			basic_rate=100,
+			do_not_save=True,
+		)
+		receipt.append("additional_costs", {"description": "Freight", "amount": 5})
+		receipt.insert()
+
+		self.assertRaisesRegex(frappe.ValidationError, "Additional Costs Row #1", receipt.submit)
+
 	def test_conversion_factor_change(self):
 		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 1)
 		repack_entry = frappe.copy_doc(self.globalTestRecords["Stock Entry"][3])
