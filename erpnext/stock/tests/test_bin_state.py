@@ -247,11 +247,6 @@ class TestBinState(ERPNextTestSuite):
 		self.assertTrue([q for q in get_query_texts(queries) if PREVIOUS_ENTRY_QUERY in q])
 		self.assertBinMatchesLastEntry(item_code)
 
-	def test_comparable_state_reads_a_null_queue(self):
-		from erpnext.stock.bin_state import get_comparable_state
-
-		self.assertEqual(get_comparable_state({"stock_queue": "null"}), get_comparable_state({}))
-
 	def test_fill_job_fills_unfilled_bins_and_resumes(self):
 		filled, unfilled, other = self.make_fifo_item(), self.make_fifo_item(), self.make_fifo_item()
 		frappe.db.set_value("Bin", {"item_code": filled}, "stock_queue", "[[1, 1]]")
@@ -283,6 +278,23 @@ class TestBinState(ERPNextTestSuite):
 		for item_code in (unfilled, other):
 			state, last = self.assertBinMatchesLastEntry(item_code)
 			self.assertEqual(state.last_posting_datetime, last.posting_datetime)
+
+	def test_fill_sets_the_ledger_rate_of_a_bin_whose_qty_and_value_match(self):
+		item_code, other = self.make_fifo_item(), self.make_fifo_item()
+		make_stock_entry(item_code=item_code, target=WAREHOUSE, qty=3, basic_rate=100.003)
+		unfilled = {"stock_queue": None, "last_posting_datetime": None}
+		bin_filter = {"item_code": item_code, "warehouse": WAREHOUSE}
+		rate = frappe.db.get_value("Bin", bin_filter, "valuation_rate")
+		frappe.db.set_value("Bin", bin_filter, {**unfilled, "valuation_rate": rate + 0.000004})
+		frappe.db.set_value(
+			"Bin", {"item_code": other, "warehouse": WAREHOUSE}, {**unfilled, "stock_value": 201}
+		)
+
+		fill_bin_state()
+
+		state, last = self.assertBinMatchesLastEntry(item_code)
+		self.assertEqual(state.last_posting_datetime, last.posting_datetime)
+		self.assertIsNone(get_bin(other).last_posting_datetime)
 
 	def test_unfilled_bin_posts_from_the_ledger_and_fills_its_state(self):
 		item_code = self.make_fifo_item()

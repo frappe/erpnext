@@ -1,13 +1,13 @@
 import json
 
 import frappe
+from frappe.model.meta import get_field_precision
 from frappe.query_builder import Case, Order, Tuple
 from frappe.utils import cint, flt, get_datetime, now_datetime
 
-from erpnext.stock.utils import get_combine_datetime, get_valuation_method
+from erpnext.stock.utils import get_combine_datetime, get_float_precision, get_valuation_method
 from erpnext.stock.valuation import FIFOValuation, LIFOValuation
 
-STATE_PRECISION = 9
 OPEN_REPOST_STATUSES = ("Queued", "In Progress", "Failed")
 QUEUE_VALUATIONS = {"FIFO": FIFOValuation, "LIFO": LIFOValuation}
 FILL_BATCH_SIZE = 100
@@ -142,19 +142,6 @@ def get_previous_entry_from_state(state):
 	)
 
 
-def get_comparable_state(entry):
-	stock_queue = entry.get("stock_queue") or "[]"
-	if isinstance(stock_queue, str):
-		stock_queue = json.loads(stock_queue) or []
-
-	return [
-		flt(entry.get("qty_after_transaction"), STATE_PRECISION),
-		flt(entry.get("stock_value"), STATE_PRECISION),
-		flt(entry.get("valuation_rate"), STATE_PRECISION),
-		[[flt(value, STATE_PRECISION) for value in bucket] for bucket in stock_queue],
-	]
-
-
 def get_state_values(entry):
 	stock_queue = entry.get("stock_queue")
 	if not isinstance(stock_queue, str):
@@ -201,16 +188,17 @@ def update_back_dated_bin_state(item_code, warehouse, entry, valuation_method):
 
 
 def set_bin_state_from_ledger(item_code, warehouse):
+	states = get_bin_states({(item_code, warehouse)})
+	if states:
+		set_bin_state(states[0].name, get_ledger_balance(item_code, warehouse))
+
+
+def set_bin_state(bin_name, balance):
 	from erpnext.stock.doctype.bin.bin import update_bin_columns
 
-	states = get_bin_states({(item_code, warehouse)})
-	if not states:
-		return
-
-	balance = get_ledger_balance(item_code, warehouse)
 	values = get_state_values(get_running_entry(balance))
 	values["last_posting_datetime"] = balance.posting_datetime
-	update_bin_columns(states[0].name, values)
+	update_bin_columns(bin_name, values)
 
 
 def get_ledger_balance(item_code, warehouse):
@@ -251,26 +239,16 @@ def get_unfilled_bins(last_name, batch_size):
 
 def fill_one_bin(row):
 	balance = get_ledger_balance(row.item_code, row.warehouse)
-	if not balance.posting_datetime or not is_same_balance(row, get_running_entry(balance)):
-		return
-
-	bin = frappe.qb.DocType("Bin")
-	(
-		frappe.qb.update(bin)
-		.set(bin.stock_queue, json.dumps(balance.queue or []))
-		.set(bin.last_posting_datetime, balance.posting_datetime)
-		.where(bin.name == row.name)
-	).run()
+	if balance.posting_datetime and is_same_balance(row, get_running_entry(balance)):
+		set_bin_state(row.name, balance)
 
 
 def is_same_balance(row, last_entry):
-	return (
-		get_comparable_state(
-			frappe._dict(
-				qty_after_transaction=row.actual_qty,
-				stock_value=row.stock_value,
-				valuation_rate=row.valuation_rate,
-			)
-		)[:3]
-		== get_comparable_state(last_entry)[:3]
+	"""Whether the Bin holds the ledger's qty and value at their precision. The rate is left out:
+	older code rounded the value before dividing, and the fill sets the ledger's rate."""
+	qty_precision = get_float_precision()
+	value_precision = get_field_precision(frappe.get_meta("Stock Ledger Entry").get_field("stock_value"))
+	return (flt(row.actual_qty, qty_precision), flt(row.stock_value, value_precision)) == (
+		flt(last_entry.qty_after_transaction, qty_precision),
+		flt(last_entry.stock_value, value_precision),
 	)
