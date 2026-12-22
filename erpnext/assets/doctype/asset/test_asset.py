@@ -1559,6 +1559,31 @@ class TestDepreciationMethods(AssetSetup):
 
 		self.assertEqual(schedules, expected_schedules)
 
+		mid_month_asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date="2030-01-01",
+			purchase_date="2030-01-01",
+			gross_purchase_amount=93000,
+			purchase_amount=93000,
+			depreciation_start_date="2030-01-15",
+			total_number_of_depreciations=3,
+			frequency_of_depreciation=1,
+		)
+
+		expected_schedules = [
+			["2030-01-15", 15000.0, 15000.0],
+			["2030-02-15", 31000.0, 46000.0],
+			["2030-03-15", 31000.0, 77000.0],
+			["2030-04-01", 16000.0, 93000.0],
+		]
+
+		schedules = [
+			[cstr(d.schedule_date), flt(d.depreciation_amount, 2), flt(d.accumulated_depreciation_amount, 2)]
+			for d in get_depr_schedule(mid_month_asset.name, "Draft")
+		]
+
+		self.assertEqual(schedules, expected_schedules)
+
 	# WDV: Written Down Value method
 	def test_depreciation_entry_for_wdv_without_pro_rata(self):
 		asset = create_asset(
