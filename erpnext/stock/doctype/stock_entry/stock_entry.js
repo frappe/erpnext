@@ -1248,7 +1248,7 @@ frappe.ui.form.on("Stock Entry Detail", {
 	basic_rate(frm, cdt, cdn) {
 		var item = locals[cdt][cdn];
 		// a rate the user types stays typed, even if it matches the fetched one later
-		if (!is_fetched_basic_rate(item)) {
+		if (flt(item.basic_rate) !== flt(item.__fetched_basic_rate)) {
 			item.__fetched_basic_rate = 0;
 		}
 		frm.events.calculate_basic_amount(frm, item);
