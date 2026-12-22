@@ -879,7 +879,7 @@ frappe.ui.form.on("Stock Entry", {
 		item.transfer_qty = flt(item.qty) * flt(item.conversion_factor);
 
 		// on a receipt the user gives the rate, as the server keeps it
-		const has_receipt_rate = frm.doc.purpose == "Material Receipt" && flt(item.basic_rate);
+		const has_receipt_rate = frm.doc.purpose == "Material Receipt" && !is_fetched_basic_rate(item);
 		if (item.set_basic_rate_manually || has_receipt_rate) {
 			frm.events.calculate_basic_amount(frm, item);
 			return;
@@ -911,6 +911,7 @@ frappe.ui.form.on("Stock Entry", {
 					args: args,
 				},
 				callback: function (r) {
+					item.__fetched_basic_rate = flt(r.message);
 					frappe.model.set_value(cdt, cdn, "basic_rate", r.message || 0.0);
 					frm.events.calculate_basic_amount(frm, item);
 				},
@@ -942,8 +943,14 @@ frappe.ui.form.on("Stock Entry", {
 				callback: function (r) {
 					if (!r.exc) {
 						let fields = ["actual_qty", "basic_rate"];
-						if (frm.doc.purpose == "Material Receipt") {
+						// keep a receipt rate the user typed, refresh one the form fetched
+						if (
+							frm.doc.purpose == "Material Receipt" &&
+							(child.set_basic_rate_manually || !is_fetched_basic_rate(child))
+						) {
 							fields = ["actual_qty"];
+						} else {
+							child.__fetched_basic_rate = flt(r.message.basic_rate);
 						}
 
 						fields.forEach((field) => {
@@ -1284,6 +1291,7 @@ frappe.ui.form.on("Stock Entry Detail", {
 				callback: function (r) {
 					if (r.message) {
 						var d = locals[cdt][cdn];
+						d.__fetched_basic_rate = flt(r.message.basic_rate);
 						$.each(r.message, function (k, v) {
 							if (v) {
 								// set_value trigger barcode function and barcode set qty to 1 in stock_controller.js, to avoid this set value manually instead of set value.
@@ -1346,6 +1354,11 @@ frappe.ui.form.on("Stock Entry Detail", {
 		erpnext.stock.select_batch_and_serial_no(frm, child);
 	},
 });
+
+// true when the row has no rate or still has the rate the form fetched
+var is_fetched_basic_rate = function (item) {
+	return !flt(item.basic_rate) || flt(item.basic_rate) === flt(item.__fetched_basic_rate);
+};
 
 var validate_sample_quantity = function (frm, cdt, cdn) {
 	var d = locals[cdt][cdn];
