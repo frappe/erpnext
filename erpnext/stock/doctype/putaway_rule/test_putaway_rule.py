@@ -465,6 +465,119 @@ class TestPutawayRule(ERPNextTestSuite):
 		rule_1.delete()
 		rule_2.delete()
 
+	def test_submit_is_refused_when_the_saved_qty_no_longer_fits(self):
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=200, uom="Kg")
+		stock_entry = make_stock_entry(
+			item_code="_Rice",
+			qty=150,
+			target="_Test Warehouse - _TC",
+			purpose="Material Receipt",
+			apply_putaway_rule=1,
+			do_not_submit=1,
+		)
+		pr = make_purchase_receipt(item_code="_Rice", qty=150, apply_putaway_rule=1, do_not_submit=1)
+		make_stock_entry(item_code="_Rice", qty=100, target=self.warehouse_1, purpose="Material Receipt")
+
+		for doc in (stock_entry, pr):
+			doc.reload()
+			self.assertRaises(frappe.ValidationError, doc.submit)
+			doc.reload()
+			self.assertEqual(doc.items[0].qty, 150)
+
+	def test_submit_a_fractional_qty_split_across_rules(self):
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=0.7, uom="Kg")
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_2, capacity=0.1, uom="Kg", priority=2)
+
+		# Submitted in one step, so the first split runs on submit
+		pr = make_purchase_receipt(item_code="_Rice", qty=0.8, apply_putaway_rule=1, do_not_save=1)
+		pr.submit()
+
+		self.assertEqual(
+			[(d.qty, d.warehouse) for d in pr.items], [(0.7, self.warehouse_1), (0.1, self.warehouse_2)]
+		)
+
+	def test_submit_is_refused_for_a_shortfall_below_stock_precision(self):
+		item = frappe.get_doc("Item", "_Rice")
+		if not frappe.db.get_value("UOM Conversion Detail", {"parent": "_Rice", "uom": "Gram"}):
+			item.append("uoms", {"uom": "Gram", "conversion_factor": 0.001})
+			item.save()
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=1, uom="Kg")
+
+		# 0.4 Gram left over is 0.0004 Kg, below the stock qty precision
+		pr = make_purchase_receipt(
+			item_code="_Rice",
+			qty=1000.4,
+			uom="Gram",
+			conversion_factor=0.001,
+			apply_putaway_rule=1,
+			do_not_save=1,
+		)
+
+		self.assertRaises(frappe.ValidationError, pr.submit)
+
+	def test_submit_is_refused_for_a_shortfall_below_row_precision(self):
+		item = frappe.get_doc("Item", "_Rice")
+		if not frappe.db.get_value("UOM Conversion Detail", {"parent": "_Rice", "uom": "Tonne"}):
+			item.append("uoms", {"uom": "Tonne", "conversion_factor": 1000})
+			item.save()
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=2999.6, uom="Kg")
+
+		# 0.4 Kg left over is 0.0004 Tonne, below the row qty precision
+		stock_entry = make_stock_entry(
+			item_code="_Rice",
+			qty=3,
+			conversion_factor=1000,
+			target="_Test Warehouse - _TC",
+			purpose="Material Receipt",
+			apply_putaway_rule=1,
+			do_not_save=1,
+		)
+		stock_entry.items[0].uom = "Tonne"
+
+		self.assertRaises(frappe.ValidationError, stock_entry.submit)
+
+	def test_split_is_refused_when_its_rounded_rows_add_up_to_less(self):
+		item_code = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Kg",
+				"uoms": [{"uom": "_Test UOM 1", "conversion_factor": 1.2356}],
+			}
+		).name
+		create_putaway_rule(item_code=item_code, warehouse=self.warehouse_1, capacity=1.2349)
+		create_putaway_rule(item_code=item_code, warehouse=self.warehouse_2, capacity=10, priority=2)
+
+		# 1.2356 Kg is 1.24 on the row, but the Rack 1 row rounds to 1.23 and the rest to zero
+		stock_entry = make_stock_entry(
+			item_code=item_code,
+			qty=1,
+			conversion_factor=1.2356,
+			target="_Test Warehouse - _TC",
+			purpose="Material Receipt",
+			apply_putaway_rule=1,
+			do_not_save=1,
+		)
+		stock_entry.items[0].uom = "_Test UOM 1"
+
+		self.assertRaisesRegex(frappe.ValidationError, "After rounding", stock_entry.submit)
+
+	def test_rejected_qty_is_kept_when_the_accepted_qty_rounds_to_zero(self):
+		from erpnext.stock.doctype.putaway_rule.putaway_rule import apply_putaway_rule
+
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=200, uom="Kg")
+		row = {"item_code": "_Rice", "uom": "Kg", "warehouse": "_Test Warehouse - _TC"}
+
+		rows = apply_putaway_rule(
+			"Purchase Receipt",
+			[{**row, "qty": 0.0001, "rejected_qty": 5}, {**row, "qty": 100, "rejected_qty": 0}],
+			"_Test Company",
+		)
+
+		self.assertEqual(
+			[(item.rejected_qty, item.warehouse) for item in rows],
+			[(5, "_Test Warehouse - _TC"), (0, self.warehouse_1)],
+		)
+
 	def test_warehouse_capacity_dashbord(self):
 		from erpnext.stock.dashboard.warehouse_capacity_dashboard import get_data
 
