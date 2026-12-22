@@ -1286,6 +1286,7 @@ def make_new_batch(**args):
 				"doctype": "Batch",
 				"batch_id": args.batch_id,
 				"item": args.item_code,
+				"manufacturing_date": args.manufacturing_date,
 				"expiry_date": args.expiry_date,
 			}
 		)
