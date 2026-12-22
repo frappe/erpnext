@@ -17,10 +17,6 @@ from frappe.utils import cast, cint, cstr, flt, get_link_to_form, parse_json, to
 from frappe.website.website_generator import WebsiteGenerator
 
 import erpnext
-<<<<<<< HEAD
-=======
-from erpnext.accounts.default_accounts import OPERATING_COST, STOCK_ADJUSTMENT, get_default_account
->>>>>>> 4123aab (fix(manufacturing): warn on BOM submit when its operating cost has no default account (#72554))
 from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.item.item import _get_item_details
 from erpnext.stock.get_item_details import ItemDetailsCtx, get_conversion_factor, get_price_list_rate
@@ -469,7 +465,7 @@ class BOM(WebsiteGenerator):
 		if not flt(self.operating_cost) or not cint(erpnext.is_perpetual_inventory_enabled(self.company)):
 			return
 
-		if get_default_account(self.company, OPERATING_COST):
+		if frappe.get_cached_value("Company", self.company, "default_operating_cost_account"):
 			return
 
 		frappe.msgprint(
