@@ -17,7 +17,7 @@ from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import (
 	make_closing_entry_from_opening,
 )
 from erpnext.accounts.doctype.pos_closing_entry.test_pos_closing_entry import init_user_and_profile
-from erpnext.accounts.doctype.pos_invoice.pos_invoice import make_sales_return
+from erpnext.accounts.doctype.pos_invoice.pos_invoice import get_stock_availability, make_sales_return
 from erpnext.accounts.doctype.pos_invoice.test_pos_invoice import create_pos_invoice
 from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import create_opening_entry
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
@@ -552,6 +552,27 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 
 		so.load_from_db()
 		self.assertEqual((so.items[0].delivered_qty, so.items[0].returned_qty), (0, 0))
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
+	)
+	def test_return_of_a_consolidated_sale_keeps_another_pending_sale_on_the_reservation(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		item = make_item("_Test POS Return Hold Item", {"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=2, basic_rate=100)
+		so = make_sales_order(item_code=item, qty=2, rate=300, do_not_submit=True)
+		so.reserve_stock = 1
+		so.submit()
+
+		first = self.make_linked_pos_invoice(so, qty=1)
+		self.consolidate(first)
+		self.make_linked_pos_invoice(so, qty=1)
+		refund_over_the_counter(first.reload())
+
+		# the second sale takes the last reserved unit, so the returned unit is free
+		self.assertEqual(get_stock_availability(item, "_Test Warehouse - _TC")[0], 1)
+		sell_over_the_counter([(item, 1, 300)])
 
 	def test_returns_with_different_billed_amount_flags_get_their_own_credit_notes(self):
 		so = self.make_sales_order_with_stock()
