@@ -238,8 +238,18 @@ class TestRepostItemValuation(FrappeTestCase, StockTestMixin):
 			"Stock Settings", {"stock_frozen_upto": add_days(today(), -12), "stock_auth_role": ""}
 		)
 
-		self.assertRaises(
-			StockFreezeError, self.make_queued_item_repost, "_Test Item", add_days(today(), -20)
+		posting_date = add_days(today(), -20)
+		self.assertRaisesRegex(
+			StockFreezeError, "Stock Settings", self.make_queued_item_repost, "_Test Item", posting_date
+		)
+
+		frappe.db.set_single_value("Stock Settings", {"stock_frozen_upto": None, "stock_frozen_upto_days": 7})
+		self.assertRaisesRegex(
+			StockFreezeError,
+			"or more days old",
+			self.make_queued_item_repost,
+			"_Test Item",
+			posting_date,
 		)
 
 	def make_item_with_later_issue_and_closed_period(self, document_type):
