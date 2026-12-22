@@ -284,8 +284,8 @@ class BundleReturn(BundleValuation):
 			if row.serial_no:
 				valuation_details["serial_nos"][row.serial_no] = row.incoming_rate
 			if row.batch_no:
-				batch_entries[(row.get("name"), row.batch_no)].append(row)
-				last_bundle[row.batch_no] = row.get("name")
+				batch_entries[(row.name, row.batch_no)].append(row)
+				last_bundle[row.batch_no] = row.name
 
 		for batch_no, bundle in last_bundle.items():
 			valuation_details["batches"][batch_no] = get_average_rate(batch_entries[(bundle, batch_no)])
@@ -544,7 +544,7 @@ class BundleReturn(BundleValuation):
 
 def get_average_rate(entries):
 	"""Qty-weighted rate of the entries a bundle holds for one batch."""
-	qty = sum(flt(d.get("qty")) for d in entries)
+	qty = sum(flt(d.qty) for d in entries)
 	# legacy SLE rows carry no qty
 	if len(entries) == 1 or not qty:
 		return entries[-1].incoming_rate
