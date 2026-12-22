@@ -525,82 +525,49 @@ def get_serial_nos_to_allocate(serial_nos, to_allocate):
 		return ""
 
 
-def get_putaway_rules_by_item_and_warehouse(items, warehouse_field):
-	"""Putaway Rule of each (item, warehouse) of `items`."""
-	item_codes = list({item.get("item_code") for item in items if item.get("item_code")})
-	warehouses = list({item.get(warehouse_field) for item in items if item.get(warehouse_field)})
-	if not (item_codes and warehouses):
-		return {}
-
-	return {
-		(rule.item_code, rule.warehouse): rule
-		for rule in frappe.get_all(
-			"Putaway Rule",
-			filters={"item_code": ("in", item_codes), "warehouse": ("in", warehouses)},
-			fields=["item_code", "warehouse", "stock_capacity", "name", "disable"],
-		)
-	}
-
-
 def validate_putaway_capacity(doc):
-	# if over receipt is attempted while 'apply putaway rule' is disabled
-	# and if rule was applied on the transaction, validate it.
-	valid_doctype = doc.doctype in (
-		"Purchase Receipt",
-		"Stock Entry",
-		"Purchase Invoice",
-		"Stock Reconciliation",
-	)
-
-	if not frappe.get_all("Putaway Rule", limit=1):
+	"""Refuse a voucher that brings more stock into a warehouse than its Putaway Rule has space for."""
+	if not frappe.get_all("Putaway Rule", filters={"disable": 0}, limit=1):
 		return
 
-	if doc.doctype == "Purchase Invoice" and doc.get("update_stock") == 0:
-		valid_doctype = False
+	# net, so stock that leaves and enters the same warehouse takes no space
+	net_qty = defaultdict(float)
+	for item_code, warehouse, qty in doc.get_stock_movements():
+		if warehouse:
+			net_qty[(item_code, warehouse)] += flt(qty)
 
-	if valid_doctype:
-		rule_map = defaultdict(dict)
-		warehouse_field = "t_warehouse" if doc.doctype == "Stock Entry" else "warehouse"
-		rules = get_putaway_rules_by_item_and_warehouse(doc.get("items"), warehouse_field)
-		for item in doc.get("items"):
-			rule = rules.get((item.get("item_code"), item.get(warehouse_field)))
-			if rule:
-				if rule.get("disable"):
-					continue  # dont validate for disabled rule
+	precision = frappe.get_precision("Putaway Rule", "stock_capacity")
+	received_qty = {key: flt(qty, precision) for key, qty in net_qty.items() if flt(qty, precision) > 0}
 
-				if doc.doctype == "Stock Reconciliation":
-					stock_qty = flt(item.qty)
-				else:
-					stock_qty = (
-						flt(item.transfer_qty) if doc.doctype == "Stock Entry" else flt(item.stock_qty)
-					)
-
-				rule_name = rule.get("name")
-				if not rule_map[rule_name]:
-					rule_map[rule_name]["warehouse"] = item.get(warehouse_field)
-					rule_map[rule_name]["item"] = item.get("item_code")
-					rule_map[rule_name]["qty_put"] = 0
-					rule_map[rule_name]["capacity"] = (
-						rule.stock_capacity
-						if doc.doctype == "Stock Reconciliation"
-						else _get_available_putaway_capacity(rule_name)
-					)
-				rule_map[rule_name]["qty_put"] += flt(stock_qty)
-
-		for rule, values in rule_map.items():
-			if flt(values["qty_put"]) > flt(values["capacity"]):
-				message = _prepare_over_receipt_message(rule, values)
-				frappe.throw(msg=message, title=_("Over Receipt"))
+	for rule in get_enabled_putaway_rules(received_qty):
+		qty = received_qty[(rule.item_code, rule.warehouse)]
+		free_space = flt(_get_available_putaway_capacity(rule.name), precision)
+		if qty > free_space:
+			frappe.throw(_prepare_over_receipt_message(rule, qty, free_space), title=_("Over Receipt"))
 
 
-def _prepare_over_receipt_message(rule, values):
+def get_enabled_putaway_rules(item_warehouses):
+	"""Enabled Putaway Rules of the (item, warehouse) pairs."""
+	if not item_warehouses:
+		return []
+
+	item_codes, warehouses = zip(*item_warehouses, strict=True)
+	rules = frappe.get_all(
+		"Putaway Rule",
+		filters={"item_code": ("in", item_codes), "warehouse": ("in", warehouses), "disable": 0},
+		fields=["name", "item_code", "warehouse"],
+	)
+	return [rule for rule in rules if (rule.item_code, rule.warehouse) in item_warehouses]
+
+
+def _prepare_over_receipt_message(rule, qty, free_space):
 	message = _("{0} qty of Item {1} is being received into Warehouse {2} with capacity {3}.").format(
-		frappe.bold(values["qty_put"]),
-		frappe.bold(values["item"]),
-		frappe.bold(values["warehouse"]),
-		frappe.bold(values["capacity"]),
+		frappe.bold(qty),
+		frappe.bold(rule.item_code),
+		frappe.bold(rule.warehouse),
+		frappe.bold(free_space),
 	)
 	message += "<br><br>"
-	rule_link = frappe.utils.get_link_to_form("Putaway Rule", rule)
+	rule_link = frappe.utils.get_link_to_form("Putaway Rule", rule.name)
 	message += _("Please adjust the qty or edit {0} to proceed.").format(rule_link)
 	return message
