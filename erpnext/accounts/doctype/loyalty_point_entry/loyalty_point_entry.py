@@ -6,7 +6,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder.functions import Coalesce, Sum
-from frappe.utils import add_days, flt, get_link_to_form, now, today
+from frappe.utils import add_days, cint, flt, get_link_to_form, now, today
 
 exclude_from_linked_with = True
 
@@ -101,6 +101,10 @@ def make_reverse_loyalty_point_entries(voucher_type: str, voucher_no: str) -> in
 		make_entry(get_reverse_entry(entry))
 
 	cancel_expiry_entries([entry.redeem_against for entry in entries if entry.redeem_against])
+	move_earn_reversals([entry.name for entry in entries if not entry.redeem_against])
+	for account in {(entry.customer, entry.loyalty_program, entry.company) for entry in entries}:
+		settle_points_debt(*account)
+
 	return len(entries)
 
 
@@ -121,7 +125,12 @@ def validate_lots_not_used(voucher_type: str, voucher_no: str) -> None:
 
 	used = frappe.get_all(
 		"Loyalty Point Entry",
-		filters={"redeem_against": ("in", lots), "entry_type": ("!=", "Expiry"), "is_cancelled": 0},
+		filters={
+			"redeem_against": ("in", lots),
+			# points that a return took from the lot move to another lot, so they do not hold it
+			"entry_type": ("not in", ("Expiry", "Earn Reversal")),
+			"is_cancelled": 0,
+		},
 		fields=["voucher_type", "voucher_no", "loyalty_points"],
 	)
 	# the voucher's own rows are cancelled with it
@@ -235,8 +244,96 @@ def cancel_expiry_entries(lots: list[str]) -> None:
 		fields=["*"],
 	)
 	for entry in entries:
-		frappe.db.set_value("Loyalty Point Entry", entry.name, "is_cancelled", 1)
-		make_entry(get_reverse_entry(entry))
+		reverse_entry(entry)
+
+
+def reverse_entry(entry: dict) -> None:
+	frappe.db.set_value("Loyalty Point Entry", entry.name, "is_cancelled", 1)
+	make_entry(get_reverse_entry(entry))
+
+
+def move_earn_reversals(lots: list[str]) -> None:
+	"""Returns of other invoices can have taken points from these cancelled lots."""
+	if not lots:
+		return
+
+	entries = frappe.get_all(
+		"Loyalty Point Entry",
+		filters={
+			"redeem_against": ("in", lots),
+			"entry_type": "Earn Reversal",
+			"loyalty_points": ("<", 0),
+			"is_cancelled": 0,
+		},
+		fields=["*"],
+		order_by="creation",
+	)
+	for entry in entries:
+		repost_earn_reversal(entry)
+
+
+def settle_points_debt(customer: str, loyalty_program: str, company: str) -> None:
+	"""Take the points that a return could not take from the lots that are open now.
+
+	A debt never expires but a lot does, so an open debt would come back when the lot expires."""
+	debts = frappe.get_all(
+		"Loyalty Point Entry",
+		filters={
+			"customer": customer,
+			"loyalty_program": loyalty_program,
+			"company": company,
+			"entry_type": "Earn Reversal",
+			"redeem_against": ("is", "not set"),
+			"loyalty_points": ("<", 0),
+			"is_cancelled": 0,
+		},
+		fields=["*"],
+		order_by="creation",
+	)
+	for debt in debts:
+		if not get_open_lots(customer, loyalty_program, company):
+			return
+
+		repost_earn_reversal(debt)
+
+
+def repost_earn_reversal(entry: dict) -> None:
+	reverse_entry(entry)
+	points = -entry.loyalty_points
+	spend = entry.purchase_amount
+	for lot, expiry_date, share in split_over_lots(
+		entry.customer, entry.loyalty_program, entry.company, points
+	):
+		make_entry(
+			{
+				**{field: entry[field] for field in COPIED_FIELDS},
+				"redeem_against": lot,
+				"expiry_date": expiry_date,
+				"loyalty_points": -share,
+				"purchase_amount": spend,
+				"amount": flt(entry.amount * share / points),
+			}
+		)
+		spend = 0
+
+
+def split_over_lots(customer, loyalty_program, company, points: int, date=None, exclude=None) -> list[tuple]:
+	"""Return (lot, expiry date, points) to take. A lot of None is a debt that never expires."""
+	parts = []
+	for lot in get_open_lots(customer, loyalty_program, company, date):
+		share = cint(min(points, lot.available_points))
+		if lot.name != exclude and share > 0:
+			parts.append((lot.name, lot.expiry_date, share))
+			points -= share
+
+	if points > 0:
+		parts.append((None, NO_EXPIRY_DATE, points))
+
+	return parts
+
+
+def get_expiry_date(posting_date, expiry_duration):
+	return add_days(posting_date, expiry_duration) if expiry_duration else NO_EXPIRY_DATE
 
 
 def get_unused_lots(from_date=None, to_date=None, posted_until=None, **filters) -> list[dict]:

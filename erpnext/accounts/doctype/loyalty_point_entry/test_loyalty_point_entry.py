@@ -3,7 +3,7 @@
 
 import frappe
 from frappe.query_builder.functions import Sum
-from frappe.utils import add_days, today
+from frappe.utils import add_days, getdate, today
 
 from erpnext.accounts.doctype.budget.test_budget import disable_snapshot_isolation
 from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import make_entry
@@ -534,6 +534,46 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 
 		self.assertFalse(frappe.db.get_value("Customer", self.customer, "loyalty_program_tier"))
 
+	def test_debt_is_settled_by_the_next_points_and_does_not_come_back(self):
+		invoice = self.make_invoice_expiring_soon(qty=1)
+		self.make_invoice(qty=1, rate=50, redeem=10)
+		self.make_return(invoice)
+		self.assertEqual(self.get_points(), -10)
+
+		self.make_invoice(qty=1)
+
+		self.assertEqual(self.get_points(), 0)
+		self.assertEqual(self.get_points(on=add_days(today(), 400)), 0)
+
+	def test_invoice_can_be_cancelled_after_a_return_of_another_invoice_took_its_points(self):
+		first_invoice = self.make_invoice(qty=1)
+		self.make_invoice(qty=1, rate=50, redeem=10)
+		other_invoice = self.make_invoice(qty=1)
+		self.make_return(first_invoice)
+		self.assertEqual(self.get_points(), 0)
+
+		other_invoice.cancel()
+
+		# the 10 returned points are owed again
+		self.assertEqual(self.get_points(), -10)
+
+	def test_points_restored_to_an_expired_lot_can_be_redeemed(self):
+		self.add_points(50, posting_date=add_days(today(), -30), expiry_date=add_days(today(), -5))
+		invoice = self.make_invoice(qty=1, redeem=50, posting_date=add_days(today(), -10), set_posting_time=1)
+
+		credit_note = self.make_return(invoice)
+
+		self.assertEqual(credit_note.outstanding_amount, -950)
+		self.assertEqual(self.get_points(), 50)
+		restored = frappe.db.get_value(
+			"Loyalty Point Entry",
+			{"voucher_no": credit_note.name, "entry_type": "Redeem Reversal"},
+			["redeem_against", "expiry_date"],
+			as_dict=True,
+		)
+		self.assertFalse(restored.redeem_against)
+		self.assertEqual(restored.expiry_date, getdate(add_days(today(), 365)))
+
 	@change_settings("Accounts Settings", allow_multi_currency_invoices_against_single_party_account=1)
 	def test_invoice_in_foreign_currency_uses_points_in_company_currency(self):
 		self.add_points(100)
@@ -559,6 +599,12 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 		)
 		invoice.loyalty_points = 81
 		self.assertRaises(frappe.ValidationError, invoice.save)
+
+	def test_payment_schedule_leaves_out_the_part_paid_with_points(self):
+		invoice = self.make_redeeming_invoice()
+
+		self.assertEqual([row.payment_amount for row in invoice.payment_schedule], [9950])
+		self.assertEqual([row.payment_amount for row in self.make_return(invoice).payment_schedule], [-9950])
 
 	def test_deleted_invoice_deletes_its_points_rows(self):
 		invoice = self.make_invoice(qty=1)

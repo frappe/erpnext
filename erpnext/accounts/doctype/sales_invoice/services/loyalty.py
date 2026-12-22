@@ -5,23 +5,27 @@
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, flt, getdate
+from frappe.utils import cint, flt, getdate
 
 from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
-	NO_EXPIRY_DATE,
 	cancel_expiry_entries,
+	get_expiry_date,
 	get_live_entries,
 	get_open_lots,
 	get_redemption_details,
 	make_entry,
 	make_reverse_loyalty_point_entries,
+	settle_points_debt,
+	split_over_lots,
 	validate_lots_not_used,
 )
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	get_loyalty_program_details_with_points,
 	get_whole_points,
 	is_loyalty_program_enabled,
+	set_customer_tier,
 )
+from erpnext.accounts.services.payment_schedule import PaymentScheduleService
 from erpnext.accounts.utils import get_currency_precision
 
 
@@ -61,20 +65,19 @@ class LoyaltyService:
 					"purchase_amount": spend,
 					"amount": flt(points_earned * lp_details.conversion_factor),
 					"earn_rate": collection_factor,
-					"expiry_date": add_days(doc.posting_date, lp_details.expiry_duration)
-					if lp_details.expiry_duration
-					else NO_EXPIRY_DATE,
+					"expiry_date": get_expiry_date(doc.posting_date, lp_details.expiry_duration),
 					"posting_date": doc.posting_date,
 				}
 			)
-			self._set_loyalty_program_tier()
+			settle_points_debt(doc.customer, lp_details.loyalty_program, doc.company)
+			set_customer_tier(doc.customer, doc.loyalty_program, doc.company)
 
 	def set_loyalty_program(self) -> None:
 		"""The customer has no company, so the invoice is the first point where the auto opt-in program can be picked."""
+		doc = self.doc
 		if not is_loyalty_program_enabled():
 			return
 
-		doc = self.doc
 		programs = get_loyalty_programs(doc.customer, company=doc.company)
 		if len(programs) != 1:
 			return
@@ -91,7 +94,11 @@ class LoyaltyService:
 		validate_lots_not_used(doc.doctype, doc.name)
 
 		if make_reverse_loyalty_point_entries(doc.doctype, doc.name):
-			self._set_loyalty_program_tier()
+			set_customer_tier(doc.customer, doc.loyalty_program, doc.company)
+
+	def delete_loyalty_point_entry(self) -> None:
+		# the old name, kept for apps that call it; rows are reversed now, not deleted
+		self.reverse_loyalty_point_entries()
 
 	def is_return_of_invoice(self) -> bool:
 		return bool(self.doc.is_return and self.doc.return_against)
@@ -100,7 +107,7 @@ class LoyaltyService:
 		doc = self.doc
 		# not the customer's program of today: the return reverses what the sale did
 		doc.loyalty_program = frappe.db.get_value(doc.doctype, doc.return_against, "loyalty_program")
-		redeemed = self._get_original_points("Redeem")
+		redeemed = self._get_redeemed_points()
 		if not redeemed and not doc.redeem_loyalty_points:
 			return
 
@@ -110,28 +117,30 @@ class LoyaltyService:
 			["loyalty_redemption_account", "loyalty_redemption_cost_center"],
 			as_dict=True,
 		)
-		points = self._get_points_to_reverse(-redeemed, "Redeem Reversal") if redeemed else 0
+		points = self._get_points_to_reverse(redeemed, "Redeem Reversal") if redeemed else 0
 
 		doc.redeem_loyalty_points = cint(bool(points))
 		doc.loyalty_points = -points
 		doc.loyalty_amount = (
-			flt(-points * self._get_redeem_rate(-redeemed), doc.precision("loyalty_amount")) if points else 0
+			flt(-points * self._get_redeem_rate(redeemed), doc.precision("loyalty_amount")) if points else 0
 		)
 		doc.loyalty_redemption_account = original.loyalty_redemption_account
 		doc.loyalty_redemption_cost_center = original.loyalty_redemption_cost_center
 		# the money to refund is the total less the points given back
 		doc.calculate_taxes_and_totals()
+		PaymentScheduleService(doc).set_payment_schedule()
 
 	def get_points_a_return_reverses(self) -> tuple | None:
 		"""Return (points taken back, points restored, amount of the restored points) for a draft return."""
 		earned = self._get_original_points("Earn")
-		redeemed = -self._get_original_points("Redeem")
+		redeemed = self._get_redeemed_points()
 		if not (earned or redeemed):
 			return
 
 		taken_back = self._get_points_to_reverse(earned, "Earn Reversal")
 		restored = self._get_points_to_reverse(redeemed, "Redeem Reversal") if redeemed else 0
-		return taken_back, restored, self._get_amount_of_restored_points(restored)
+		amount = flt(restored * self._get_redeem_rate(redeemed), 2) if restored else 0
+		return taken_back, restored if self._get_original_points("Redeem") else 0, amount
 
 	def get_reversed_points(self) -> tuple | None:
 		"""Return the same figures as above from the rows of a submitted return."""
@@ -141,14 +150,7 @@ class LoyaltyService:
 
 		taken_back = -sum(row.loyalty_points for row in rows if row.entry_type == "Earn Reversal")
 		restored = sum(row.loyalty_points for row in rows if row.entry_type == "Redeem Reversal")
-		return taken_back, restored, abs(flt(self.doc.loyalty_amount)) if restored else 0
-
-	def _get_amount_of_restored_points(self, points: int) -> float:
-		if not points:
-			return 0
-
-		redeemed = -self._get_original_points("Redeem")
-		return flt(points * self._get_redeem_rate(redeemed), 2)
+		return taken_back, restored, abs(flt(self.doc.loyalty_amount))
 
 	def make_return_entries(self) -> None:
 		original_rows = get_live_entries(self.doc.doctype, self.doc.return_against)
@@ -161,7 +163,9 @@ class LoyaltyService:
 		)
 		self._make_earn_reversal(original_rows)
 		self._make_redeem_reversals(original_rows)
-		LoyaltyService(frappe.get_doc(self.doc.doctype, self.doc.return_against))._set_loyalty_program_tier()
+		sale = original_rows[0]
+		settle_points_debt(sale.customer, sale.loyalty_program, sale.company)
+		set_customer_tier(sale.customer, sale.loyalty_program, sale.company)
 
 	def _make_earn_reversal(self, original_rows: list) -> None:
 		doc = self.doc
@@ -186,23 +190,18 @@ class LoyaltyService:
 			spend = 0
 
 	def _split_over_lots(self, earned: dict, points: int) -> list[tuple]:
-		"""Return (lot, expiry date, points) to take back. A lot of None is a debt that never expires."""
 		redeemed = get_redemption_details(earned.customer, earned.loyalty_program, earned.company)
 		# the lot of the returned invoice goes first, also when expired: those points are already gone
 		own_points = min(points, max(cint(earned.loyalty_points + flt(redeemed.get(earned.name))), 0))
 		parts = [(earned.name, earned.expiry_date, own_points)] if own_points else []
-		points -= own_points
-
-		for lot in get_open_lots(
-			earned.customer, earned.loyalty_program, earned.company, self.doc.posting_date
-		):
-			share = cint(min(points, lot.available_points))
-			if lot.name != earned.name and share > 0:
-				parts.append((lot.name, lot.expiry_date, share))
-				points -= share
-
-		if points > 0:
-			parts.append((None, NO_EXPIRY_DATE, points))
+		parts += split_over_lots(
+			earned.customer,
+			earned.loyalty_program,
+			earned.company,
+			points - own_points,
+			self.doc.posting_date,
+			exclude=earned.name,
+		)
 
 		# a row is needed even for 0 points, to record the money returned
 		return parts or [(earned.name, earned.expiry_date, 0)]
@@ -222,14 +221,24 @@ class LoyaltyService:
 			if share <= 0:
 				continue
 
+			lot, expiry_date = row.redeem_against, row.expiry_date
+			if getdate(expiry_date) < getdate(doc.posting_date):
+				# the refund leaves out the points part, so points of an expired lot come back as a new lot
+				lot, expiry_date = None, self._get_new_expiry_date(row.loyalty_program)
+
 			self._make_return_entry(
 				row,
 				entry_type="Redeem Reversal",
-				redeem_against=row.redeem_against,
+				redeem_against=lot,
+				expiry_date=expiry_date,
 				loyalty_points=share,
 				amount=flt(share * rate),
 			)
 			points -= share
+
+	def _get_new_expiry_date(self, loyalty_program: str):
+		expiry_duration = frappe.db.get_value("Loyalty Program", loyalty_program, "expiry_duration")
+		return get_expiry_date(self.doc.posting_date, expiry_duration)
 
 	def _make_return_entry(self, original_row: dict, **values) -> None:
 		doc = self.doc
@@ -265,7 +274,10 @@ class LoyaltyService:
 		returned = abs(flt(doc.grand_total)) + sum(
 			abs(flt(d.grand_total)) for d in returns if d.name in with_rows
 		)
-		reversed_points = abs(sum(row.loyalty_points for row in rows if row.entry_type == entry_type))
+		if entry_type == "Redeem Reversal":
+			reversed_points = sum(-cint(d.loyalty_points) for d in returns)
+		else:
+			reversed_points = abs(sum(row.loyalty_points for row in rows if row.entry_type == entry_type))
 		return max(cint(flt(points * min(returned / total, 1), 0)) - reversed_points, 0)
 
 	def _get_points_restored_by_lot(self) -> dict[str, int]:
@@ -282,7 +294,7 @@ class LoyaltyService:
 		if doc.name:
 			filters["name"] = ("!=", doc.name)
 
-		return frappe.get_all(doc.doctype, filters=filters, fields=["name", "grand_total"])
+		return frappe.get_all(doc.doctype, filters=filters, fields=["name", "grand_total", "loyalty_points"])
 
 	def _get_rows_of_returns(self, returns: list) -> list:
 		if not returns:
@@ -311,6 +323,20 @@ class LoyaltyService:
 		)
 		return sum(rows)
 
+	def _get_redeemed_points(self) -> int:
+		redeemed = -self._get_original_points("Redeem")
+		if redeemed:
+			return redeemed
+
+		# before the ledger kept its rows, a return deleted the Redeem rows and gave the points back
+		original = frappe.db.get_value(
+			self.doc.doctype,
+			self.doc.return_against,
+			["redeem_loyalty_points", "loyalty_points"],
+			as_dict=True,
+		)
+		return cint(original.loyalty_points) if original.redeem_loyalty_points else 0
+
 	def _get_redeem_rate(self, redeemed: int) -> float:
 		original = frappe.db.get_value(
 			self.doc.doctype, self.doc.return_against, ["loyalty_points", "loyalty_amount"], as_dict=True
@@ -327,6 +353,8 @@ class LoyaltyService:
 				"voucher_type": doc.doctype,
 				"voucher_no": doc.name,
 				"entry_type": "Redeem Reversal",
+				# points that came back as a new lot are checked by validate_lots_not_used
+				"redeem_against": ("is", "set"),
 				"is_cancelled": 0,
 			},
 			fields=["redeem_against", "loyalty_points"],
@@ -388,21 +416,6 @@ class LoyaltyService:
 
 		if points_to_redeem >= 1:
 			frappe.throw(_("You don't have enough Loyalty Points to redeem"))
-
-	def _set_loyalty_program_tier(self) -> None:
-		doc = self.doc
-		customer = frappe.get_doc("Customer", doc.customer)
-		# a return reverses points in the sale's program, which the customer may have left
-		if customer.loyalty_program != doc.loyalty_program:
-			return
-
-		lp_details = get_loyalty_program_details_with_points(
-			doc.customer,
-			company=doc.company,
-			loyalty_program=doc.loyalty_program,
-			include_expired_entry=True,
-		)
-		customer.db_set("loyalty_program_tier", lp_details.tier_name)
 
 
 def get_spend(doc) -> float:

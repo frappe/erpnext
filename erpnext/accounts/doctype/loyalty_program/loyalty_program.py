@@ -180,6 +180,17 @@ def get_tier(collection_rules: list, total_spent: float):
 	return next((rule for rule in reversed(rules[1:]) if total_spent >= rule.min_spent), rules[0])
 
 
+def set_customer_tier(customer: str, loyalty_program: str, company: str) -> None:
+	# points can also change in a program that the customer has left
+	if frappe.db.get_value("Customer", customer, "loyalty_program") != loyalty_program:
+		return
+
+	lp_details = get_loyalty_program_details_with_points(
+		customer, company=company, loyalty_program=loyalty_program, include_expired_entry=True
+	)
+	frappe.db.set_value("Customer", customer, "loyalty_program_tier", lp_details.tier_name)
+
+
 def get_total_spent_by_customer(loyalty_program: str, company: str) -> dict:
 	entry = frappe.qb.DocType("Loyalty Point Entry")
 	return dict(
