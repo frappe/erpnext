@@ -117,6 +117,17 @@ frappe.query_reports["Accounts Payable Summary"] = {
 			fieldtype: "Check",
 		},
 		{
+			fieldname: "show_future_payments",
+			label: __("Show Future Payments"),
+			fieldtype: "Check",
+		},
+		{
+			fieldname: "show_draft_future_payments",
+			label: __("Show Draft Future Payments"),
+			fieldtype: "Check",
+			depends_on: "eval:doc.show_future_payments",
+		},
+		{
 			fieldname: "show_gl_balance",
 			label: __("Show GL Balance"),
 			fieldtype: "Check",
@@ -134,6 +145,7 @@ frappe.query_reports["Accounts Payable Summary"] = {
 		if (frappe.boot.sysdefaults.default_ageing_range) {
 			report.set_filter_value("range", frappe.boot.sysdefaults.default_ageing_range);
 		}
+		erpnext.utils.set_default_future_payment_filters(report);
 	},
 };
 

@@ -962,6 +962,49 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 		row = next(row for row in execute(filters)[1] if row.voucher_no == si.name)
 		self.assertEqual([row.future_amount, row.remaining_balance], [40.0, 60.0])
 
+	def make_future_payments(self, si, payments):
+		for days, amount, submit in payments:
+			pe = get_payment_entry(si.doctype, si.name, party_amount=amount, bank_account=self.cash)
+			pe.posting_date = add_days(today(), days)
+			pe.insert()
+			if submit:
+				pe.submit()
+
+	def get_future_payment_row(self, si, **extra_filters):
+		filters = {
+			"company": self.company,
+			"report_date": today(),
+			"range": "30, 60, 90, 120",
+			"show_future_payments": True,
+			**extra_filters,
+		}
+		return next(row for row in execute(filters)[1] if row.voucher_no == si.name)
+
+	def test_draft_future_payments_included_in_future_payments(self):
+		si = self.create_sales_invoice(no_payment_schedule=True)
+		self.make_future_payments(si, [(5, 40, True), (6, 30, False)])
+
+		row = self.get_future_payment_row(si, show_draft_future_payments=True)
+		self.assertEqual([row.future_amount, row.remaining_balance], [70.0, 30.0])
+		refs = row.future_ref.split(", ")
+		self.assertEqual(len(refs), 2)
+		self.assertTrue(refs[1].endswith(" (Draft)"))
+		self.assertNotIn("(Draft)", refs[0])
+
+		# off by default: drafts stay out of future payments
+		row = self.get_future_payment_row(si)
+		self.assertEqual([row.future_amount, row.remaining_balance], [40.0, 60.0])
+
+	def test_draft_future_payments_capped_by_outstanding(self):
+		si = self.create_sales_invoice(no_payment_schedule=True)
+		# draft goes first: after the submit only 20 is left to allocate
+		self.make_future_payments(si, [(6, 50, False), (5, 80, True)])
+
+		row = self.get_future_payment_row(si, show_draft_future_payments=True)
+		self.assertEqual([row.future_amount, row.remaining_balance], [100.0, 0.0])
+		# submitted payment is allocated first
+		self.assertNotIn("(Draft)", row.future_ref.split(", ")[0])
+
 	def test_future_payments_spread_over_payment_terms(self):
 		si = self.create_sales_invoice()
 		for days, amount in ((5, 20), (6, 15)):
