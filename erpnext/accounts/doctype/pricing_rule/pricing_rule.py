@@ -587,6 +587,8 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 		if details and get_applied_pricing_rules(details.pricing_rules) != get_applied_pricing_rules(
 			row_args.pricing_rules
 		):
+			if source_fields and details.get("apply_rule_on_other_items"):
+				details.rate_lock_source_fields = list(source_fields)
 			updates.append(details)
 	return updates
 
@@ -741,6 +743,8 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None)
 					price_rules.append(pricing_rule)
 				else:
 					get_product_discount_rule(pricing_rule, item_details, args, doc)
+					if batch is not None and pricing_rule.dont_enforce_free_item_qty:
+						item_details.setdefault("optional_gift_rules", []).append(pricing_rule.name)
 
 		for pricing_rule in price_rules:
 			if pricing_rule.rate_or_discount == "Rate":

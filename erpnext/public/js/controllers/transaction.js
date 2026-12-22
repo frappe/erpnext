@@ -2627,7 +2627,16 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 				// The percentage handler calculates the amount; triggering both clears the discount.
 				if (key === "discount_amount" && child.discount_percentage) continue;
 
-				if (!["doctype", "name", "remove_free_item", "removed_free_item_rules"].includes(key)) {
+				if (
+					![
+						"doctype",
+						"name",
+						"remove_free_item",
+						"removed_free_item_rules",
+						"optional_gift_rules",
+						"rate_lock_source_fields",
+					].includes(key)
+				) {
 					if (key === "price_list_rate") {
 						row.price_list_rate = value; // silent update so rate trigger uses correct value
 						if (!preserve_rate) set_value("rate", value);
@@ -2701,6 +2710,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			if (data && data.apply_rule_on_other_items && JSON.parse(data.apply_rule_on_other_items)) {
 				fields.push(frappe.scrub(data.pricing_rule_for));
 				me.frm.doc.items.forEach((d) => {
+					if (data.rate_lock_source_fields?.some((field) => d[field])) return;
 					if (JSON.parse(data.apply_rule_on_other_items).includes(d[data.apply_rule_on])) {
 						for (var k in data) {
 							if (
@@ -2718,31 +2728,19 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 	}
 
 	apply_product_discount(args) {
-		const items = this.frm.doc.items.filter((d) => d.is_free_item) || [];
-
-		const exist_items = items.map((row) => {
-			return { item_code: row.item_code, pricing_rules: row.pricing_rules };
-		});
+		const items = this.frm.doc.items.filter((d) => d.is_free_item);
 
 		args.free_item_data.forEach(async (pr_row) => {
-			let row_to_modify = {};
-
-			// If there are no free items, or if the current free item doesn't exist in the table, add it
-			if (
-				!items ||
-				!exist_items.filter((e_row) => {
-					return e_row.item_code == pr_row.item_code && e_row.pricing_rules == pr_row.pricing_rules;
-				}).length
-			) {
-				row_to_modify = frappe.model.add_child(this.frm.doc, this.frm.doc.doctype + " Item", "items");
-			} else if (items) {
-				row_to_modify = items.filter(
-					(d) => d.item_code === pr_row.item_code && d.pricing_rules === pr_row.pricing_rules
-				)[0];
-			}
+			const existing_gift = items.find(
+				(d) => d.item_code === pr_row.item_code && d.pricing_rules === pr_row.pricing_rules
+			);
+			const row_to_modify =
+				existing_gift ||
+				frappe.model.add_child(this.frm.doc, this.frm.doc.doctype + " Item", "items");
+			const keep_qty = existing_gift && args.optional_gift_rules?.includes(pr_row.pricing_rules);
 
 			for (let key in pr_row) {
-				row_to_modify[key] = pr_row[key];
+				if (key !== "qty" || !keep_qty) row_to_modify[key] = pr_row[key];
 			}
 
 			if (Object.prototype.hasOwnProperty.call(this.frm.doc, "is_pos") && this.frm.doc.is_pos) {

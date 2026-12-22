@@ -2801,7 +2801,14 @@ class TestPricingRule(ERPNextTestSuite):
 		self.assertEqual(gift_row.qty, 1)
 
 		gift_row.qty = 3
-		selected.qty = 2
+		selected.qty = selected.stock_qty = 2
+		args = order.as_dict()
+		args.price_list = order.selling_price_list
+		args["items"] = [{**selected.as_dict(), "child_docname": selected.name}]
+		selected_update, sibling_update = apply_price_list(args, doc=order.as_dict())["children"]
+		self.assertFalse(selected_update.get("optional_gift_rules"))
+		self.assertEqual(sibling_update.optional_gift_rules, [gift_rule.name])
+		self.assertEqual(sibling_update.free_item_data[0]["qty"], 1)
 		order.process_item_selection(selected.idx)
 		self.assertEqual(frappe.parse_json(sibling.pricing_rules), [gift_rule.name, discount_rule.name])
 		self.assertEqual(sibling.rate, 90)
@@ -2813,6 +2820,62 @@ class TestPricingRule(ERPNextTestSuite):
 		order.process_item_selection(selected.idx)
 		self.assertEqual(frappe.parse_json(sibling.pricing_rules), [gift_rule.name])
 		self.assertEqual([row.qty for row in order.items if row.is_free_item], [1])
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 1})
+	def test_sibling_cross_item_discount_carries_the_rate_lock_fields(self):
+		from erpnext.selling.doctype.quotation.test_quotation import make_quotation
+
+		order = make_mixed_pricing_order("PR Sibling Cross Item")
+		selected, sibling = order.items
+		target = make_item(
+			"PR Sibling Cross Item Target", {"is_stock_item": 0, "item_group": sibling.item_group}
+		)
+		quotation = make_quotation(item_code=target.name, qty=1, do_not_submit=True)
+		locked = order.append(
+			"items",
+			{
+				"name": "locked-target",
+				"item_code": target.name,
+				"item_group": sibling.item_group,
+				"qty": 1,
+				"stock_qty": 1,
+				"uom": target.stock_uom,
+				"conversion_factor": 1,
+				"price_list_rate": 100,
+				"quotation_item": quotation.items[0].name,
+			},
+		)
+		stack = {"apply_multiple_pricing_rules": 1, "has_priority": 1}
+		mixed_rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=sibling.item_group,
+			mixed_conditions=1,
+			min_qty=3,
+			discount_percentage=5,
+			priority="1",
+			**stack,
+		)
+		cross_item_rule = make_item_pricing_rule(
+			sibling.item_code,
+			apply_rule_on_other="Item Code",
+			other_item_code=target.name,
+			discount_percentage=10,
+			priority="2",
+			**stack,
+		)
+		sibling.pricing_rules = frappe.as_json([cross_item_rule.name])
+		args = order.as_dict()
+		args.price_list = order.selling_price_list
+		args["items"] = [{**selected.as_dict(), "child_docname": selected.name}]
+
+		selected_update, sibling_update = apply_price_list(args, doc=order.as_dict())["children"]
+		self.assertEqual([selected_update.name, sibling_update.name], [selected.name, sibling.name])
+		self.assertFalse(selected_update.get("apply_rule_on_other_items"))
+		self.assertEqual(
+			frappe.parse_json(sibling_update.pricing_rules), [mixed_rule.name, cross_item_rule.name]
+		)
+		self.assertEqual(frappe.parse_json(sibling_update.apply_rule_on_other_items), [locked.item_code])
+		self.assertEqual(sibling_update.rate_lock_source_fields, ["quotation_item"])
 
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 1})
 	def test_mixed_pricing_does_not_change_sibling_linked_to_unreadable_source(self):

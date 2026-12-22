@@ -550,7 +550,7 @@ class TransactionBase(StatusUpdater):
 				details.setdefault("price_list_rate", row.price_list_rate)
 				self.set_fetched_values(row, details)
 				self.set_item_rate_and_discounts(row, details)
-				self.add_free_item(row, details, preserve_optional_qty=True)
+				self.add_free_item(row, details)
 				if uses_valuation_rate:
 					# Repricing a sibling has no effect on its stock valuation inputs.
 					row.rate = valuation_rate
@@ -674,9 +674,7 @@ class TransactionBase(StatusUpdater):
 			first_row = sibling_rows[0]
 			[setattr(row, k, first_row.get(k)) for k in fields if hasattr(first_row, k)]
 
-	def add_free_item(
-		self, item_obj: object, item_details: dict, *, preserve_optional_qty: bool = False
-	) -> None:
+	def add_free_item(self, item_obj: object, item_details: dict) -> None:
 		free_items = item_details.get("free_item_data")
 		if not free_items:
 			return
@@ -695,12 +693,8 @@ class TransactionBase(StatusUpdater):
 			else:
 				row_to_modify = self.append(parentfield)
 
-			keep_qty = (
-				_matches
-				and preserve_optional_qty
-				and frappe.get_cached_value(
-					"Pricing Rule", free_item.get("pricing_rules"), "dont_enforce_free_item_qty"
-				)
+			keep_qty = _matches and free_item.get("pricing_rules") in item_details.get(
+				"optional_gift_rules", ()
 			)
 			for field, value in free_item.items():
 				if field != "qty" or not keep_qty:
