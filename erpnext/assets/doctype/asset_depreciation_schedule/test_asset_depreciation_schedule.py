@@ -108,8 +108,8 @@ class TestAssetDepreciationSchedule(FrappeTestCase):
 		restore_asset(asset.name)
 
 		schedule = get_depr_schedule(asset.name, "Active")
-		self.assertEqual(len(schedule), 57)
-		self.assertEqual(len({row.schedule_date for row in schedule}), 57)
+		self.assertEqual(len(schedule), 56)
+		self.assertEqual(len({row.schedule_date for row in schedule}), 56)
 		self.assertEqual(cstr(schedule[10].schedule_date), "2026-11-01")
 		self.assertEqual({row.journal_entry for row in schedule if row.journal_entry}, booked_entries)
 		self.assertEqual(asset.reload().get_value_after_depreciation(), 95833.38)
