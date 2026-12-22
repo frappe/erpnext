@@ -385,6 +385,35 @@ class TestInventoryDimension(ERPNextTestSuite):
 				pos_invoice.validate_inventory_dimension_mandatory,
 			)
 
+	def test_mandatory_dimension_of_fully_rejected_purchase_receipt_row(self):
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		purchase_receipt = make_purchase_receipt(
+			qty=0,
+			rejected_qty=5,
+			received_qty=5,
+			rejected_warehouse="_Test Warehouse 1 - _TC",
+			do_not_save=True,
+		)
+		row = purchase_receipt.items[0]
+		with patch_mandatory_store_dimension():
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"Rejected Store",
+				purchase_receipt.validate_inventory_dimension_mandatory,
+			)
+
+			row.rejected_store = "Store 1"
+			purchase_receipt.validate_inventory_dimension_mandatory()
+
+			row.qty = 5
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"is mandatory for the Inventory Dimension",
+				purchase_receipt.validate_inventory_dimension_mandatory,
+			)
+
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
 		module = "erpnext.stock.doctype.inventory_dimension.inventory_dimension"

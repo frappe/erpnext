@@ -432,6 +432,8 @@ def get_document_wise_inventory_dimensions(doctype) -> dict:
 # rows of these doctypes need the source field only when this holds
 MANDATORY_SOURCE_CONDITIONS = {
 	"Stock Entry Detail": "doc.s_warehouse",
+	"Purchase Receipt Item": "doc.qty",
+	"Purchase Invoice Item": "doc.qty",
 	"Subcontracting Receipt Supplied Item": "doc.reference_name",
 	"Packed Item": "doc.parent_detail_docname and parent.doctype in ('Delivery Note', 'Sales Invoice', 'POS Invoice')",
 }
@@ -466,7 +468,7 @@ def get_mandatory_dimension_fields(doctype, dimension) -> list:
 	fields = [(fieldname, condition)]
 
 	if doctype in ("Purchase Receipt Item", "Purchase Invoice Item"):
-		fields.append((f"rejected_{fieldname}", join_conditions(condition, "doc.rejected_qty > 0")))
+		fields.append((f"rejected_{fieldname}", join_conditions("doc.rejected_qty > 0", backend_condition)))
 
 	if transfer_field := TRANSFER_DIMENSION_FIELDS.get(doctype):
 		prefix, display_condition = transfer_field
