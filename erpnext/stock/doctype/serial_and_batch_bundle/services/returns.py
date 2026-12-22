@@ -217,6 +217,7 @@ class BundleReturn(BundleValuation):
 				"name",
 				"`tabSerial and Batch Entry`.`serial_no`",
 				"`tabSerial and Batch Entry`.`batch_no`",
+				"`tabSerial and Batch Entry`.`qty`",
 				"`tabSerial and Batch Entry`.`incoming_rate`",
 			],
 			filters=filters,
@@ -251,7 +252,7 @@ class BundleReturn(BundleValuation):
 			.on((consumed.reference_name == original.name) & (consumed.rm_item_code == returned.rm_item_code))
 			.join(entry)
 			.on(entry.parent == consumed.serial_and_batch_bundle)
-			.select(entry.serial_no, entry.batch_no, entry.incoming_rate)
+			.select(entry.parent.as_("name"), entry.serial_no, entry.batch_no, entry.qty, entry.incoming_rate)
 			.where(
 				(returned.name == self.doc.voucher_detail_no)
 				& (consumed.parent == return_against)
@@ -276,11 +277,18 @@ class BundleReturn(BundleValuation):
 				"batches": defaultdict(float),
 			}
 		)
+		batch_entries = defaultdict(list)
+		# the last bundle of a batch sets its rate, see get_delivered_packed_item_bundle
+		last_bundle = {}
 		for row in bundle_data:
 			if row.serial_no:
 				valuation_details["serial_nos"][row.serial_no] = row.incoming_rate
 			if row.batch_no:
-				valuation_details["batches"][row.batch_no] = row.incoming_rate
+				batch_entries[(row.get("name"), row.batch_no)].append(row)
+				last_bundle[row.batch_no] = row.get("name")
+
+		for batch_no, bundle in last_bundle.items():
+			valuation_details["batches"][batch_no] = get_average_rate(batch_entries[(bundle, batch_no)])
 
 		return valuation_details
 
@@ -532,3 +540,13 @@ class BundleReturn(BundleValuation):
 			)
 			.groupby(entry.batch_no)
 		).run()
+
+
+def get_average_rate(entries):
+	"""Qty-weighted rate of the entries a bundle holds for one batch."""
+	qty = sum(flt(d.get("qty")) for d in entries)
+	# legacy SLE rows carry no qty
+	if len(entries) == 1 or not qty:
+		return entries[-1].incoming_rate
+
+	return sum(flt(d.qty) * flt(d.incoming_rate) for d in entries) / qty
