@@ -458,6 +458,21 @@ def get_mandatory_inventory_dimensions(doctype) -> list:
 	return [d for d in dimensions if d.reqd or (d.mandatory_depends_on_backend or "").strip()]
 
 
+def get_parent_dimension_value(parent_doc, fetch_from_parent):
+	"""Value of `fetch_from_parent` on the parent: a field name, or a DocType that a parent field links to."""
+	if not fetch_from_parent:
+		return None
+
+	if value := parent_doc.get(fetch_from_parent):
+		return value
+
+	fieldname = next(
+		(df.fieldname for df in parent_doc.meta.fields if df.options == fetch_from_parent),
+		None,
+	)
+	return parent_doc.get(fieldname) if fieldname else None
+
+
 def get_mandatory_dimension_fields(doctype, dimension) -> list:
 	"""Return (fieldname, condition) pairs a row of `doctype` must fill. A `None` condition means always."""
 	fieldname = dimension.source_fieldname
