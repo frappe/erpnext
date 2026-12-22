@@ -19,6 +19,7 @@ const SUMMARY_FIELDS = [
 	"redeem_loyalty_points",
 	"loyalty_amount",
 	"dont_create_loyalty_points",
+	"is_opening",
 	"is_return",
 	"return_against",
 ];

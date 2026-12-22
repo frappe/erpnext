@@ -43,6 +43,8 @@ class LoyaltyService:
 			doc.loyalty_program
 			and not cint(doc.is_return)
 			and not cint(doc.get("dont_create_loyalty_points"))
+			# points of an earlier system come in with a Loyalty Point Adjustment
+			and doc.get("is_opening") != "Yes"
 			and is_loyalty_program_enabled()
 		)
 
@@ -79,7 +81,7 @@ class LoyaltyService:
 	def set_loyalty_program(self) -> None:
 		"""The customer has no company, so the invoice is the first point where the auto opt-in program can be picked."""
 		doc = self.doc
-		if not is_loyalty_program_enabled():
+		if doc.get("is_opening") == "Yes" or not is_loyalty_program_enabled():
 			return
 
 		programs = get_loyalty_programs(doc.customer, company=doc.company)

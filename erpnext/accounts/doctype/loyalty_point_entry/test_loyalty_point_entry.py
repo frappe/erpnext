@@ -576,6 +576,14 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 		self.assertFalse(restored.redeem_against)
 		self.assertEqual(restored.expiry_date, getdate(add_days(today(), 365)))
 
+	def test_opening_invoice_earns_no_points(self):
+		invoice = self.make_invoice(qty=1, do_not_submit=True)
+		invoice.is_opening = "Yes"
+		invoice.items[0].income_account = "Temporary Opening - _TC"
+		invoice.save().submit()
+
+		self.assertEqual(self.get_rows(invoice), [])
+
 	@change_settings("Accounts Settings", allow_multi_currency_invoices_against_single_party_account=1)
 	def test_invoice_in_foreign_currency_uses_points_in_company_currency(self):
 		self.add_points(100)
