@@ -879,7 +879,7 @@ frappe.ui.form.on("Stock Entry", {
 		item.transfer_qty = flt(item.qty) * flt(item.conversion_factor);
 
 		// on a receipt the user gives the rate, as the server keeps it
-		const has_receipt_rate = frm.doc.purpose == "Material Receipt" && !is_fetched_basic_rate(item);
+		const has_receipt_rate = frm.doc.purpose == "Material Receipt" && flt(item.basic_rate);
 		if (item.set_basic_rate_manually || has_receipt_rate) {
 			frm.events.calculate_basic_amount(frm, item);
 			return;
@@ -922,13 +922,14 @@ frappe.ui.form.on("Stock Entry", {
 	get_warehouse_details: function (frm, cdt, cdn) {
 		var child = locals[cdt][cdn];
 		if (!child.bom_no) {
+			const warehouse = cstr(child.s_warehouse) || cstr(child.t_warehouse);
 			frappe.call({
 				method: "erpnext.stock.doctype.stock_entry.stock_entry.get_warehouse_details",
 				type: "QUERY",
 				args: {
 					args: {
 						item_code: child.item_code,
-						warehouse: cstr(child.s_warehouse) || cstr(child.t_warehouse),
+						warehouse: warehouse,
 						transfer_qty: child.transfer_qty,
 						serial_and_batch_bundle: child.serial_and_batch_bundle,
 						qty: child.s_warehouse ? -1 * child.transfer_qty : child.transfer_qty,
@@ -941,6 +942,9 @@ frappe.ui.form.on("Stock Entry", {
 					},
 				},
 				callback: function (r) {
+					// skip a reply for a warehouse the row no longer has
+					if ((cstr(child.s_warehouse) || cstr(child.t_warehouse)) !== warehouse) return;
+
 					if (!r.exc) {
 						let fields = ["actual_qty", "basic_rate"];
 						// keep a receipt rate the user typed, refresh one the form fetched
