@@ -300,8 +300,6 @@ class DeliveryNote(SellingController):
 					frappe.throw(_("Sales Order required for Item {0}").format(d.item_code))
 
 	def validate(self):
-		from erpnext.stock.doctype.putaway_rule.putaway_rule import validate_putaway_capacity
-
 		self.validate_posting_time()
 		self.set_internal_return_target_warehouse()
 		super().validate()
@@ -320,7 +318,7 @@ class DeliveryNote(SellingController):
 		from erpnext.stock.doctype.packed_item.packed_item import make_packing_list
 
 		make_packing_list(self)
-		validate_putaway_capacity(self)
+		self.validate_putaway_capacity()
 		self.update_current_stock()
 
 		if not self.installation_status:

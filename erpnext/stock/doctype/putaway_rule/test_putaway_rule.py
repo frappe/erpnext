@@ -373,17 +373,20 @@ class TestPutawayRule(FrappeTestCase):
 			create_stock_reconciliation,
 		)
 
+		item = make_item(
+			properties={"is_stock_item": 1, "has_batch_no": 1, "create_new_batch": 1, "stock_uom": "Kg"}
+		).name
 		batches = [
 			get_batch_from_bundle(
-				make_stock_entry(item_code="_Rice", target=self.warehouse_1, qty=qty, basic_rate=100)
+				make_stock_entry(item_code=item, target=self.warehouse_1, qty=qty, basic_rate=100)
 				.items[0]
 				.serial_and_batch_bundle
 			)
 			for qty in (10, 5)
 		]
-		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=16, uom="Kg")
+		create_putaway_rule(item_code=item, warehouse=self.warehouse_1, capacity=16, uom="Kg")
 		args = {
-			"item_code": "_Rice",
+			"item_code": item,
 			"warehouse": self.warehouse_1,
 			"batch_no": batches[1],
 			"rate": 100,
@@ -401,7 +404,7 @@ class TestPutawayRule(FrappeTestCase):
 		create_stock_reconciliation(**args, qty=6).submit()
 
 		# a warehouse over its capacity can still be corrected downwards
-		frappe.db.set_value("Putaway Rule", {"item_code": "_Rice"}, "stock_capacity", 3)
+		frappe.db.set_value("Putaway Rule", {"item_code": item}, "stock_capacity", 3)
 		create_stock_reconciliation(**args, qty=4).submit()
 
 	def test_putaway_rule_on_stock_entry_material_transfer(self):

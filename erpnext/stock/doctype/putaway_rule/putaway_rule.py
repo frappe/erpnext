@@ -496,8 +496,6 @@ def get_serial_nos_to_allocate(serial_nos, to_allocate):
 		return "\n".join(allocated_serial_nos) if allocated_serial_nos else ""
 	else:
 		return ""
-<<<<<<< HEAD
-=======
 
 
 def validate_putaway_capacity(doc):
@@ -546,4 +544,3 @@ def _prepare_over_receipt_message(rule, qty, free_space):
 	rule_link = frappe.utils.get_link_to_form("Putaway Rule", rule.name)
 	message += _("Please adjust the qty or edit {0} to proceed.").format(rule_link)
 	return message
->>>>>>> 4ce10f2 (fix(stock): check putaway capacity on every voucher that receives stock (#72546))
