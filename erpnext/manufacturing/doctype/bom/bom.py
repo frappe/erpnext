@@ -17,6 +17,10 @@ from frappe.utils import cast, cint, cstr, flt, get_link_to_form, parse_json, to
 from frappe.website.website_generator import WebsiteGenerator
 
 import erpnext
+<<<<<<< HEAD
+=======
+from erpnext.accounts.default_accounts import OPERATING_COST, STOCK_ADJUSTMENT, get_default_account
+>>>>>>> 4123aab (fix(manufacturing): warn on BOM submit when its operating cost has no default account (#72554))
 from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.item.item import _get_item_details
 from erpnext.stock.get_item_details import ItemDetailsCtx, get_conversion_factor, get_price_list_rate
@@ -458,6 +462,23 @@ class BOM(WebsiteGenerator):
 	def on_submit(self):
 		self.manage_default_bom()
 		self.update_bom_creator_status()
+		self.warn_missing_operating_cost_account()
+
+	def warn_missing_operating_cost_account(self):
+		"""Manufacture entries need this account for the operating cost row."""
+		if not flt(self.operating_cost) or not cint(erpnext.is_perpetual_inventory_enabled(self.company)):
+			return
+
+		if get_default_account(self.company, OPERATING_COST):
+			return
+
+		frappe.msgprint(
+			_(
+				"This BOM has an operating cost, but Company {0} has no Default Operating Cost Account. Set it before finishing Work Orders, or their Manufacture entries may need an Expense Account on the operating cost rows."
+			).format(bold(self.company)),
+			title=_("Missing Default Operating Cost Account"),
+			indicator="orange",
+		)
 
 	def on_cancel(self):
 		self.db_set("is_active", 0)
