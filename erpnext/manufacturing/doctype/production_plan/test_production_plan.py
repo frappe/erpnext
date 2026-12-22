@@ -179,6 +179,30 @@ class TestProductionPlan(ERPNextTestSuite):
 		pln = frappe.get_doc("Production Plan", pln.name)
 		pln.cancel()
 
+	def test_material_request_is_required_by_the_planned_start_date(self):
+		start_date = getdate(add_to_date(nowdate(), days=20))
+		pln = create_production_plan(item_code="Test Production Item 1", planned_start_date=start_date)
+		self.assertEqual({getdate(row.schedule_date) for row in pln.mr_items}, {start_date})
+
+		pln.make_material_request()
+		self.assertEqual(self.get_material_request_dates(pln), {start_date})
+
+	def test_material_request_for_a_past_start_date_is_required_today(self):
+		start_date = getdate(add_to_date(nowdate(), days=-3))
+		pln = create_production_plan(item_code="Test Production Item 1", planned_start_date=start_date)
+		self.assertEqual({getdate(row.schedule_date) for row in pln.mr_items}, {start_date})
+
+		pln.make_material_request()
+		self.assertEqual(self.get_material_request_dates(pln), {getdate(nowdate())})
+
+	def get_material_request_dates(self, pln):
+		return {
+			getdate(schedule_date)
+			for schedule_date in frappe.get_all(
+				"Material Request Item", filters={"production_plan": pln.name}, pluck="schedule_date"
+			)
+		}
+
 	def test_production_plan_material_request_skips_zero_qty_items(self):
 		pln = create_production_plan(item_code="Test Production Item 1")
 		zero_qty_item, requested_item = pln.mr_items
