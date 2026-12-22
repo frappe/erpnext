@@ -541,8 +541,22 @@ class StockEntry(StockController, SubcontractingInwardController):
 		return item_warehouses
 
 	def before_submit(self):
+		self.validate_additional_cost_accounts()
 		if self.purpose_cls and hasattr(self.purpose_cls, "before_submit"):
 			self.purpose_cls(self).before_submit()
+
+	def validate_additional_cost_accounts(self):
+		if not cint(erpnext.is_perpetual_inventory_enabled(self.company)):
+			return
+
+		for row in self.get("additional_costs"):
+			if flt(row.amount) and not row.expense_account:
+				frappe.throw(
+					_(
+						"Additional Costs Row #{0}: Expense Account is required. Operating costs from a Work Order take it from the Default Operating Cost Account of Company {1}."
+					).format(row.idx, frappe.bold(self.company)),
+					title=_("Missing Expense Account"),
+				)
 
 	def on_submit(self):
 		self.make_bundle_using_old_serial_batch_fields()
