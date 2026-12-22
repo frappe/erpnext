@@ -4141,6 +4141,32 @@ class TestDeliveryNote(ERPNextTestSuite):
 			480,
 		)
 
+	def test_sales_return_of_a_batch_held_in_two_bundle_entries(self):
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		item = make_item(
+			properties={
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"is_stock_item": 1,
+				"batch_number_series": "BTE-DN-.#####",
+			},
+		).name
+		se = make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=100)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		dn = create_delivery_note(
+			item_code=item, qty=5, rate=500, use_serial_batch_fields=0, batch_no=batch_no
+		)
+
+		# the bundle validation refuses a repeated batch, so split the entry in the database
+		entry = frappe.get_doc("Serial and Batch Bundle", dn.items[0].serial_and_batch_bundle).entries[0]
+		entry.db_set("qty", -2)
+		frappe.get_doc({**entry.as_dict(), "name": None, "qty": -3, "idx": 2}).db_insert()
+
+		sales_return = make_sales_return(dn.name)
+		sales_return.save().submit()
+		self.assertEqual(sales_return.items[0].qty, -5)
+
 	def test_partial_sales_return_batch_no_for_batched_item_in_dn(self):
 		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
 
