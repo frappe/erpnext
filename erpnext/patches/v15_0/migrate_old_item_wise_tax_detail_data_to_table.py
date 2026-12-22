@@ -187,6 +187,9 @@ class ItemTax:
 
 		tax_differences = frappe._dict()
 		last_taxable_items = frappe._dict()
+		# Running totals per tax row, so that rounding each item does not add up to a drift
+		unrounded_totals = frappe._dict()
+		rounded_totals = frappe._dict()
 
 		# Initialize tax differences with expected amounts
 		for tax_row in doc.taxes:
@@ -235,34 +238,41 @@ class ItemTax:
 				if tax_row.get("add_deduct_tax") == "Deduct":
 					tax_amount *= -1
 
+				if tax_amount:
+					unrounded_totals[tax_row.name] = unrounded_totals.get(tax_row.name, 0) + tax_amount
+					rounded_total = flt(unrounded_totals[tax_row.name], precision)
+					tax_amount = rounded_total - rounded_totals.get(tax_row.name, 0)
+					rounded_totals[tax_row.name] = rounded_total
+
 				tax_doc = get_item_tax_doc(item, tax_row, tax_rate, tax_amount, idx, precision)
 				item_wise_tax_details.append(tax_doc)
 
-				# Update tax differences and track last taxable item
+				# Update tax differences with the stored (rounded) amount and track last taxable item
 				if tax_amount:
-					tax_differences[tax_row.name] -= tax_amount
+					tax_differences[tax_row.name] -= tax_doc.amount
 					last_taxable_items[tax_row.name] = tax_doc
 
 				idx += 1
 
 		# Handle rounding errors by applying differences to last taxable items
-		self._handle_rounding_differences(tax_differences, last_taxable_items)
+		self._handle_rounding_differences(tax_differences, last_taxable_items, precision)
 
 		return item_wise_tax_details
 
-	def _handle_rounding_differences(self, tax_differences, last_taxable_items):
+	def _handle_rounding_differences(self, tax_differences, last_taxable_items, precision):
 		"""
-		Handle rounding errors by applying the difference to the last taxable item
+		Handle rounding errors by applying the difference to the last taxable item,
+		so that the item-wise amounts add up to the posted tax row
 		"""
 		for tax_row, diff in tax_differences.items():
 			if not diff or tax_row not in last_taxable_items:
 				continue
 
-			rounded_difference = flt(diff, 5)
+			rounded_difference = flt(diff, precision)
 
-			if abs(rounded_difference) <= 0.5:
+			if rounded_difference and abs(rounded_difference) <= 0.5:
 				last_item_tax_doc = last_taxable_items[tax_row]
-				last_item_tax_doc.amount = flt(last_item_tax_doc.amount + rounded_difference, 5)
+				last_item_tax_doc.amount = flt(last_item_tax_doc.amount + rounded_difference, precision)
 
 	def _get_item_tax_details(self, tax_row):
 		# temp cache
