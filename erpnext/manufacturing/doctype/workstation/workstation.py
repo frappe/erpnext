@@ -249,21 +249,6 @@ class Workstation(Document):
 		return doc
 
 
-def get_status_color(status):
-	color_map = {
-		"Pending": "blue",
-		"In Process": "yellow",
-		"Submitted": "blue",
-		"Open": "gray",
-		"Closed": "green",
-		"Completed": "green",
-		"Work In Progress": "orange",
-		"To Manufacture": "purple",
-	}
-
-	return color_map.get(status, "blue")
-
-
 @frappe.whitelist()
 def get_raw_materials(job_card: str):
 	frappe.has_permission("Job Card", "read", doc=job_card, throw=True)
@@ -318,29 +303,6 @@ def get_bin_qty(rows):
 		fields=["item_code", "warehouse", "actual_qty"],
 	)
 	return {(d.item_code, d.warehouse): d.actual_qty for d in bins}
-
-
-def get_time_logs(job_cards):
-	time_logs = {}
-
-	data = frappe.get_all(
-		"Job Card Time Log",
-		fields=[
-			"parent",
-			"name",
-			"employee",
-			"from_time",
-			"to_time",
-			"time_in_mins",
-		],
-		filters={"parent": ["in", job_cards], "parentfield": "time_logs"},
-		order_by="parent, idx",
-	)
-
-	for row in data:
-		time_logs.setdefault(row.parent, []).append(row)
-
-	return time_logs
 
 
 @frappe.whitelist()
