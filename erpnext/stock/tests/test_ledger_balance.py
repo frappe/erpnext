@@ -229,6 +229,20 @@ class TestLedgerBalance(ERPNextTestSuite):
 
 		self.assertEqual(running, [get_stored(entry) for entry in entries])
 
+	def test_replay_moves_its_own_queue_and_leaves_the_opening_and_results_unchanged(self):
+		item_code, entries = build_old_ledger("FIFO", FIFO_LEDGER)
+		(page,) = list(get_entry_pages(item_code, WAREHOUSE))
+		opening = frappe._dict(qty=2, value=100, rate=50, queue=[[2, 50]], posting_datetime=None)
+		LedgerReplay(item_code, WAREHOUSE, opening).apply_all(fold_corrections(page))
+		self.assertEqual(opening.queue, [[2, 50]])
+
+		with self.change_settings("Stock Reposting Settings", PERIOD_OFF):
+			balance = get_balance(item_code, WAREHOUSE, get_point_after(entries[-2]))
+			balance.queue.clear()
+			for entry in entries[-2:]:
+				balance = get_balance(item_code, WAREHOUSE, get_point_after(entry))
+				self.assertEqual(get_looked_up(balance), get_stored(entry))
+
 	def test_current_balance_reads_bin_and_matches_ledger(self):
 		item_code = make_item(properties={"valuation_method": "FIFO"}).name
 		for qty, rate in ((10, 100), (5, 120)):

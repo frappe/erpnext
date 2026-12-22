@@ -539,7 +539,7 @@ class LedgerReplay:
 
 	def move_queue(self, entry):
 		actual_qty = flt(entry.actual_qty)
-		queue = QUEUE_VALUATIONS[self.valuation_method](copy.deepcopy(self.balance.queue))
+		queue = QUEUE_VALUATIONS[self.valuation_method](self.balance.queue)
 		if actual_qty > 0:
 			queue.add_stock(qty=actual_qty, rate=flt(entry.incoming_rate))
 		else:
