@@ -464,7 +464,9 @@ def apply_pricing_rule(
 	)
 
 
-def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_rules=False):
+def get_mixed_rule_updates(
+	args, items, priced, doc, *, reprice_applied_mixed_rules=False, for_item_selection=False
+):
 	"""Reprice sibling rows with their own rules when a mixed rule covers them."""
 	from erpnext.accounts.doctype.pricing_rule.utils import (
 		MultiplePricingRuleConflict,
@@ -534,6 +536,7 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 		if any(row.get(field) for field in source_fields):
 			continue
 		row_args = frappe._dict(args)
+		row_args.pop("previous_pricing_rules", None)
 		for field in (
 			"doctype",
 			"name",
@@ -580,15 +583,15 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 	updates = []
 	for row_args in siblings:
 		try:
-			details = get_pricing_rule_for_item(row_args, doc=doc, batch=batch)
+			details = get_pricing_rule_for_item(
+				row_args, doc=doc, batch=batch, for_item_selection=for_item_selection
+			)
 		except MultiplePricingRuleConflict as exc:
 			frappe.msgprint(str(exc), indicator="orange")
 			continue
 		if details and get_applied_pricing_rules(details.pricing_rules) != get_applied_pricing_rules(
 			row_args.pricing_rules
 		):
-			if source_fields and details.get("apply_rule_on_other_items"):
-				details.rate_lock_source_fields = list(source_fields)
 			updates.append(details)
 	return updates
 
@@ -612,7 +615,7 @@ def update_pricing_rule_uom(pricing_rule, args):
 			pricing_rule.uom = row.uom
 
 
-def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None):
+def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None, for_item_selection=False):
 	from erpnext.accounts.doctype.pricing_rule.utils import (
 		get_applied_pricing_rules,
 		get_pricing_rule_items,
@@ -653,12 +656,27 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None)
 		update_args_for_pricing_rule(args)
 
 	applied_rules = get_applied_pricing_rules(args.get("pricing_rules"))
+	previous_rules = (
+		get_applied_pricing_rules(args.previous_pricing_rules)
+		if "previous_pricing_rules" in args
+		else applied_rules
+	)
 	coupon_pricing_rule = (
 		frappe.get_cached_value("Coupon Code", args.coupon_code, "pricing_rule")
 		if args.get("coupon_code")
 		else None
 	)
 	pricing_rules = select_pricing_rules(args, doc, for_validate, batch=batch)
+	if for_item_selection and pricing_rules:
+		# Item selection writes this row directly. Other targets get their own pricing lookup.
+		pricing_rules = [
+			rule
+			for rule in pricing_rules
+			if not rule
+			or not (apply_on_other := rule.get("apply_rule_on_other"))
+			or rule.get("price_or_product_discount") != "Price"
+			or args.get(frappe.scrub(apply_on_other)) in get_pricing_rule_items(rule, other_items=True)
+		]
 
 	selected_rules = {
 		rule if isinstance(rule, str) else rule.get("name") for rule in (pricing_rules or []) if rule
@@ -743,8 +761,12 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None)
 					price_rules.append(pricing_rule)
 				else:
 					get_product_discount_rule(pricing_rule, item_details, args, doc)
-					if batch is not None and pricing_rule.dont_enforce_free_item_qty:
+					if pricing_rule.dont_enforce_free_item_qty:
 						item_details.setdefault("optional_gift_rules", []).append(pricing_rule.name)
+						if pricing_rule.name in previous_rules:
+							item_details.setdefault("retained_optional_gift_rules", []).append(
+								pricing_rule.name
+							)
 
 		for pricing_rule in price_rules:
 			if pricing_rule.rate_or_discount == "Rate":
@@ -795,6 +817,10 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None)
 			item_code=args.get("item_code"),
 			rate=args.get("price_list_rate"),
 		)
+	if item_details.get("apply_rule_on_other_items"):
+		from erpnext.stock.get_item_details import get_rate_lock_source_fields
+
+		item_details.rate_lock_source_fields = list(get_rate_lock_source_fields(args, doc))
 
 	return item_details
 
@@ -993,11 +1019,19 @@ def remove_pricing_rule_for_item(
 	item_details: str | dict,
 	item_code: str | None = None,
 	rate: float | None = None,
+	doc: str | dict | None = None,
 ):
 	item_details = frappe._dict(frappe.parse_json(item_details))
 	validate_pricing_context(frappe._dict(doctype=item_details.parenttype, name=item_details.parent))
 
-	return reset_pricing_rule_details(pricing_rules, item_details, item_code=item_code, rate=rate)
+	item_details = reset_pricing_rule_details(pricing_rules, item_details, item_code=item_code, rate=rate)
+	if item_details.get("applied_on_items") and doc:
+		from erpnext.stock.get_item_details import get_rate_lock_source_fields
+
+		doc = frappe._dict(frappe.parse_json(doc))
+		ctx = frappe._dict(doc, parenttype=item_details.parenttype)
+		item_details.rate_lock_source_fields = list(get_rate_lock_source_fields(ctx, doc))
+	return item_details
 
 
 def reset_pricing_rule_details(pricing_rules, item_details, item_code=None, rate=None):

@@ -522,6 +522,7 @@ class TransactionBase(StatusUpdater):
 
 		# 'item_details' has latest item related values
 		ctx = self.get_item_details_context(item_obj)
+		ctx.previous_pricing_rules = previous_pricing_rules
 		item_details = _get_item_details(ctx, self)
 
 		self.set_fetched_values(item_obj, item_details)
@@ -542,7 +543,12 @@ class TransactionBase(StatusUpdater):
 			ctx.transaction_date = self.get("transaction_date") or self.get("posting_date")
 			selected = {"name": item_obj.name, "previous_pricing_rules": previous_pricing_rules}
 			for details in get_mixed_rule_updates(
-				ctx, [selected], [item_details], self, reprice_applied_mixed_rules=cint(reset_item_details)
+				ctx,
+				[selected],
+				[item_details],
+				self,
+				reprice_applied_mixed_rules=cint(reset_item_details),
+				for_item_selection=True,
 			):
 				row = self.get("items", {"name": details.name})[0]
 				previous_rules.update(get_applied_pricing_rules(row.get("pricing_rules")))
@@ -690,6 +696,8 @@ class TransactionBase(StatusUpdater):
 			]
 			if _matches:
 				row_to_modify = _matches[0]
+			elif free_item.get("pricing_rules") in item_details.get("retained_optional_gift_rules", ()):
+				continue
 			else:
 				row_to_modify = self.append(parentfield)
 

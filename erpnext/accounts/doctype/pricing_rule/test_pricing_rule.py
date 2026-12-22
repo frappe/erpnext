@@ -2808,21 +2808,61 @@ class TestPricingRule(ERPNextTestSuite):
 		selected_update, sibling_update = apply_price_list(args, doc=order.as_dict())["children"]
 		self.assertFalse(selected_update.get("optional_gift_rules"))
 		self.assertEqual(sibling_update.optional_gift_rules, [gift_rule.name])
+		self.assertEqual(sibling_update.retained_optional_gift_rules, [gift_rule.name])
 		self.assertEqual(sibling_update.free_item_data[0]["qty"], 1)
 		order.process_item_selection(selected.idx)
 		self.assertEqual(frappe.parse_json(sibling.pricing_rules), [gift_rule.name, discount_rule.name])
 		self.assertEqual(sibling.rate, 90)
 		self.assertEqual([row.qty for row in order.items if row.is_free_item], [3])
 
-		gift_rule.dont_enforce_free_item_qty = 0
-		gift_rule.save()
+		order.remove(gift_row)
 		selected.qty = 1
 		order.process_item_selection(selected.idx)
 		self.assertEqual(frappe.parse_json(sibling.pricing_rules), [gift_rule.name])
+		self.assertFalse(any(row.is_free_item for row in order.items))
+
+		gift_rule.dont_enforce_free_item_qty = 0
+		gift_rule.save()
+		selected.qty = 2
+		order.process_item_selection(selected.idx)
+		self.assertEqual(frappe.parse_json(sibling.pricing_rules), [gift_rule.name, discount_rule.name])
 		self.assertEqual([row.qty for row in order.items if row.is_free_item], [1])
 
+	def test_selected_optional_gift_keeps_edited_quantity_and_deletion(self):
+		order = make_mixed_pricing_order("PR Optional Selected Gift")
+		selected = order.items[0]
+		gift = make_item("PR Optional Selected Gift Free", {"is_stock_item": 0}).name
+		rule = make_item_pricing_rule(
+			selected.item_code,
+			price_or_product_discount="Product",
+			free_item=gift,
+			free_qty=1,
+			dont_enforce_free_item_qty=1,
+		)
+		order.process_item_selection(selected.idx)
+		[gift_row] = [row for row in order.items if row.is_free_item]
+		self.assertEqual(gift_row.qty, 1)
+
+		gift_row.qty = 3
+		order.process_item_selection(selected.idx, reset_item_details=True)
+		self.assertEqual(gift_row.qty, 3)
+		order.remove(gift_row)
+		order.process_item_selection(selected.idx, reset_item_details=True)
+		self.assertEqual(frappe.parse_json(selected.pricing_rules), [rule.name])
+		self.assertFalse(any(row.is_free_item for row in order.items))
+
+		args = order.as_dict()
+		args.price_list = order.selling_price_list
+		args["items"] = [
+			{**selected.as_dict(), "previous_pricing_rules": selected.pricing_rules, "pricing_rules": ""}
+		]
+		[update] = apply_price_list(args, doc=order.as_dict())["children"]
+		self.assertEqual(update.optional_gift_rules, [rule.name])
+		self.assertEqual(update.retained_optional_gift_rules, [rule.name])
+		self.assertEqual(update.free_item_data[0]["qty"], 1)
+
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 1})
-	def test_sibling_cross_item_discount_carries_the_rate_lock_fields(self):
+	def test_sibling_cross_item_discount_applies_only_to_its_targets(self):
 		from erpnext.selling.doctype.quotation.test_quotation import make_quotation
 
 		order = make_mixed_pricing_order("PR Sibling Cross Item")
@@ -2876,6 +2916,22 @@ class TestPricingRule(ERPNextTestSuite):
 		)
 		self.assertEqual(frappe.parse_json(sibling_update.apply_rule_on_other_items), [locked.item_code])
 		self.assertEqual(sibling_update.rate_lock_source_fields, ["quotation_item"])
+		self.assertEqual(sibling_update.discount_percentage, 15)
+
+		reset = remove_pricing_rule_for_item(
+			sibling_update.pricing_rules,
+			sibling.as_dict(),
+			sibling.item_code,
+			sibling.price_list_rate,
+			doc=order.as_dict(),
+		)
+		self.assertEqual(reset.applied_on_items, locked.item_code)
+		self.assertEqual(reset.rate_lock_source_fields, ["quotation_item"])
+
+		order.process_item_selection(selected.idx)
+		self.assertEqual(frappe.parse_json(sibling.pricing_rules), [mixed_rule.name])
+		self.assertEqual(sibling.discount_percentage, 5)
+		self.assertEqual(sibling.rate, 95)
 
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 1})
 	def test_mixed_pricing_does_not_change_sibling_linked_to_unreadable_source(self):
