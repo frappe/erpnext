@@ -439,6 +439,182 @@ class TestSubcontractingReceipt(FrappeTestCase):
 		self.assertEqual(scr1.status, "Return Issued")
 		self.assertEqual(scr1.items[0].returned_qty, 10)
 
+<<<<<<< HEAD
+=======
+	def test_receipt_and_return_over_putaway_capacity_are_refused(self):
+		from erpnext.stock.doctype.putaway_rule.test_putaway_rule import create_putaway_rule
+		from erpnext.stock.utils import get_stock_balance
+
+		sco = get_subcontracting_order()
+		rm_items = get_rm_items(sco.supplied_items)
+		itemwise_details = make_stock_in_entry(rm_items=rm_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name,
+			rm_items=rm_items,
+			itemwise_details=copy.deepcopy(itemwise_details),
+		)
+		scr = make_subcontracting_receipt(sco.name)
+		scr.save()
+
+		finished_good = scr.items[0]
+		stock = get_stock_balance(finished_good.item_code, finished_good.warehouse)
+		rule = create_putaway_rule(
+			item_code=finished_good.item_code, warehouse=finished_good.warehouse, capacity=stock + 9
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "is being received into Warehouse", scr.submit)
+
+		rule.capacity = stock + 10
+		rule.save()
+		scr.reload()
+		scr.submit()
+
+		# the return puts the raw materials back in the job worker's warehouse
+		raw_material = scr.supplied_items[0].rm_item_code
+		stock = get_stock_balance(raw_material, scr.supplier_warehouse)
+		create_putaway_rule(item_code=raw_material, warehouse=scr.supplier_warehouse, capacity=stock + 1)
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		self.assertRaisesRegex(frappe.ValidationError, "is being received into Warehouse", scr_return.save)
+
+	def test_full_return_with_secondary_items_marks_the_receipt_returned(self):
+		fg_item = "Subcontracted Item SA1"
+		make_bom_with_secondary_item(fg_item)
+		scr = make_receipt_with_secondary_items(fg_item, 10)
+
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		scr_return.save()
+		scr_return.get_secondary_items()
+		scr_return.save()
+		scr_return.submit()
+
+		scr.load_from_db()
+		self.assertEqual(scr.per_returned, 100)
+		self.assertEqual(scr.status, "Return Issued")
+
+	def test_full_return_of_a_receipt_made_before_v16(self):
+		fg_item = "Subcontracted Item SA1"
+		make_bom_with_secondary_item(fg_item)
+		scr = make_receipt_with_secondary_items(fg_item, 10)
+		make_secondary_rows_pre_v16(scr.name)
+
+		make_partial_return(scr.name, 10)
+
+		scr.load_from_db()
+		self.assertEqual(scr.per_returned, 100)
+		self.assertEqual(scr.status, "Return Issued")
+
+	def test_full_return_of_a_receipt_made_before_v16_with_an_item_received_twice(self):
+		fg_item = "Subcontracted Item SA1"
+		make_bom_with_secondary_item(fg_item, secondary_item_types=("Scrap", "Co-Product"))
+		scr = make_receipt_with_secondary_items(fg_item, 10)
+		make_secondary_rows_pre_v16(scr.name)
+
+		make_partial_return(scr.name, 10)
+
+		scr.load_from_db()
+		self.assertEqual(scr.per_returned, 100)
+		self.assertEqual(scr.status, "Return Issued")
+
+	def test_full_return_of_an_item_received_as_two_secondary_types(self):
+		fg_item = "Subcontracted Item SA1"
+		make_bom_with_secondary_item(fg_item, secondary_item_types=("Scrap", "Co-Product"))
+		scr = make_receipt_with_secondary_items(fg_item, 10)
+
+		make_partial_return(scr.name, 10)
+
+		scr.load_from_db()
+		self.assertEqual(scr.per_returned, 100)
+		self.assertEqual(scr.status, "Return Issued")
+
+	def test_full_return_of_a_receipt_made_before_v16_with_its_bom_rows_reordered(self):
+		fg_item = "Subcontracted Item SA1"
+		bom = make_bom_with_secondary_item(fg_item, secondary_item_types=("Scrap", "Co-Product"))
+		first, second = bom.secondary_items
+		frappe.db.set_value("BOM Secondary Item", second.name, {"qty": 1, "stock_qty": 1})
+		scr = make_receipt_with_secondary_items(fg_item, 10)
+		make_secondary_rows_pre_v16(scr.name)
+		# the v16 migration does not keep the order of a BOM's scrap rows
+		frappe.db.set_value("BOM Secondary Item", first.name, "idx", 2)
+		frappe.db.set_value("BOM Secondary Item", second.name, "idx", 1)
+
+		make_partial_return(scr.name, 10)
+
+		scr.load_from_db()
+		self.assertEqual(scr.per_returned, 100)
+		self.assertEqual(scr.status, "Return Issued")
+
+	def test_return_of_a_receipt_made_before_v16_without_the_smaller_row_of_an_item(self):
+		fg_item = "Subcontracted Item SA1"
+		bom = make_bom_with_secondary_item(
+			fg_item, secondary_qty=1, secondary_item_types=("Scrap", "Co-Product")
+		)
+		smaller = bom.secondary_items[0]
+		frappe.db.set_value("BOM Secondary Item", smaller.name, {"qty": 0.01, "stock_qty": 0.01})
+		scr = make_receipt_with_secondary_items(fg_item, 2)
+		frappe.db.delete(
+			"Subcontracting Receipt Item", {"parent": scr.name, "bom_secondary_item": smaller.name}
+		)
+		make_secondary_rows_pre_v16(scr.name)
+
+		scr_return = make_partial_return(scr.name, 1)
+
+		self.assertEqual([row.qty for row in scr_return.items], [-1, -1])
+
+	def test_partial_returns_add_up_to_the_received_secondary_qty(self):
+		fg_item = "Subcontracted Item SA1"
+		make_bom_with_secondary_item(fg_item, quantity=3, secondary_qty=2)
+		scr = make_receipt_with_secondary_items(fg_item, 3)
+
+		for _ in range(3):
+			make_partial_return(scr.name, 1)
+
+		scr.load_from_db()
+		self.assertEqual(scr.per_returned, 100)
+		self.assertEqual(scr.status, "Return Issued")
+
+	def test_return_after_a_cancelled_return_takes_the_secondary_qty_left(self):
+		fg_item = "Subcontracted Item SA1"
+		make_bom_with_secondary_item(fg_item, quantity=3, secondary_qty=2)
+		scr = make_receipt_with_secondary_items(fg_item, 3)
+
+		# returns of 0.67, 0.66 and 0.67, the middle one cancelled
+		returns = [make_partial_return(scr.name, 1) for _ in range(3)]
+		returns[1].cancel()
+		scr_return = make_partial_return(scr.name, 1)
+
+		secondary_row = next(row for row in scr_return.items if row.bom_secondary_item)
+		self.assertEqual(secondary_row.qty, -0.66)
+		scr.load_from_db()
+		self.assertEqual(scr.per_returned, 100)
+
+	def test_return_after_a_cancelled_return_takes_the_secondary_qty_left_that_rounds_to_zero(self):
+		fg_item = "Subcontracted Item SA1"
+		make_bom_with_secondary_item(fg_item, quantity=1000, secondary_qty=0.6)
+		scr = make_receipt_with_secondary_items(fg_item, 1000)
+
+		# returns of 0, 0.01 and 0.59, the middle one cancelled
+		returns = [make_partial_return(scr.name, qty) for qty in (8, 8, 984)]
+		returns[1].cancel()
+		# its share of the running total rounds to 0
+		scr_return = make_partial_return(scr.name, 8)
+
+		secondary_row = next(row for row in scr_return.items if row.bom_secondary_item)
+		self.assertEqual(secondary_row.qty, -0.01)
+		scr.load_from_db()
+		self.assertEqual(scr.per_returned, 100)
+
+	def test_return_of_the_rest_after_all_secondary_qty_is_returned(self):
+		fg_item = "Subcontracted Item SA1"
+		make_bom_with_secondary_item(fg_item, quantity=1000, secondary_qty=0.6)
+		scr = make_receipt_with_secondary_items(fg_item, 1000)
+
+		make_partial_return(scr.name, 992)
+		scr_return = make_partial_return(scr.name, 8)
+
+		self.assertEqual(len(scr_return.items), 1)
+		scr.load_from_db()
+		self.assertEqual(scr.per_returned, 100)
+
+>>>>>>> 4ce10f2 (fix(stock): check putaway capacity on every voucher that receives stock (#72546))
 	def test_return_values_the_finished_good_at_the_returned_receipt_rate(self):
 		rm_item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO"}).name
 		fg_item = make_item(

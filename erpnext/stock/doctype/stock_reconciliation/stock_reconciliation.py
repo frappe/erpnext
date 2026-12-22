@@ -835,6 +835,25 @@ class StockReconciliation(StockController):
 				title=_("Stock Reservation"),
 			)
 
+<<<<<<< HEAD
+=======
+	def get_item_warehouses_changing_qty(self) -> list[tuple[str, str]]:
+		if self.purpose != ADJUSTMENT_ENTRY:
+			return [(item.item_code, item.warehouse) for item in self.items if item.qty != item.current_qty]
+
+		# an Adjustment Entry spreads an item-warehouse over several rows, with the qty the ledger
+		# held on the first one
+		qty_change = defaultdict(float)
+		for item in self.items:
+			qty_change[(item.item_code, item.warehouse)] += flt(item.qty) - flt(item.current_qty)
+
+		return [key for key, change in qty_change.items() if abs(change) > 1e-9]
+
+	def get_stock_movements(self) -> list[tuple]:
+		"""(item, warehouse, stock qty) each row adds, negative when it lowers the stock."""
+		return [(row.item_code, row.warehouse, flt(row.qty) - flt(row.current_qty)) for row in self.items]
+
+>>>>>>> 4ce10f2 (fix(stock): check putaway capacity on every voucher that receives stock (#72546))
 	def update_stock_ledger(self, allow_negative_stock=False):
 		"""find difference between current and expected entries
 		and create stock ledger entries based on the difference"""

@@ -174,6 +174,8 @@ class SubcontractingReceipt(SubcontractingController):
 			self.set_expense_account_for_subcontracted_items(default_expense_account)
 
 	def validate(self):
+		from erpnext.stock.doctype.putaway_rule.putaway_rule import validate_putaway_capacity
+
 		self.reset_supplied_items()
 		self.validate_posting_time()
 
@@ -221,6 +223,25 @@ class SubcontractingReceipt(SubcontractingController):
 
 		self.set_supplied_items_expense_account()
 		self.set_supplied_items_cost_center()
+<<<<<<< HEAD
+=======
+		self.set_supplied_items_inventory_dimensions()
+		# SubcontractingController.validate() does not call super() here; runs last so the
+		# supplied-item dimensions set above are in place
+		self.validate_inventory_dimension_mandatory()
+		validate_putaway_capacity(self)
+
+	def get_stock_movements(self) -> list[tuple]:
+		"""(item, warehouse, stock qty) of each move the rows make, negative when stock goes out."""
+		movements = [
+			(row.rm_item_code, self.supplier_warehouse, -flt(row.consumed_qty)) for row in self.supplied_items
+		]
+		for row in self.items:
+			for warehouse, qty in ((row.warehouse, row.qty), (row.rejected_warehouse, row.rejected_qty)):
+				movements.append((row.item_code, warehouse, flt(qty) * flt(row.conversion_factor)))
+
+		return movements
+>>>>>>> 4ce10f2 (fix(stock): check putaway capacity on every voucher that receives stock (#72546))
 
 	def validate_purchase_orders_share_terms(self):
 		if not can_combine_purchase_orders(purchase_orders := get_purchase_orders(self)):

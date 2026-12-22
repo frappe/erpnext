@@ -295,6 +295,8 @@ class SalesInvoice(SellingController):
 			self.indicator_title = _("Paid")
 
 	def validate(self):
+		from erpnext.stock.doctype.putaway_rule.putaway_rule import validate_putaway_capacity
+
 		# Only POS consolidation may mark an invoice as consolidated.
 		if not self.flags.is_consolidated:
 			self.is_consolidated = 0
@@ -377,8 +379,16 @@ class SalesInvoice(SellingController):
 					row.billing_amount = -abs(row.billing_amount)
 
 		self.update_packing_list()
+<<<<<<< HEAD
 		self.set_billing_hours_and_amount()
 		self.update_timesheet_billing_for_project()
+=======
+		# a consolidated invoice posts returns the POS already took back
+		if self.update_stock and not self.is_consolidated:
+			validate_putaway_capacity(self)
+		TimesheetBillingService(self).set_billing_hours_and_amount()
+		TimesheetBillingService(self).update_timesheet_billing_for_project()
+>>>>>>> 4ce10f2 (fix(stock): check putaway capacity on every voucher that receives stock (#72546))
 		self.set_status()
 		if self.is_pos and not self.is_return:
 			self.verify_payment_amount_is_positive()
