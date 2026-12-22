@@ -922,11 +922,13 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 					)
 
 	def test_repost_clears_stale_outgoing_rate_on_subcontracting_receipt(self):
+		from erpnext.controllers.tests.test_subcontracting_controller import make_service_item
 		from erpnext.subcontracting.doctype.subcontracting_receipt.test_subcontracting_receipt import (
 			make_fg_receipt,
 			make_subcontracted_fg_item,
 		)
 
+		make_service_item("Subcontracted Service Item 1")
 		receipt = make_fg_receipt(make_subcontracted_fg_item("FIFO"), rm_rate=100)
 		consumed = {
 			"voucher_no": receipt.name,
