@@ -21,6 +21,7 @@ from erpnext.controllers.accounts_controller import _get_taxes_and_charges, merg
 from erpnext.controllers.mapper import get_qty_already_mapped
 from erpnext.controllers.selling_controller import SellingController
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import clear_inapplicable_terms
+from erpnext.stock.doctype.inventory_dimension.inventory_dimension import set_transit_dimensions
 from erpnext.stock.doctype.packed_item.packed_item import make_packing_list
 
 form_grid_templates = {"items": "templates/form_grid/item_grid.html"}
@@ -2062,6 +2063,7 @@ def make_inter_company_transaction(doctype, source_name, target_doc=None):
 		if (source.get("serial_no") or source.get("batch_no")) and not source.get("serial_and_batch_bundle"):
 			target.set("use_serial_batch_fields", 1)
 
+		set_transit_dimensions(source, target)
 		clear_item_tax_template_of_other_company(target, details.get("company"))
 
 	bundle_rows = {d.parent_detail_docname: d for d in source_doc.get("packed_items") or []}
@@ -2119,6 +2121,8 @@ def get_component_receipt_map(bundle_rows: dict) -> dict:
 		target.rate = flt(source.incoming_rate)
 		if source.get("use_serial_batch_fields") or source.get("serial_no") or source.get("batch_no"):
 			target.set("use_serial_batch_fields", 1)
+
+		set_transit_dimensions(source, target)
 
 	return {
 		"doctype": "Purchase Receipt Item",

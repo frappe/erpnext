@@ -88,6 +88,7 @@ from erpnext.stock.doctype.delivery_note.delivery_note import (
 	update_billing_percentage_of_returns,
 	validate_credit_of_returns,
 )
+from erpnext.stock.doctype.inventory_dimension.inventory_dimension import set_transit_dimensions
 from erpnext.stock.utils import get_bin_qty_map
 
 form_grid_templates = {"items": "templates/form_grid/item_grid.html"}
@@ -3334,6 +3335,9 @@ def make_inter_company_transaction(doctype, source_name, target_doc=None):
 
 		if (source.get("serial_no") or source.get("batch_no")) and not source.get("serial_and_batch_bundle"):
 			target.use_serial_batch_fields = 1
+
+		if source_doc.get("update_stock"):
+			set_transit_dimensions(source, target)
 
 		clear_item_tax_template_of_other_company(target, details.get("company"))
 
