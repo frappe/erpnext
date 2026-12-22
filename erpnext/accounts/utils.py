@@ -1853,7 +1853,7 @@ def repost_gle_for_stock_vouchers(
 	warehouse_account=None,
 	repost_doc: Optional["RepostItemValuation"] = None,
 ):
-	from erpnext.accounts.general_ledger import toggle_debit_credit_if_negative
+	from erpnext.accounts.services.gl_difference import GLDifference
 
 	if not stock_vouchers:
 		return
@@ -1872,23 +1872,9 @@ def repost_gle_for_stock_vouchers(
 		gle = get_voucherwise_gl_entries(stock_vouchers_chunk, posting_date)
 
 		for voucher_type, voucher_no in stock_vouchers_chunk:
-			existing_gle = gle.get((voucher_type, voucher_no), [])
 			voucher_obj = frappe.get_lazy_doc(voucher_type, voucher_no)
-			if voucher_obj.docstatus != 1:
-				continue
-
-			# Some transactions post credit as negative debit, this is handled while posting GLE
-			# but while comparing we need to make sure it's flipped so comparisons are accurate
-			inventory_account_map = voucher_obj.get_inventory_account_map()
-			expected_gle = toggle_debit_credit_if_negative(voucher_obj.get_gl_entries(inventory_account_map))
-			if expected_gle:
-				if not existing_gle or not compare_existing_and_expected_gle(
-					existing_gle, expected_gle, precision
-				):
-					_delete_accounting_ledger_entries(voucher_type, voucher_no)
-					voucher_obj.make_gl_entries(gl_entries=expected_gle, from_repost=True)
-			else:
-				_delete_accounting_ledger_entries(voucher_type, voucher_no)
+			if voucher_obj.docstatus == 1:
+				GLDifference(voucher_obj, gle.get((voucher_type, voucher_no)), precision).post()
 
 		if repost_doc:
 			repost_doc.db_set(
@@ -2015,14 +2001,6 @@ def get_future_stock_vouchers(
 
 
 def get_voucherwise_gl_entries(future_stock_vouchers, posting_date):
-	"""Get voucherwise list of GL entries.
-
-	Only fetches GLE fields required for comparing with new GLE.
-	Check compare_existing_and_expected_gle function below.
-
-	returns:
-	        Dict[Tuple[voucher_type, voucher_no], List[GL Entries]]
-	"""
 	gl_entries = {}
 	if not future_stock_vouchers:
 		return gl_entries
@@ -2032,7 +2010,8 @@ def get_voucherwise_gl_entries(future_stock_vouchers, posting_date):
 	gles = frappe.get_all(
 		"GL Entry",
 		filters={"is_cancelled": 0, "posting_date": [">=", posting_date], "voucher_no": ["in", voucher_nos]},
-		fields=["name", "account", "credit", "debit", "cost_center", "project", "voucher_type", "voucher_no"],
+		fields=["*"],
+		order_by="creation, name",
 		limit=0,
 	)
 
@@ -2040,32 +2019,6 @@ def get_voucherwise_gl_entries(future_stock_vouchers, posting_date):
 		gl_entries.setdefault((d.voucher_type, d.voucher_no), []).append(d)
 
 	return gl_entries
-
-
-def compare_existing_and_expected_gle(existing_gle, expected_gle, precision):
-	if len(existing_gle) != len(expected_gle):
-		return False
-
-	matched = True
-	for entry in expected_gle:
-		account_existed = False
-		for e in existing_gle:
-			if entry.account == e.account:
-				account_existed = True
-			if (
-				entry.account == e.account
-				and (not entry.cost_center or not e.cost_center or entry.cost_center == e.cost_center)
-				and (
-					flt(entry.debit, precision) != flt(e.debit, precision)
-					or flt(entry.credit, precision) != flt(e.credit, precision)
-				)
-			):
-				matched = False
-				break
-		if not account_existed:
-			matched = False
-			break
-	return matched
 
 
 def get_stock_accounts(company, voucher_type=None, voucher_no=None, accounts=None):
@@ -3057,6 +3010,24 @@ def build_qb_match_conditions(doctype, user=None) -> list:
 
 def is_immutable_ledger_enabled():
 	return frappe.get_single_value("Accounts Settings", "enable_immutable_ledger")
+
+
+def get_vouchers_with_ledger_entries(voucher_type: str, voucher_nos: list) -> set:
+	"""The vouchers of `voucher_type` among `voucher_nos` that have Stock Ledger or GL entries."""
+	if not voucher_nos:
+		return set()
+
+	voucher = DocType(voucher_type)
+	has_entries = Criterion.any(
+		ExistsCriterion(
+			frappe.qb.from_(ledger)
+			.select(ledger.name)
+			.where((ledger.voucher_type == voucher_type) & (ledger.voucher_no == voucher.name))
+		)
+		for ledger in (DocType("Stock Ledger Entry"), DocType("GL Entry"))
+	)
+	query = frappe.qb.from_(voucher).select(voucher.name).where(voucher.name.isin(voucher_nos) & has_entries)
+	return set(query.run(pluck=True))
 
 
 def pre_submit_validation(doc, check_prev_docstatus=False, check_credit_limit=False, check_packed_qty=False):

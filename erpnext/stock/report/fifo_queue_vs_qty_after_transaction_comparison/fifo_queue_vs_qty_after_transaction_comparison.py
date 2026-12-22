@@ -5,37 +5,23 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import flt, get_datetime
 from frappe.utils.nestedset import get_descendants_of
 
 from erpnext.accounts.report.utils import get_filter_values, validate_date_range
 from erpnext.stock.doctype.company_restriction.company_restriction import get_allowed_companies_condition
 from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
+from erpnext.stock.ledger_balance import fold_corrections, get_entry_fieldnames
+from erpnext.stock.ledger_running import (
+	get_openings_at_queue_value,
+	group_by_item_warehouse,
+	set_running_values,
+)
 from erpnext.stock.report.stock_ledger_invariant_check.stock_ledger_invariant_check import (
 	maintains_fifo_queue,
 )
 from erpnext.stock.report.utils import prepare_serial_batch_report
 from erpnext.stock.utils import get_valuation_method, is_serial_no_wise_valuation_disabled
-
-SLE_FIELDS = (
-	"name",
-	"item_code",
-	"warehouse",
-	"posting_date",
-	"posting_time",
-	"creation",
-	"voucher_type",
-	"voucher_no",
-	"actual_qty",
-	"qty_after_transaction",
-	"stock_queue",
-	"batch_no",
-	"serial_no",
-	"serial_and_batch_bundle",
-	"company",
-	"stock_value",
-	"valuation_rate",
-)
 
 
 def execute(filters=None):
@@ -54,7 +40,7 @@ def get_data(filters):
 
 
 def get_stock_ledger_entries(filters):
-	sle_filters = {"is_cancelled": 0}
+	sle_filters = {"is_cancelled": 0, "correction_of": ("is", "not set")}
 
 	if filters.warehouse:
 		sle_filters["warehouse"] = ("in", get_warehouses_with_children(filters.warehouse))
@@ -85,12 +71,19 @@ def get_stock_ledger_entries(filters):
 	if condition := get_allowed_companies_condition(sle.company, "Stock Ledger Entry"):
 		ledger_filters.append(condition)
 
-	return frappe.get_all(
+	entries = frappe.get_all(
 		"Stock Ledger Entry",
-		fields=SLE_FIELDS,
+		fields=get_entry_fieldnames(),
 		filters=ledger_filters,
-		order_by="posting_datetime, creation",
+		order_by="posting_datetime, creation, name",
 	)
+	fold_corrections(entries)
+	openings = {}
+	if filters.from_date:
+		item_warehouses = list(group_by_item_warehouse(entries))
+		openings = get_openings_at_queue_value(item_warehouses, get_datetime(filters.from_date))
+
+	return set_running_values(entries, openings)
 
 
 def get_warehouses_with_children(warehouses):

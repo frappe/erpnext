@@ -236,6 +236,26 @@ class TestAsset(AssetSetup):
 		item.is_stock_item = 1
 		self.assertRaises(frappe.ValidationError, asset.save)
 
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"delete_linked_ledger_entries": 0})
+	def test_receipt_cancel_keeps_cancelled_asset_with_ledger_entries(self):
+		pr = make_purchase_receipt(item_code="Macbook Pro", qty=1, rate=100000.0, location="Test Location")
+		asset = frappe.get_doc("Asset", {"purchase_receipt": pr.name})
+		asset.available_for_use_date = asset.purchase_date = pr.posting_date
+		asset.submit()
+		self.assertTrue(frappe.db.exists("GL Entry", {"voucher_type": "Asset", "voucher_no": asset.name}))
+		asset.cancel()
+
+		draft_receipt = make_purchase_receipt(
+			item_code="Macbook Pro", qty=1, rate=100000.0, location="Test Location"
+		)
+		draft_asset = frappe.db.get_value("Asset", {"purchase_receipt": draft_receipt.name})
+
+		pr.reload().cancel()
+		draft_receipt.reload().cancel()
+
+		self.assertEqual(frappe.db.get_value("Asset", asset.name, "docstatus"), 2)
+		self.assertFalse(frappe.db.exists("Asset", draft_asset))
+
 	def test_purchase_asset(self):
 		pr = make_purchase_receipt(item_code="Macbook Pro", qty=1, rate=100000.0, location="Test Location")
 

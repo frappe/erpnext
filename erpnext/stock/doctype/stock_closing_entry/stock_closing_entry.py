@@ -21,6 +21,7 @@ from frappe.utils.background_jobs import enqueue
 from frappe.utils.caching import request_cache
 
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
+from erpnext.stock.ledger_balance import is_count_without_qty_change
 
 SCOPE_FIELDS = ("warehouse", "item_code", "item_group", "warehouse_type")
 
@@ -444,6 +445,15 @@ def prepare_closing_stock_balance(name):
 		doc.log_error(title="Stock Closing Entry Failed")
 
 
+def get_counted_qty(row):
+	"""The qty a count sets when its entry carries no qty change, as counts posted before entries
+	carried one do; None for every other row."""
+	if row.correction_of or row.sabb_qty is not None or not is_count_without_qty_change(row):
+		return None
+
+	return row.qty_after_transaction
+
+
 def is_submitted_closing_entry(name, for_update=False):
 	return frappe.db.get_value("Stock Closing Entry", name, "docstatus", for_update=for_update) == 1
 
@@ -474,12 +484,8 @@ class StockClosing:
 						closing_stock[key].actual_qty += actual_qty
 						closing_stock[key].stock_value_difference += value_difference
 
-						if (
-							row.sabb_qty is None
-							and not row.actual_qty
-							and row.qty_after_transaction is not None
-						):
-							closing_stock[key].actual_qty = row.qty_after_transaction
+						if (counted_qty := get_counted_qty(row)) is not None:
+							closing_stock[key].actual_qty = counted_qty
 					else:
 						entries = self.get_initialized_entry(row, dimension_fields, value_difference)
 						closing_stock[key] = entries
@@ -519,11 +525,11 @@ class StockClosing:
 		if dimension_fields not in [("item_code", "warehouse"), ("item_code", "warehouse", "batch_no")]:
 			inventory_dimension_key = json.dumps(dimension_fields)
 
-		# A carried forward Stock Closing Balance row has no qty_after_transaction, so an item that
-		# closed at zero qty (what an is_adjustment_entry write-off leaves behind) would seed the
-		# entry with None and break the next closing's `actual_qty +=`.
+		counted_qty = get_counted_qty(row)
 		actual_qty = flt(
-			row.sabb_qty if row.sabb_qty is not None else row.actual_qty or row.qty_after_transaction
+			row.sabb_qty
+			if row.sabb_qty is not None
+			else (counted_qty if counted_qty is not None else row.actual_qty)
 		)
 
 		entry = frappe._dict(
@@ -599,6 +605,9 @@ class StockClosing:
 				"stock_value_difference",
 				"qty_after_transaction",
 				"stock_uom",
+				"voucher_type",
+				"is_adjustment_entry",
+				"correction_of",
 			],
 			filters={
 				"company": self.company,

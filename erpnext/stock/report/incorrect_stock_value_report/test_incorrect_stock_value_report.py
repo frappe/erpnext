@@ -6,6 +6,7 @@ from frappe.utils import add_days, today
 
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import create_stock_reconciliation
 from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
 from erpnext.stock.report.incorrect_stock_value_report.incorrect_stock_value_report import execute
 from erpnext.tests.utils import ERPNextTestSuite
@@ -79,10 +80,18 @@ class TestIncorrectStockValueReport(ERPNextTestSuite):
 		)
 		return frappe.db.get_value("Stock Ledger Entry", {"voucher_no": entry.name}, "name")
 
+	def reconcile_with_wrong_rate(self, item, warehouse, posting_date):
+		reconciliation = create_stock_reconciliation(
+			item_code=item, warehouse=warehouse, qty=8, rate=100, company=COMPANY, posting_date=posting_date
+		)
+		sle = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": reconciliation.name}, "name")
+		frappe.db.set_value("Stock Ledger Entry", sle, "valuation_rate", 162.5)
+		return sle
+
 	def test_differences_dated_today_are_checked(self):
 		warehouse, account, item = self.make_stock(add_days(today(), -5))
-		sle = self.issue(item, warehouse, 2, today())
-		frappe.db.set_value("Stock Ledger Entry", sle, "stock_value_difference", -150)
+		sle = self.issue(item, warehouse, 10, today())
+		frappe.db.set_value("Stock Ledger Entry", sle, "stock_value_difference", -950)
 
 		rows = self.run_report(account=account, from_date=add_days(today(), -1))
 
@@ -101,8 +110,8 @@ class TestIncorrectStockValueReport(ERPNextTestSuite):
 		)
 		self.issue(item, warehouse, 2, add_days(today(), -3))
 		self.issue(item, warehouse, 3, add_days(today(), -3))
-		changed = self.issue(other_item, warehouse, 1, add_days(today(), -3))
-		frappe.db.set_value("Stock Ledger Entry", changed, "stock_value_difference", -50)
+		changed = self.issue(other_item, warehouse, 10, add_days(today(), -3))
+		frappe.db.set_value("Stock Ledger Entry", changed, "stock_value_difference", -950)
 
 		rows = self.run_report(account=account, from_date=add_days(today(), -4))
 
@@ -110,8 +119,7 @@ class TestIncorrectStockValueReport(ERPNextTestSuite):
 
 	def test_wrong_stock_value_is_found_when_the_ledger_matches_the_accounts(self):
 		warehouse, account, item = self.make_stock(add_days(today(), -5))
-		sle = self.issue(item, warehouse, 2, add_days(today(), -3))
-		frappe.db.set_value("Stock Ledger Entry", sle, "stock_value", 1300)
+		sle = self.reconcile_with_wrong_rate(item, warehouse, add_days(today(), -3))
 
 		rows = self.run_report(account=account, from_date=add_days(today(), -4))
 
@@ -129,8 +137,7 @@ class TestIncorrectStockValueReport(ERPNextTestSuite):
 			company=COMPANY,
 			posting_date=add_days(today(), -5),
 		)
-		sle = self.issue(item, other_warehouse, 2, add_days(today(), -3))
-		frappe.db.set_value("Stock Ledger Entry", sle, "stock_value", 1300)
+		sle = self.reconcile_with_wrong_rate(item, other_warehouse, add_days(today(), -3))
 
 		rows = self.run_report(account=account, from_date=add_days(today(), -4))
 		other_rows = self.run_report(account=other_account, from_date=add_days(today(), -4))

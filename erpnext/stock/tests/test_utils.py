@@ -6,7 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.query_builder import Table
 from frappe.query_builder.functions import CombineDatetime
-from frappe.utils import nowdate, nowtime
+from frappe.utils import flt, nowdate, nowtime
 
 from erpnext.stock.dashboard.warehouse_capacity_dashboard import get_data
 from erpnext.stock.doctype.putaway_rule.putaway_rule import (
@@ -35,6 +35,34 @@ WAREHOUSE = "Stores - _TC"
 OTHER_WAREHOUSE = "Finished Goods - _TC"
 
 
+def get_ledger_entries(filters, fields=None, order_by="posting_datetime, creation, name"):
+	from erpnext.stock.ledger_balance import get_entries_with_balance
+
+	entries = frappe.get_all(
+		"Stock Ledger Entry",
+		filters={**filters, "correction_of": ("is", "not set")},
+		fields=["*"],
+		order_by=order_by,
+	)
+	entries = get_entries_with_balance(entries)
+	if not fields:
+		return entries
+
+	return [frappe._dict({field: entry.get(field) for field in fields}) for entry in entries]
+
+
+def get_ledger_value(filters):
+	values = frappe.get_all(
+		"Stock Ledger Entry", filters={**filters, "is_cancelled": 0}, pluck="stock_value_difference"
+	)
+	return flt(sum(values), 6)
+
+
+def get_ledger_entry(filters, fields=None):
+	entries = get_ledger_entries(filters, fields)
+	return entries[0] if entries else None
+
+
 class StockTestMixin:
 	"""Mixin to simplfy stock ledger tests, useful for all stock transactions."""
 
@@ -50,23 +78,7 @@ class StockTestMixin:
 		if sle_filters:
 			filters.update(sle_filters)
 
-		sle = frappe.qb.DocType("Stock Ledger Entry")
-		query = (
-			frappe.qb.from_(sle)
-			.select("*")
-			.where(sle.voucher_no == doc.name)
-			.where(sle.voucher_type == doc.doctype)
-			.where(sle.is_cancelled == 0)
-		)
-		if sle_filters:
-			for key, value in sle_filters.items():
-				query = query.where(sle[key] == value)
-
-		sles = (
-			query.orderby(CombineDatetime(sle.posting_date, sle.posting_time))
-			.orderby(sle.creation)
-			.run(as_dict=True)
-		)
+		sles = get_ledger_entries(filters, order_by="posting_datetime, creation")
 		self.assertGreaterEqual(len(sles), len(expected_sles))
 
 		for exp_sle, act_sle in zip(expected_sles, sles, strict=False):

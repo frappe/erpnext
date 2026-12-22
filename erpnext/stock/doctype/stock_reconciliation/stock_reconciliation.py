@@ -23,6 +23,7 @@ from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_in
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.doctype.stock_reconciliation_item.stock_reconciliation_item import StockReconciliationItem
 from erpnext.stock.get_item_details import get_conversion_factor
+from erpnext.stock.ledger_balance import get_balance, get_point
 from erpnext.stock.serial_batch_bundle.availability.batches import get_batch_qty_for_stock
 from erpnext.stock.serial_batch_bundle.availability.serial_nos import (
 	get_available_serial_nos,
@@ -1571,6 +1572,7 @@ class StockReconciliation(StockController):
 				"voucher_no": self.name,
 				"voucher_detail_no": row.name,
 				"is_cancelled": 0,
+				"correction_of": ("is", "not set"),
 			},
 			["posting_datetime", "creation"],
 			as_dict=True,
@@ -1578,28 +1580,12 @@ class StockReconciliation(StockController):
 		if not reco_sle:
 			return None
 
-		sle = frappe.qb.DocType("Stock Ledger Entry")
-		previous_sle = (
-			frappe.qb.from_(sle)
-			.select(sle.qty_after_transaction, sle.valuation_rate, sle.stock_value)
-			.where(
-				(sle.item_code == row.item_code)
-				& (sle.warehouse == row.warehouse)
-				& (sle.is_cancelled == 0)
-				& (
-					(sle.posting_datetime < reco_sle.posting_datetime)
-					| (
-						(sle.posting_datetime == reco_sle.posting_datetime)
-						& (sle.creation < reco_sle.creation)
-					)
-				)
-			)
-			.orderby(sle.posting_datetime, order=frappe.qb.desc)
-			.orderby(sle.creation, order=frappe.qb.desc)
-			.limit(1)
-		).run(as_dict=True)
-
-		return previous_sle[0] if previous_sle else frappe._dict()
+		balance = get_balance(
+			row.item_code, row.warehouse, get_point(reco_sle.posting_datetime, reco_sle.creation)
+		)
+		return frappe._dict(
+			qty_after_transaction=balance.qty, valuation_rate=balance.rate, stock_value=balance.value
+		)
 
 	def submit(self):
 		if len(self.items) > 100:

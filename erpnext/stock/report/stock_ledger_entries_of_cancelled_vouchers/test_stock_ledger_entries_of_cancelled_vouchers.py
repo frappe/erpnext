@@ -6,6 +6,7 @@ from frappe.permissions import add_user_permission
 
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+from erpnext.stock.ledger_balance import get_balance
 from erpnext.stock.report.stock_ledger_entries_of_cancelled_vouchers.stock_ledger_entries_of_cancelled_vouchers import (
 	execute,
 	fix_uncancelled_entries,
@@ -64,18 +65,12 @@ class TestStockLedgerEntriesOfCancelledVouchers(ERPNextTestSuite):
 		entry = make_stock_entry(
 			item_code=item, qty=5, rate=200, to_warehouse=warehouse, posting_date="2026-06-02"
 		)
-		future_entry = make_stock_entry(
-			item_code=item, qty=3, rate=100, to_warehouse=warehouse, posting_date="2026-06-03"
-		)
+		make_stock_entry(item_code=item, qty=3, rate=100, to_warehouse=warehouse, posting_date="2026-06-03")
 		entry.cancel()
 
 		# simulate a repost that wrote back the uncancelled entry and kept it in the future balances
 		sle = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": entry.name, "actual_qty": 5})
-		future_sle = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": future_entry.name})
 		frappe.db.set_value("Stock Ledger Entry", sle, "is_cancelled", 0)
-		frappe.db.set_value(
-			"Stock Ledger Entry", future_sle, {"qty_after_transaction": 18, "stock_value": 2300}
-		)
 		frappe.db.set_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty", 18)
 
 		rows = [d for d in self.run_report() if d.voucher_no == entry.name]
@@ -89,10 +84,8 @@ class TestStockLedgerEntriesOfCancelledVouchers(ERPNextTestSuite):
 				{"based_on": "Item and Warehouse", "item_code": item, "warehouse": warehouse, "docstatus": 1},
 			)
 		)
-		self.assertEqual(
-			frappe.db.get_value("Stock Ledger Entry", future_sle, ["qty_after_transaction", "stock_value"]),
-			(13, 1300),
-		)
+		balance = get_balance(item, warehouse, from_ledger=True)
+		self.assertEqual((balance.qty, balance.value), (13, 1300))
 		self.assertEqual(
 			frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"), 13
 		)

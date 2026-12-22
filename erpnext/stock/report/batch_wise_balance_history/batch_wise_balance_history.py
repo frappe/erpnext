@@ -5,14 +5,13 @@
 import frappe
 from frappe import _
 from frappe.utils import add_to_date, cint, flt, get_datetime, getdate
-from pypika import Order
 from pypika import functions as fn
-from pypika.analytics import RowNumber
 
 from erpnext.accounts.report.utils import validate_mandatory_date_range
 from erpnext.deprecation_dumpster import deprecated
 from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import StockClosing
 from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
+from erpnext.stock.ledger_running import get_openings
 from erpnext.stock.report.utils import prepare_serial_batch_report
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import get_valuation_method
@@ -327,9 +326,9 @@ def set_pooled_batch_values(filters, iwb_map):
 	if not pooled_items:
 		return
 
-	warehouses = {warehouse for item in pooled_items for warehouse in iwb_map[item]}
+	item_warehouses = [(item, warehouse) for item in pooled_items for warehouse in iwb_map[item]]
 	cutoff = get_datetime(filters.to_datetime or f"{filters.to_date} 23:59:59.999999")
-	rates = get_last_valuation_rates(pooled_items, warehouses, cutoff)
+	rates = get_last_valuation_rates(item_warehouses, cutoff)
 
 	for item in pooled_items:
 		for warehouse, batches in iwb_map[item].items():
@@ -338,33 +337,9 @@ def set_pooled_batch_values(filters, iwb_map):
 				balance.bal_value = balance.bal_qty * rate
 
 
-def get_last_valuation_rates(items, warehouses, cutoff):
-	sle = frappe.qb.DocType("Stock Ledger Entry")
-	ranked = (
-		frappe.qb.from_(sle)
-		.select(
-			sle.item_code,
-			sle.warehouse,
-			sle.valuation_rate,
-			RowNumber()
-			.over(sle.item_code, sle.warehouse)
-			.orderby(sle.posting_datetime, sle.creation, order=Order.desc)
-			.as_("row_no"),
-		)
-		.where(
-			(sle.is_cancelled == 0)
-			& sle.item_code.isin(items)
-			& sle.warehouse.isin(list(warehouses))
-			& (sle.posting_datetime <= cutoff)
-		)
-	)
-	rows = (
-		frappe.qb.from_(ranked)
-		.select(ranked.item_code, ranked.warehouse, ranked.valuation_rate)
-		.where(ranked.row_no == 1)
-		.run(as_dict=True)
-	)
-	return {(row.item_code, row.warehouse): row.valuation_rate for row in rows}
+def get_last_valuation_rates(item_warehouses, cutoff):
+	openings = get_openings(item_warehouses, cutoff, inclusive=True)
+	return {key: balance.rate for key, balance in openings.items()}
 
 
 def is_pooled(item, company, moving_average_is_pooled):

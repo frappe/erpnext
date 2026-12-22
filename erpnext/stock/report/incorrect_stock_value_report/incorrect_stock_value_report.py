@@ -6,11 +6,13 @@ import frappe
 from frappe import _
 from frappe.query_builder import Field
 from frappe.query_builder.functions import Count, Min, Sum
-from frappe.utils import add_days, cint, flt, getdate, today
+from frappe.utils import add_days, cint, flt, get_datetime, getdate, today
 
 import erpnext
 from erpnext.accounts.utils import get_stock_and_account_balance
 from erpnext.stock import get_warehouse_account_map
+from erpnext.stock.ledger_balance import get_entry_fields
+from erpnext.stock.ledger_running import get_ledger_entries_with_running_values
 
 
 def execute(filters=None):
@@ -99,24 +101,19 @@ def get_entries_from(from_date, company, warehouses=None):
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 	query = (
 		frappe.qb.from_(sle)
-		.select(
-			sle.name,
-			sle.posting_date,
-			sle.posting_time,
-			sle.voucher_type,
-			sle.voucher_no,
-			sle.stock_value_difference,
-			sle.stock_value,
-			sle.warehouse,
-			sle.item_code,
+		.select(*get_entry_fields(sle))
+		.where(
+			(sle.posting_date >= from_date)
+			& (sle.company == company)
+			& (sle.is_cancelled == 0)
+			& sle.correction_of.isnull()
 		)
-		.where((sle.posting_date >= from_date) & (sle.company == company) & (sle.is_cancelled == 0))
-		.orderby(sle.posting_datetime, sle.creation)
+		.orderby(sle.posting_datetime, sle.creation, sle.name)
 	)
 	if warehouses:
 		query = query.where(sle.warehouse.isin(warehouses))
 
-	return query.run(as_dict=True)
+	return get_ledger_entries_with_running_values(query.run(as_dict=True), get_datetime(from_date))
 
 
 def get_stock_values_before(from_date, company, entries):

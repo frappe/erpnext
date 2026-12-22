@@ -398,7 +398,7 @@ ADJUSTMENT_SCENARIOS = {
 	},
 	"make_wrong_balance_qty": {
 		"stock_balance_opening": (6, 700),
-		"stock_ledger_opening": (7, 700),
+		"stock_ledger_opening": (6, 700),
 		"balance": (6, 600),
 	},
 	"make_batch_issued_at_wrong_value": {

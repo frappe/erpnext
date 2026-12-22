@@ -76,15 +76,9 @@ def repost_actual_qty(item_code, warehouse, allow_zero_rate=False, allow_negativ
 
 
 def get_balance_qty_from_sle(item_code, warehouse):
-	balance_qty = frappe.get_all(
-		"Stock Ledger Entry",
-		filters={"item_code": item_code, "warehouse": warehouse, "is_cancelled": 0},
-		fields=["qty_after_transaction"],
-		order_by="posting_datetime desc, creation desc",
-		limit=1,
-	)
+	from erpnext.stock.ledger_balance import get_balance
 
-	return flt(balance_qty[0].qty_after_transaction) if balance_qty else 0.0
+	return flt(get_balance(item_code, warehouse, from_ledger=True).qty)
 
 
 def get_reserved_qty(item_code, warehouse):

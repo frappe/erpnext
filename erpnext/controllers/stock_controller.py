@@ -47,6 +47,13 @@ from erpnext.stock.services.internal_transfer import StockInternalTransferServic
 from erpnext.stock.stock_ledger import get_items_to_be_repost, get_next_stock_reco
 
 STOCK_ITEM_TABLES = ("items", "packed_items", "supplied_items", "stock_items")
+LATE_BIN_LOCK_DOCTYPES = (
+	"Delivery Note",
+	"Sales Invoice",
+	"Purchase Receipt",
+	"Purchase Invoice",
+	"Stock Entry",
+)
 STOCK_WAREHOUSE_FIELDS = (
 	"warehouse",
 	"s_warehouse",
@@ -698,9 +705,36 @@ class StockController(AccountsController):
 		from erpnext.stock.utils import lock_bins
 
 		if self._action in ("submit", "cancel") and self.has_stock_update:
-			lock_bins(self.get_item_warehouses())
+			if self._action == "submit" and self.can_lock_bins_after_validate():
+				self.flags.bin_lock_pending = True
+			else:
+				lock_bins(self.get_item_warehouses())
 
 		super().run_before_save_methods()
+
+	def run_post_save_methods(self):
+		self.lock_pending_bins()
+		super().run_post_save_methods()
+
+	def can_lock_bins_after_validate(self):
+		if self.doctype not in LATE_BIN_LOCK_DOCTYPES:
+			return False
+
+		return not any(
+			row.get("serial_and_batch_bundle")
+			or row.get("serial_no")
+			or row.get("batch_no")
+			or is_serial_or_batch_item(row.get("rm_item_code") or row.get("item_code"))
+			for table_name in STOCK_ITEM_TABLES
+			for row in self.get(table_name) or []
+		)
+
+	def lock_pending_bins(self):
+		from erpnext.stock.utils import lock_bins
+
+		if self.flags.bin_lock_pending:
+			lock_bins(self.get_item_warehouses())
+			self.flags.bin_lock_pending = False
 
 	@property
 	def has_stock_update(self):
@@ -1208,6 +1242,7 @@ def repost_required_for_queue(doc: StockController) -> bool:
 
 	if queue exists for repeated items then SLEs need to reprocessed in background again.
 	"""
+	from erpnext.stock.utils import get_valuation_method
 
 	consuming_sles = frappe.db.get_all(
 		"Stock Ledger Entry",
@@ -1216,8 +1251,9 @@ def repost_required_for_queue(doc: StockController) -> bool:
 			"voucher_no": doc.name,
 			"actual_qty": ("<", 0),
 			"is_cancelled": 0,
+			"correction_of": ("is", "not set"),
 		},
-		fields=["item_code", "warehouse", "stock_queue"],
+		fields=["item_code", "warehouse", "company"],
 	)
 	item_warehouses = [(sle.item_code, sle.warehouse) for sle in consuming_sles]
 
@@ -1226,10 +1262,7 @@ def repost_required_for_queue(doc: StockController) -> bool:
 	if len(unique_item_warehouses) == len(item_warehouses):
 		return False
 
-	for sle in consuming_sles:
-		if sle.stock_queue != "[]":  # using FIFO/LIFO valuation
-			return True
-	return False
+	return any(get_valuation_method(sle.item_code, sle.company) in ("FIFO", "LIFO") for sle in consuming_sles)
 
 
 @frappe.whitelist()
@@ -1326,6 +1359,13 @@ def is_reposting_pending():
 def invalidate_future_sle_cache(voucher_type, voucher_no):
 	if hasattr(frappe.local, "future_sle"):
 		frappe.local.future_sle.pop((voucher_type, voucher_no), None)
+
+
+def set_no_future_sle(voucher_type, voucher_no):
+	if not hasattr(frappe.local, "future_sle"):
+		frappe.local.future_sle = {}
+
+	frappe.local.future_sle[(voucher_type, voucher_no)] = frappe._dict()
 
 
 def future_sle_exists(args, sl_entries=None, for_update=False):
@@ -1819,3 +1859,13 @@ def get_item_wise_inventory_account_map(rows, company):
 				)
 
 	return inventory_map
+
+
+def is_serial_or_batch_item(item_code):
+	if not item_code:
+		return False
+
+	has_serial_no, has_batch_no = frappe.get_cached_value(
+		"Item", item_code, ["has_serial_no", "has_batch_no"]
+	) or (0, 0)
+	return bool(has_serial_no or has_batch_no)

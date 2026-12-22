@@ -18,6 +18,8 @@ from erpnext.stock.doctype.company_restriction.company_restriction import get_al
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import get_completed_closing_entry
 from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
+from erpnext.stock.ledger_balance import is_count_without_qty_change
+from erpnext.stock.ledger_running import get_effective_term
 from erpnext.stock.valuation import round_off_if_near_zero
 from erpnext.stock.valuation_adjustment import AdjustmentNetting
 
@@ -281,6 +283,14 @@ def add_column(range_columns: list, label: str, fieldname: str, fieldtype: str =
 	range_columns.append(dict(label=label, fieldname=fieldname, fieldtype=fieldtype, width=width))
 
 
+def get_stock_value(item_dict: dict) -> float:
+	"""The running value of an item-warehouse; a closing saved before it was kept holds only the rate."""
+	if "stock_value" in item_dict:
+		return flt(item_dict["stock_value"])
+
+	return flt(item_dict.get("qty_after_transaction")) * flt(item_dict["details"].get("valuation_rate"))
+
+
 def is_batch_slot(slot: list) -> bool:
 	return len(slot) == BATCH_SLOT_SIZE
 
@@ -343,6 +353,7 @@ class FIFOSlots:
 			"fifo_queue": item_dict["fifo_queue"],
 			"total_qty": item_dict.get("total_qty"),
 			"qty_after_transaction": item_dict.get("qty_after_transaction"),
+			"stock_value": get_stock_value(item_dict),
 			"valuation_rate": item_dict["details"].valuation_rate,
 			"batch_dates": item_dict.get("batch_dates"),
 		}
@@ -537,12 +548,13 @@ class FIFOSlots:
 				row.stock_value_difference = flt(row.qty_after_transaction * row.valuation_rate)
 				row.actual_qty = row.qty_after_transaction
 				self.item_details[key]["qty_after_transaction"] = 0
+				self.item_details[key]["stock_value"] = 0
 				self.item_details[key]["total_qty"] = 0
 				fifo_queue.clear()
 				return
 
-		# Stock reconciliation stores the final balance; FIFO needs the movement delta.
-		row.actual_qty = flt(row.qty_after_transaction) - flt(prev_balance_qty)
+		if is_count_without_qty_change(row):
+			row.actual_qty = flt(row.qty_after_transaction) - flt(prev_balance_qty)
 
 	def _revalue_stock_reconciliation_slots(self, row: dict, fifo_queue: list, batch_nos: list) -> None:
 		if row.voucher_type != "Stock Reconciliation" or row.has_serial_no:
@@ -1214,7 +1226,15 @@ class FIFOSlots:
 		)
 
 	def _update_balances(self, row: dict, key: tuple | str):
-		self.item_details[key]["qty_after_transaction"] = row.qty_after_transaction
+		item_dict = self.item_details[key]
+		stock_value = get_stock_value(item_dict) + flt(row.stock_value_difference)
+		item_dict["qty_after_transaction"] = flt(item_dict.get("qty_after_transaction")) + flt(row.actual_qty)
+		item_dict["stock_value"] = stock_value
+		if flt(item_dict["qty_after_transaction"], self.float_precision):
+			item_dict["details"].valuation_rate = (
+				item_dict["stock_value"] / item_dict["qty_after_transaction"]
+			)
+
 		if "total_qty" not in self.item_details[key]:
 			self.item_details[key]["total_qty"] = row.actual_qty
 		else:
@@ -1222,7 +1242,6 @@ class FIFOSlots:
 
 		self.item_details[key]["has_serial_no"] = row.has_serial_no
 		self.item_details[key]["has_batch_no"] = row.has_batch_no
-		self.item_details[key]["details"].valuation_rate = row.valuation_rate
 
 	def _aggregate_details_by_item(self, wh_wise_data: dict) -> dict:
 		"Aggregate Item-Wh wise data into single Item entry."
@@ -1273,8 +1292,8 @@ class FIFOSlots:
 				item.stock_uom,
 				item.has_batch_no,
 				item.has_serial_no,
-				sle.actual_qty,
-				sle.stock_value_difference,
+				get_effective_term(sle, "actual_qty"),
+				get_effective_term(sle, "stock_value_difference"),
 				sle.valuation_rate,
 				sle.posting_date,
 				sle.voucher_type,
@@ -1297,6 +1316,7 @@ class FIFOSlots:
 				(sle.company == self.filters.get("company"))
 				& self._get_period_condition(sle, item.has_serial_no)
 				& (sle.is_cancelled != 1)
+				& sle.correction_of.isnull()
 			)
 		)
 

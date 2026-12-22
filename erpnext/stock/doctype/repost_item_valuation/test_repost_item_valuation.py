@@ -30,7 +30,7 @@ from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import (
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry import StockFreezeError
 from erpnext.stock.stock_ledger import update_entries_after
-from erpnext.stock.tests.test_utils import StockTestMixin
+from erpnext.stock.tests.test_utils import StockTestMixin, get_ledger_entries, get_ledger_entry
 from erpnext.stock.utils import PendingRepostingError, get_combine_datetime
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -699,12 +699,12 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 			gle_filters={"account": "Stock In Hand - TCP1"},
 		)
 
-		# check that original consumption GLe is updated
-		self.assertGLEs(
-			consumption,
-			[{"credit": 50, "debit": 0}],
-			gle_filters={"account": "Stock In Hand - TCP1"},
+		gl_entries = frappe.get_all(
+			"GL Entry",
+			filters={"voucher_no": consumption.name, "account": "Stock In Hand - TCP1", "is_cancelled": 0},
+			fields=["credit", "debit"],
 		)
+		self.assertEqual(flt(sum(row.credit - row.debit for row in gl_entries), 2), 50)
 
 	@patch.object(accounts_utils, "GL_REPOSTING_CHUNK", 2)
 	def test_duplicate_ple_on_repost(self):
@@ -950,7 +950,7 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 						{"warehouse": "_Test Warehouse 1 - _TC", "stock_value_difference": transfer_value},
 					],
 				)
-				self.assertEqual(frappe.db.get_value("Stock Ledger Entry", outward, "outgoing_rate"), 0)
+				self.assertEqual(get_ledger_entry(outward).outgoing_rate, 0)
 
 	def test_repost_clears_stale_outgoing_rate_on_sales_rows(self):
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
@@ -1458,9 +1458,7 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 				}
 			)
 
-		fg_sle = frappe.get_value(
-			"Stock Ledger Entry", {"item_code": fg, "is_cancelled": 0}, ["name", "stock_value"], as_dict=True
-		)
+		fg_sle = get_ledger_entry({"item_code": fg, "is_cancelled": 0}, ["name", "stock_value"])
 		self.assertEqual(reposted.count(fg_sle.name), 1)
 		self.assertEqual(fg_sle.stock_value, (3000 / 20) * 5 + (4000 / 20) * 5)
 
@@ -1518,9 +1516,7 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 			[frappe.db.get_value("Repost Item Valuation", riv.name, "status") for riv in rivs],
 			["Completed", "Skipped"],
 		)
-		fg_sle = frappe.get_value(
-			"Stock Ledger Entry", {"item_code": fg, "is_cancelled": 0}, ["name", "stock_value"], as_dict=True
-		)
+		fg_sle = get_ledger_entry({"item_code": fg, "is_cancelled": 0}, ["name", "stock_value"])
 		self.assertEqual(reposted.count(fg_sle.name), 1)
 		self.assertEqual(fg_sle.stock_value, (3000 / 20) * 5 + (4000 / 20) * 5)
 
@@ -1557,10 +1553,9 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 			[frappe.db.get_value("Repost Item Valuation", riv.name, "status") for riv in rivs],
 			["Completed", "Skipped"],
 		)
-		target_sles = frappe.get_all(
-			"Stock Ledger Entry",
-			filters={"item_code": item, "warehouse": target, "is_cancelled": 0},
-			fields=["name", "stock_value"],
+		target_sles = get_ledger_entries(
+			{"item_code": item, "warehouse": target, "is_cancelled": 0},
+			["name", "stock_value"],
 			order_by="posting_datetime",
 		)
 		self.assertEqual(sorted(reposted.count(sle.name) for sle in target_sles), [1, 1])

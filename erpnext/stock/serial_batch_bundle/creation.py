@@ -135,7 +135,8 @@ class SerialBatchCreation:
 			doc.flags.ignore_voucher_validation = True
 			if self.get("sle"):
 				doc.set_new_name()
-				self.sle.db_set("serial_and_batch_bundle", doc.name, update_modified=False)
+				doc.flags.ledger_entry_in_posting = True
+				self.sle.update({"serial_and_batch_bundle": doc.name})
 
 			doc.submit()
 		else:

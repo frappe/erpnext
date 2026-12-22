@@ -398,52 +398,19 @@ class DeprecatedBatchNoValuation:
 				self.non_batchwise_balance_qty[d.batch_no] += flt(self.last_sle.qty_after_transaction)
 
 	def get_last_sle_for_non_batch(self):
+		from erpnext.stock.ledger_balance import get_balance, get_held_value, get_point
 		from erpnext.stock.utils import get_combine_datetime
 
-		sle = frappe.qb.DocType("Stock Ledger Entry")
-
-		posting_datetime = self.sle.posting_datetime
-		if not posting_datetime and self.sle.posting_date:
-			posting_datetime = get_combine_datetime(self.sle.posting_date, self.sle.posting_time)
-
-		if not self.sle.creation:
-			posting_datetime = posting_datetime + datetime.timedelta(milliseconds=1)
-
-		timestamp_condition = sle.posting_datetime < posting_datetime
-
-		if self.sle.creation:
-			timestamp_condition |= (sle.posting_datetime == posting_datetime) & (
-				sle.creation < self.sle.creation
-			)
-
-		query = (
-			frappe.qb.from_(sle)
-			.select(
-				sle.stock_value,
-				sle.qty_after_transaction,
-				sle.stock_queue,
-			)
-			.where(
-				(sle.item_code == self.sle.item_code)
-				& (sle.warehouse == self.sle.warehouse)
-				& (sle.is_cancelled == 0)
-			)
-			.where(timestamp_condition)
-			.orderby(sle.posting_datetime, order=Order.desc)
-			.orderby(sle.creation, order=Order.desc)
-			.for_update()
-			.limit(1)
+		posting_datetime = self.sle.posting_datetime or get_combine_datetime(
+			self.sle.posting_date, self.sle.posting_time
 		)
-
-		if self.sle.name:
-			query = query.where(sle.name != self.sle.name)
-
-		if self.sle.serial_and_batch_bundle:
-			query = query.where(Coalesce(sle.serial_and_batch_bundle, "") != self.sle.serial_and_batch_bundle)
-
-		data = query.run(as_dict=True)
-
-		return data[0] if data else frappe._dict()
+		point = get_point(posting_datetime, self.sle.creation, inclusive=not self.sle.creation)
+		balance = get_balance(self.sle.item_code, self.sle.warehouse, point)
+		return frappe._dict(
+			stock_value=get_held_value(balance),
+			qty_after_transaction=flt(balance.qty),
+			stock_queue=balance.queue or [],
+		)
 
 	@deprecated(
 		"erpnext.stock.serial_batch_bundle.BatchNoValuation.set_balance_value_from_bundle",

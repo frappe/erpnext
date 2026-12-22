@@ -17,6 +17,7 @@ from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_dimension_filter_values,
 )
 from erpnext.accounts.report.utils import validate_date_range
+from erpnext.stock.ledger_running import get_effective_term
 from erpnext.stock.utils import _get_incoming_rate
 
 
@@ -1462,25 +1463,34 @@ class GrossProfitGenerator:
 						sle.voucher_type,
 						sle.voucher_no,
 						sle.voucher_detail_no,
-						sle.stock_value,
+						get_effective_term(sle, "stock_value_difference"),
 						sle.warehouse,
-						sle.actual_qty.as_("qty"),
+						get_effective_term(sle, "actual_qty").as_("qty"),
 					)
 					.where(
 						(sle.company == self.filters.company)
 						& (sle.item_code == item_code)
 						& (sle.warehouse == warehouse)
 						& (sle.is_cancelled == 0)
+						& sle.correction_of.isnull()
 					)
 					.orderby(sle.item_code)
-					.orderby(sle.warehouse, sle.posting_datetime, sle.creation, order=Order.desc)
+					.orderby(sle.warehouse, sle.posting_datetime, sle.creation, sle.name, order=Order.desc)
 					.run(as_dict=True)
 				)
 
-				self.sle[(item_code, warehouse)] = res
+				self.sle[(item_code, warehouse)] = self.set_stock_values(res)
 
 			return self.sle[(item_code, warehouse)]
 		return []
+
+	def set_stock_values(self, entries):
+		stock_value = 0.0
+		for entry in reversed(entries):
+			stock_value += flt(entry.stock_value_difference)
+			entry.stock_value = flt(stock_value, self.currency_precision)
+
+		return entries
 
 	def get_sle_positions(self, item_code, warehouse):
 		"""Index of the first stock ledger entry of each voucher row."""

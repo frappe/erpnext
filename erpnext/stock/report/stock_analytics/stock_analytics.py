@@ -18,6 +18,8 @@ from erpnext.stock.doctype.company_restriction.company_restriction import (
 	get_allowed_masters_condition,
 )
 from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
+from erpnext.stock.ledger_balance import is_count_without_qty_change
+from erpnext.stock.ledger_running import get_effective_term
 from erpnext.stock.utils import is_reposting_item_valuation_in_progress
 
 OPENING_KEY = "_opening"
@@ -196,7 +198,7 @@ def get_periodic_data(entry, filters):
 			previous_balance = periodic_data[d.item_code]["balance"].copy()
 			periodic_data[d.item_code][period] = previous_balance
 
-		if d.voucher_type == "Stock Reconciliation" and not d.batch_no:
+		if not d.batch_no and is_count_without_qty_change(d):
 			if periodic_data.get(d.item_code) and periodic_data.get(d.item_code).get("balance").get(
 				d.warehouse
 			):
@@ -317,18 +319,17 @@ def get_stock_ledger_entries(filters, items):
 			sle.item_code,
 			sle.warehouse,
 			sle.posting_date,
-			sle.actual_qty,
-			sle.valuation_rate,
+			get_effective_term(sle, "actual_qty"),
 			sle.company,
 			sle.voucher_type,
+			sle.is_adjustment_entry,
 			sle.qty_after_transaction,
-			sle.stock_value_difference,
+			get_effective_term(sle, "stock_value_difference"),
 			sle.item_code.as_("name"),
 			sle.voucher_no,
-			sle.stock_value,
 			sle.batch_no,
 		)
-		.where((sle.docstatus < 2) & (sle.is_cancelled == 0))
+		.where((sle.docstatus < 2) & (sle.is_cancelled == 0) & sle.correction_of.isnull())
 		.orderby(sle.posting_datetime)
 		.orderby(sle.creation)
 	)

@@ -40,13 +40,24 @@ from frappe.utils import create_batch, flt, format_datetime, get_datetime, get_l
 from pypika.terms import ExistsCriterion
 
 from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
+from erpnext.stock.bin_state import set_bin_state_from_ledger
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.expected_valuation import ADJUSTMENT_ENTRY, QueuePool, iterate_expected_stock_at
+from erpnext.stock.ledger_balance import (
+	fold_corrections,
+	get_balance,
+	get_point,
+	get_point_after,
+	get_running_entry,
+)
+from erpnext.stock.period_balance import is_period_balance_maintained
+from erpnext.stock.period_balance.fill import rebuild_item_warehouse
 from erpnext.stock.serial_batch_bundle import RESERVING_VOUCHER_TYPES
 from erpnext.stock.stock_ledger import make_sl_entries
 from erpnext.stock.utils import get_combine_datetime
 
 QTY_NOISE = 1e-9
+CANCEL_SKIPPED_FIELDS = ("name", "stock_value_difference", "stored_values", "correction_count")
 
 
 class BackdatedEntryBeforeAdjustmentError(frappe.ValidationError):
@@ -112,11 +123,12 @@ def get_adjustment_plans(
 	for item_code, warehouse, stock, last_entry, details in iterate_expected_stock_at(
 		item_warehouses, posting_datetime, exclude_voucher_no
 	):
+		balance = get_balance(item_code, warehouse, get_point_after(last_entry), from_ledger=True)
 		plan = AdjustmentPlan(
 			item_code=item_code,
 			warehouse=warehouse,
-			ledger_qty=flt(last_entry.qty_after_transaction),
-			ledger_value=flt(last_entry.stock_value),
+			ledger_qty=flt(balance.qty),
+			ledger_value=flt(balance.value),
 		)
 
 		if (
@@ -466,6 +478,7 @@ class AdjustmentEntry:
 		from erpnext.stock.serial_batch_bundle import update_batch_qty
 
 		for (item_code, warehouse), rows in self.get_rows_by_item_warehouse().items():
+			rebuild_state_from_ledger(item_code, warehouse)
 			self.reset(item_code, warehouse, rows)
 			self.validate_result(item_code, warehouse, rows)
 
@@ -475,20 +488,9 @@ class AdjustmentEntry:
 	def reset(self, item_code: str, warehouse: str, rows) -> None:
 		lots = get_ledger_lots(item_code, warehouse, self.posting_datetime, self.doc.name)
 		item = frappe.get_cached_value("Item", item_code, ["has_serial_no", "has_batch_no"], as_dict=True)
-		ledger_qty = flt(
-			frappe.db.get_value(
-				"Stock Ledger Entry",
-				{
-					"item_code": item_code,
-					"warehouse": warehouse,
-					"is_cancelled": 0,
-					"posting_datetime": ("<=", self.posting_datetime),
-					"voucher_no": ("!=", self.doc.name),
-				},
-				"qty_after_transaction",
-				order_by="posting_datetime desc, creation desc",
-			)
-		)
+		ledger_qty = get_balance(
+			item_code, warehouse, get_point(self.posting_datetime, inclusive=True), from_ledger=True
+		).qty
 		first_row = rows[0]
 
 		# 1. primed, so that every serial no and batch can be counted out
@@ -630,21 +632,26 @@ class AdjustmentEntry:
 
 	def validate_result(self, item_code: str, warehouse: str, rows) -> None:
 		"""After the reset, the ledger must hold what the rows count in."""
+		last_entry = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{
+				"voucher_type": self.doc.doctype,
+				"voucher_no": self.doc.name,
+				"item_code": item_code,
+				"warehouse": warehouse,
+				"is_cancelled": 0,
+				"correction_of": ("is", "not set"),
+			},
+			["item_code", "warehouse", "posting_datetime", "creation", "name"],
+			order_by="posting_datetime desc, creation desc, name desc",
+			as_dict=True,
+		)
 		balance = (
-			frappe.db.get_value(
-				"Stock Ledger Entry",
-				{
-					"voucher_type": self.doc.doctype,
-					"voucher_no": self.doc.name,
-					"item_code": item_code,
-					"warehouse": warehouse,
-					"is_cancelled": 0,
-				},
-				["qty_after_transaction", "stock_value"],
-				order_by="posting_datetime desc, creation desc",
-				as_dict=True,
+			get_running_entry(
+				get_balance(item_code, warehouse, get_point_after(last_entry), from_ledger=True)
 			)
-			or frappe._dict()
+			if last_entry
+			else frappe._dict()
 		)
 
 		qty = sum(flt(row.qty) for row in rows)
@@ -673,8 +680,14 @@ class AdjustmentEntry:
 		"""Reverse every entry of the reset, the last one first."""
 		entries = frappe.get_all(
 			"Stock Ledger Entry",
-			filters={"voucher_type": self.doc.doctype, "voucher_no": self.doc.name, "is_cancelled": 0},
+			filters={
+				"voucher_type": self.doc.doctype,
+				"voucher_no": self.doc.name,
+				"is_cancelled": 0,
+				"correction_of": ("is", "not set"),
+			},
 			fields=[
+				"name",
 				"item_code",
 				"warehouse",
 				"posting_date",
@@ -686,12 +699,12 @@ class AdjustmentEntry:
 				"serial_and_batch_bundle",
 				"stock_uom",
 			],
-			order_by="posting_datetime asc, creation asc",
+			order_by="posting_datetime asc, creation asc, name asc",
 		)
 
 		sl_entries = [
 			frappe._dict(
-				entry,
+				{field: value for field, value in entry.items() if field not in CANCEL_SKIPPED_FIELDS},
 				doctype="Stock Ledger Entry",
 				voucher_type=self.doc.doctype,
 				voucher_no=self.doc.name,
@@ -699,7 +712,7 @@ class AdjustmentEntry:
 				is_cancelled=1,
 				is_adjustment_entry=1,
 			)
-			for entry in entries
+			for entry in fold_corrections(entries)
 		]
 		sl_entries.reverse()
 
@@ -723,6 +736,12 @@ class AdjustmentEntry:
 			flt(difference, self.doc.precision("difference_amount")),
 			update_modified=False,
 		)
+
+
+def rebuild_state_from_ledger(item_code: str, warehouse: str) -> None:
+	set_bin_state_from_ledger(item_code, warehouse)
+	if is_period_balance_maintained():
+		rebuild_item_warehouse(item_code, warehouse)
 
 
 def is_adjustment_voucher(voucher_type: str | None, voucher_no: str | None) -> bool:

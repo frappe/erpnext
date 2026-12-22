@@ -50,17 +50,12 @@ from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import
 	create_stock_reconciliation,
 )
 from erpnext.stock.stock_ledger import NegativeStockError, get_previous_sle
+from erpnext.stock.tests.test_utils import get_ledger_entries, get_ledger_value
 from erpnext.tests.utils import ERPNextTestSuite
 
 
 def get_sle(**args):
-	return frappe.get_all(
-		"Stock Ledger Entry",
-		filters=args,
-		fields=["*"],
-		order_by="posting_datetime desc, creation desc",
-		limit=1,
-	)
+	return get_ledger_entries(args, order_by="posting_datetime desc, creation desc")[:1]
 
 
 def stock_entry_row(item_code, qty, **kwargs):
@@ -2703,11 +2698,7 @@ class TestStockEntry(ERPNextTestSuite):
 			self.assertEqual(entry.total_incoming_value, entry.total_outgoing_value)
 			for row in entry.items[1:]:
 				self.assertEqual(row.basic_rate, rate)
-				sle_value = frappe.db.get_value(
-					"Stock Ledger Entry",
-					{"voucher_detail_no": row.name, "is_cancelled": 0},
-					"stock_value_difference",
-				)
+				sle_value = get_ledger_value({"voucher_detail_no": row.name})
 				self.assertEqual(sle_value, rate * 5)
 
 		assert_finished_good_value(100)
@@ -2877,14 +2868,7 @@ class TestStockEntry(ERPNextTestSuite):
 		return entry
 
 	def get_finished_good_sle_values(self, entry):
-		return [
-			frappe.db.get_value(
-				"Stock Ledger Entry",
-				{"voucher_detail_no": row.name, "is_cancelled": 0},
-				"stock_value_difference",
-			)
-			for row in entry.items[1:]
-		]
+		return [get_ledger_value({"voucher_detail_no": row.name}) for row in entry.items[1:]]
 
 	def test_valuation_rate_lookup_without_voucher_no(self):
 		from erpnext.stock.stock_ledger import get_valuation_rate
@@ -4418,9 +4402,9 @@ class TestStockEntry(ERPNextTestSuite):
 
 			se.submit()
 
-		sles = frappe.get_all(
-			"Stock Ledger Entry",
-			fields=[
+		sles = get_ledger_entries(
+			{"item_code": item_code, "warehouse": warehouse},
+			[
 				"posting_date",
 				"posting_time",
 				"actual_qty",
@@ -4429,7 +4413,6 @@ class TestStockEntry(ERPNextTestSuite):
 				"stock_value_difference",
 				"stock_value",
 			],
-			filters={"item_code": item_code, "warehouse": warehouse},
 			order_by="creation",
 		)
 
@@ -6000,11 +5983,7 @@ class TestStockEntry(ERPNextTestSuite):
 		return repack
 
 	def get_value_change(self, stock_entry, item_code):
-		return frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_no": stock_entry.name, "item_code": item_code, "is_cancelled": 0},
-			"stock_value_difference",
-		)
+		return get_ledger_value({"voucher_no": stock_entry.name, "item_code": item_code})
 
 	def test_repack_takes_manual_finished_good_value_out_of_the_cost(self):
 		fg_item = make_item(properties={"is_stock_item": 1}).name

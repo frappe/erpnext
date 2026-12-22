@@ -18,6 +18,7 @@ from erpnext.assets.doctype.asset.depreciation import (
 	get_gl_entries_on_asset_disposal,
 	get_gl_entries_on_asset_regain,
 )
+from erpnext.stock.ledger_balance import get_effective_entries
 
 
 class SalesInvoiceGLComposer(BaseGLComposer):
@@ -196,17 +197,16 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 		if not delivery_note:
 			return None
 
-		item_g = frappe.get_cached_value(
-			"Stock Ledger Entry",
+		entries = get_effective_entries(
 			{
 				"voucher_no": delivery_note,
 				"voucher_detail_no": item.dn_detail,
 				"item_code": item.item_code,
 				"is_cancelled": 0,
 			},
-			["stock_value_difference", "actual_qty"],
-			as_dict=True,
+			limit=1,
 		)
+		item_g = entries[0] if entries else None
 		if not item_g or not flt(item_g.actual_qty):
 			return None
 

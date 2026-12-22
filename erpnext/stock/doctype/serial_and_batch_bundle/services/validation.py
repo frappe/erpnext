@@ -35,6 +35,9 @@ class BundleValidation:
 			)
 
 	def validate_voucher_detail_no(self):
+		if self.doc.flags.ledger_entry_in_posting:
+			return
+
 		if self.doc.type_of_transaction not in ["Inward", "Outward"] or self.doc.voucher_type in [
 			"Installation Note",
 			"Job Card",

@@ -16,6 +16,7 @@ from erpnext.accounts.utils import get_fiscal_year
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 	get_evaluated_inventory_dimension,
 )
+from erpnext.stock.ledger_balance import fold_corrections
 
 
 class StockLedgerService:
@@ -56,23 +57,22 @@ class StockLedgerService:
 				table.name,
 				table.warehouse,
 				table.stock_value_difference,
-				table.valuation_rate,
 				table.voucher_detail_no,
 				table.item_code,
 				table.posting_date,
 				table.posting_time,
 				table.actual_qty,
-				table.qty_after_transaction,
 				table.project,
 			)
 			.where(
 				(table.voucher_type == self.doc.doctype)
 				& (table.voucher_no == self.doc.name)
 				& (table.is_cancelled == 0)
+				& table.correction_of.isnull()
 			)
 		).run(as_dict=True)
 
-		for sle in stock_ledger_entries:
+		for sle in fold_corrections(stock_ledger_entries):
 			stock_ledger.setdefault(sle.voucher_detail_no, []).append(sle)
 
 		return stock_ledger
@@ -206,7 +206,10 @@ class StockLedgerService:
 		from erpnext.stock.services.serial_batch_validation_service import SerialBatchValidationService
 		from erpnext.stock.stock_ledger import make_sl_entries
 
-		make_sl_entries(sl_entries, allow_negative_stock, via_landed_cost_voucher)
+		posted_from_bin_state = make_sl_entries(sl_entries, allow_negative_stock, via_landed_cost_voucher)
+		self.doc.flags.posted_from_bin_state = bool(posted_from_bin_state) and self.doc.flags.get(
+			"posted_from_bin_state", True
+		)
 		update_batch_qty(
 			self.doc.doctype,
 			self.doc.name,
@@ -245,7 +248,12 @@ class StockLedgerService:
 				return
 			force = True
 
-		if force or future_sle_exists(args, for_update=True) or repost_required_for_queue(self.doc):
+		has_future_entries = (
+			not force
+			and not self.doc.flags.posted_from_bin_state
+			and future_sle_exists(args, for_update=True)
+		)
+		if force or has_future_entries or repost_required_for_queue(self.doc):
 			item_based_reposting = frappe.get_single_value("Stock Reposting Settings", "item_based_reposting")
 			if item_based_reposting:
 				repost_entries = create_item_wise_repost_entries(

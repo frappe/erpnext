@@ -14,13 +14,17 @@ from frappe.query_builder.functions import Count
 from frappe.utils import cint, flt, getdate
 
 from erpnext.accounts.report.utils import validate_date_range
+from erpnext.stock.ledger_balance import is_count_without_qty_change
 from erpnext.stock.report.stock_ageing.stock_ageing import FIFOSlots, get_average_age
 from erpnext.stock.report.stock_analytics.stock_analytics import (
 	get_item_details,
 	get_items,
 	get_stock_ledger_entries,
 )
-from erpnext.stock.report.stock_balance.stock_balance import filter_items_with_no_transactions
+from erpnext.stock.report.stock_balance.stock_balance import (
+	filter_items_with_no_transactions,
+	get_balance_rate,
+)
 from erpnext.stock.utils import is_reposting_item_valuation_in_progress
 
 
@@ -200,7 +204,7 @@ def get_item_warehouse_map(filters, sle):
 			)
 
 		qty_dict = iwb_map[group_by_key]
-		if d.voucher_type == "Stock Reconciliation" and not d.batch_no:
+		if not d.batch_no and is_count_without_qty_change(d):
 			qty_diff = flt(d.qty_after_transaction) - flt(qty_dict.bal_qty)
 		else:
 			qty_diff = flt(d.actual_qty)
@@ -219,11 +223,12 @@ def get_item_warehouse_map(filters, sle):
 				qty_dict.out_qty += abs(qty_diff)
 				qty_dict.out_val += abs(value_diff)
 
-		qty_dict.val_rate = d.valuation_rate
 		qty_dict.bal_qty += qty_diff
 		qty_dict.bal_val += value_diff
 
 	iwb_map = filter_items_with_no_transactions(iwb_map, float_precision)
+	for qty_dict in iwb_map.values():
+		qty_dict.val_rate = get_balance_rate(qty_dict, float_precision)
 
 	return iwb_map
 

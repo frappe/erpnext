@@ -6,6 +6,8 @@ from frappe import _
 from frappe.utils import cint, flt
 
 from erpnext.accounts.report.utils import get_filter_values
+from erpnext.stock.ledger_balance import get_entry_fields, is_count_without_qty_change
+from erpnext.stock.ledger_running import get_ledger_entries_with_running_values
 
 
 def execute(filters=None):
@@ -64,11 +66,8 @@ def get_incorrect_data(data, precision, reconciled_qty):
 	balance_qty = 0.0
 	for row in data:
 		balance_qty += row.actual_qty
-		# the reset of an Adjustment Entry moves stock, it does not set a balance
-		if row.voucher_type == "Stock Reconciliation" and not row.batch_no and not row.is_adjustment_entry:
-			balance_qty = flt(row.qty_after_transaction)
-			if not row.actual_qty and row.voucher_detail_no in reconciled_qty:
-				balance_qty = flt(reconciled_qty[row.voucher_detail_no])
+		if not row.batch_no and is_count_without_qty_change(row):
+			balance_qty = flt(reconciled_qty.get(row.voucher_detail_no, row.qty_after_transaction))
 
 		row.expected_balance_qty = balance_qty
 		difference = abs(flt(flt(row.expected_balance_qty) - flt(row.qty_after_transaction), precision))
@@ -78,33 +77,18 @@ def get_incorrect_data(data, precision, reconciled_qty):
 
 
 def get_stock_ledger_entries(report_filters):
-	filters = {"is_cancelled": 0}
-	fields = [
-		"name",
-		"voucher_type",
-		"voucher_no",
-		"item_code",
-		"actual_qty",
-		"posting_date",
-		"posting_time",
-		"company",
-		"warehouse",
-		"qty_after_transaction",
-		"batch_no",
-		"is_adjustment_entry",
-		"voucher_detail_no",
-	]
-
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	query = (
+		frappe.qb.from_(sle)
+		.select(*get_entry_fields(sle))
+		.where((sle.is_cancelled == 0) & sle.correction_of.isnull())
+		.orderby(sle.posting_datetime, sle.creation, sle.name)
+	)
 	for field in ["warehouse", "item_code", "company"]:
 		if values := get_filter_values(report_filters.get(field)):
-			filters[field] = ["in", values]
+			query = query.where(sle[field].isin(values))
 
-	return frappe.get_all(
-		"Stock Ledger Entry",
-		fields=fields,
-		filters=filters,
-		order_by="posting_date asc, posting_time asc, creation asc",
-	)
+	return get_ledger_entries_with_running_values(query.run(as_dict=True))
 
 
 def get_columns():

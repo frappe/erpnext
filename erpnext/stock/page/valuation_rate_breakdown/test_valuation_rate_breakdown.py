@@ -288,16 +288,17 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		return {entry.name: [problem.check for problem in entry.ledger_problems or []] for entry in entries}
 
 	def test_entry_that_does_not_add_up_is_flagged_and_repost_fixes_it(self):
-		item_code = self.make_item("Moving Average")
+		item_code = self.make_item("FIFO")
 		first, second, third = (
 			self.get_entry_name(self.receive(item_code, rate, days_ago).name)
 			for rate, days_ago in ((100, 3), (200, 2), (300, 1))
 		)
-		self.tamper(second, stock_value=800)
+		self.tamper(second, stock_value_difference=800)
 
 		entries = get_valuation_steps(item_code, WAREHOUSE).entries
 		self.assertEqual(
-			self.problems_by_entry(item_code), {first: [], second: ["value", "rate"], third: ["value"]}
+			self.problems_by_entry(item_code),
+			{first: [], second: ["rate", "lots"], third: ["rate", "lots"]},
 		)
 		self.assertEqual(entries[1].repost_from.name, second)
 
@@ -325,13 +326,12 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		first, second, third = (
 			self.get_entry_name(self.receive(item_code, 100, days_ago).name) for days_ago in (3, 2, 1)
 		)
-		for entry in (second, third):
-			self.tamper(entry, stock_queue="[]")
+		self.tamper(second, stock_value_difference=50)
 
 		[entry] = get_valuation_steps(item_code, WAREHOUSE).entries
 
 		self.assertEqual(entry.name, third)
-		self.assertEqual([problem.check for problem in entry.ledger_problems], ["lots"])
+		self.assertEqual([problem.check for problem in entry.ledger_problems], ["rate", "lots"])
 		self.assertEqual(entry.repost_from.name, second)
 
 	def queue_repost(self, **fields):

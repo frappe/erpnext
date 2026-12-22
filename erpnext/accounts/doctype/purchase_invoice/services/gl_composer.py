@@ -20,6 +20,7 @@ from erpnext.accounts.services.base_gl_composer import BaseGLComposer
 from erpnext.accounts.services.taxes import TaxService
 from erpnext.accounts.utils import get_account_currency
 from erpnext.controllers.buying_controller import get_stock_qty, get_transit_amount
+from erpnext.stock.ledger_balance import get_effective_entries
 
 
 class PurchaseInvoiceGLComposer(BaseGLComposer):
@@ -156,10 +157,9 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 
 		voucher_wise_stock_value = {}
 		if doc.update_stock:
-			stock_ledger_entries = frappe.get_all(
-				"Stock Ledger Entry",
-				fields=["voucher_detail_no", "stock_value_difference", "warehouse"],
-				filters={"voucher_no": doc.name, "voucher_type": doc.doctype, "is_cancelled": 0},
+			stock_ledger_entries = get_effective_entries(
+				{"voucher_no": doc.name, "voucher_type": doc.doctype, "is_cancelled": 0},
+				fields=("voucher_detail_no", "warehouse"),
 			)
 			for d in stock_ledger_entries:
 				voucher_wise_stock_value.setdefault(

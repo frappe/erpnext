@@ -21,6 +21,7 @@
   "voucher_detail_no",
   "serial_and_batch_bundle",
   "dependant_sle_voucher_detail_no",
+  "correction_of",
   "section_break_11",
   "recalculate_rate",
   "actual_qty",
@@ -280,6 +281,15 @@
    "label": "Dependant SLE Voucher Detail No"
   },
   {
+   "fieldname": "correction_of",
+   "fieldtype": "Link",
+   "label": "Correction Of",
+   "no_copy": 1,
+   "options": "Stock Ledger Entry",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
    "fieldname": "column_break_6",
    "fieldtype": "Column Break"
   },
@@ -355,7 +365,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-07 12:00:00.000000",
+ "modified": "2026-12-19 17:26:02.417783",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Ledger Entry",

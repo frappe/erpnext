@@ -1,0 +1,151 @@
+{
+ "actions": [],
+ "autoname": "autoincrement",
+ "creation": "2026-12-18 06:02:03.322834",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "item_code",
+  "warehouse",
+  "batch_no",
+  "inventory_dimension_key",
+  "company",
+  "period_start",
+  "column_break_qty",
+  "qty_change",
+  "closing_qty",
+  "min_qty",
+  "first_reconciliation_datetime",
+  "min_qty_before_reconciliation",
+  "section_break_value",
+  "closing_value",
+  "closing_stock_queue"
+ ],
+ "fields": [
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Item Code",
+   "options": "Item",
+   "read_only": 1
+  },
+  {
+   "fieldname": "warehouse",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Warehouse",
+   "options": "Warehouse",
+   "read_only": 1
+  },
+  {
+   "fieldname": "batch_no",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Batch No",
+   "not_nullable": 1,
+   "options": "Batch",
+   "read_only": 1
+  },
+  {
+   "fieldname": "inventory_dimension_key",
+   "fieldtype": "Data",
+   "label": "Inventory Dimension Key",
+   "not_nullable": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "period_start",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Period Start",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_qty",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "qty_change",
+   "fieldtype": "Float",
+   "label": "Qty Change",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closing_qty",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Closing Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "min_qty",
+   "fieldtype": "Float",
+   "label": "Min Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "first_reconciliation_datetime",
+   "fieldtype": "Datetime",
+   "label": "First Reconciliation Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "min_qty_before_reconciliation",
+   "fieldtype": "Float",
+   "label": "Min Qty Before Reconciliation",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_value",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "closing_value",
+   "fieldtype": "Currency",
+   "label": "Closing Value",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closing_stock_queue",
+   "fieldtype": "Long Text",
+   "label": "Closing Stock Queue",
+   "read_only": 1
+  }
+ ],
+ "hide_toolbar": 1,
+ "in_create": 1,
+ "links": [],
+ "modified": "2026-12-21 09:57:33.794406",
+ "modified_by": "Administrator",
+ "module": "Stock",
+ "name": "Stock Period Balance",
+ "naming_rule": "Autoincrement",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Stock Manager"
+  },
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

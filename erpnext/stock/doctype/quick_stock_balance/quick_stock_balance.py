@@ -6,12 +6,10 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.permissions import has_user_permission
-from frappe.query_builder import Order
-from frappe.query_builder.functions import Sum
-from frappe.utils import cstr, flt
-from pypika import analytics as an
+from frappe.utils import add_days, cstr, flt
 
 from erpnext import _refuse, require_user_permission
+from erpnext.stock.ledger_running import get_openings
 from erpnext.stock.utils import get_stock_value_on
 
 
@@ -70,26 +68,13 @@ def get_stock_item_details(warehouse: str, date: str, item: str | None = None, b
 
 
 def get_balance_qty(item_code, warehouse, date):
-	sle = frappe.qb.DocType("Stock Ledger Entry")
-	latest_first = (
-		an.RowNumber()
-		.over(sle.warehouse)
-		.orderby(sle.posting_datetime, order=Order.desc)
-		.orderby(sle.creation, order=Order.desc)
+	warehouses = frappe.get_all(
+		"Bin",
+		filters={"item_code": item_code, "warehouse": ("in", get_leaf_warehouses(warehouse))},
+		pluck="warehouse",
 	)
-	ranked = (
-		frappe.qb.from_(sle)
-		.select(sle.qty_after_transaction, latest_first.as_("row_no"))
-		.where(
-			(sle.item_code == item_code)
-			& (sle.is_cancelled == 0)
-			& (sle.posting_date <= date)
-			& (sle.warehouse.isin(get_leaf_warehouses(warehouse)))
-		)
-	).as_("ranked")
-
-	result = frappe.qb.from_(ranked).select(Sum(ranked.qty_after_transaction)).where(ranked.row_no == 1).run()
-	return flt(result[0][0]) if result else 0.0
+	openings = get_openings([(item_code, name) for name in warehouses], add_days(date, 1))
+	return sum(flt(balance.qty) for balance in openings.values())
 
 
 def get_leaf_warehouses(warehouse):

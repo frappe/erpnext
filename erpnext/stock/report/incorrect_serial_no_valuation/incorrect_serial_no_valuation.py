@@ -5,10 +5,11 @@ import copy
 
 import frappe
 from frappe import _
-from frappe.utils import getdate
+from frappe.utils import flt, getdate
 
 from erpnext.accounts.report.utils import validate_date_range
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+from erpnext.stock.ledger_balance import fold_corrections
 from erpnext.stock.report.utils import prepare_serial_batch_report
 
 
@@ -124,7 +125,7 @@ def get_stock_ledger_entries(report_filters):
 		"posting_time",
 		"company",
 		"warehouse",
-		{"DIV": ["stock_value_difference", {"NULLIF": ["actual_qty", 0]}], "as": "valuation_rate"},
+		"stock_value_difference",
 	]
 
 	filters = {"is_cancelled": 0}
@@ -138,13 +139,19 @@ def get_stock_ledger_entries(report_filters):
 	if report_filters.get("to_date"):
 		filters["posting_date"] = ("<=", report_filters.get("to_date"))
 
-	return frappe.get_all(
+	entries = frappe.get_all(
 		"Stock Ledger Entry",
 		fields=fields,
 		filters=filters,
 		or_filters=or_filters,
 		order_by="posting_date asc, posting_time asc, creation asc",
 	)
+	for entry in fold_corrections(entries):
+		entry.valuation_rate = (
+			flt(entry.stock_value_difference) / entry.actual_qty if entry.actual_qty else None
+		)
+
+	return entries
 
 
 def get_items_moved_in_period(report_filters, filters, or_filters):

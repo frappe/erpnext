@@ -20,6 +20,18 @@ class TestIncorrectBalanceQtyAfterTransaction(ERPNextTestSuite):
 		filters.update(extra)
 		return execute(filters)[1]
 
+	def make_reconciliation_entry(self, item, qty, counted_qty):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		reconciliation = create_stock_reconciliation(
+			item_code=item, warehouse=WAREHOUSE, qty=qty, rate=100, posting_date="2026-06-01"
+		)
+		sle_name = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": reconciliation.name}, "name")
+		frappe.db.set_value("Stock Ledger Entry", sle_name, "qty_after_transaction", counted_qty)
+		return sle_name
+
 	def test_healthy_stock_not_flagged(self):
 		item = "_Test Item"
 		make_stock_entry(item_code=item, to_warehouse=WAREHOUSE, qty=10, rate=100, posting_date="2026-06-01")
@@ -32,25 +44,13 @@ class TestIncorrectBalanceQtyAfterTransaction(ERPNextTestSuite):
 	def test_inconsistent_balance_qty_is_flagged(self):
 		# a unique item keeps this SLE the only ledger entry for the item/warehouse
 		item = make_item(properties={"is_stock_item": 1}).name
-		entry = make_stock_entry(
-			item_code=item, to_warehouse=WAREHOUSE, qty=10, rate=100, posting_date="2026-06-01"
-		)
-
-		# Corrupt the running balance so it no longer matches the cumulative actual_qty --
-		# exactly the inconsistency this report exists to detect. set_value bypasses the
-		# ledger recompute that would otherwise keep the two in sync.
-		sle_name = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_no": entry.name, "item_code": item, "warehouse": WAREHOUSE},
-			"name",
-		)
-		frappe.db.set_value("Stock Ledger Entry", sle_name, "qty_after_transaction", 5)
+		sle_name = self.make_reconciliation_entry(item, 10, counted_qty=5)
 
 		flagged = [row for row in self.run_report(item_code=item) if row.get("name") == sle_name]
 		self.assertEqual(len(flagged), 1, "The tampered stock ledger entry should be flagged")
 		row = flagged[0]
-		self.assertEqual(row["expected_balance_qty"], 10)  # cumulative actual_qty
-		self.assertEqual(row["qty_after_transaction"], 5)  # tampered balance
+		self.assertEqual(row["expected_balance_qty"], 10)
+		self.assertEqual(row["qty_after_transaction"], 5)
 		self.assertEqual(row["differnce"], 5)
 
 	def test_sequence_of_movements_not_flagged(self):
@@ -66,11 +66,7 @@ class TestIncorrectBalanceQtyAfterTransaction(ERPNextTestSuite):
 
 	def test_difference_below_half_a_unit_is_flagged(self):
 		item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
-		entry = make_stock_entry(
-			item_code=item, to_warehouse=WAREHOUSE, qty=10.5, rate=100, posting_date="2026-06-01"
-		)
-		sle_name = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": entry.name}, "name")
-		frappe.db.set_value("Stock Ledger Entry", sle_name, "qty_after_transaction", 10.9)
+		sle_name = self.make_reconciliation_entry(item, 10.5, counted_qty=10.9)
 
 		flagged = [row for row in self.run_report(item_code=item) if row.get("name") == sle_name]
 

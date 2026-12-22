@@ -7,13 +7,18 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, get_link_to_form, parse_json
 
+from erpnext.stock.ledger_running import get_ledger_entries_with_running_values
 from erpnext.stock.report.utils import prepare_serial_batch_report
 from erpnext.stock.utils import get_stock_value_precision, get_valuation_method
 
 SLE_FIELDS = (
 	"name",
+	"item_code",
+	"warehouse",
+	"company",
 	"posting_date",
 	"posting_time",
+	"posting_datetime",
 	"creation",
 	"voucher_type",
 	"voucher_no",
@@ -30,6 +35,8 @@ SLE_FIELDS = (
 	"voucher_detail_no",
 	"serial_and_batch_bundle",
 	"is_adjustment_entry",
+	"has_batch_no",
+	"has_serial_no",
 )
 
 
@@ -45,12 +52,18 @@ def get_data(filters):
 
 
 def get_stock_ledger_entries(filters):
-	return frappe.get_all(
+	entries = frappe.get_all(
 		"Stock Ledger Entry",
 		fields=SLE_FIELDS,
-		filters={"item_code": filters.item_code, "warehouse": filters.warehouse, "is_cancelled": 0},
-		order_by="posting_datetime, creation",
+		filters={
+			"item_code": filters.item_code,
+			"warehouse": filters.warehouse,
+			"is_cancelled": 0,
+			"correction_of": ("is", "not set"),
+		},
+		order_by="posting_datetime, creation, name",
 	)
+	return get_ledger_entries_with_running_values(entries)
 
 
 def is_reco_balance_entry(sle):

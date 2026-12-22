@@ -28,6 +28,7 @@ from erpnext.stock.serial_batch_bundle.availability.batches import (
 from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_serial_nos_based_on_posting_date
 from erpnext.stock.serial_batch_bundle.bundle_entries import parse_serial_nos
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+from erpnext.stock.tests.test_utils import get_ledger_entries, get_ledger_entry
 from erpnext.stock.utils import get_combine_datetime
 from erpnext.tests.permission_test_utils import (
 	as_user,
@@ -1054,11 +1055,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			batch_no=batch_id,
 		)
 
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		sle = get_ledger_entry(
 			{"item_code": batch_item_code, "is_cancelled": 0, "voucher_no": se.name},
 			["stock_value_difference", "stock_queue"],
-			as_dict=True,
 		)
 
 		self.assertEqual(flt(sle.stock_value_difference), 1000.00 * -1)
@@ -1091,11 +1090,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			use_serial_batch_fields=True,
 		)
 
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		sle = get_ledger_entry(
 			{"item_code": batch_item_code, "is_cancelled": 0, "voucher_no": se.name},
 			["stock_value_difference", "stock_queue"],
-			as_dict=True,
 		)
 
 		self.assertEqual(flt(sle.stock_value_difference), 1000.00)
@@ -1108,11 +1105,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			use_serial_batch_fields=False,
 		)
 
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		sle = get_ledger_entry(
 			{"item_code": batch_item_code, "is_cancelled": 0, "voucher_no": se.name},
 			["stock_value_difference", "stock_queue", "stock_value"],
-			as_dict=True,
 		)
 
 		self.assertEqual(flt(sle.stock_value_difference), 5000.00 * -1)
@@ -1126,11 +1121,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			use_serial_batch_fields=False,
 		)
 
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		sle = get_ledger_entry(
 			{"item_code": batch_item_code, "is_cancelled": 0, "voucher_no": se.name},
 			["stock_value_difference", "stock_queue", "stock_value"],
-			as_dict=True,
 		)
 
 		self.assertEqual(flt(sle.stock_value_difference), 1000.00 * -1)
@@ -1231,11 +1224,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			use_serial_batch_fields=True,
 		)
 
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		sle = get_ledger_entry(
 			{"item_code": batch_item_code, "is_cancelled": 0, "voucher_no": se.name},
 			["qty_after_transaction", "stock_value"],
-			as_dict=True,
 		)
 
 		self.assertEqual(flt(sle.stock_value), 14000.0)
@@ -1256,11 +1247,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			use_serial_batch_fields=True,
 		)
 
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		sle = get_ledger_entry(
 			{"item_code": batch_item_code, "is_cancelled": 0, "voucher_no": se.name},
 			["qty_after_transaction", "stock_value"],
-			as_dict=True,
 		)
 
 		self.assertEqual(flt(sle.stock_value), 0.0)
@@ -1379,11 +1368,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			use_serial_batch_fields=True,
 		)
 
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		sle = get_ledger_entry(
 			{"item_code": item_code, "is_cancelled": 0, "voucher_no": se.name},
 			["qty_after_transaction", "stock_value", "stock_value_difference"],
-			as_dict=True,
 		)
 
 		self.assertEqual(flt(sle.qty_after_transaction), 20.0)
@@ -2107,7 +2094,7 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 				self.assertEqual(row.basic_amount, 50)
 
 				amended.submit()
-				ledger = frappe.get_doc("Stock Ledger Entry", {"voucher_no": amended.name, "is_cancelled": 0})
+				ledger = get_ledger_entry({"voucher_no": amended.name, "is_cancelled": 0})
 				self.assertEqual(ledger.incoming_rate, 10)
 				self.assertEqual(ledger.stock_value_difference, 50)
 				self.assertEqual(ledger.stock_value, 250)
@@ -2207,11 +2194,8 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			use_serial_batch_fields=True,
 		)
 
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"item_code": batch_item_code, "is_cancelled": 0, "voucher_no": pr.name},
-			["stock_queue"],
-			as_dict=True,
+		sle = get_ledger_entry(
+			{"item_code": batch_item_code, "is_cancelled": 0, "voucher_no": pr.name}, ["stock_queue"]
 		)
 
 		# Stock queue should now be [[10, 100], [20, 200], [5, 300]]
@@ -2221,11 +2205,8 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		return_pr = make_return_doc("Purchase Receipt", pr.name)
 		return_pr.submit()
 
-		return_sle = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"item_code": batch_item_code, "is_cancelled": 0, "voucher_no": return_pr.name},
-			["stock_queue"],
-			as_dict=True,
+		return_sle = get_ledger_entry(
+			{"item_code": batch_item_code, "is_cancelled": 0, "voucher_no": return_pr.name}, ["stock_queue"]
 		)
 
 		self.assertEqual(json.loads(return_sle.stock_queue), [[10, 100], [20, 200]])
@@ -2263,11 +2244,8 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			use_serial_batch_fields=True,
 		)
 
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_no": issue.name, "is_cancelled": 0},
-			["stock_value_difference", "stock_queue"],
-			as_dict=True,
+		sle = get_ledger_entry(
+			{"voucher_no": issue.name, "is_cancelled": 0}, ["stock_value_difference", "stock_queue"]
 		)
 		self.assertEqual(sle.stock_value_difference, -1000)
 		self.assertEqual(json.loads(sle.stock_queue), [[10, 100], [5, 200]])
@@ -2309,11 +2287,8 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		purchase_return.items[0].received_qty = -5
 		purchase_return.submit()
 
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_no": purchase_return.name, "is_cancelled": 0},
-			["stock_value", "stock_queue"],
-			as_dict=True,
+		sle = get_ledger_entry(
+			{"voucher_no": purchase_return.name, "is_cancelled": 0}, ["stock_value", "stock_queue"]
 		)
 		self.assertEqual(sle.stock_value, 2500)
 		self.assertEqual(json.loads(sle.stock_queue), [[5, 100], [10, 200]])
@@ -2373,11 +2348,8 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		)
 
 		# Verify queue is empty after full outward
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"item_code": batch_item_code, "is_cancelled": 0, "voucher_no": dn.name},
-			["stock_queue"],
-			as_dict=True,
+		sle = get_ledger_entry(
+			{"item_code": batch_item_code, "is_cancelled": 0, "voucher_no": dn.name}, ["stock_queue"]
 		)
 		self.assertFalse(json.loads(sle.stock_queue or "[]"))
 
@@ -2387,11 +2359,8 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			row.qty = -5
 		return_dn.save().submit()
 
-		return_sle = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"item_code": batch_item_code, "is_cancelled": 0, "voucher_no": return_dn.name},
-			["stock_queue"],
-			as_dict=True,
+		return_sle = get_ledger_entry(
+			{"item_code": batch_item_code, "is_cancelled": 0, "voucher_no": return_dn.name}, ["stock_queue"]
 		)
 
 		# Stock queue should have the returned stock: [[5, 100]]
@@ -3055,11 +3024,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 	def assert_outward_sle_at_moving_average(
 		self, voucher_no, warehouse, rate, qty_after_transaction, outgoing_rate
 	):
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		sle = get_ledger_entry(
 			{"voucher_no": voucher_no, "warehouse": warehouse, "is_cancelled": 0},
 			["outgoing_rate", "valuation_rate", "stock_value", "stock_value_difference"],
-			as_dict=True,
 		)
 
 		self.assertEqual(flt(sle.outgoing_rate), outgoing_rate, voucher_no)
@@ -4210,10 +4177,9 @@ class TestSerialandBatchBundleLogic(ERPNextTestSuite):
 		self.assert_batchwise_outgoing_rate(item_code, outgoing_rate=150.0, balance_value=1500.0)
 
 	def assert_batchwise_outgoing_rate(self, item_code, outgoing_rate, balance_value):
-		sl_entries = frappe.get_all(
-			"Stock Ledger Entry",
-			filters={"item_code": item_code, "is_cancelled": 0},
-			fields=["actual_qty", "stock_value_difference", "stock_value"],
+		sl_entries = get_ledger_entries(
+			{"item_code": item_code, "is_cancelled": 0},
+			["actual_qty", "stock_value_difference", "stock_value"],
 			order_by="posting_datetime, creation",
 		)
 

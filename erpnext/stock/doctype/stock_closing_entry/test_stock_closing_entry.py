@@ -43,11 +43,17 @@ class TestStockClosingEntry(ERPNextTestSuite):
 						qty_after_transaction=balance,
 						stock_value_difference=value,
 						posting_date="2026-01-01",
+						voucher_type=voucher_type,
 					)
-					for qty, balance, value in (
-						(100, 100, 1000),
-						(0, reconciled_qty, (reconciled_qty - 100) * 10 if reconciled_qty is not None else 0),
-						(50, expected_qty, 500),
+					for qty, balance, value, voucher_type in (
+						(100, 100, 1000, "Stock Entry"),
+						(
+							0,
+							reconciled_qty,
+							(reconciled_qty - 100) * 10 if reconciled_qty is not None else 0,
+							"Stock Reconciliation",
+						),
+						(50, expected_qty, 500, "Stock Entry"),
 					)
 				]
 				# Carried-forward balances have no qty_after_transaction and must not reset quantity.

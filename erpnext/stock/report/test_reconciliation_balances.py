@@ -16,6 +16,7 @@ from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import
 	create_stock_reconciliation,
 	make_plant_dimension,
 )
+from erpnext.stock.ledger_balance import get_balance, get_held_value
 from erpnext.stock.report.stock_balance.stock_balance import execute as stock_balance
 from erpnext.stock.report.stock_ledger.stock_ledger import execute as stock_ledger
 from erpnext.tests.utils import ERPNextTestSuite
@@ -82,13 +83,8 @@ class TestReconciliationBalances(ERPNextTestSuite):
 		return [frappe._dict(row) for row in rows if row.get("voucher_no")]
 
 	def get_ledger_balance(self, item_code, warehouse=STORES):
-		return frappe.get_all(
-			"Stock Ledger Entry",
-			filters={"item_code": item_code, "warehouse": warehouse, "is_cancelled": 0},
-			fields=["qty_after_transaction", "stock_value"],
-			order_by="posting_datetime desc, creation desc",
-			limit=1,
-		)[0]
+		balance = get_balance(item_code, warehouse, from_ledger=True)
+		return frappe._dict(qty_after_transaction=balance.qty, stock_value=get_held_value(balance))
 
 	def assertStockBalance(self, item_code, qty, value, warehouse=STORES, **filters):
 		rows = [

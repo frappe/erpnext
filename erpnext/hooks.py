@@ -123,6 +123,8 @@ before_migrate = "erpnext.setup.utils.validate_payments_compatibility"
 never_skip_patches = [
 	"erpnext.patches.v16_0.update_serial_batch_entries",
 	"erpnext.patches.v16_0.move_sub_assembly_rate_setting_to_bom_item",
+	"erpnext.patches.v17_0.drop_to_rename_index_from_ledgers",
+	"erpnext.patches.v17_0.enqueue_stock_state_fills",
 ]
 
 boot_session = "erpnext.startup.boot.boot_session"
@@ -408,7 +410,9 @@ scheduler_events = {
 		"erpnext.projects.doctype.project.project.hourly_reminder",
 		"erpnext.support.doctype.service_level_agreement.service_level_agreement.fail_overdue_agreements",
 	],
-	"hourly_long": [],
+	"hourly_long": [
+		"erpnext.stock.period_balance.fill.enqueue_period_balance_fill",
+	],
 	"hourly_maintenance": [
 		"erpnext.crm.doctype.appointment.appointment.handle_expired_unverified_appointments",
 		"erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.repost_entries",

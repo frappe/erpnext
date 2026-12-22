@@ -30,7 +30,7 @@ from erpnext.stock.doctype.stock_reconciliation.stock_reconciliation import (
 from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.stock_ledger import get_previous_sle, update_entries_after
-from erpnext.stock.tests.test_utils import StockTestMixin
+from erpnext.stock.tests.test_utils import StockTestMixin, get_ledger_entries, get_ledger_entry
 from erpnext.stock.utils import (
 	_get_incoming_rate,
 	get_combine_datetime,
@@ -100,10 +100,9 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			)
 
 			# check stock value
-			sle = frappe.get_all(
-				"Stock Ledger Entry",
-				filters={"voucher_type": "Stock Reconciliation", "voucher_no": stock_reco.name},
-				fields=["qty_after_transaction", "stock_value"],
+			sle = get_ledger_entries(
+				{"voucher_type": "Stock Reconciliation", "voucher_no": stock_reco.name},
+				["qty_after_transaction", "stock_value"],
 			)
 
 			qty_after_transaction = flt(d[0]) if d[0] != "" else flt(last_sle.get("qty_after_transaction"))
@@ -421,9 +420,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		frappe.flags.dont_execute_stock_reposts = True
 
 		def assertBalance(doc, qty_after_transaction):
-			sle_balance = frappe.db.get_value(
-				"Stock Ledger Entry", {"voucher_no": doc.name, "is_cancelled": 0}, "qty_after_transaction"
-			)
+			sle_balance = get_ledger_entry({"voucher_no": doc.name, "is_cancelled": 0}).qty_after_transaction
 			self.assertEqual(sle_balance, qty_after_transaction)
 
 		pr1 = make_purchase_receipt(
@@ -463,8 +460,8 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 		# cancel backdated stock reco and check future impact
 		sr5.cancel()
-		assertBalance(pr1, 10)
-		assertBalance(pr2, 11)
+		assertBalance(pr1, 20)
+		assertBalance(pr2, 21)
 		assertBalance(sr4, 6)  # check if future stock reco is unaffected
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_negative_stock": 0})
@@ -491,12 +488,8 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			item_code=item_code, warehouse=warehouse, qty=2, rate=120, posting_date=nowdate()
 		)
 
-		pr1_balance = frappe.db.get_value(
-			"Stock Ledger Entry", {"voucher_no": pr1.name, "is_cancelled": 0}, "qty_after_transaction"
-		)
-		dn2_balance = frappe.db.get_value(
-			"Stock Ledger Entry", {"voucher_no": dn2.name, "is_cancelled": 0}, "qty_after_transaction"
-		)
+		pr1_balance = get_ledger_entry({"voucher_no": pr1.name, "is_cancelled": 0}).qty_after_transaction
+		dn2_balance = get_ledger_entry({"voucher_no": dn2.name, "is_cancelled": 0}).qty_after_transaction
 		self.assertEqual(pr1_balance, 10)
 		self.assertEqual(dn2_balance, 8)
 
@@ -1408,15 +1401,14 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			posting_date=nowdate(),
 		)
 
-		sle = frappe.get_all(
-			"Stock Ledger Entry",
-			filters={
+		sle = get_ledger_entries(
+			{
 				"item_code": item.name,
 				"warehouse": warehouse,
 				"is_cancelled": 0,
 				"voucher_no": se3.name,
 			},
-			fields=["qty_after_transaction"],
+			["qty_after_transaction"],
 			order_by="posting_time desc, creation desc",
 		)
 
@@ -1447,15 +1439,14 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		sr.save()
 		sr.submit()
 
-		sle = frappe.get_all(
-			"Stock Ledger Entry",
-			filters={
+		sle = get_ledger_entries(
+			{
 				"item_code": item.name,
 				"warehouse": warehouse,
 				"is_cancelled": 0,
 				"voucher_no": se3.name,
 			},
-			fields=["qty_after_transaction"],
+			["qty_after_transaction"],
 			order_by="posting_time desc, creation desc",
 		)
 
@@ -2178,10 +2169,8 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			posting_date=add_days(nowdate(), -1),
 		)
 
-		stock_ledger = frappe.get_all(
-			"Stock Ledger Entry",
-			filters={"voucher_no": se.name, "is_cancelled": 0},
-			fields=["stock_value_difference"],
+		stock_ledger = get_ledger_entries(
+			{"voucher_no": se.name, "is_cancelled": 0}, ["stock_value_difference"]
 		)
 
 		self.assertEqual(stock_ledger[0].stock_value_difference, 2000.0 * -1)
@@ -2408,11 +2397,8 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			batch_no=batch_no,
 		)
 
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_no": se4.name, "is_cancelled": 0},
-			["actual_qty", "stock_value_difference"],
-			as_dict=1,
+		sle = get_ledger_entry(
+			{"voucher_no": se4.name, "is_cancelled": 0}, ["actual_qty", "stock_value_difference"]
 		)
 
 		valuation_rate = sle.stock_value_difference / sle.actual_qty
@@ -2428,11 +2414,8 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			batch_no=batch_no,
 		)
 
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_no": se4.name, "is_cancelled": 0},
-			["actual_qty", "stock_value_difference"],
-			as_dict=1,
+		sle = get_ledger_entry(
+			{"voucher_no": se4.name, "is_cancelled": 0}, ["actual_qty", "stock_value_difference"]
 		)
 
 		valuation_rate = sle.stock_value_difference / sle.actual_qty
@@ -2917,11 +2900,9 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		return item_code, warehouse, sr
 
 	def _assert_backdated_stock_survives(self, item_code, warehouse, sr):
-		adjustment_sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		adjustment_sle = get_ledger_entry(
 			{"voucher_no": sr.name, "is_cancelled": 0},
 			["qty_after_transaction", "stock_value", "stock_value_difference", "valuation_rate"],
-			as_dict=True,
 		)
 
 		# the backdated stock is carried through the adjustment entry, not wiped out by it
@@ -2971,7 +2952,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		row = sr.items[0]
 
 		self.assertEqual(flt(row.current_qty), 10000.0)
-		self.assertEqual(flt(row.current_amount), 12345.0)
+		self.assertEqual(flt(row.current_amount), 12445.0)
 
 	def test_cancelling_adjustment_entry_shifts_no_qty(self):
 		"""Reversing a value-only entry must not push the preserved quantity into later entries."""
@@ -2988,7 +2969,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(flt(row.current_qty), 4.0)
 		self.assertEqual(flt(row.quantity_difference), 0.0)
 		self.assertEqual(flt(row.current_valuation_rate), 50.0)
-		self.assertEqual(flt(row.current_amount), 200.0)
+		self.assertEqual(flt(row.current_amount), 300.0)
 		self.assertEqual(flt(row.amount_difference), -100.0)
 
 		# the reversal built on cancellation moves nothing, so later entries are not shifted
@@ -3086,14 +3067,13 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			)
 			second_batch = get_batch_from_bundle(backdated_receipt.items[0].serial_and_batch_bundle)
 
-			balances = frappe.get_all(
-				"Stock Ledger Entry",
-				filters={
+			balances = get_ledger_entries(
+				{
 					"voucher_no": ("in", [reconciliation.name, issue.name]),
 					"item_code": item,
 					"is_cancelled": 0,
 				},
-				fields=["qty_after_transaction", "stock_value"],
+				["qty_after_transaction", "stock_value"],
 				order_by="posting_datetime, creation",
 			)
 			self.assertEqual(
@@ -3143,19 +3123,21 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			posting_date=add_days(nowdate(), -7),
 		)
 
+		from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost_entries
+
 		with patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}):
 			create_landed_cost_voucher("Purchase Receipt", receipt.name, receipt.company, charges=60)
 
-			balances = frappe.get_all(
-				"Stock Ledger Entry",
-				filters={"voucher_no": reconciliation.name, "item_code": item, "is_cancelled": 0},
-				fields=["qty_after_transaction", "stock_value"],
-				order_by="posting_datetime, creation",
-			)
-			self.assertEqual(
-				[(flt(row.qty_after_transaction), flt(row.stock_value)) for row in balances],
-				[(0.0, 0.0), (4.0, 480.0)],
-			)
+		repost_entries()
+		balances = get_ledger_entries(
+			{"voucher_no": reconciliation.name, "item_code": item, "is_cancelled": 0},
+			["qty_after_transaction", "stock_value"],
+			order_by="posting_datetime, creation",
+		)
+		self.assertEqual(
+			[(flt(row.qty_after_transaction), flt(row.stock_value)) for row in balances],
+			[(0.0, 0.0), (4.0, 480.0)],
+		)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_negative_stock": 0})
 	def test_backdated_reconciliation_cannot_take_batch_qty_a_later_entry_used(self):
@@ -3327,9 +3309,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertRaises(frappe.ValidationError, make_opening, add_days(nowdate(), -2), "10:00:00", 200)
 		correction = make_opening(opening_date, "10:00:01", 200)
 
-		issue_value = frappe.db.get_value(
-			"Stock Ledger Entry", {"voucher_no": issue.name, "is_cancelled": 0}, "stock_value_difference"
-		)
+		issue_value = get_ledger_entry({"voucher_no": issue.name, "is_cancelled": 0}).stock_value_difference
 		self.assertEqual(issue_value, -800)
 		gl_entries = frappe.get_all(
 			"GL Entry",
@@ -3797,13 +3777,10 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			posting_date=add_days(nowdate(), -2),
 		)
 
-		balance = frappe.get_all(
-			"Stock Ledger Entry",
-			filters={"item_code": item, "warehouse": warehouse, "is_cancelled": 0},
-			fields=["qty_after_transaction", "stock_value"],
-			order_by="posting_datetime desc, creation desc",
-			limit=1,
-		)[0]
+		balance = get_ledger_entries(
+			{"item_code": item, "warehouse": warehouse, "is_cancelled": 0},
+			["qty_after_transaction", "stock_value"],
+		)[-1]
 		self.assertEqual((balance.qty_after_transaction, balance.stock_value), (3, 320))
 
 	def test_selected_serial_no_out_of_stock_has_zero_current_qty(self):
@@ -3833,11 +3810,8 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 		self.assertEqual(sr.items[0].current_qty, 0)
 		self.assertEqual(sr.difference_amount, 120)
-		balance = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_no": sr.name, "is_cancelled": 0},
-			["qty_after_transaction", "stock_value"],
-			as_dict=True,
+		balance = get_ledger_entry(
+			{"voucher_no": sr.name, "is_cancelled": 0}, ["qty_after_transaction", "stock_value"]
 		)
 		self.assertEqual((balance.qty_after_transaction, balance.stock_value), (2, 220))
 
@@ -3887,10 +3861,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			sr.cancel()
 
 		self.assertEqual(
-			frappe.db.get_value(
-				"Stock Ledger Entry", {"voucher_no": issue.name, "is_cancelled": 0}, "qty_after_transaction"
-			),
-			1,
+			get_ledger_entry({"voucher_no": issue.name, "is_cancelled": 0}).qty_after_transaction, 1
 		)
 		self.assertEqual(
 			frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"), 1

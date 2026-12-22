@@ -1,6 +1,6 @@
 import frappe
 from frappe.query_builder import Case
-from frappe.utils import add_days, cint, getdate
+from frappe.utils import add_days, cint, get_datetime, getdate
 from pypika import Order
 
 CONSUMED_SERIAL_NO_STOCK_ENTRY_PURPOSES = (
@@ -92,7 +92,7 @@ def update_serial_no_status(sle, serial_nos):
 	query.run()
 
 
-def update_serial_no_status_for_stock_reco(serial_nos):
+def update_serial_no_status_for_stock_reco(serial_nos, current_entry=None):
 	for serial_no in serial_nos:
 		sle_doctype = frappe.qb.DocType("Stock Ledger Entry")
 		sn_table = frappe.qb.DocType("Serial and Batch Entry")
@@ -109,6 +109,7 @@ def update_serial_no_status_for_stock_reco(serial_nos):
 				sle_doctype.is_cancelled,
 				sle_doctype.item_code,
 				sle_doctype.posting_datetime,
+				sle_doctype.creation,
 				sle_doctype.company,
 			)
 			.where(
@@ -122,8 +123,19 @@ def update_serial_no_status_for_stock_reco(serial_nos):
 		)
 
 		sle = query.run(as_dict=1)
-		if sle:
-			update_serial_no_status(sle[0], serial_no)
+		latest = get_latest_entry(sle[0] if sle else None, current_entry)
+		if latest:
+			update_serial_no_status(latest, serial_no)
+
+
+def get_latest_entry(stored_entry, current_entry):
+	if not stored_entry or not current_entry:
+		return stored_entry or current_entry
+
+	def get_position(entry):
+		return (get_datetime(entry.posting_datetime), get_datetime(entry.creation))
+
+	return stored_entry if get_position(stored_entry) > get_position(current_entry) else current_entry
 
 
 def set_batch_no_in_serial_nos(serial_and_batch_bundle):

@@ -39,6 +39,7 @@ from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
 from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 	create_stock_reconciliation,
 )
+from erpnext.stock.tests.test_utils import get_ledger_entries, get_ledger_entry, get_ledger_value
 from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
 	get_mapped_subcontracting_receipt,
 	make_subcontracting_receipt,
@@ -1330,11 +1331,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		)
 
 		def get_rm_value(voucher_no):
-			return frappe.db.get_value(
-				"Stock Ledger Entry",
-				{"voucher_no": voucher_no, "item_code": rm_item, "is_cancelled": 0},
-				"stock_value_difference",
-			)
+			return get_ledger_value({"voucher_no": voucher_no, "item_code": rm_item})
 
 		self.assertEqual(get_rm_value(scr.name), -3000)
 		self.assertEqual(get_rm_value(scr_return.name), 3000)
@@ -3004,14 +3001,13 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		self.assertEqual(scrap.amount, 20)
 		self.assertAlmostEqual(co_product.amount, (consumed + 200 - 20) * 0.2)
 		self.assertAlmostEqual(fg.amount + scrap.amount + co_product.amount, consumed + 200)
-		stock_values = dict(
-			frappe.get_all(
-				"Stock Ledger Entry",
-				filters={"voucher_no": scr.name, "is_cancelled": 0, "actual_qty": (">", 0)},
-				fields=["voucher_detail_no", "stock_value_difference"],
-				as_list=True,
+		stock_values = {
+			entry.voucher_detail_no: entry.stock_value_difference
+			for entry in get_ledger_entries(
+				{"voucher_no": scr.name, "is_cancelled": 0, "actual_qty": (">", 0)},
+				["voucher_detail_no", "stock_value_difference"],
 			)
-		)
+		}
 		for row in scr.items:
 			self.assertAlmostEqual(stock_values[row.name], row.amount, places=2)
 
@@ -3184,11 +3180,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		)
 
 		def get_rm_value(voucher_no):
-			return frappe.db.get_value(
-				"Stock Ledger Entry",
-				{"voucher_no": voucher_no, "item_code": rm_item, "is_cancelled": 0},
-				"stock_value_difference",
-			)
+			return get_ledger_value({"voucher_no": voucher_no, "item_code": rm_item})
 
 		self.assertEqual(get_rm_value(scr.name), -5000)
 		self.assertEqual(get_rm_value(scr_return.name), 5000)
@@ -3758,11 +3750,9 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		self.assertEqual(scr.items[0].rm_cost_per_qty, 900)
 		self.assertEqual(scr.items[0].service_cost_per_qty, 100)
 		self.assertEqual(scr.items[0].rate, 1000)
-		valuation_rate = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_no": scr.name, "voucher_detail_no": scr.items[0].name},
-			"valuation_rate",
-		)
+		valuation_rate = get_ledger_entry(
+			{"voucher_no": scr.name, "voucher_detail_no": scr.items[0].name}, ["valuation_rate"]
+		).valuation_rate
 
 		self.assertEqual(flt(valuation_rate), flt(1000))
 
@@ -6355,11 +6345,9 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		create_landed_cost_voucher("Purchase Receipt", receipt.name, "_Test Company", charges=500)
 
 		scr.reload()
-		fg_sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		fg_sle = get_ledger_entry(
 			{"voucher_no": scr.name, "item_code": fg_item, "is_cancelled": 0},
 			["stock_value_difference", "serial_and_batch_bundle"],
-			as_dict=True,
 		)
 		self.assertEqual(scr.items[0].amount, 4500)
 		self.assertEqual(fg_sle.stock_value_difference, 4500)
@@ -6851,13 +6839,10 @@ def make_service_receipt(service_item, fg_item, qty, rate, fg_item_qty, fg_row_v
 
 
 def get_receipt_stock_value(scr):
-	return sum(
-		frappe.get_all(
-			"Stock Ledger Entry",
-			filters={"voucher_no": scr.name, "is_cancelled": 0, "actual_qty": (">", 0)},
-			pluck="stock_value_difference",
-		)
+	entries = get_ledger_entries(
+		{"voucher_no": scr.name, "is_cancelled": 0, "actual_qty": (">", 0)}, ["stock_value_difference"]
 	)
+	return sum(entry.stock_value_difference for entry in entries)
 
 
 def get_account_balance(account, vouchers):

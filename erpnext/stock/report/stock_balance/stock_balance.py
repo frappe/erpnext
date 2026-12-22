@@ -20,6 +20,8 @@ from erpnext.accounts.report.utils import validate_date_range
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import StockClosing
 from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
+from erpnext.stock.ledger_balance import is_count_without_qty_change
+from erpnext.stock.ledger_running import get_effective_term, get_openings
 from erpnext.stock.report.stock_ageing.stock_ageing import (
 	FIFOSlots,
 	get_average_age,
@@ -82,7 +84,6 @@ class StockBalanceReport:
 		self.columns = []
 		self.sle_entries: list[SLEntry] = []
 		self.item_warehouse_balances = {}
-		self.latest_valuation_rates = {}
 		self.set_company_currency()
 
 	def set_company_currency(self) -> None:
@@ -206,15 +207,13 @@ class StockBalanceReport:
 				sle.item_code,
 				sle.warehouse,
 				sle.posting_date,
-				sle.actual_qty,
-				sle.valuation_rate,
+				get_effective_term(sle, "actual_qty"),
 				sle.company,
 				sle.voucher_type,
 				sle.qty_after_transaction,
-				sle.stock_value_difference,
+				get_effective_term(sle, "stock_value_difference"),
 				sle.item_code.as_("name"),
 				sle.voucher_no,
-				sle.stock_value,
 				sle.batch_no,
 				sle.serial_no,
 				sle.serial_and_batch_bundle,
@@ -225,7 +224,7 @@ class StockBalanceReport:
 				item_table.stock_uom,
 				item_table.item_name,
 			)
-			.where((sle.docstatus < 2) & (sle.is_cancelled == 0))
+			.where((sle.docstatus < 2) & (sle.is_cancelled == 0) & sle.correction_of.isnull())
 			.orderby(sle.posting_datetime)
 			.orderby(sle.creation)
 		)
@@ -254,7 +253,6 @@ class StockBalanceReport:
 		# HACK: This is required to avoid causing db query in flt
 		_system_settings = frappe.get_cached_doc("System Settings")
 		self.adjustment_netting = AdjustmentNetting()
-		track_rates = self.shows_whole_pools
 		with frappe.db.unbuffered_cursor():
 			if not self.filters.get("show_stock_ageing_data"):
 				self.sle_entries = self.sle_query.run(as_dict=True, as_iterator=True)
@@ -265,8 +263,6 @@ class StockBalanceReport:
 					self.initialize_data(group_by_key, entry)
 
 				self.prepare_item_warehouse_map(entry, group_by_key)
-				if track_rates:
-					self.latest_valuation_rates[entry.item_code, entry.warehouse] = entry.valuation_rate
 
 		self.item_warehouse_map = filter_items_with_no_transactions(
 			self.item_warehouse_map, self.float_precision, self.inventory_dimensions
@@ -278,13 +274,17 @@ class StockBalanceReport:
 
 		items = self.get_pool_valuation_details({row.item_code for row in self.item_warehouse_map.values()})
 		rows = [row for row in self.item_warehouse_map.values() if self.is_valued_in_pool(row, items)]
-		rates = self.latest_valuation_rates
+		pools = self.get_pool_balances(rows)
+		rates = {
+			key: pool.bal_val / pool.bal_qty
+			for key, pool in pools.items()
+			if flt(pool.bal_qty, self.float_precision)
+		}
 		rates.update(
 			self.get_latest_valuation_rates(
 				[row for row in rows if (row.item_code, row.warehouse) not in rates]
 			)
 		)
-		pools = self.get_pool_balances(rows)
 		for row in rows:
 			row.val_rate = rates.get((row.item_code, row.warehouse), 0.0)
 			row.bal_val = row.bal_qty * row.val_rate
@@ -358,34 +358,10 @@ class StockBalanceReport:
 		return True
 
 	def get_latest_valuation_rates(self, rows) -> dict:
-		if not rows:
-			return {}
-
-		sle = frappe.qb.DocType("Stock Ledger Entry")
-		ranked = (
-			frappe.qb.from_(sle)
-			.select(
-				sle.item_code,
-				sle.warehouse,
-				sle.valuation_rate,
-				RowNumber()
-				.over(sle.item_code, sle.warehouse)
-				.orderby(sle.posting_datetime, sle.creation, sle.name, order=Order.desc)
-				.as_("row_no"),
-			)
-			.where(
-				(sle.is_cancelled == 0)
-				& (sle.posting_date <= self.to_date)
-				& Tuple(sle.item_code, sle.warehouse).isin({(row.item_code, row.warehouse) for row in rows})
-			)
-		).as_("ranked")
-		entries = (
-			frappe.qb.from_(ranked)
-			.select(ranked.item_code, ranked.warehouse, ranked.valuation_rate)
-			.where(ranked.row_no == 1)
-			.run(as_dict=True)
-		)
-		return {(entry.item_code, entry.warehouse): flt(entry.valuation_rate) for entry in entries}
+		"""The rate of each item and warehouse at the end of the report's period, from the ledger."""
+		keys = list({(row.item_code, row.warehouse) for row in rows})
+		balances = get_openings(keys, add_days(self.to_date, 1))
+		return {key: flt(balance.rate) for key, balance in balances.items()}
 
 	def prepare_stock_reco_voucher_wise_count(self):
 		self.stock_reco_voucher_wise_count = frappe._dict()
@@ -476,6 +452,8 @@ class StockBalanceReport:
 			if self.is_hidden_zero_stock(report_data):
 				continue
 
+			report_data.val_rate = get_balance_rate(report_data, self.float_precision)
+
 			self.data.append(report_data)
 
 	def is_hidden_zero_stock(self, row) -> bool:
@@ -510,15 +488,14 @@ class StockBalanceReport:
 				qty_dict.bal_qty = 0.0
 				balance.bal_qty = 0.0
 				qty_diff = flt(entry.actual_qty)
-				value_diff = flt(entry.stock_value_difference)
-			else:
+			elif is_count_without_qty_change(entry):
 				qty_diff = flt(entry.qty_after_transaction) - flt(balance.bal_qty)
-				value_diff = flt(entry.stock_value) - flt(balance.bal_val)
+			else:
+				qty_diff = flt(entry.actual_qty)
 		else:
 			qty_diff = flt(entry.actual_qty)
-			value_diff = flt(entry.stock_value_difference)
 
-		qty_dict.val_rate = entry.valuation_rate
+		value_diff = flt(entry.stock_value_difference)
 		self.add_to_balance(qty_dict, entry, qty_diff, value_diff)
 		self.add_to_item_warehouse_balance(balance, qty_dict, qty_diff, value_diff)
 
@@ -986,6 +963,10 @@ def get_stock_ageing_data(fifo_queue: list, to_date: str) -> dict:
 	stock_ageing_data["fifo_queue"] = fifo_queue
 
 	return stock_ageing_data
+
+
+def get_balance_rate(row, float_precision) -> float:
+	return flt(row.bal_val) / flt(row.bal_qty) if flt(row.bal_qty, float_precision) else 0.0
 
 
 def filter_items_with_no_transactions(

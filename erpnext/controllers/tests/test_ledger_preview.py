@@ -18,7 +18,10 @@ class TestLedgerPreview(ERPNextTestSuite):
 			frappe._dict(actual_qty=-5, stock_value_difference=-15),
 		]
 
-		with patch("frappe.get_all", return_value=stock_ledger_entries):
+		with (
+			patch("frappe.get_all", return_value=stock_ledger_entries),
+			patch("erpnext.stock.ledger_running.set_window_running_values"),
+		):
 			entries = get_sl_entries_for_preview("Delivery Note", "DN-0001", [])
 
 		self.assertIsNone(entries[0].get("in_out_rate"))
