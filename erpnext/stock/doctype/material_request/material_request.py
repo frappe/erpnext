@@ -181,6 +181,10 @@ class MaterialRequest(BuyingController):
 		for item in self.items:
 			item.amount = flt(flt(item.qty) * flt(item.rate), precision)
 
+	def allows_group_warehouse(self, row, fieldname: str) -> bool:
+		"""A row can be taken on a group warehouse; the receipt still needs a leaf."""
+		return fieldname == "warehouse" and row.doctype == "Material Request Item"
+
 	def validate(self):
 		self.clear_source_warehouse()
 		self.validate_material_request_type()
