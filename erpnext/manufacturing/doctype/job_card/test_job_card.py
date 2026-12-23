@@ -2055,6 +2055,121 @@ class TestJobCard(ERPNextTestSuite):
 		job_card.submit()
 		self.assertEqual(job_card.docstatus, 1)
 
+	def complete_overproduction_job_card(self, work_order, completed_qty, pending_qty=0):
+		job_card = self.get_first_job_card(work_order.name)
+		job_card.append("time_logs", {"from_time": "2024-03-01 08:00:00"})
+		job_card.save()
+		job_card.complete_job_card(
+			qty=completed_qty,
+			for_quantity=job_card.for_quantity,
+			pending_qty=pending_qty,
+			process_loss_qty=0,
+			end_time="2024-03-01 09:00:00",
+		)
+		job_card.reload()
+		return job_card
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 30}
+	)
+	def test_completion_within_overproduction_keeps_qty_to_manufacture(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+		job_card = self.complete_overproduction_job_card(work_order, 9.1)
+		job_card.submit()
+
+		self.assertEqual(flt(job_card.for_quantity), 7)
+		self.assertEqual(flt(job_card.total_completed_qty), 9.1)
+		self.assertEqual(flt(job_card.process_loss_qty), 0)
+		operation = frappe.get_doc("Work Order Operation", job_card.operation_id)
+		self.assertEqual(flt(operation.completed_qty), 9.1)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 30}
+	)
+	def test_completion_past_overproduction_is_blocked(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "can add up to <strong>9.1"):
+			self.complete_overproduction_job_card(work_order, 9.2)
+
+		job_card = self.get_first_job_card(work_order.name)
+		job_card.append(
+			"time_logs",
+			{"from_time": "2024-03-01 08:00:00", "to_time": "2024-03-01 09:00:00", "completed_qty": 9.2},
+		)
+		job_card.save()
+		with self.assertRaisesRegex(frappe.ValidationError, "must add up to the Qty to Manufacture"):
+			job_card.submit()
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 30}
+	)
+	def test_overproduction_is_blocked_with_pending_qty(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "must add up to the Qty to Manufacture"):
+			self.complete_overproduction_job_card(work_order, 8, pending_qty=1)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 0}
+	)
+	def test_completion_past_qty_to_manufacture_is_blocked_without_overproduction(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "must add up to the Qty to Manufacture"):
+			self.complete_overproduction_job_card(work_order, 8)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 30}
+	)
+	def test_overproduction_over_two_completion_cycles(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+		job_card = self.complete_overproduction_job_card(work_order, 4, pending_qty=3)
+
+		job_card.complete_job_card(
+			qty=5.1, for_quantity=3, pending_qty=0, process_loss_qty=0, end_time="2024-03-01 10:00:00"
+		)
+		job_card.reload()
+		job_card.submit()
+
+		self.assertEqual(flt(job_card.for_quantity), 7)
+		self.assertEqual(flt(job_card.total_completed_qty), 9.1)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 30}
+	)
+	def test_overproduction_is_blocked_for_semi_finished_goods_job_card(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+		work_order.db_set("track_semi_finished_goods", 1)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "must add up to the Qty to Manufacture"):
+			self.complete_overproduction_job_card(work_order, 8)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 30}
+	)
+	def test_overproduction_of_operation_is_capped_across_job_cards(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+		first_job_card = self.complete_overproduction_job_card(work_order, 9.1)
+		first_job_card.submit()
+
+		operation = next(row for row in work_order.operations if row.name == first_job_card.operation_id)
+		make_job_card(
+			work_order.name,
+			[{"name": operation.name, "operation": operation.operation, "qty": 2.1, "pending_qty": 2.1}],
+		)
+		job_card = frappe.get_last_doc(
+			"Job Card", {"operation_id": first_job_card.operation_id, "docstatus": 0}
+		)
+		job_card.append(
+			"time_logs",
+			{"from_time": "2024-03-02 08:00:00", "to_time": "2024-03-02 09:00:00", "completed_qty": 2.1},
+		)
+		job_card.save()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "Completed Qty cannot be greater"):
+			job_card.submit()
+
 	def test_completion_qty_keeps_for_quantity_across_cycles(self):
 		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=5)
 
