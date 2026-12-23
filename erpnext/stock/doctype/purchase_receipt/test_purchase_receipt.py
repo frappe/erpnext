@@ -3774,6 +3774,11 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		return_pr = make_return_doc("Purchase Receipt", pr.name).submit()
 		self.assertEqual(return_pr.items[0].purchase_invoice, pi.name)
 
+		# receipts duplicated earlier kept the invoice
+		duplicate.items[0].db_set("purchase_invoice", pi.name)
+		return_pr = make_return_doc("Purchase Receipt", duplicate.name).submit()
+		self.assertEqual(return_pr.items[0].purchase_invoice, pi.name)
+
 	def test_purchase_receipt_with_exchange_rate_difference(self):
 		from erpnext.accounts.doctype.purchase_invoice.mapper import (
 			make_purchase_receipt as create_purchase_receipt,
