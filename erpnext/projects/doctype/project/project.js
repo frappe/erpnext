@@ -470,12 +470,21 @@ frappe.ui.form.on("Project", {
 						{
 							fieldname: "assigned_to",
 							fieldtype: "MultiSelectPills",
+							options: "User",
 							label: __("Assigned to"),
 							get_data: (txt) =>
-								frappe.db.get_link_options("User", txt, {
-									user_type: "System User",
-									enabled: 1,
-								}),
+								frappe.db
+									.get_link_options(
+										"User",
+										txt,
+										{
+											user_type: "System User",
+											enabled: 1,
+										},
+										0,
+										true
+									)
+									.then((users) => users.map((u) => ({ ...u, image: u.image || "" }))),
 						},
 						{ fieldtype: "Section Break", hide_border: 1 },
 						{
