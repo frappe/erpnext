@@ -222,7 +222,13 @@ frappe.ui.form.on("Stock Entry", {
 		if (!frm.doc.source_stock_entry || frm.doc.purpose !== "Disassemble") return;
 
 		if (frm._via_source_stock_entry) {
-			frm.cscript.get_items();
+			frm.call({
+				doc: frm.doc,
+				method: "get_items",
+				callback: function (r) {
+					if (!r.exc) refresh_field("items");
+				},
+			});
 			frm._via_source_stock_entry = false;
 			return;
 		}
@@ -1603,19 +1609,17 @@ erpnext.stock.StockEntry = class StockEntry extends erpnext.stock.StockControlle
 	}
 
 	set_fields_onload_for_line_item() {
-		if (this.frm.is_new()) {
-			this.set_use_serial_batch_fields();
+		if (
+			this.frm.is_new() &&
+			this.frm.doc?.items &&
+			cint(frappe.user_defaults?.use_serial_batch_fields) === 1
+		) {
+			this.frm.doc.items.forEach((item) => {
+				if (!item.serial_and_batch_bundle) {
+					frappe.model.set_value(item.doctype, item.name, "use_serial_batch_fields", 1);
+				}
+			});
 		}
-	}
-
-	set_use_serial_batch_fields() {
-		if (cint(frappe.user_defaults?.use_serial_batch_fields) !== 1) return;
-
-		(this.frm.doc.items || []).forEach((item) => {
-			if (!item.serial_and_batch_bundle) {
-				frappe.model.set_value(item.doctype, item.name, "use_serial_batch_fields", 1);
-			}
-		});
 	}
 
 	scan_barcode() {
@@ -1713,10 +1717,7 @@ erpnext.stock.StockEntry = class StockEntry extends erpnext.stock.StockControlle
 				freeze: true,
 				method: "get_items",
 				callback: function (r) {
-					if (!r.exc) {
-						me.set_use_serial_batch_fields();
-						refresh_field("items");
-					}
+					if (!r.exc) refresh_field("items");
 					if (me.frm.doc.bom_no) {
 						attach_bom_items(me.frm.doc.bom_no);
 						erpnext.accounts.dimensions.update_dimension(me.frm, me.frm.doctype);

@@ -2163,6 +2163,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 			self.purpose_cls(self).add_items()
 
 		self.set_serial_batch_from_reserved_entry()
+		self.set_use_serial_batch_fields()
 		self.set_actual_qty()
 		self.validate_customer_provided_item()
 		self.calculate_rate_and_amount(raise_error_if_no_rate=False)
