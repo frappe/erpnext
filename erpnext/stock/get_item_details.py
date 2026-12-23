@@ -349,10 +349,6 @@ def get_read_only_rate_source_row(ctx: ItemDetailsCtx, doc, row) -> frappe._dict
 			if source and is_approved_source(source, ctx, doc, row):
 				factor = get_uom_factor(source, ctx) * get_currency_factor(source, ctx)
 				convert_source_rates(source, ctx, factor)
-				if source.parenttype == counterpart and parenttype in purchase_doctypes:
-					# the mapper ignores pricing rules, but Frappe can reset that field too
-					source.skip_pricing_rules = True
-					source.pricing_rules = ""
 				return source
 	return None
 
@@ -468,9 +464,9 @@ def convert_source_rates(source_row, ctx: ItemDetailsCtx, factor: float) -> None
 
 def lock_source_rate(out: frappe._dict, source_row) -> None:
 	"""Copy the source row's whole pricing block onto out so a mapped row keeps its
-	exact rate. With maintain same rate on, or on an inter-company purchase row, pricing rules
-	are skipped, so nothing re-derives it and the manual discount or margin that made rate
-	differ from price_list_rate survives.
+	exact rate. With maintain same rate on, pricing rules are skipped for these rows, so
+	nothing re-derives it and the manual discount or margin that made rate differ from
+	price_list_rate survives.
 	"""
 	out.price_list_rate = flt(source_row.get("price_list_rate")) or flt(source_row.get("rate"))
 	out.rate = flt(source_row.get("rate"))
@@ -478,8 +474,6 @@ def lock_source_rate(out: frappe._dict, source_row) -> None:
 	out.discount_amount = flt(source_row.get("discount_amount"))
 	out.margin_type = source_row.get("margin_type")
 	out.margin_rate_or_amount = flt(source_row.get("margin_rate_or_amount"))
-	if source_row.get("pricing_rules") is not None:
-		out.pricing_rules = source_row.pricing_rules
 
 
 def set_valuation_rate(out: frappe._dict, ctx: frappe._dict):
