@@ -1106,6 +1106,21 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		self.assertEqual(sorted(row["batch_no"] for row in rows if row["indent"] == 0), sorted(fg_batches))
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_direct_and_separate_consumption_share_the_finished_output(self):
+		raw, fg = self.make_batch_item("TRMXR"), self.make_batch_item("TRMXF")
+		batch = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=2, rate=100), 0
+		)
+		order = self.make_work_order(fg, [(raw, 1)], qty=2)
+		consumption = self.make_work_order_entry(order, "Material Consumption for Manufacture", 1)
+		output = self.make_work_order_entry(order, "Manufacture", 2)
+		rows = self.get_traced_rows(raw, batch, "Forward")
+		self.assertEqual([row["qty"] for row in rows if row["indent"] == 0], [2])
+		self.assertCountEqual(
+			[row["reference_name"] for row in rows if row["indent"] == 1], [consumption.name, output.name]
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_later_consumption_is_not_shared_with_earlier_production(self):
 		raw, fg = self.make_batch_item("TRLCR"), self.make_batch_item("TLCFG")
 		for qty in (2, 1, 1):
