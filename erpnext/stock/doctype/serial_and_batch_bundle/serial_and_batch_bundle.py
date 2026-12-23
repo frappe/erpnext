@@ -384,6 +384,8 @@ class SerialandBatchBundle(Document):
 				"posting_datetime": self.posting_datetime,
 				"serial_nos": serial_nos,
 				"check_serial_nos": True,
+				"for_stock_levels": True,
+				"ignore_reserved_stock": True,
 			}
 		)
 
@@ -3340,11 +3342,11 @@ def get_reserved_serial_nos(kwargs) -> list:
 
 	ignore_serial_nos = []
 
-	# Extend the list by serial nos reserved in POS Invoice
-	ignore_serial_nos.extend(get_reserved_serial_nos_for_pos(kwargs))
+	if not kwargs.get("for_stock_levels"):
+		ignore_serial_nos.extend(get_reserved_serial_nos_for_pos(kwargs))
 
-	# Extend the list by serial nos reserved via SRE
-	ignore_serial_nos.extend(get_reserved_serial_nos_for_sre(kwargs))
+	if not kwargs.get("ignore_reserved_stock"):
+		ignore_serial_nos.extend(get_reserved_serial_nos_for_sre(kwargs))
 
 	return ignore_serial_nos
 
