@@ -323,7 +323,13 @@ class StockEntry(StockController, SubcontractingInwardController):
 		apply_rule = self.apply_putaway_rule and (self.purpose in ["Material Transfer", "Material Receipt"])
 
 		if self.get("items") and apply_rule:
-			_apply_putaway_rule(self.doctype, self.get("items"), self.company, purpose=self.purpose)
+			_apply_putaway_rule(
+				self.doctype,
+				self.get("items"),
+				self.company,
+				purpose=self.purpose,
+				on_submit=self._action == "submit",
+			)
 
 		if self.project:
 			for item in self.items:
