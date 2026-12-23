@@ -314,7 +314,7 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 				[*LOCKED_RATE_FIELDS, "uom", "conversion_factor", "docstatus", "parent", "parenttype"],
 				as_dict=True,
 			)
-			if source and not same_rate and not is_approved_source(source, row):
+			if source and not same_rate and not is_approved_source(source, row, doc):
 				continue
 
 			if source and has_source_doc_permission(source.parenttype, source.parent, frappe.session.user):
@@ -341,12 +341,27 @@ def maintain_same_rate_enabled(ctx: ItemDetailsCtx, doc) -> bool:
 	)
 
 
-def is_approved_source(source_row, row) -> bool:
-	"""A Sales Order only checks the status of the Quotation in prevdoc_docname, so it must be the same one."""
+def is_approved_source(source_row, row, doc) -> bool:
+	"""Whether the source is submitted and is the one the document itself is checked against."""
 	if source_row.docstatus != 1:
 		return False
 
-	return source_row.parenttype != "Quotation" or row.get("prevdoc_docname") == source_row.parent
+	if cint(doc.get("is_return")):
+		return source_row.parent == doc.get("return_against")
+
+	if source_row.parenttype == "Quotation":
+		return source_row.parent == row.get("prevdoc_docname") and is_quoted_customer(
+			source_row.parent, doc.get("customer")
+		)
+
+	return True
+
+
+def is_quoted_customer(quotation: str, customer: str | None) -> bool:
+	from erpnext.selling.doctype.quotation.mapper import get_existing_customer_name
+
+	quoted_party = frappe.db.get_value("Quotation", quotation, ["quotation_to", "party_name"], cache=True)
+	return get_existing_customer_name(*quoted_party) == customer
 
 
 def is_rate_read_only(parenttype: str) -> bool:
