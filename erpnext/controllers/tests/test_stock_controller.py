@@ -13,7 +13,9 @@ from erpnext.tests.utils import ERPNextTestSuite
 class TestStockControllerConversions(ERPNextTestSuite):
 	def test_group_warehouse_on_rows_is_rejected(self):
 		so = make_sales_order(warehouse="All Warehouses - _TC", do_not_save=True)
-		self.assertRaisesRegex(frappe.ValidationError, "Group node warehouse", so.insert)
+		self.assertRaisesRegex(
+			frappe.ValidationError, "All Warehouses - _TC.* is a group warehouse", so.insert
+		)
 
 	def test_group_warehouse_on_packed_items_is_rejected(self):
 		bundle = make_item(properties={"is_stock_item": 0}).name
@@ -21,7 +23,7 @@ class TestStockControllerConversions(ERPNextTestSuite):
 
 		so = make_sales_order(item_code=bundle, do_not_submit=True)
 		so.packed_items[0].warehouse = "All Warehouses - _TC"
-		self.assertRaisesRegex(frappe.ValidationError, "Group node warehouse", so.save)
+		self.assertRaisesRegex(frappe.ValidationError, "All Warehouses - _TC.* is a group warehouse", so.save)
 
 	def test_future_sle_exists_detects_later_entries(self):
 		# future_sle_exists / get_conditions_to_validate_future_sle were converted to query builder
