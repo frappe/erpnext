@@ -1000,13 +1000,11 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 			else:
 				target_doc.purchase_order = source_doc.purchase_order
 				target_doc.purchase_order_item = source_doc.purchase_order_item
+				target_doc.purchase_invoice = source_doc.purchase_invoice
 				target_doc.rejected_warehouse = source_doc.rejected_warehouse
 				target_doc.purchase_receipt_item = source_doc.name
 				target_doc.delivery_note_item = source_doc.delivery_note_item
 				target_doc.delivery_note_packed_item = source_doc.delivery_note_packed_item
-				# receipts duplicated before the field was no_copy kept a stale invoice, without its row
-				if source_doc.purchase_invoice_item:
-					target_doc.purchase_invoice = source_doc.purchase_invoice
 
 			if doctype == "Purchase Receipt" and return_against_rejected_qty:
 				set_qty_left_to_return(target_doc, {"qty": rejected_stock_qty_left})
