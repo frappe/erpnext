@@ -56,9 +56,11 @@ from erpnext.stock.doctype.stock_reconciliation.stock_reconciliation import (
 from erpnext.stock.get_item_details import (
 	ItemDetailsCtx,
 	_get_bin_details,
+	get_accessible_warehouse,
 	get_barcode_data,
 	get_conversion_factor,
 	get_default_cost_center,
+	get_default_warehouses,
 )
 from erpnext.stock.serial_batch_bundle import (
 	SerialBatchCreation,
@@ -4708,7 +4710,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 		if self.purpose in ["Manufacture", "Repack"]:
 			secondary_items_dict = self.get_bom_secondary_items()
 			for item in secondary_items_dict.values():
-				item["to_warehouse"] = self.get_secondary_item_warehouse(item.secondary_item_type)
+				item["to_warehouse"] = (
+					self.get_secondary_item_warehouse(item.secondary_item_type) or self.get_target_warehouse()
+				)
 
 			self.add_to_stock_entry_detail(secondary_items_dict, bom_no=self.bom_no)
 
@@ -4716,6 +4720,13 @@ class StockEntry(StockController, SubcontractingInwardController):
 		if secondary_item_type == "Scrap" and self.pro_doc and self.pro_doc.get("scrap_warehouse"):
 			return self.pro_doc.scrap_warehouse
 		return self.to_warehouse
+
+	def get_target_warehouse(self):
+		return (
+			self.to_warehouse
+			or (self.work_order and self.pro_doc.fg_warehouse)
+			or frappe.get_cached_value("BOM", self.bom_no, "default_target_warehouse")
+		)
 
 	def get_bom_secondary_items(self):
 		"""Skip the BOM estimate of a secondary item whose actual qty the Job Cards recorded."""
@@ -4851,13 +4862,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 			to_warehouse = self.pro_doc.fg_warehouse
 		else:
 			item_code = frappe.db.get_value("BOM", self.bom_no, "item")
-			to_warehouse = self.to_warehouse
+			to_warehouse = self.get_finished_good_warehouse(item_code)
 
 		item = get_item_defaults(item_code, self.company)
-
-		if not self.work_order and not to_warehouse:
-			# in case of BOM
-			to_warehouse = item.get("default_warehouse")
 
 		expense_account = item.get("expense_account")
 		if not expense_account:
@@ -4936,6 +4943,11 @@ class StockEntry(StockController, SubcontractingInwardController):
 			args["serial_and_batch_bundle"] = _id
 			args["use_serial_batch_fields"] = 0
 			self.add_finished_goods(args, item)
+
+	def get_finished_good_warehouse(self, item_code):
+		return self.get_target_warehouse() or get_accessible_warehouse(
+			*get_default_warehouses(item_code, self.company)
+		)
 
 	def add_finished_goods(self, args, item):
 		self.add_to_stock_entry_detail({item.name: args}, bom_no=self.bom_no)
