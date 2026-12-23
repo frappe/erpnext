@@ -3756,6 +3756,24 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		make_purchase_receipt_from_invoice(pi.name).submit()
 		self.assertEqual(frappe.db.get_value("Purchase Invoice", pi.name, "per_received"), 100)
 
+	def test_duplicated_receipt_drops_its_purchase_invoice(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import (
+			make_purchase_receipt as make_purchase_receipt_from_invoice,
+		)
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		pi = make_purchase_invoice(item_code=make_item(properties={"is_stock_item": 1}).name, qty=2)
+		pr = make_purchase_receipt_from_invoice(pi.name).submit()
+
+		duplicate = frappe.copy_doc(pr, ignore_no_copy=False)
+		duplicate.supplier = "_Test Supplier 1"
+		duplicate.submit()
+		self.assertFalse(duplicate.items[0].purchase_invoice)
+
+		return_pr = make_return_doc("Purchase Receipt", pr.name).submit()
+		self.assertEqual(return_pr.items[0].purchase_invoice, pi.name)
+
 	def test_purchase_receipt_with_exchange_rate_difference(self):
 		from erpnext.accounts.doctype.purchase_invoice.mapper import (
 			make_purchase_receipt as create_purchase_receipt,
