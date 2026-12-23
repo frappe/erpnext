@@ -696,6 +696,7 @@ class AssetDepreciationSchedule(Document):
 				and not date_of_disposal
 				and not date_of_return
 				and not row.shift_based
+				and not d.journal_entry
 			):
 				d.depreciation_amount += flt(
 					value_after_depreciation - flt(row.expected_value_after_useful_life),
@@ -709,7 +710,10 @@ class AssetDepreciationSchedule(Document):
 
 
 def _get_value_after_depreciation_for_making_schedule(asset_doc, fb_row):
-	if asset_doc.docstatus == 1 and fb_row.value_after_depreciation:
+	# a value of 0 is real once depreciation is booked: the book is fully depreciated
+	if asset_doc.docstatus == 1 and (
+		fb_row.value_after_depreciation or cint(fb_row.total_number_of_booked_depreciations)
+	):
 		value_after_depreciation = flt(fb_row.value_after_depreciation)
 	else:
 		value_after_depreciation = flt(asset_doc.gross_purchase_amount) - flt(
