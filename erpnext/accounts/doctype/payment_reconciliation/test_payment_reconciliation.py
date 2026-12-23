@@ -1392,6 +1392,68 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		si.reload()
 		self.assertEqual(si.outstanding_amount, 100)
 
+	def test_reconcile_ignores_difference_amount_sent_by_client(self):
+		for currency, invoice_rate, note_rate, expected in (("INR", 1, 1, []), ("USD", 80, 85, [500])):
+			with self.subTest(currency=currency):
+				customer, account = self.customer, self.debit_to
+				if currency == "USD":
+					customer, account = self.customer_usd, self.debtors_usd
+				vouchers = []
+				for qty, conversion_rate in ((1, invoice_rate), (-1, note_rate)):
+					si = self.create_sales_invoice(qty=qty, rate=100, do_not_save=True, do_not_submit=True)
+					si.customer, si.currency, si.conversion_rate = customer, currency, conversion_rate
+					si.debit_to = account
+					si.is_return = qty < 0
+					vouchers.append(si.save().submit())
+
+				pr = self.create_payment_reconciliation()
+				pr.party, pr.receivable_payable_account = customer, account
+				pr.get_unreconciled_entries()
+				invoices = [x.as_dict() for x in pr.get("invoices")]
+				payments = [x.as_dict() for x in pr.get("payments")]
+				pr.allocate_entries(frappe._dict({"invoices": invoices, "payments": payments}))
+				pr.allocation[0].difference_amount = 50000
+				pr.allocation[0].exchange_rate = 500
+				pr.reconcile()
+
+				journals = frappe.get_all(
+					"Journal Entry Account",
+					filters={"reference_name": vouchers[1].name, "docstatus": 1},
+					pluck="parent",
+				)
+				booked = frappe.get_all(
+					"Journal Entry",
+					filters={"name": ("in", journals), "voucher_type": "Exchange Gain Or Loss"},
+					pluck="total_debit",
+				)
+				self.assertEqual(booked, expected)
+
+	def test_reconcile_needs_access_to_the_difference_account(self):
+		user = make_user_restricted_to_company("pr-one-account@example.com", self.company)
+		frappe.permissions.add_user_permission("Account", self.debtors_usd, user)
+
+		for qty, conversion_rate in ((1, 80), (-1, 85)):
+			si = self.create_sales_invoice(qty=qty, rate=100, do_not_save=True, do_not_submit=True)
+			si.customer, si.currency, si.conversion_rate = self.customer_usd, "USD", conversion_rate
+			si.debit_to = self.debtors_usd
+			si.is_return = qty < 0
+			si.save().submit()
+
+		pr = self.create_payment_reconciliation()
+		pr.party, pr.receivable_payable_account = self.customer_usd, self.debtors_usd
+		pr.get_unreconciled_entries()
+		invoices = [x.as_dict() for x in pr.get("invoices")]
+		payments = [x.as_dict() for x in pr.get("payments")]
+		pr.allocate_entries(frappe._dict({"invoices": invoices, "payments": payments}))
+		pr.allocation[0].difference_account = self.expense_account
+		with self.set_user(user):
+			self.assertRaises(frappe.PermissionError, pr.reconcile)
+
+			frappe.permissions.add_user_permission(
+				"Account", self.expense_account, user, ignore_permissions=True
+			)
+			pr.reconcile()
+
 	def test_invoice_status_after_cr_note_cancellation(self):
 		# This test case is made after the 'always standalone Credit/Debit notes' feature is introduced
 		transaction_date = nowdate()
