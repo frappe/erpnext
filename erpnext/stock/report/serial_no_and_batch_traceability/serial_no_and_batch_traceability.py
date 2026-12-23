@@ -168,8 +168,10 @@ class ReportData:
 			if raw_materials := sabb.get("raw_materials"):
 				self.collect_references(raw_materials, names)
 
-	def split_by_production_entries(self, rows):
-		production_entries = self.get_production_entries([row.serial_no or row.batch_no for row in rows])
+	def split_by_production_entries(self, rows, before=None):
+		production_entries = self.get_production_entries(
+			[row.serial_no or row.batch_no for row in rows], before
+		)
 
 		result = []
 		for row in rows:
@@ -178,12 +180,21 @@ class ReportData:
 				result.append(row)
 				continue
 
+			# Recovery adds a source to a received batch without replacing its original receipt.
+			original = (row.reference_doctype, row.reference_name)
+			if (
+				row.reference_name
+				and original not in entries
+				and all(purpose == "Disassemble" for purpose in entries.values())
+			):
+				result.append(row)
+
 			for doctype, name in entries:
 				result.append(frappe._dict(row, reference_doctype=doctype, reference_name=name))
 
 		return result
 
-	def get_production_entries(self, values):
+	def get_production_entries(self, values, before):
 		if not values:
 			return {}
 
@@ -201,13 +212,16 @@ class ReportData:
 			.on((sabb.voucher_type == "Stock Entry") & (stock_entry.name == sabb.voucher_no))
 			.left_join(receipt)
 			.on((sabb.voucher_type == "Subcontracting Receipt") & (receipt.name == sabb.voucher_no))
-			.select(value_field.as_("value"), sabb.voucher_type, sabb.voucher_no)
+			.select(value_field.as_("value"), sabb.voucher_type, sabb.voucher_no, stock_entry.purpose)
 			.where(
 				(sabb.type_of_transaction == "Inward")
 				& (sabb.is_cancelled == 0)
 				& (sabe.docstatus == 1)
 				# a return brings supplied materials back, it makes nothing
-				& (stock_entry.purpose.isin(["Manufacture", "Repack"]) | (receipt.is_return == 0))
+				& (
+					stock_entry.purpose.isin(["Manufacture", "Repack", "Disassemble"])
+					| (receipt.is_return == 0)
+				)
 				& (value_field.isin(values))
 			)
 			.orderby(sabb.posting_datetime)
@@ -216,10 +230,12 @@ class ReportData:
 		if condition := get_allowed_companies_condition(sabb.company, "Serial and Batch Bundle"):
 			query = query.where(condition)
 
-		production_entries = defaultdict(list)
+		if before:
+			query = query.where(sabb.posting_datetime <= before)
+
+		production_entries = defaultdict(dict)
 		for row in query.run(as_dict=True):
-			if (row.voucher_type, row.voucher_no) not in production_entries[row.value]:
-				production_entries[row.value].append((row.voucher_type, row.voucher_no))
+			production_entries[row.value][(row.voucher_type, row.voucher_no)] = row.purpose
 
 		return production_entries
 
@@ -322,7 +338,7 @@ class ReportData:
 		value = material.serial_no or material.batch_no
 		key = (material.item_code, material.reference_name, material.name, value)
 		if key not in sabb_data.raw_materials:
-			for idx, details in enumerate(self.get_component_sources(value)):
+			for idx, details in enumerate(self.get_component_sources(value, sabb_data.posting_datetime)):
 				sabb_data.raw_materials[key if idx == 0 else (*key, details.reference_name)] = details
 
 		sources = [details for node_key, details in sabb_data.raw_materials.items() if node_key[:4] == key]
@@ -335,7 +351,7 @@ class ReportData:
 			details.is_estimated = material.is_estimated or is_shared
 			self.set_backward_data(details, flt(material.qty) * share)
 
-	def get_component_sources(self, value):
+	def get_component_sources(self, value, before):
 		details = self.get_serial_no_batches(value)
 		if not details:
 			inward_data = self.get_sabb_entries(value, "Inward")
@@ -346,7 +362,7 @@ class ReportData:
 
 		sources = [
 			source
-			for source in self.split_by_production_entries([details])
+			for source in self.split_by_production_entries([details], before)
 			if source.reference_name not in self.backward_trace_path
 		]
 		if not sources and details.reference_name not in self.backward_trace_path:
@@ -737,10 +753,11 @@ class ReportData:
 		)
 
 	def set_forward_data(self, value, sabb_data, after=None):
-		if value in self.forward_trace_path:
+		path_key = (value, after.reference_name if after else None)
+		if path_key in self.forward_trace_path:
 			return
 
-		self.forward_trace_path.add(value)
+		self.forward_trace_path.add(path_key)
 		try:
 			rows = self.get_sabb_entries(value, after=after)
 			stock_entries = self.get_stock_entries(rows)
@@ -770,7 +787,7 @@ class ReportData:
 					# issued, sent to a customer, or a secondary item given up by a Disassemble
 					self.add_direct_outward_entry(row, sabb_data)
 		finally:
-			self.forward_trace_path.discard(value)
+			self.forward_trace_path.discard(path_key)
 
 	def get_stock_entries(self, rows):
 		names = {row.reference_name for row in rows if row.reference_doctype == "Stock Entry"}
