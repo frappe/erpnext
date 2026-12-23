@@ -311,7 +311,7 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 			source = frappe.db.get_value(
 				source_doctype,
 				source_name,
-				[*LOCKED_RATE_FIELDS, "conversion_factor", "docstatus", "parent", "parenttype"],
+				[*LOCKED_RATE_FIELDS, "uom", "conversion_factor", "docstatus", "parent", "parenttype"],
 				as_dict=True,
 			)
 			if source and not same_rate and not is_approved_source(source, row):
@@ -319,10 +319,10 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 
 			if source and has_source_doc_permission(source.parenttype, source.parent, frappe.session.user):
 				source.skip_pricing_rules = same_rate
-				if is_return:
-					convert_source_rates(source, ctx, get_return_uom_factor(source, ctx))
-				elif not same_rate:
-					convert_source_rates(source, ctx, get_currency_factor(source, ctx))
+				factor = get_uom_factor(source, ctx)
+				if not same_rate:
+					factor *= get_currency_factor(source, ctx)
+				convert_source_rates(source, ctx, factor)
 				return source
 	return None
 
@@ -359,14 +359,17 @@ def is_rate_read_only(parenttype: str) -> bool:
 	return frappe.has_permission(parenttype, "create")
 
 
-def get_return_uom_factor(source_row, ctx: ItemDetailsCtx) -> float:
-	"""A row can be returned in another UOM than its source row."""
+def get_uom_factor(source_row, ctx: ItemDetailsCtx) -> float:
+	"""A row can be in another UOM than its source row."""
+	if ctx.uom == source_row.uom:
+		return 1
+
 	source_factor = flt(source_row.conversion_factor) or 1
 	return (flt(ctx.conversion_factor) or source_factor) / source_factor
 
 
 def get_currency_factor(source_row, ctx: ItemDetailsCtx) -> float:
-	"""A Sales Order can be in another currency than its Quotation."""
+	"""A document can be in another currency than its source."""
 	source = frappe.db.get_value(
 		source_row.parenttype, source_row.parent, ["currency", "conversion_rate"], as_dict=True, cache=True
 	)
