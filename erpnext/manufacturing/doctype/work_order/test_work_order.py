@@ -4690,6 +4690,73 @@ class TestWorkOrder(ERPNextTestSuite):
 			"backflush_raw_materials_based_on": "BOM",
 			"material_consumption": 1,
 			"get_rm_cost_from_consumption_entry": 0,
+			"overproduction_percentage_for_work_order": 20,
+		},
+	)
+	def test_disassembly_returns_oldest_consumed_material_first(self):
+		work_order = make_transferred_consumption_work_order(rm_qty=3)
+		entries = []
+		for _ in range(2):
+			# two entries of 6 finished goods, 12 in total for an order of 10
+			consumption = frappe.get_doc(
+				make_stock_entry(work_order.name, "Material Consumption for Manufacture", 5)
+			)
+			consumption.fg_completed_qty = 6
+			consumption.items[0].qty = 12
+			entries.append(consumption.submit().name)
+		make_manufacture_entry_without_materials(work_order, 6)
+
+		disassembly = frappe.get_doc(make_stock_entry(work_order.name, "Disassemble", 6)).submit()
+		returned = {row.against_stock_entry: row.qty for row in disassembly.items if not row.is_finished_item}
+		self.assertEqual(returned, {entries[0]: 12})
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{
+			"backflush_raw_materials_based_on": "BOM",
+			"material_consumption": 1,
+			"get_rm_cost_from_consumption_entry": 0,
+		},
+	)
+	def test_disassembly_returns_batch_of_each_consumed_row(self):
+		work_order = make_transferred_consumption_work_order(
+			rm_properties={
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "DIS-ROW-.#####",
+			}
+		)
+		consumption = frappe.get_doc(
+			make_stock_entry(work_order.name, "Material Consumption for Manufacture", 10)
+		)
+		material = consumption.items[0]
+		test_stock_entry.make_stock_entry(
+			item_code=material.item_code, target=material.s_warehouse, qty=10, basic_rate=150
+		)
+		first_batch, second_batch = frappe.get_all(
+			"Batch", {"item": material.item_code}, pluck="name", order_by="creation"
+		)
+		material.update({"qty": 10, "use_serial_batch_fields": 1, "batch_no": first_batch})
+		consumption.append(
+			"items", {**material.as_dict(), "name": None, "idx": None, "batch_no": second_batch}
+		)
+		consumption.insert().submit()
+		make_manufacture_entry_without_materials(work_order, 10)
+
+		disassembly = frappe.get_doc(make_stock_entry(work_order.name, "Disassemble", 5)).insert().submit()
+		returned = [
+			(get_batch_from_bundle(row.serial_and_batch_bundle), row.qty)
+			for row in disassembly.items
+			if not row.is_finished_item
+		]
+		self.assertEqual(returned, [(first_batch, 5), (second_batch, 5)])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{
+			"backflush_raw_materials_based_on": "BOM",
+			"material_consumption": 1,
+			"get_rm_cost_from_consumption_entry": 0,
 		},
 	)
 	def test_disassembly_skips_material_that_rounds_to_zero(self):
