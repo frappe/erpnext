@@ -75,6 +75,15 @@ maintain_same_rate_source_fields = {
 	"Sales Invoice": {"dn_detail": "Delivery Note Item", "so_detail": "Sales Order Item"},
 }
 
+# the field through which a return row points to the row it returns
+return_source_fields = {
+	"Purchase Receipt": {"purchase_receipt_item": "Purchase Receipt Item"},
+	"Purchase Invoice": {"purchase_invoice_item": "Purchase Invoice Item"},
+	"Delivery Note": {"dn_detail": "Delivery Note Item"},
+	"Sales Invoice": {"sales_invoice_item": "Sales Invoice Item"},
+	"POS Invoice": {"pos_invoice_item": "POS Invoice Item"},
+}
+
 LOCKED_RATE_FIELDS = [
 	"price_list_rate",
 	"rate",
@@ -277,11 +286,12 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 		doc = json.loads(doc)
 
 	parenttype = ctx.parenttype or ctx.doctype
-	source_fields = maintain_same_rate_source_fields.get(parenttype)
-	if not source_fields or not doc or ctx.get("is_return"):
+	is_return = cint(ctx.get("is_return"))
+	source_fields = (return_source_fields if is_return else maintain_same_rate_source_fields).get(parenttype)
+	if not source_fields or not doc:
 		return None
 
-	same_rate = maintain_same_rate_enabled(ctx, doc)
+	same_rate = not is_return and maintain_same_rate_enabled(ctx, doc)
 	if not same_rate and has_rate_write_access(parenttype):
 		return None
 
