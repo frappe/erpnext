@@ -488,14 +488,11 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 		return []
 
 	known_rules = set()
-	refreshed_rates = {}
 	for item, details in zip(items, priced, strict=True):
 		if not item.get("is_free_item"):
 			previous_rules = item.get("previous_pricing_rules", item.get("pricing_rules"))
 			known_rules.update(get_applied_pricing_rules(previous_rules))
 			known_rules.update(get_applied_pricing_rules(details.get("pricing_rules")))
-			if details.get("price_list_rate") is not None:
-				refreshed_rates[item.get("child_docname") or item.get("name")] = details.price_list_rate
 	if reprice_applied_mixed_rules:
 		# Replacing an item can remove a contribution even when only a sibling had the mixed rule.
 		for row in rows:
@@ -579,19 +576,7 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 				"Item", filters=item_filters, fields=["name", "item_group", "brand", "variant_of"]
 			)
 		}
-	if refreshed_rates and any(
-		row.get("name") in refreshed_rates and row.get("price_list_rate") != refreshed_rates[row.get("name")]
-		for row in rows
-	):
-		# Mixed-rule amounts must use the rates just returned for priced rows.
-		doc = doc.as_dict() if isinstance(doc, Document) else dict(doc)
-		doc["items"] = [
-			dict(row, price_list_rate=refreshed_rates[row.get("name")])
-			if row.get("name") in refreshed_rates
-			else row
-			for row in doc["items"]
-		]
-	doc = frappe.get_doc(doc)
+	doc = get_pricing_doc_with_refreshed_rates(doc, items, priced)
 	transaction_date = doc.get("transaction_date") or doc.get("posting_date")
 	for row_args in siblings:
 		row_args.transaction_date = row_args.transaction_date or row_args.posting_date or transaction_date
@@ -627,6 +612,30 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 			details.priced_item_code = row_args.item_code
 			updates.append(details)
 	return updates
+
+
+def get_pricing_doc_with_refreshed_rates(doc, items, priced):
+	"""Use the refreshed price-list amounts without changing the caller's draft."""
+	if not (doc := frappe.parse_json(doc)):
+		return doc
+
+	refreshed_rates = {}
+	for item, details in zip(items, priced, strict=True):
+		name = item.get("child_docname") or item.get("name")
+		if name and not item.get("is_free_item") and details.get("price_list_rate") is not None:
+			refreshed_rates[name] = details["price_list_rate"]
+	if refreshed_rates and any(
+		row.get("name") in refreshed_rates and row.get("price_list_rate") != refreshed_rates[row.get("name")]
+		for row in doc.get("items") or []
+	):
+		doc = doc.as_dict() if isinstance(doc, Document) else dict(doc)
+		doc["items"] = [
+			dict(row, price_list_rate=refreshed_rates[row.get("name")])
+			if row.get("name") in refreshed_rates
+			else row
+			for row in doc["items"]
+		]
+	return frappe.get_doc(doc)
 
 
 def get_readable_items_for_pricing(filters):

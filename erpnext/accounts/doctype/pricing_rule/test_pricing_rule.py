@@ -2922,6 +2922,44 @@ class TestPricingRule(ERPNextTestSuite):
 					row.pricing_rules = details.pricing_rules
 				selected.price_list_rate = rate
 
+	def test_full_price_list_refresh_prices_all_rows_before_evaluating_mixed_rules(self):
+		order = make_mixed_pricing_order("PR Full Mixed Price Refresh")
+		rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=order.items[0].item_group,
+			mixed_conditions=1,
+			min_amt=310,
+			discount_percentage=5,
+		)
+		for row in order.items:
+			row.qty = row.stock_qty = 2
+		order.process_item_selection(order.items[0].idx)
+		for row, price in zip(order.items, (60, 80), strict=True):
+			self.assertEqual(frappe.parse_json(row.pricing_rules), [rule.name])
+			frappe.get_doc(
+				doctype="Item Price",
+				item_code=row.item_code,
+				price_list=order.selling_price_list,
+				price_list_rate=price,
+				packing_unit=2,
+				valid_from=order.transaction_date,
+			).insert()
+
+		for as_doc in (False, True):
+			with self.subTest(as_doc=as_doc):
+				args = order.as_dict()
+				args.price_list = order.selling_price_list
+				args["items"] = [{**row.as_dict(), "child_docname": row.name} for row in order.items]
+				doc = order if as_doc else frappe.as_json(order)
+				result = apply_price_list(args, as_doc=as_doc, doc=doc)
+				children = result["items"] if as_doc else result["children"]
+				self.assertEqual([row["price_list_rate"] for row in children], [60, 80])
+				self.assertFalse(any(row.get("pricing_rules") for row in children))
+				self.assertEqual([row.price_list_rate for row in order.items], [100, 100])
+				self.assertEqual(
+					[frappe.parse_json(row.pricing_rules) for row in order.items], [[rule.name], [rule.name]]
+				)
+
 	def test_item_selection_revokes_the_same_item_gift_for_only_the_affected_item(self):
 		order = make_mixed_pricing_order("PR Revoked Same Item Gift")
 		first, second = order.items

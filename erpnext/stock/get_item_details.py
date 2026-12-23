@@ -31,6 +31,7 @@ from erpnext.accounts.default_accounts import (
 )
 from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
 	get_mixed_rule_updates,
+	get_pricing_doc_with_refreshed_rates,
 	get_pricing_rule_for_item,
 	set_transaction_type,
 	validate_pricing_context,
@@ -2057,20 +2058,26 @@ def _apply_price_list(ctx: ItemDetailsCtx, as_doc: bool = False, doc: Document |
 	parent = get_price_list_currency_and_exchange_rate(ctx)
 	ctx.update(parent)
 
-	children = []
+	item_list = ctx.get("items") or []
+	item_contexts = []
+	for item in item_list:
+		ctx_copy = frappe._dict(ctx.copy())
+		ctx_copy.update(item)
+		# Retain the normalized transaction type used as a Pricing Rule column name.
+		ctx_copy.transaction_type = ctx.transaction_type
+		item_contexts.append(ctx_copy)
 
-	if "items" in ctx:
-		item_list = ctx.get("items")
-		ctx.update(parent)
-
-		for item in item_list:
-			ctx_copy = frappe._dict(ctx.copy())
-			ctx_copy.update(item)
-			# a row must not replace the transaction type the context was normalised to,
-			# the Pricing Rule query uses it as a column name
-			ctx_copy.transaction_type = ctx.transaction_type
-			item_details = apply_price_list_on_item(ctx_copy, doc=doc)
-			children.append(item_details)
+	if doc and len(item_contexts) > 1:
+		base_prices = [_get_base_price_list_details(item_ctx, doc) for item_ctx in item_contexts]
+		pricing_doc = get_pricing_doc_with_refreshed_rates(
+			doc, item_list, [details for details, _ in base_prices]
+		)
+		children = [
+			apply_price_list_on_item(item_ctx, doc=pricing_doc, base_price=base_price)
+			for item_ctx, base_price in zip(item_contexts, base_prices, strict=True)
+		]
+	else:
+		children = [apply_price_list_on_item(item_ctx, doc=doc) for item_ctx in item_contexts]
 
 	if as_doc:
 		ctx.price_list_currency = (parent.price_list_currency,)
@@ -2089,7 +2096,7 @@ def _apply_price_list(ctx: ItemDetailsCtx, as_doc: bool = False, doc: Document |
 		return {"parent": parent, "children": children}
 
 
-def apply_price_list_on_item(ctx, doc=None):
+def _get_base_price_list_details(ctx, doc):
 	item_doc = frappe.get_cached_doc("Item", ctx.item_code)
 	ctx.conversion_factor = flt(ctx.conversion_factor) or get_conversion_factor(ctx.item_code, ctx.uom).get(
 		"conversion_factor", 1
@@ -2100,10 +2107,16 @@ def apply_price_list_on_item(ctx, doc=None):
 	if source_row:
 		item_details = frappe._dict()
 		lock_source_rate(item_details, source_row)
-	else:
-		item_details = get_price_list_rate(ctx, item_doc)
+		return item_details, True
 
-	if not source_row:
+	return get_price_list_rate(ctx, item_doc), False
+
+
+def apply_price_list_on_item(ctx, doc=None, *, base_price=None):
+	item_details, rate_locked = (
+		base_price if base_price is not None else _get_base_price_list_details(ctx, doc)
+	)
+	if not rate_locked:
 		if "price_list_rate" in item_details:
 			ctx.price_list_rate = item_details.price_list_rate
 		item_details.update(get_pricing_rule_for_item(ctx, doc=doc))
