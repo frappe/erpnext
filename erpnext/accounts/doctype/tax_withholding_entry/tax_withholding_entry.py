@@ -1006,11 +1006,14 @@ class TaxWithholdingController:
 				round_off_tax_amount=category.round_off_tax_amount,
 			)
 
-			tax_amount = flt(min(tax_amount, over.withholding_amount), self.precision)
+			over_withholding_amount = flt(over.withholding_amount, self.precision)
 
 			if tax_rate == 0:
 				taxable_amount = min(under.taxable_amount, over.taxable_amount)
+			elif tax_amount <= over_withholding_amount:
+				taxable_amount = flt(under.taxable_amount, self.precision)
 			else:
+				tax_amount = over_withholding_amount
 				taxable_amount = flt(100 / tax_rate * tax_amount, self.precision)
 
 			# Create merged entry
