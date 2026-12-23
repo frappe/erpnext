@@ -5621,6 +5621,57 @@ class TestStockEntry(ERPNextTestSuite):
 					expected,
 				)
 
+	def make_component_return_order(self, properties, qty, rate, units=1):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+
+		warehouse = "_Test Warehouse - _TC"
+		raw = make_item(properties={"is_stock_item": 1, **properties}).name
+		fg = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "DRCO-.#####",
+			}
+		).name
+		make_bom(item=fg, raw_materials=[raw], rm_qty=qty, source_warehouse=warehouse, rate=rate)
+		make_stock_entry(item_code=raw, target=warehouse, qty=qty * units, basic_rate=rate)
+		return make_wo_order_test_record(item=fg, qty=units, skip_transfer=1, source_warehouse=warehouse), raw
+
+	@ERPNextTestSuite.change_settings("System Settings", {"currency_precision": "2"})
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
+	)
+	def test_disassembly_returns_the_full_consumption_value(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+
+		serial = {
+			"has_serial_no": 1,
+			"serial_no_series": "DRCS-.#####",
+			"valuation_method": "Moving Average",
+			"use_serial_no_wise_valuation": 0,
+		}
+		batch = {"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DRCB-.#####"}
+		for properties, qty, rate, value in ((serial, 1, 100, 100), (batch, 1000, 0.014, 14)):
+			wo, raw = self.make_component_return_order(properties, qty, rate)
+			production = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 1)).insert().submit()
+			disassembly = (
+				frappe.get_doc(
+					make_wo_stock_entry(wo.name, "Disassemble", 1, source_stock_entry=production.name)
+				)
+				.insert()
+				.submit()
+			)
+			self.assertCountEqual(
+				frappe.get_all(
+					"Stock Ledger Entry",
+					filters={"item_code": raw, "voucher_no": ["in", [production.name, disassembly.name]]},
+					pluck="stock_value_difference",
+				),
+				[-value, value],
+			)
+
 	def make_mapped_disassembly(self, quantities, rates):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
