@@ -562,6 +562,8 @@ class Asset(AccountsController):
 	def set_depreciation_rate(self):
 		for d in self.get("finance_books"):
 			self.validate_asset_finance_books(d)
+			# only on save and submit: rescheduling a submitted asset must not reject its old dates
+			self.validate_first_depreciation_period(d)
 			if self.is_derived_rate_unchanged(d):
 				# the stored rate came from the old values, so derive it again from the new ones
 				d.db_set("rate_of_depreciation", self.get_initial_depreciation_rate(d), update_modified=False)
@@ -652,8 +654,6 @@ class Asset(AccountsController):
 			self.opening_number_of_booked_depreciations = 0
 		else:
 			self.validate_opening_depreciation_values(row)
-
-		self.validate_first_depreciation_period(row)
 
 	def validate_first_depreciation_period(self, row):
 		if not self.available_for_use_date or cint(self.opening_number_of_booked_depreciations):
