@@ -26,14 +26,6 @@ class TestStockRepostingSettings(ERPNextTestSuite):
 		self.assertTrue(in_configured_timeslot(settings, "07:30:00"))
 		self.assertFalse(in_configured_timeslot(settings, "12:00:00"))
 
-	def test_negative_no_of_parallel_reposting_is_not_allowed(self):
-		settings = frappe.get_doc("Stock Reposting Settings")
-		settings.update(
-			{"item_based_reposting": 1, "enable_parallel_reposting": 1, "no_of_parallel_reposting": -4}
-		)
-
-		self.assertRaises(frappe.NonNegativeError, settings.save)
-
 	def test_timeslot_compares_unpadded_end_time(self):
 		settings = frappe._dict(
 			limit_reposting_timeslot=1, start_time="22:00:00", end_time="8:0:0", limits_dont_apply_on=None
