@@ -64,8 +64,8 @@ def get_remaining_components(doc, sources):
 				| ((se.purpose == "Disassemble") & recovery & (IfNull(item.t_warehouse, "") != ""))
 			)
 		)
-		.orderby(ledger.posting_datetime)
-		.orderby(ledger.creation)
+		# Match the order used to allocate whole units in get_stock_entry_data.
+		.orderby(se.creation)
 		.orderby(item.idx)
 		.orderby(part.idx)
 	).run(as_dict=True)
