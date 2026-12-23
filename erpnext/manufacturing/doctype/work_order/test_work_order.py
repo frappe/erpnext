@@ -1912,6 +1912,34 @@ class TestWorkOrder(ERPNextTestSuite):
 		self.assertEqual(frappe.db.count("Batch", {"reference_name": wo.name}), 2)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"make_serial_no_batch_from_work_order": 1})
+	def test_fetched_rows_follow_use_serial_batch_fields_setting(self):
+		fg_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "FUSBF-.#####",
+			}
+		).name
+		rm_item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item])
+		wo = make_wo_order_test_record(
+			item=fg_item, qty=1, skip_transfer=1, source_warehouse="_Test Warehouse - _TC"
+		)
+
+		for enabled in (1, 0):
+			with (
+				self.subTest(enabled=enabled),
+				self.change_settings("Stock Settings", {"use_serial_batch_fields": enabled}),
+			):
+				entry = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 1))
+				rm_row, fg_row = entry.items
+				self.assertEqual(cint(rm_row.use_serial_batch_fields), enabled)
+				# a row with a bundle stays on the bundle
+				self.assertTrue(fg_row.serial_and_batch_bundle)
+				self.assertEqual(cint(fg_row.use_serial_batch_fields), 0)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"make_serial_no_batch_from_work_order": 1})
 	def test_auto_batch_creation(self):
 		from erpnext.manufacturing.doctype.bom.test_bom import create_nested_bom
 
