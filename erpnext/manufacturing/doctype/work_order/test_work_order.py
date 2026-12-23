@@ -4694,21 +4694,24 @@ class TestWorkOrder(ERPNextTestSuite):
 		},
 	)
 	def test_disassembly_returns_oldest_consumed_material_first(self):
-		work_order = make_transferred_consumption_work_order(rm_qty=3)
-		entries = []
-		for _ in range(2):
-			# two entries of 6 finished goods, 12 in total for an order of 10
-			consumption = frappe.get_doc(
-				make_stock_entry(work_order.name, "Material Consumption for Manufacture", 5)
-			)
-			consumption.fg_completed_qty = 6
-			consumption.items[0].qty = 12
-			entries.append(consumption.submit().name)
-		make_manufacture_entry_without_materials(work_order, 6)
+		# two entries for 12 finished goods in total, as the overproduction allowance lets an order of 10 make
+		for first_qty, second_qty in ((6, 6), (10, 2)):
+			work_order = make_transferred_consumption_work_order(rm_qty=3)
+			entries = []
+			for fg_qty in (first_qty, second_qty):
+				consumption = frappe.get_doc(
+					make_stock_entry(work_order.name, "Material Consumption for Manufacture", 5)
+				)
+				consumption.fg_completed_qty = fg_qty
+				consumption.items[0].qty = fg_qty * 2
+				entries.append(consumption.submit().name)
+			make_manufacture_entry_without_materials(work_order, first_qty)
 
-		disassembly = frappe.get_doc(make_stock_entry(work_order.name, "Disassemble", 6)).submit()
-		returned = {row.against_stock_entry: row.qty for row in disassembly.items if not row.is_finished_item}
-		self.assertEqual(returned, {entries[0]: 12})
+			disassembly = frappe.get_doc(make_stock_entry(work_order.name, "Disassemble", first_qty)).submit()
+			returned = {
+				row.against_stock_entry: row.qty for row in disassembly.items if not row.is_finished_item
+			}
+			self.assertEqual(returned, {entries[0]: first_qty * 2})
 
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings",
