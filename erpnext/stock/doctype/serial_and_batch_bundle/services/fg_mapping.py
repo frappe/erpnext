@@ -50,7 +50,7 @@ def keep_batch_fg_mapping(doc, batch_no, rows, replaced):
 	for row in replaced:
 		parts.setdefault(get_part_qty(row), []).append(row)
 
-	if sorted(map(get_part_qty, rows)) != sorted(get_part_qty(row) for row in replaced):
+	if sorted(get_part_qty(row) for row in rows) != sorted(get_part_qty(row) for row in replaced):
 		# a rebuild gives the batch one entry: split it as before when its qty did not change
 		if len(rows) == 1 and get_total_qty(rows) == get_total_qty(replaced):
 			split_batch_row(doc, rows[0], replaced)
