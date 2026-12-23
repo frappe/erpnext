@@ -1023,21 +1023,31 @@ class TestGetItemDetail(ERPNextTestSuite):
 		from erpnext.stock.get_item_details import get_rate_locked_source_row
 
 		user = self.make_user_without_rate_access("Purchase Order Item", ["Purchase User", "Sales User"])
-		so = make_sales_order(rate=1800)
-		other_so = make_sales_order(rate=1800)
+		company = "_Test Company with perpetual inventory"
+		so, other_so = (
+			make_sales_order(
+				company=company, customer="_Test Internal Customer 2", warehouse="Stores - TCP1", rate=1800
+			)
+			for _ in range(2)
+		)
 		ctx = frappe._dict(
 			doctype="Purchase Order",
 			item_code=so.items[0].item_code,
 			sales_order_item=so.items[0].name,
 		)
-		po = {"doctype": "Purchase Order"}
+		po = {"doctype": "Purchase Order", "company": company}
 
 		with as_user(user):
 			# a row that is only bought for the order must not take its selling rate
 			self.assertIsNone(get_rate_locked_source_row(ctx, po))
 
 			po["inter_company_order_reference"] = so.name
-			self.assertEqual(get_rate_locked_source_row(ctx, po).rate, 1800)
+			source = get_rate_locked_source_row(ctx, po)
+			self.assertEqual(source.rate, 1800)
+			self.assertTrue(source.skip_pricing_rules)
+
+			# an order for another company is not the counterpart
+			self.assertIsNone(get_rate_locked_source_row(ctx, {**po, "company": "_Test Company"}))
 
 			po["inter_company_order_reference"] = other_so.name
 			self.assertIsNone(get_rate_locked_source_row(ctx, po))
