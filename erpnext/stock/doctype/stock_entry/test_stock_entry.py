@@ -5699,6 +5699,33 @@ class TestStockEntry(ERPNextTestSuite):
 				self.get_row_bundle(first, raw, get_batch_from_bundle),
 			)
 
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{"auto_create_serial_and_batch_bundle_for_outward": 1, "auto_map_raw_materials_to_finished_goods": 1},
+	)
+	def test_recoveries_follow_the_allocation_order_for_backdated_manufacture(self):
+		from frappe.utils import now_datetime
+
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.stock.doctype.stock_entry.services.disassembly_components import get_remaining_components
+
+		batch = {"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DRBD-.#####"}
+		wo, raw = self.make_component_return_order(batch, 1, 100, units=3)
+		earlier = now_datetime()
+		first = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 2)).insert().submit()
+		finished = self.get_row_bundle(first.reload(), wo.production_item, get_batch_from_bundle)
+		second = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 1))
+		second.update({"set_posting_time": 1, "posting_date": earlier.date(), "posting_time": earlier.time()})
+		output = next(row for row in second.items if row.is_finished_item)
+		output.update({"use_serial_batch_fields": 1, "batch_no": finished})
+		second.insert().submit()
+		frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 1)).insert().submit()
+
+		remaining = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 2)).insert()
+		sources = {(entry.name, ("fg_batch_no", finished)): 1 for entry in (first, second)}
+		parts = get_remaining_components(remaining, sources)[raw]
+		self.assertEqual({part.name: part.qty for part in parts}, {first.name: 1, second.name: 1})
+
 	def test_recovery_cannot_use_a_later_manufacture_of_the_same_batch(self):
 		from erpnext.stock.doctype.stock_entry.services.disassembly_components import remaining_by_item
 
