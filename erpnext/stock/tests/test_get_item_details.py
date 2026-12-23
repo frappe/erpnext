@@ -937,6 +937,28 @@ class TestGetItemDetail(ERPNextTestSuite):
 				changed_item = frappe._dict(ctx, item_code="_Test Item")
 				self.assertIsNone(get_rate_locked_source_row(changed_item, {"doctype": "Purchase Receipt"}))
 
+	def test_maintain_same_rate_takes_the_order_rate_before_the_invoice_rate(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+		from erpnext.stock.get_item_details import get_rate_locked_source_row
+
+		user = self.make_user_without_rate_access("Purchase Receipt Item")
+		pi = make_purchase_invoice(rate=1600)
+		po = create_purchase_order(rate=2000)
+		pr = {"doctype": "Purchase Receipt"}
+		ctx = frappe._dict(pr, item_code="_Test Item", purchase_invoice_item=pi.items[0].name)
+
+		with self.change_settings("Buying Settings", {"maintain_same_rate": 1}):
+			# only a user who cannot write the rate needs the invoice rate
+			self.assertIsNone(get_rate_locked_source_row(ctx, pr))
+
+			ctx.purchase_order_item = po.items[0].name
+			with as_user(user):
+				self.assertEqual(get_rate_locked_source_row(ctx, pr).rate, 2000)
+
+		with self.change_settings("Buying Settings", {"maintain_same_rate": 0}), as_user(user):
+			self.assertEqual(get_rate_locked_source_row(ctx, pr).rate, 1600)
+
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 0})
 	def test_order_in_another_currency_converts_the_quotation_rate(self):
 		from erpnext.selling.doctype.quotation.test_quotation import make_quotation
