@@ -3484,6 +3484,47 @@ class TestStockReconciliation(FrappeTestCase, StockTestMixin):
 		)
 		self.assertRaisesRegex(frappe.ValidationError, "Please add Serial and Batch Bundle", sr.insert)
 
+	@change_settings("Stock Settings", {"use_serial_batch_fields": 0})
+	def test_zero_qty_batch_row_requires_bundle_when_warehouse_has_stock(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		warehouse = create_warehouse("_Test Require Batch SABB Wh")
+		batch_item = self.make_item(
+			"_Test Require Batch SABB",
+			{
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRBS-.###",
+			},
+		)
+		plain_item = self.make_item("_Test Plain For Batch SABB", {"is_stock_item": 1})
+		make_stock_entry(item_code=batch_item.name, target=warehouse, qty=10, basic_rate=100)
+
+		sr = frappe.get_doc(
+			{
+				"doctype": "Stock Reconciliation",
+				"company": "_Test Company",
+				"purpose": "Stock Reconciliation",
+				"items": [
+					{
+						"item_code": batch_item.name,
+						"warehouse": warehouse,
+						"qty": 0,
+						"valuation_rate": 0,
+						"use_serial_batch_fields": 0,
+					},
+					{
+						"item_code": plain_item.name,
+						"warehouse": warehouse,
+						"qty": 5,
+						"valuation_rate": 10,
+					},
+				],
+			}
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "Please add Serial and Batch Bundle", sr.insert)
+
 	def test_cancelling_a_specific_serial_no_selection_reverses_its_movement(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 
