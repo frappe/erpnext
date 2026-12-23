@@ -31,6 +31,39 @@ class TestMaterialRequest(ERPNextTestSuite):
 	def setUp(self):
 		self.load_test_records("Material Request")
 
+	def test_group_warehouse_request_is_ordered_on_the_group(self):
+		group = "_Test Warehouse Group - _TC"
+		item = create_item("_Test Group Warehouse Request Item").name
+		bin_qty = lambda field: flt(  # noqa: E731
+			frappe.db.get_value("Bin", {"item_code": item, "warehouse": group}, field)
+		)
+
+		mr = make_material_request(item_code=item, qty=5, warehouse=group)
+		self.assertEqual(mr.items[0].warehouse, group)
+		self.assertEqual(bin_qty("indented_qty"), 5)
+
+		# a supplier quotation moves no stock and is not held back by the group
+		sq = make_supplier_quotation(mr.name)
+		sq.supplier = "_Test Supplier"
+		sq.insert()
+		self.assertEqual(sq.items[0].warehouse, group)
+
+		po = make_purchase_order(mr.name)
+		po.supplier = "_Test Supplier"
+		self.assertEqual(po.items[0].warehouse, group)
+		po.submit()
+		self.assertEqual(bin_qty("indented_qty"), 0)
+		self.assertEqual(bin_qty("ordered_qty"), 5)
+
+	def test_group_warehouse_is_refused_as_a_request_source_warehouse(self):
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"is a group warehouse",
+			make_material_request,
+			material_request_type="Material Transfer",
+			from_warehouse="_Test Warehouse Group - _TC",
+		)
+
 	def test_material_request_qty(self):
 		mr = frappe.copy_doc(self.globalTestRecords["Material Request"][0])
 		mr.items[0].qty = 0
