@@ -1111,7 +1111,8 @@ erpnext.utils.update_child_items = function (opts) {
 				return {
 					filters: {
 						company: frm.doc.company,
-						is_group: 0,
+						// an order row can be taken on a group warehouse, a subcontracted one cannot
+						...(frm.doc.is_subcontracted ? { is_group: 0 } : {}),
 						disabled: 0,
 					},
 				};
