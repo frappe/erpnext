@@ -1219,6 +1219,34 @@ class TestGetItemDetail(ERPNextTestSuite):
 			self.assertEqual(len(picked), 2)
 			self.assertEqual(len(set(picked)), 2)
 
+	@ERPNextTestSuite.change_settings("Currency Exchange Settings", {"disabled": 1})
+	def test_missing_price_list_exchange_rate_is_not_taken_as_1(self):
+		frappe.db.delete("Currency Exchange", {"from_currency": "EUR", "to_currency": "INR"})
+		frappe.db.delete("Currency Exchange", {"from_currency": "INR", "to_currency": "EUR"})
+		price_list = frappe.get_doc(
+			{"doctype": "Price List", "price_list_name": "_Test EUR Selling", "currency": "EUR", "selling": 1}
+		).insert()
+		self.make_item_price("_Test Item", price_list.name, 100)
+		ctx = frappe._dict(
+			item_code="_Test Item",
+			doctype="Sales Order",
+			company="_Test Company",
+			customer="_Test Customer",
+			currency="INR",
+			conversion_rate=1,
+			price_list=price_list.name,
+			transaction_date=today(),
+			qty=1,
+		)
+
+		self.assertEqual(get_price_list_currency_and_exchange_rate(ctx).plc_conversion_rate, 0)
+		with self.assertRaises(frappe.ValidationError):
+			get_item_details(ctx)
+
+		# a price list in the transaction currency takes its exchange rate
+		ctx.update(currency="EUR", conversion_rate=90)
+		self.assertEqual(get_price_list_currency_and_exchange_rate(ctx).plc_conversion_rate, 90)
+
 	def test_apply_price_list_keeps_normalised_transaction_type_for_rows(self):
 		"""A row in `items` must not replace the context's transaction type, which the
 		Pricing Rule query uses as a column name."""
