@@ -74,3 +74,19 @@ class TestCashierClosing(ERPNextTestSuite):
 		doc.save()
 		self.assertEqual(doc.outstanding_amount, 0)
 		self.assertEqual(doc.net_amount, 500)
+
+	def test_submit_recalculates_totals_changed_after_the_draft(self):
+		first = self.make_invoice_in_window(rate=100)
+		doc = self.make_closing(payments=[10], expense=4, custody=1, returns=2)
+		doc.save()
+		self.assertEqual(doc.outstanding_amount, first.outstanding_amount)
+
+		# another invoice in the shift after the draft was saved
+		second = self.make_invoice_in_window(rate=40)
+		outstanding = first.outstanding_amount + second.outstanding_amount
+
+		doc = frappe.get_doc("Cashier Closing", doc.name)
+		doc.submit()
+		doc.reload()
+		self.assertEqual(doc.outstanding_amount, outstanding)
+		self.assertEqual(doc.net_amount, 10 + outstanding + 4 - 1 + 2)

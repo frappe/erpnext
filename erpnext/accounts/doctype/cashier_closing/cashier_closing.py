@@ -38,8 +38,7 @@ class CashierClosing(Document):
 
 	def validate(self):
 		self.validate_time()
-
-	def before_save(self):
+		# validate also runs on submit, unlike before_save, so the submitted closing has current totals
 		self.get_outstanding()
 		self.make_calculations()
 
