@@ -315,7 +315,7 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 				[*LOCKED_RATE_FIELDS, "uom", "conversion_factor", "docstatus", "parent", "parenttype"],
 				as_dict=True,
 			)
-			if source and not same_rate and not is_approved_source(source, row, doc):
+			if source and not same_rate and not is_approved_source(source, row, doc, is_return):
 				continue
 
 			if source and has_source_doc_permission(source.parenttype, source.parent, frappe.session.user):
@@ -342,12 +342,12 @@ def maintain_same_rate_enabled(ctx: ItemDetailsCtx, doc) -> bool:
 	)
 
 
-def is_approved_source(source_row, row, doc) -> bool:
+def is_approved_source(source_row, row, doc, is_return: int) -> bool:
 	"""Whether the source is submitted and is the one the document itself is checked against."""
 	if source_row.docstatus != 1:
 		return False
 
-	if cint(doc.get("is_return")):
+	if is_return:
 		return source_row.parent == doc.get("return_against")
 
 	if source_row.parenttype == "Quotation":
@@ -374,8 +374,8 @@ def is_rate_read_only(parenttype: str) -> bool:
 
 
 def get_uom_factor(source_row, ctx: ItemDetailsCtx) -> float:
-	"""A row can be in another UOM than its source row."""
-	if ctx.uom == source_row.uom:
+	"""A row can be in another UOM than its source row. A return is checked against the rate per stock UOM."""
+	if ctx.uom == source_row.uom and not cint(ctx.is_return):
 		return 1
 
 	source_factor = flt(source_row.conversion_factor) or 1
