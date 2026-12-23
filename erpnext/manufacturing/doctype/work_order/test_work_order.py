@@ -4715,6 +4715,26 @@ class TestWorkOrder(ERPNextTestSuite):
 		{
 			"backflush_raw_materials_based_on": "BOM",
 			"material_consumption": 1,
+			"get_rm_cost_from_consumption_entry": 1,
+		},
+	)
+	def test_disassembly_leaves_material_consumed_after_a_full_cost_manufacture(self):
+		consumption = "Material Consumption for Manufacture"
+		work_order = make_transferred_consumption_work_order()
+		first = frappe.get_doc(make_stock_entry(work_order.name, consumption, 5)).submit()
+		frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 5)).submit()
+		frappe.get_doc(make_stock_entry(work_order.name, consumption, 5)).submit()
+
+		disassembly = frappe.get_doc(make_stock_entry(work_order.name, "Disassemble", 5)).submit()
+		returned = {row.against_stock_entry: row.qty for row in disassembly.items if not row.is_finished_item}
+		self.assertEqual(returned, {first.name: 10})
+		self.assertEqual(disassembly.total_incoming_value, disassembly.total_outgoing_value)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{
+			"backflush_raw_materials_based_on": "BOM",
+			"material_consumption": 1,
 			"get_rm_cost_from_consumption_entry": 0,
 		},
 	)
