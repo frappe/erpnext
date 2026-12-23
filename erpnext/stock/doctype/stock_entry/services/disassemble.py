@@ -362,21 +362,40 @@ class DisassembleStockEntry(BaseStockEntry):
 		for row in self.get_consumption_rows():
 			materials[row.item_code].append(row)
 
-		# when the finished good takes its cost from these entries, it carries all they consumed
-		carries_full_cost = self.doc.is_rm_cost_from_consumption_entries()
+		carried_until = self.get_full_cost_datetime()
 		allowance = flt(
 			frappe.db.get_single_value("Manufacturing Settings", "overproduction_percentage_for_work_order")
 		)
 		return_qty = {}
 		for rows in materials.values():
-			used_shares = {} if carries_full_cost else self.get_used_shares(rows, work_order, allowance)
+			used_shares = self.get_used_shares(rows, work_order, allowance)
 			for row in rows:
+				is_carried = (
+					carried_until
+					and get_combine_datetime(row.posting_date, row.posting_time) <= carried_until
+				)
 				returned = progress.moved_qty.get(row.name, 0)
 				row.rest = max(flt(row.transfer_qty) - returned, 0)
-				row.used = flt(row.transfer_qty) * used_shares.get(row.parent, 1)
+				row.used = flt(row.transfer_qty) * (1 if is_carried else used_shares[row.parent])
 				row.to_return = max(row.used - returned, 0)
 			return_qty.update(self.share_over_consumption_rows(rows, progress.share_to_date))
 		return return_qty
+
+	def get_full_cost_datetime(self):
+		"""A finished good that takes its cost from the consumption entries carries all they consumed
+		until it was manufactured."""
+		if not self.doc.is_rm_cost_from_consumption_entries():
+			return None
+
+		manufacture_entries = frappe.get_all(
+			"Stock Entry",
+			filters={"work_order": self.doc.work_order, "purpose": "Manufacture", "docstatus": 1},
+			fields=["posting_date", "posting_time"],
+		)
+		return max(
+			(get_combine_datetime(entry.posting_date, entry.posting_time) for entry in manufacture_entries),
+			default=None,
+		)
 
 	def get_consumption_rows(self) -> list[frappe._dict]:
 		SE = frappe.qb.DocType("Stock Entry")
@@ -395,6 +414,8 @@ class DisassembleStockEntry(BaseStockEntry):
 				SED.conversion_factor,
 				SED.transfer_qty,
 				SE.fg_completed_qty,
+				SE.posting_date,
+				SE.posting_time,
 			)
 			.where(SE.name.isin(self.consumption_entries))
 			.orderby(SE.posting_date, SE.posting_time, SE.creation, SE.name, SED.idx)
