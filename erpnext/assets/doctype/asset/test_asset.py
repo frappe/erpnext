@@ -592,6 +592,23 @@ class TestAsset(AssetSetup):
 
 		self.assertEqual(accumulated_depr_amount, 18000.0 + this_month_depr_amount)
 
+	def test_scrap_asset_with_long_first_depreciation_period(self):
+		purchase_date = add_months(get_first_day(nowdate()), -3)
+		asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date=purchase_date,
+			purchase_date=purchase_date,
+			depreciation_start_date=get_last_day(purchase_date),
+			total_number_of_depreciations=12,
+			frequency_of_depreciation=1,
+			submit=1,
+		)
+		# assets submitted before the first period check can have a longer first period
+		asset.finance_books[0].db_set("depreciation_start_date", get_last_day(add_months(purchase_date, 2)))
+
+		scrap_asset(asset.name)
+		self.assertEqual(frappe.db.get_value("Asset", asset.name, "status"), "Scrapped")
+
 	def test_gle_made_by_asset_sale(self):
 		date = nowdate()
 		purchase_date = add_months(get_first_day(date), -2)
