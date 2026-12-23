@@ -778,10 +778,12 @@ class ReportData:
 						row.reference_name, fg_entries[0].detail_name
 					)
 
-			key = (fg_item.item_code, row.reference_name, fg_value)
+			serial_no, batch_no = self.get_serial_batch_no(fg_item.serial_and_batch_bundle)
+			# Consumption entries and the Manufacture can both use the same batch.
+			output = fg_value if mapped_fg_entries else serial_no or batch_no
+			key = (fg_item.item_code, row.reference_name, output)
 
 			if key not in batch_details:
-				serial_no, batch_no = self.get_serial_batch_no(fg_item.serial_and_batch_bundle)
 				if fg_value:
 					serial_no, batch_no = row.fg_serial_no, row.fg_batch_no
 					fg_item.qty = sum(abs(entry.qty) for entry in fg_entries) or fg_item.qty
