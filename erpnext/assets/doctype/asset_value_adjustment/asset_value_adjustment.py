@@ -317,8 +317,11 @@ class AssetValueAdjustment(Document):
 	def update_asset(self):
 		asset = self.update_asset_value_after_depreciation()
 		note = self.get_adjustment_note()
-		reschedule_depreciation(asset, note)
+		reschedule_depreciation(asset, note, finance_book_rows=self.get_adjusted_finance_book_rows(asset))
 		asset.set_status()
+
+	def get_adjusted_finance_book_rows(self, asset):
+		return [row for row in asset.finance_books if cstr(row.finance_book) == cstr(self.finance_book)]
 
 	def update_asset_value_after_depreciation(self):
 		difference_amount = self.difference_amount if self.docstatus == 1 else -1 * self.difference_amount
