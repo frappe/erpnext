@@ -133,7 +133,10 @@ class BaseManufactureStockEntry(BaseStockEntry):
 	def get_secondary_item_warehouse(self, secondary_item_type):
 		if secondary_item_type == "Scrap" and self.wo_doc and self.wo_doc.get("scrap_warehouse"):
 			return self.wo_doc.scrap_warehouse
-		return self.doc.to_warehouse
+		return self.get_target_warehouse()
+
+	def get_target_warehouse(self):
+		return self.doc.to_warehouse or (self.wo_doc and self.wo_doc.fg_warehouse)
 
 	def get_bom_secondary_items(self):
 		return get_secondary_items(self.doc.bom_no, self.doc.work_order)
@@ -187,8 +190,7 @@ class BaseManufactureStockEntry(BaseStockEntry):
 
 	def get_finished_good_warehouse(self, item_code):
 		return (
-			self.doc.to_warehouse
-			or (self.wo_doc and self.wo_doc.fg_warehouse)
+			self.get_target_warehouse()
 			or frappe.get_cached_value("BOM", self.doc.bom_no, "default_target_warehouse")
 			or get_accessible_warehouse(get_default_warehouse(item_code, self.doc.company))
 		)
