@@ -805,6 +805,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 			}
 		)
 
+	def before_submit(self):
+		self.validate_additional_cost_accounts()
+
 	def on_submit(self):
 		self.set_serial_batch_for_disassembly()
 		self.make_bundle_using_old_serial_batch_fields()
@@ -1671,6 +1674,21 @@ class StockEntry(StockController, SubcontractingInwardController):
 		).run()
 
 		return {tuple(pair) for pair in pairs}
+
+	def validate_additional_cost_accounts(self):
+		if not cint(erpnext.is_perpetual_inventory_enabled(self.company)):
+			return
+
+		for d in self.get("additional_costs"):
+			if d.expense_account or not flt(d.amount):
+				continue
+
+			message = _("Row {0} of Additional Costs: enter an Expense Account.").format(d.idx)
+			if self.work_order:
+				message += " " + _(
+					"Manufacture entries take it from the Default Operating Cost Account of Company {0}."
+				).format(frappe.bold(self.company))
+			frappe.throw(message, title=_("Missing Expense Account"))
 
 	def validate_source_stock_entry(self):
 		if not self.get("source_stock_entry"):
