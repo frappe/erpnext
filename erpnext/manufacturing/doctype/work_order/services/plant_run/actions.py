@@ -13,7 +13,6 @@ from erpnext.manufacturing.doctype.work_order.services.plant_run.flow import (
 	PlantFlow,
 	takes_from_source,
 )
-from erpnext.manufacturing.doctype.work_order.services.plant_run.inspection import submit_quality_inspection
 from erpnext.manufacturing.doctype.work_order.services.plant_run.lot import Lot
 from erpnext.manufacturing.doctype.work_order.services.plant_run.picks import (
 	PickedSerialBatch,

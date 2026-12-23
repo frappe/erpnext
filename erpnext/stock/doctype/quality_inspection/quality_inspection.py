@@ -833,12 +833,6 @@ class QualityInspection(UnitReadingsMixin, Document):
 			if not reading.status:
 				frappe.throw(_("Row #{0}: Status is mandatory").format(reading.idx))
 
-	def get_job_card_produced_item(self):
-		finished_good, production_item = frappe.db.get_value(
-			"Job Card", self.reference_name, ["finished_good", "production_item"]
-		) or (None, None)
-		return finished_good or production_item
-
 	def update_qc_reference(self, remove_reference=False):
 		quality_inspection = self.name if self.docstatus < 2 and not remove_reference else ""
 
