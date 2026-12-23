@@ -425,15 +425,17 @@ class DisassembleStockEntry(BaseStockEntry):
 	def get_used_shares(self, rows, work_order, allowance) -> dict[str, float]:
 		"""Share of each entry used by the finished goods made so far, oldest entry first. Material
 		consumed ahead belongs to finished goods that are not made yet."""
+		precision = frappe.get_precision("Stock Entry", "fg_completed_qty")
 		processed_qty = flt(work_order.produced_qty) + flt(work_order.process_loss_qty)
-		max_qty = flt(work_order.qty) * (1 + allowance / 100)
+		max_qty = flt(work_order.qty * (1 + allowance / 100), precision)
 		used_shares, covered_qty = {}, 0.0
 		for entry, fg_qty in {row.parent: flt(row.fg_completed_qty) for row in rows}.items():
-			# once the whole order is covered, a later entry adds material to it
-			start = covered_qty if covered_qty < flt(work_order.qty) else 0
+			start, covered_qty = covered_qty, flt(covered_qty + fg_qty, precision)
+			# the order is covered and cannot make as many more, so the entry adds material to it
+			if start >= flt(work_order.qty) and covered_qty > max_qty:
+				start = 0
 			entry_qty = min(fg_qty, max_qty - start)
 			used_shares[entry] = min(max((processed_qty - start) / entry_qty, 0), 1) if entry_qty else 1
-			covered_qty += fg_qty
 		return used_shares
 
 	def share_over_consumption_rows(self, rows, share_to_date) -> dict[str, float]:
