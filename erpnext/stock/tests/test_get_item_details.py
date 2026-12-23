@@ -1045,12 +1045,35 @@ class TestGetItemDetail(ERPNextTestSuite):
 			source = get_rate_locked_source_row(ctx, po)
 			self.assertEqual(source.rate, 1800)
 			self.assertTrue(source.skip_pricing_rules)
+			self.assertEqual(source.pricing_rules, "")
 
 			# an order for another company is not the counterpart
 			self.assertIsNone(get_rate_locked_source_row(ctx, {**po, "company": "_Test Company"}))
 
 			po["inter_company_order_reference"] = other_so.name
 			self.assertIsNone(get_rate_locked_source_row(ctx, po))
+
+	def test_inter_company_sales_order_row_applies_pricing_rules(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+		from erpnext.stock.get_item_details import get_rate_locked_source_row
+
+		user = self.make_user_without_rate_access("Sales Order Item", ["Purchase User", "Sales User"])
+		company = "_Test Company with perpetual inventory"
+		po = create_purchase_order(
+			company=company, supplier="_Test Internal Supplier 2", warehouse="Stores - TCP1", rate=1800
+		)
+		# the company comes from the supplier, not from the copy on the order
+		po.db_set("represents_company", None)
+		ctx = frappe._dict(
+			doctype="Sales Order", item_code=po.items[0].item_code, purchase_order_item=po.items[0].name
+		)
+		so = {"doctype": "Sales Order", "company": company, "inter_company_order_reference": po.name}
+
+		with as_user(user):
+			source = get_rate_locked_source_row(ctx, so)
+
+		self.assertEqual(source.rate, 1800)
+		self.assertFalse(source.skip_pricing_rules)
 
 	def make_user_without_rate_access(
 		self, item_doctype, roles=("Stock User", "Sales User", "Accounts User")
