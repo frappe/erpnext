@@ -534,10 +534,6 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 		for rule in removed_rules
 		if frappe.get_cached_value("Pricing Rule", rule, "rate_or_discount") == "Rate"
 	]
-	# 0 means no price list exchange rate was found: the row is priced once the user enters it
-	if args.get("plc_conversion_rate") == 0:
-		removed_rate_rules = []
-
 	if removed_rate_rules:
 		get_price_list_rate = frappe.get_attr("erpnext.stock.get_item_details.get_price_list_rate")
 		# A rate rule overwrites the row's price-list rate. Do not reuse it for the next coupon.

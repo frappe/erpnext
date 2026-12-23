@@ -194,8 +194,6 @@ def _get_item_details(
 			fallback_args = ctx.copy()
 			fallback_args.price_list = frappe.get_single_value("Selling Settings", "selling_price_list")
 			fallback_args.price_list_uom_dependant = None
-			# the default price list can have another currency
-			fallback_args.plc_conversion_rate_checked = False
 			out.update(get_price_list_rate(fallback_args, item))
 
 	ctx.customer = current_customer
@@ -1357,13 +1355,8 @@ def get_price_list_rate(ctx: frappe._dict, item_doc, out: frappe._dict = None):
 	meta = frappe.get_meta(ctx.parenttype or ctx.doctype)
 
 	if meta.get_field("currency") or ctx.get("currency"):
-		if not ctx.price_list_currency or (
-			not ctx.plc_conversion_rate and not ctx.plc_conversion_rate_checked
-		):
-			# if currency and plc_conversion_rate exist then
-			# `get_price_list_currency_and_exchange_rate` has already been called
-			pl_details = get_price_list_currency_and_exchange_rate(ctx)
-			ctx.update(pl_details)
+		if not ctx.price_list_currency:
+			ctx.update(get_price_list_currency_and_exchange_rate(ctx))
 
 		if meta.get_field("currency"):
 			validate_conversion_rate(ctx, meta)
@@ -1390,6 +1383,13 @@ def get_price_list_rate(ctx: frappe._dict, item_doc, out: frappe._dict = None):
 			return out
 
 		# the price list exchange rate is needed only once a price comes from the list
+		if not ctx.plc_conversion_rate:
+			if ctx.price_list == ctx.price_list_without_exchange_rate:
+				out.price_list_rate = 0
+				return out
+
+			ctx.update(get_price_list_currency_and_exchange_rate(ctx))
+
 		if meta.get_field("currency"):
 			validate_price_list_conversion_rate(ctx, meta)
 
@@ -2052,6 +2052,9 @@ def _apply_price_list(ctx: ItemDetailsCtx, as_doc: bool = False, doc: Document |
 	_preprocess_ctx(ctx)
 	parent = get_price_list_currency_and_exchange_rate(ctx)
 	ctx.update(parent)
+	if not ctx.plc_conversion_rate:
+		# price the rows at 0 so that the form can ask for the rate. Saving still requires it.
+		ctx.price_list_without_exchange_rate = ctx.price_list
 
 	children = []
 
@@ -2094,10 +2097,6 @@ def apply_price_list_on_item(ctx, doc=None):
 	if source_row:
 		item_details = frappe._dict()
 		lock_source_rate(item_details, source_row)
-	elif ctx.price_list and not ctx.plc_conversion_rate:
-		# no exchange rate yet: leave the row unpriced, so that the form gets the new
-		# price list currency and can ask for the rate. Saving still requires it.
-		item_details = frappe._dict()
 	else:
 		item_details = get_price_list_rate(ctx, item_doc)
 
