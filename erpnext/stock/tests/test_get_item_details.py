@@ -883,6 +883,23 @@ class TestGetItemDetail(ERPNextTestSuite):
 
 		self.assertEqual(return_dn.items[0].rate, 1800)
 
+	def test_return_row_in_another_uom_converts_the_source_rate(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.get_item_details import get_rate_locked_source_row
+
+		user = self.make_user_without_rate_access("Delivery Note Item")
+		item = make_item(properties={"is_stock_item": 0, "uoms": [{"uom": "Box", "conversion_factor": 12}]})
+		dn = create_delivery_note(item_code=item.name, qty=1, rate=2400, do_not_save=True)
+		dn.items[0].update({"uom": "Box", "conversion_factor": 12})
+		dn.insert()
+		ctx = frappe._dict(
+			doctype="Delivery Note", is_return=1, dn_detail=dn.items[0].name, conversion_factor=1
+		)
+
+		with as_user(user):
+			self.assertEqual(get_rate_locked_source_row(ctx, {"doctype": "Delivery Note"}).rate, 200)
+
 	def make_user_without_rate_access(self, item_doctype):
 		from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
