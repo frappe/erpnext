@@ -496,13 +496,10 @@ class DisassembleStockEntry(BaseStockEntry):
 		return self._add_items_for_disassembly_from_bom()
 
 	def get_submitted_entries(self, purpose) -> list[str]:
-		entries = frappe.get_all(
-			"Stock Entry",
-			filters={"work_order": self.doc.work_order, "purpose": purpose, "docstatus": 1},
-			pluck="name",
-		)
-		for name in entries:
-			erpnext.require_permission("Stock Entry", name)
+		filters = {"work_order": self.doc.work_order, "purpose": purpose, "docstatus": 1}
+		entries = frappe.get_all("Stock Entry", filters=filters, pluck="name")
+		if entries and set(entries) != set(frappe.get_list("Stock Entry", filters=filters, pluck="name")):
+			frappe.throw(_("Not permitted"), frappe.PermissionError)
 		return entries
 
 	def _add_items_for_disassembly_from_stock_entry(self):
