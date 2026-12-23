@@ -900,6 +900,26 @@ class TestGetItemDetail(ERPNextTestSuite):
 		with as_user(user):
 			self.assertEqual(get_rate_locked_source_row(ctx, {"doctype": "Delivery Note"}).rate, 200)
 
+	def test_receipt_in_another_uom_converts_the_invoice_rate(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.get_item_details import get_rate_locked_source_row
+
+		user = self.make_user_without_rate_access("Purchase Receipt Item")
+		item = make_item(properties={"is_stock_item": 1, "uoms": [{"uom": "Box", "conversion_factor": 12}]})
+		pi = make_purchase_invoice(item_code=item.name, qty=1, rate=2400, do_not_save=True)
+		pi.items[0].update({"uom": "Box", "conversion_factor": 12})
+		pi.submit()
+		ctx = frappe._dict(doctype="Purchase Receipt", purchase_invoice_item=pi.items[0].name)
+
+		for same_rate in (0, 1):
+			with self.change_settings("Buying Settings", {"maintain_same_rate": same_rate}), as_user(user):
+				ctx.update({"uom": "Nos", "conversion_factor": 1})
+				self.assertEqual(get_rate_locked_source_row(ctx, {"doctype": "Purchase Receipt"}).rate, 200)
+
+				ctx.update({"uom": "Box", "conversion_factor": 10})
+				self.assertEqual(get_rate_locked_source_row(ctx, {"doctype": "Purchase Receipt"}).rate, 2400)
+
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 0})
 	def test_order_in_another_currency_converts_the_quotation_rate(self):
 		from erpnext.selling.doctype.quotation.test_quotation import make_quotation
