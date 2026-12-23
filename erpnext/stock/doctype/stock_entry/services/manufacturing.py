@@ -14,7 +14,11 @@ from erpnext.manufacturing.doctype.production_plan.services.work_order_quantitie
 )
 from erpnext.manufacturing.doctype.work_order.mapper import get_upstream_process_loss
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
-from erpnext.stock.get_item_details import get_conversion_factor
+from erpnext.stock.get_item_details import (
+	get_accessible_warehouse,
+	get_conversion_factor,
+	get_default_warehouse,
+)
 from erpnext.stock.serial_batch_bundle import (
 	SerialBatchCreation,
 	get_batch_nos,
@@ -154,8 +158,7 @@ class BaseManufactureStockEntry(BaseStockEntry):
 				"conversion_factor": 1,
 				"uom": item_details.stock_uom,
 				"qty": ceil_qty_if_uom_has_whole_number(fg_item_qty, item_details.stock_uom),
-				"t_warehouse": self.doc.to_warehouse
-				or frappe.get_cached_value("BOM", self.doc.bom_no, "default_target_warehouse"),
+				"t_warehouse": self.get_finished_good_warehouse(item_details.name),
 				"s_warehouse": None,
 				"is_finished_item": 1,
 			}
@@ -181,6 +184,13 @@ class BaseManufactureStockEntry(BaseStockEntry):
 				self.set_batchwise_finished_goods(item_details)
 		else:
 			self.doc.append("items", item_details)
+
+	def get_finished_good_warehouse(self, item_code):
+		return (
+			self.doc.to_warehouse
+			or frappe.get_cached_value("BOM", self.doc.bom_no, "default_target_warehouse")
+			or get_accessible_warehouse(get_default_warehouse(item_code, self.doc.company))
+		)
 
 	def set_serial_nos_for_finished_good(self, item_details, existing_row=None):
 		serial_nos = self.get_available_serial_nos_for_fg(item_details.item_code)
