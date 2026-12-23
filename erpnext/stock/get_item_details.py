@@ -1325,6 +1325,10 @@ def get_price_list_rate(ctx: ItemDetailsCtx, item_doc, out: ItemDetails = None):
 		if price_list_rate is None:
 			return out
 
+		# the price list exchange rate is needed only once a price comes from the list
+		if meta.get_field("currency"):
+			validate_price_list_conversion_rate(ctx, meta)
+
 		out.price_list_rate = flt(price_list_rate) * flt(ctx.plc_conversion_rate) / flt(ctx.conversion_rate)
 
 		if frappe.db.get_single_value("Buying Settings", "disable_last_purchase_rate"):
@@ -1733,28 +1737,25 @@ def validate_conversion_rate(ctx: ItemDetailsCtx, meta):
 		get_field_precision(meta.get_field("conversion_rate"), frappe._dict({"fields": ctx})),
 	)
 
-	if ctx.price_list:
-		if not ctx.plc_conversion_rate and ctx.price_list_currency == frappe.db.get_value(
-			"Price List", ctx.price_list, "currency", cache=True
-		):
-			ctx.plc_conversion_rate = 1.0
 
-		# validate price list currency conversion rate
-		if not ctx.price_list_currency:
-			throw(_("Price List Currency not selected"))
-		else:
-			validate_conversion_rate(
-				ctx.price_list_currency,
-				ctx.plc_conversion_rate,
-				meta.get_label("plc_conversion_rate"),
-				ctx.company,
-			)
+def validate_price_list_conversion_rate(ctx: ItemDetailsCtx, meta):
+	from erpnext.controllers.accounts_controller import validate_conversion_rate
 
-			if meta.get_field("plc_conversion_rate"):
-				ctx.plc_conversion_rate = flt(
-					ctx.plc_conversion_rate,
-					get_field_precision(meta.get_field("plc_conversion_rate"), frappe._dict({"fields": ctx})),
-				)
+	if not ctx.price_list_currency:
+		throw(_("Price List Currency not selected"))
+
+	validate_conversion_rate(
+		ctx.price_list_currency,
+		ctx.plc_conversion_rate,
+		meta.get_label("plc_conversion_rate"),
+		ctx.company,
+	)
+
+	if meta.get_field("plc_conversion_rate"):
+		ctx.plc_conversion_rate = flt(
+			ctx.plc_conversion_rate,
+			get_field_precision(meta.get_field("plc_conversion_rate"), frappe._dict({"fields": ctx})),
+		)
 
 
 def get_party_item_code(ctx: ItemDetailsCtx, item_doc, out: ItemDetails):
@@ -2099,11 +2100,15 @@ def get_price_list_currency_and_exchange_rate(ctx: ItemDetailsCtx):
 			or plc_conversion_rate
 		)
 
+	if not plc_conversion_rate and price_list_currency == ctx.currency:
+		plc_conversion_rate = ctx.conversion_rate
+
 	return frappe._dict(
 		{
 			"price_list_currency": price_list_currency,
 			"price_list_uom_dependant": price_list_uom_dependant,
-			"plc_conversion_rate": plc_conversion_rate or 1,
+			# left at 0 when no rate is found, so that validate_price_list_conversion_rate asks for it
+			"plc_conversion_rate": flt(plc_conversion_rate),
 		}
 	)
 
