@@ -749,30 +749,64 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 		self.assertEqual(sum(row.outstanding for row in without_option), 100.0)
 		self.assertEqual(sum(row.outstanding for row in with_option), 100.0)
 
-	def test_draft_future_payments_are_ignored(self):
-		si = self.create_sales_invoice(no_payment_schedule=True)
-		for days, amount, submit in ((5, 40, True), (6, 30, False)):
-			pe = get_payment_entry(si.doctype, si.name, party_amount=amount, bank_account=self.cash)
-			pe.posting_date = add_days(today(), days)
-			pe.insert()
-			if submit:
-				pe.submit()
+	def make_payment_entry(self, invoice, amount, days=0, submit=False):
+		pe = get_payment_entry(invoice.doctype, invoice.name, party_amount=amount, bank_account=self.cash)
+		pe.posting_date = add_days(today(), days)
+		pe.reference_no = f"CHQ-{amount}"
+		pe.reference_date = pe.posting_date
+		pe.insert()
+		if submit:
+			pe.submit()
+		return pe
 
+	def get_future_payment_row(self, invoice, **filters):
 		filters = {
 			"company": self.company,
 			"report_date": today(),
 			"range": "30, 60, 90, 120",
 			"show_future_payments": True,
+			**filters,
 		}
-		row = next(row for row in execute(filters)[1] if row.voucher_no == si.name)
-		self.assertEqual([row.future_amount, row.remaining_balance], [40.0, 60.0])
+		return next(row for row in execute(filters)[1] if row.voucher_no == invoice.name)
 
-	def test_future_payments_spread_over_payment_terms(self):
+	def test_draft_payments_are_shown_in_separate_column(self):
+		si = self.create_sales_invoice(no_payment_schedule=True)
+		self.make_payment_entry(si, 40, days=5, submit=True)
+		self.make_payment_entry(si, 30, days=6)
+		self.make_payment_entry(si, 20)
+
+		row = self.get_future_payment_row(si)
+		self.assertEqual(
+			[row.paid, row.outstanding, row.future_amount, row.draft_payment_amount, row.remaining_balance],
+			[0.0, 100.0, 40.0, 50.0, 10.0],
+		)
+		self.assertEqual(row.future_ref, f"CHQ-40/{add_days(today(), 5)}")
+		self.assertEqual(row.draft_payment_ref, f"CHQ-30/{add_days(today(), 6)}, CHQ-20/{today()}")
+
+	def test_submitted_draft_payment_moves_to_paid_amount(self):
+		si = self.create_sales_invoice(no_payment_schedule=True)
+		pe = self.make_payment_entry(si, 30)
+		pe.submit()
+
+		row = self.get_future_payment_row(si)
+		self.assertEqual(
+			[row.paid, row.outstanding, row.remaining_balance, row.draft_payment_amount],
+			[30.0, 70.0, 70.0, 0.0],
+		)
+		self.assertIsNone(row.draft_payment_ref)
+
+	def test_draft_payments_are_limited_to_remaining_balance(self):
+		si = self.create_sales_invoice(no_payment_schedule=True)
+		self.make_payment_entry(si, 70, days=5, submit=True)
+		self.make_payment_entry(si, 30)
+		self.make_payment_entry(si, 30)
+
+		row = self.get_future_payment_row(si)
+		self.assertEqual([row.draft_payment_amount, row.remaining_balance], [30.0, 0.0])
+
+	def test_draft_payments_are_split_across_payment_terms(self):
 		si = self.create_sales_invoice()
-		for days, amount in ((5, 20), (6, 15)):
-			pe = get_payment_entry(si.doctype, si.name, party_amount=amount, bank_account=self.cash)
-			pe.posting_date = add_days(today(), days)
-			pe.save().submit()
+		self.make_payment_entry(si, 50)
 
 		filters = {
 			"company": self.company,
@@ -783,8 +817,130 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 		}
 		rows = [row for row in execute(filters)[1] if row.voucher_no == si.name]
 		self.assertEqual(
-			[(row.future_amount, row.remaining_balance) for row in rows], [(30, 0), (5, 45), (0, 20)]
+			[[row.outstanding, row.draft_payment_amount, row.remaining_balance] for row in rows],
+			[[30.0, 30.0, 0.0], [50.0, 20.0, 30.0], [20.0, 0.0, 20.0]],
 		)
+
+	def test_partial_refunds_keep_the_rest_of_the_credit(self):
+		for submit, expected in ((False, [0.0, -30.0, -70.0]), (True, [-30.0, 0.0, -70.0])):
+			with self.subTest(submit=submit):
+				credit_note = self.create_sales_invoice(no_payment_schedule=True, do_not_submit=True)
+				credit_note.is_return = 1
+				credit_note.items[0].qty = -1
+				credit_note.calculate_taxes_and_totals()
+				credit_note.submit()
+
+				refund = get_payment_entry(credit_note.doctype, credit_note.name, bank_account=self.cash)
+				refund.posting_date = add_days(today(), 5)
+				refund.paid_amount = refund.received_amount = 30
+				refund.references[0].allocated_amount = -30
+				refund.insert()
+				if submit:
+					refund.submit()
+
+				row = self.get_future_payment_row(credit_note)
+				self.assertEqual(
+					[row.future_amount, row.draft_payment_amount, row.remaining_balance], expected
+				)
+
+	def test_draft_payments_need_the_future_payments_filter(self):
+		si = self.create_sales_invoice(no_payment_schedule=True)
+		self.make_payment_entry(si, 30)
+
+		columns, data = execute(
+			{"company": self.company, "report_date": today(), "range": "30, 60, 90, 120"}
+		)[:2]
+		row = next(row for row in data if row.voucher_no == si.name)
+		self.assertNotIn("draft_payment_amount", row)
+		self.assertNotIn("draft_payment_amount", [column["fieldname"] for column in columns])
+
+	def test_draft_journal_entry_is_shown_in_separate_column(self):
+		si = self.create_sales_invoice(no_payment_schedule=True)
+		je = frappe.get_doc(
+			{
+				"doctype": "Journal Entry",
+				"voucher_type": "Journal Entry",
+				"company": self.company,
+				"posting_date": today(),
+				"cheque_no": "CHQ-JE",
+				"cheque_date": today(),
+				"accounts": [
+					{
+						"account": self.debit_to,
+						"party_type": "Customer",
+						"party": self.customer,
+						"reference_type": "Sales Invoice",
+						"reference_name": si.name,
+						"credit_in_account_currency": 45,
+						"credit": 45,
+					},
+					{"account": self.cash, "debit_in_account_currency": 45, "debit": 45},
+				],
+			}
+		)
+		je.insert()
+
+		row = self.get_future_payment_row(si)
+		self.assertEqual(
+			[row.outstanding, row.future_amount, row.draft_payment_amount, row.remaining_balance],
+			[100.0, 0.0, 45.0, 55.0],
+		)
+		self.assertEqual(row.draft_payment_ref, f"CHQ-JE/{today()}")
+
+	def test_future_payments_from_journal_entry(self):
+		# A single future-dated Journal Entry paying two different invoices must surface as one
+		# future-payment row PER invoice, not collapse the whole sum onto one arbitrary invoice
+		# (regression: the implicit single-group aggregate filed all future JE payments under one key).
+		si_a = self.create_sales_invoice(no_payment_schedule=True)
+		si_b = self.create_sales_invoice(no_payment_schedule=True)
+
+		je = frappe.get_doc(
+			{
+				"doctype": "Journal Entry",
+				"voucher_type": "Journal Entry",
+				"company": self.company,
+				"posting_date": add_days(today(), 1),
+				"accounts": [
+					{
+						"account": self.debit_to,
+						"party_type": "Customer",
+						"party": self.customer,
+						"reference_type": "Sales Invoice",
+						"reference_name": si_a.name,
+						"credit_in_account_currency": 50,
+						"credit": 50,
+					},
+					{
+						"account": self.debit_to,
+						"party_type": "Customer",
+						"party": self.customer,
+						"reference_type": "Sales Invoice",
+						"reference_name": si_b.name,
+						"credit_in_account_currency": 50,
+						"credit": 50,
+					},
+					{"account": self.cash, "debit_in_account_currency": 100, "debit": 100},
+				],
+			}
+		)
+		je.insert().submit()
+
+		filters = {
+			"company": self.company,
+			"report_date": today(),
+			"range": "30, 60, 90, 120",
+			"show_future_payments": True,
+		}
+		report = execute(filters)[1]
+		rows_a = [row for row in report if row.voucher_no == si_a.name]
+		rows_b = [row for row in report if row.voucher_no == si_b.name]
+
+		# exactly one report row per invoice, each keeping its own future payment; the bug collapsed
+		# both into a single row and allocated the whole 100 to one arbitrary invoice
+		self.assertEqual(len(rows_a), 1)
+		self.assertEqual(len(rows_b), 1)
+		self.assertEqual(rows_a[0].future_amount, 50.0)
+		self.assertEqual(rows_b[0].future_amount, 50.0)
 
 	def test_sales_person(self):
 		sales_person = (

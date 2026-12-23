@@ -169,9 +169,10 @@ frappe.ui.form.on("Stock Reconciliation", {
 
 							item.qty = item.qty || 0;
 							item.valuation_rate = item.valuation_rate || 0;
-							item.use_serial_batch_fields = cint(
-								frappe.user_defaults?.use_serial_batch_fields
-							);
+							item.use_serial_batch_fields =
+								row.batch_no || row.serial_no
+									? 1
+									: cint(frappe.user_defaults?.use_serial_batch_fields);
 						});
 						frm.refresh_field("items");
 					},
@@ -297,7 +298,7 @@ frappe.ui.form.on("Stock Reconciliation Item", {
 	warehouse: function (frm, cdt, cdn) {
 		var child = locals[cdt][cdn];
 		if (child.batch_no && !frm.doc.scan_mode) {
-			frappe.model.set_value(child.cdt, child.cdn, "batch_no", "");
+			frappe.model.set_value(cdt, cdn, "batch_no", "");
 		}
 
 		frm.events.set_valuation_rate_and_qty(frm, cdt, cdn);

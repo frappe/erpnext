@@ -323,7 +323,13 @@ class StockEntry(StockController, SubcontractingInwardController):
 		apply_rule = self.apply_putaway_rule and (self.purpose in ["Material Transfer", "Material Receipt"])
 
 		if self.get("items") and apply_rule:
-			_apply_putaway_rule(self.doctype, self.get("items"), self.company, purpose=self.purpose)
+			_apply_putaway_rule(
+				self.doctype,
+				self.get("items"),
+				self.company,
+				purpose=self.purpose,
+				on_submit=self._action == "submit",
+			)
 
 		if self.project:
 			for item in self.items:
@@ -799,6 +805,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 			}
 		)
 
+	def before_submit(self):
+		self.validate_additional_cost_accounts()
+
 	def on_submit(self):
 		self.set_serial_batch_for_disassembly()
 		self.make_bundle_using_old_serial_batch_fields()
@@ -810,6 +819,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		# before the negative-stock guard runs in update_stock_ledger().
 		self.update_wo_reservation_for_subcontracting()
 		self.update_stock_ledger()
+		self.validate_future_batch_quantity()
 		# finished good serial / batch nos exist only after the stock ledger is posted
 		set_fg_mapping_on_submit(self)
 		self.make_stock_reserve_for_wip_and_fg()
@@ -1665,6 +1675,21 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		return {tuple(pair) for pair in pairs}
 
+	def validate_additional_cost_accounts(self):
+		if not cint(erpnext.is_perpetual_inventory_enabled(self.company)):
+			return
+
+		for d in self.get("additional_costs"):
+			if d.expense_account or not flt(d.amount):
+				continue
+
+			message = _("Row {0} of Additional Costs: enter an Expense Account.").format(d.idx)
+			if self.work_order:
+				message += " " + _(
+					"Manufacture entries take it from the Default Operating Cost Account of Company {0}."
+				).format(frappe.bold(self.company))
+			frappe.throw(message, title=_("Missing Expense Account"))
+
 	def validate_source_stock_entry(self):
 		if not self.get("source_stock_entry"):
 			return
@@ -2126,7 +2151,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		for r in wo.required_items:
 			pending_by_item[r.item_code] = (
 				pending_by_item.get(r.item_code, 0.0)
-				+ get_allowed_transfer_qty(r.required_qty, wo)
+				+ get_allowed_transfer_qty(r.required_qty, wo, r.stock_uom)
 				- flt(r.transferred_qty)
 			)
 
@@ -3333,6 +3358,15 @@ class StockEntry(StockController, SubcontractingInwardController):
 						flt(self.fg_completed_qty), allowed_qty
 					)
 				)
+
+	def get_stock_movements(self) -> list[tuple]:
+		"""(item, warehouse, stock qty) of each move the rows make, negative when stock goes out."""
+		movements = []
+		for row in self.items:
+			movements.append((row.item_code, row.s_warehouse, -flt(row.transfer_qty)))
+			movements.append((row.item_code, row.t_warehouse, flt(row.transfer_qty)))
+
+		return movements
 
 	def update_stock_ledger(self, allow_negative_stock=False, via_landed_cost_voucher=False):
 		"""On submit, post the source legs, recalculate once for bundles picked while posting them,
@@ -5518,9 +5552,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 			allow_overproduction = True
 
 		for item, item_details in item_dict.items():
-			pending_to_issue = self.pro_doc.get_required_qty_for_target(item_details.required_qty) - flt(
-				item_details.transferred_qty
-			)
+			pending_to_issue = flt(item_details.target_required_qty) - flt(item_details.transferred_qty)
 			desire_to_transfer = flt(self.fg_completed_qty) * flt(item_details.required_qty) / max_qty
 
 			if (
@@ -5581,7 +5613,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 			if consider_job_card and not is_row_of_job_card_operation(d, job_card_operation):
 				continue
 
-			transfer_pending = get_allowed_transfer_qty(d.required_qty, work_order) > flt(d.transferred_qty)
+			transfer_pending = get_allowed_transfer_qty(d.required_qty, work_order, d.stock_uom) > flt(
+				d.transferred_qty
+			)
 
 			can_transfer = transfer_pending or (backflush_based_on == "Material Transferred for Manufacture")
 
@@ -5592,13 +5626,16 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 	def add_required_item_row(self, item_dict, d, work_order, consider_job_card, wip_warehouse):
 		key = (d.item_code, d.source_warehouse)
+		target_required_qty = work_order.get_required_qty_for_target(d.required_qty, d.stock_uom)
 		if existing_row := item_dict.get(key):
 			existing_row["required_qty"] = flt(existing_row["required_qty"]) + flt(d.required_qty)
+			existing_row["target_required_qty"] += target_required_qty
 			existing_row["transferred_qty"] = flt(existing_row["transferred_qty"]) + flt(d.transferred_qty)
 			return
 
 		item_row = d.as_dict()
 		item_row["idx"] = len(item_dict) + 1
+		item_row["target_required_qty"] = target_required_qty
 
 		if consider_job_card:
 			job_card_item = frappe.db.get_value(

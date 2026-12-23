@@ -82,7 +82,8 @@ class TestJobCard(ERPNextTestSuite):
 				basic_rate=100,
 			)
 
-	def test_quality_inspection_mandatory_check(self):
+	def make_cutting_job_card_with_inspection(self):
+		"""Cutting Job Card of a semi-finished goods Work Order whose operation needs inspection."""
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
 
 		raw = create_item("Fabric-Raw")
@@ -154,6 +155,10 @@ class TestJobCard(ERPNextTestSuite):
 		work_order.submit()
 		job_card = frappe.get_all("Job Card", filters={"work_order": work_order.name, "operation": "Cutting"})
 		job_card_doc = frappe.get_doc("Job Card", job_card[0].name)
+		return job_card_doc
+
+	def test_quality_inspection_mandatory_check(self):
+		job_card_doc = self.make_cutting_job_card_with_inspection()
 		job_card_doc.append(
 			"time_logs",
 			{
@@ -164,6 +169,46 @@ class TestJobCard(ERPNextTestSuite):
 			},
 		)
 		self.assertRaises(frappe.ValidationError, job_card_doc.submit)
+
+	def test_semi_finished_good_quality_inspection(self):
+		job_card = self.make_cutting_job_card_with_inspection()
+
+		def make_inspection(item_code):
+			return frappe.get_doc(
+				{
+					"doctype": "Quality Inspection",
+					"inspection_type": "In Process",
+					"reference_type": "Job Card",
+					"reference_name": job_card.name,
+					"item_code": item_code,
+					"sample_size": 1,
+					"inspected_by": "Administrator",
+					"status": "Accepted",
+				}
+			).submit()
+
+		production_item_inspection = make_inspection(job_card.production_item)
+		self.assertFalse(frappe.db.get_value("Job Card", job_card.name, "quality_inspection"))
+		job_card.quality_inspection = production_item_inspection.name
+		self.assertRaises(frappe.ValidationError, job_card.validate_inspection)
+
+		inspection = make_inspection(job_card.finished_good)
+		self.assertEqual(
+			frappe.db.get_value("Job Card", job_card.name, "quality_inspection"), inspection.name
+		)
+
+		job_card.reload()
+		job_card.append(
+			"time_logs",
+			{
+				"from_time": "2024-01-01 08:00:00",
+				"to_time": "2024-01-01 09:00:00",
+				"time_in_mins": 60,
+				"completed_qty": 1,
+			},
+		)
+		job_card.submit()
+		self.assertEqual(job_card.docstatus, 1)
 
 	def test_set_operation_id(self):
 		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=2, do_not_submit=1)
@@ -525,6 +570,32 @@ class TestJobCard(ERPNextTestSuite):
 
 		jc2.save()
 		self.assertTrue(jc2.name)
+
+	def test_time_log_that_crosses_a_log_of_another_job_card_is_an_overlap(self):
+		workstation = make_workstation(workstation_name=random_string(5)).name
+		jc1 = frappe.get_last_doc("Job Card", {"work_order": self.work_order.name})
+		jc1.workstation = workstation
+		jc1.append("time_logs", {"from_time": "2021-02-01 10:00:00", "to_time": "2021-02-01 12:00:00"})
+		jc1.save()
+
+		wo2 = make_wo_order_test_record(item="_Test FG Item 2", qty=2)
+
+		def log_on_second_card(from_time, to_time):
+			jc2 = frappe.get_last_doc("Job Card", {"work_order": wo2.name})
+			jc2.workstation = workstation
+			jc2.append("time_logs", {"from_time": from_time, "to_time": to_time})
+			jc2.save()
+
+		for from_time, to_time in [
+			("2021-02-01 09:00:00", "2021-02-01 11:00:00"),
+			("2021-02-01 11:00:00", "2021-02-01 13:00:00"),
+			("2021-02-01 09:00:00", "2021-02-01 13:00:00"),
+			("2021-02-01 10:30:00", "2021-02-01 11:30:00"),
+			("2021-02-01 10:00:00", "2021-02-01 12:00:00"),
+		]:
+			self.assertRaises(OverlapError, log_on_second_card, from_time, to_time)
+
+		log_on_second_card("2021-02-01 12:00:00", "2021-02-01 13:00:00")
 
 	def test_workstation_status_after_material_transfer_and_start(self):
 		self.transfer_material_against = "Job Card"

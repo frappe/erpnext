@@ -297,15 +297,25 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(frappe.db.get_value("Repost Item Valuation", repost_doc.name, "status"), "Completed")
 
 	def test_repost_refused_inside_stock_freeze(self):
-		fields = ["stock_frozen_upto", "stock_auth_role"]
+		fields = ["stock_frozen_upto", "stock_frozen_upto_days", "stock_auth_role"]
 		original = {field: frappe.db.get_single_value("Stock Settings", field) for field in fields}
 		self.addCleanup(frappe.db.set_single_value, "Stock Settings", original)
 		frappe.db.set_single_value(
 			"Stock Settings", {"stock_frozen_upto": add_days(today(), -12), "stock_auth_role": ""}
 		)
 
-		self.assertRaises(
-			StockFreezeError, self.make_queued_item_repost, "_Test Item", add_days(today(), -20)
+		posting_date = add_days(today(), -20)
+		self.assertRaisesRegex(
+			StockFreezeError, "Stock Settings", self.make_queued_item_repost, "_Test Item", posting_date
+		)
+
+		frappe.db.set_single_value("Stock Settings", {"stock_frozen_upto": None, "stock_frozen_upto_days": 7})
+		self.assertRaisesRegex(
+			StockFreezeError,
+			"or more days old",
+			self.make_queued_item_repost,
+			"_Test Item",
+			posting_date,
 		)
 
 	@patch.dict(frappe.flags, {"dont_execute_stock_reposts": True})
@@ -700,7 +710,7 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 		company.role_allowed_for_frozen_entries = ""
 		company.save()
 
-		self.assertRaises(frappe.ValidationError, riv.save)
+		self.assertRaisesRegex(frappe.ValidationError, "Accounts Frozen Till Date", riv.save)
 
 		company.accounts_frozen_till_date = ""
 		company.save()
@@ -878,6 +888,81 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 					],
 				)
 				self.assertEqual(frappe.db.get_value("Stock Ledger Entry", outward, "outgoing_rate"), 0)
+
+	def test_repost_clears_stale_outgoing_rate_on_sales_rows(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		makers = {
+			"Delivery Note": create_delivery_note,
+			"Sales Invoice": lambda **args: create_sales_invoice(update_stock=1, **args),
+		}
+		for doctype, make_voucher in makers.items():
+			for valuation_method, outflow_value in (("Moving Average", 800), ("FIFO", 1200)):
+				with self.subTest(doctype=doctype, valuation_method=valuation_method):
+					item = self.make_item(properties={"valuation_method": valuation_method}).name
+					make_stock_entry(
+						item_code=item,
+						target="_Test Warehouse - _TC",
+						qty=10,
+						rate=100,
+						posting_date=add_days(today(), -3),
+					)
+					voucher = make_voucher(
+						item_code=item,
+						qty=4,
+						warehouse="_Test Warehouse - _TC",
+						posting_date=add_days(today(), -1),
+					)
+					outward = {"voucher_no": voucher.name, "is_cancelled": 0}
+					frappe.db.set_value("Stock Ledger Entry", outward, "outgoing_rate", 100)
+
+					make_stock_entry(
+						item_code=item,
+						target="_Test Warehouse - _TC",
+						qty=10,
+						rate=300,
+						posting_date=add_days(today(), -4),
+					)
+
+					self.assertEqual(
+						frappe.db.get_value(
+							"Stock Ledger Entry", outward, ["outgoing_rate", "stock_value_difference"]
+						),
+						(0, -outflow_value),
+					)
+
+	def test_repost_clears_stale_outgoing_rate_on_subcontracting_receipt(self):
+		from erpnext.controllers.tests.test_subcontracting_controller import make_service_item
+		from erpnext.subcontracting.doctype.subcontracting_receipt.test_subcontracting_receipt import (
+			make_fg_receipt,
+			make_subcontracted_fg_item,
+		)
+
+		make_service_item("Subcontracted Service Item 1")
+		receipt = make_fg_receipt(make_subcontracted_fg_item("FIFO"), rm_rate=100)
+		consumed = {
+			"voucher_no": receipt.name,
+			"item_code": receipt.supplied_items[0].rm_item_code,
+			"is_cancelled": 0,
+		}
+		frappe.db.set_value("Stock Ledger Entry", consumed, "outgoing_rate", 100)
+
+		make_stock_entry(
+			item_code=consumed["item_code"],
+			target=receipt.supplier_warehouse,
+			qty=5,
+			rate=300,
+			posting_date=add_days(today(), -1),
+		)
+
+		self.assertEqual(
+			frappe.db.get_value("Stock Ledger Entry", consumed, ["outgoing_rate", "stock_value_difference"]),
+			(0, -1500),
+		)
+		# 5 at 300 consumed plus service rate 30
+		self.assertEqual(
+			frappe.db.get_value("Subcontracting Receipt Item", receipt.items[0].name, "rate"), 330
+		)
 
 	def test_recalculate_stock_entry_additional_cost_updates_all_incoming_rows(self):
 		from erpnext.stock.stock_ledger import update_entries_after

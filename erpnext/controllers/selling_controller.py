@@ -332,7 +332,7 @@ class SellingController(StockController):
 		sales_person_status = frappe.db.get_all(
 			"Sales Person",
 			filters={"name": ["in", sales_persons]},
-			fields=["name", "enabled", "is_group", "commission_rate"],
+			fields=["name", "enabled", "commission_rate"],
 		)
 
 		inherited = set()
@@ -342,8 +342,6 @@ class SellingController(StockController):
 			inherited = self.get_inherited_sales_persons()
 
 		for row in sales_person_status:
-			if row.is_group:
-				frappe.throw(_("Sales Person {0} is a group.").format(frappe.bold(row.name)))
 			if not row.enabled and row.name not in inherited:
 				frappe.throw(_("Sales Person <b>{0}</b> is disabled.").format(row.name))
 
@@ -851,6 +849,16 @@ class SellingController(StockController):
 					self.doctype, self.name, d.item_code, self.return_against, item_row=d
 				)
 
+	def get_stock_movements(self) -> list[tuple]:
+		"""(item, warehouse, stock qty) of each move the rows make, negative when stock goes out."""
+		movements = []
+		for row in self.get_item_list():
+			movements.append((row.item_code, row.warehouse, -flt(row.qty)))
+			if row.target_warehouse:
+				movements.append((row.item_code, row.target_warehouse, flt(row.qty)))
+
+		return movements
+
 	def update_stock_ledger(self, allow_negative_stock=False):
 		self.update_reserved_qty()
 		self.make_packed_item_bundles()
@@ -1286,13 +1294,14 @@ class SellingController(StockController):
 								available_batch_qty = delivered_batch_qty.get(entry.batch_no, 0)
 								if available_batch_qty > 0:
 									pending_qty = entry.qty - entry.delivered_qty
-									delivered_qty = get_qty_up_to_rounding(
-										min(pending_qty, available_batch_qty), pending_qty
-									)
+									qty_from_batch = min(pending_qty, available_batch_qty)
+									delivered_qty = get_qty_up_to_rounding(qty_from_batch, pending_qty)
 									entry.delivered_qty += delivered_qty
 									entry.db_update()
 									qty_can_be_deliver += delivered_qty
-									delivered_batch_qty[entry.batch_no] = available_batch_qty - delivered_qty
+									delivered_batch_qty[entry.batch_no] = available_batch_qty - qty_from_batch
+									# the rounding that closes the entry uses none of the row's qty
+									qty_to_deliver += delivered_qty - qty_from_batch
 					else:
 						# `Delivered Qty` should be less than or equal to `Reserved Qty`.
 						qty_can_be_deliver = min(
@@ -1586,11 +1595,11 @@ def give_back_row_qty(row, sre_docs, qty_docs, other_deliveries) -> None:
 def give_back_serial_batch(
 	sre_doc, serial_nos, batch_qty, qty, held_serial_nos=None, held_batch_qty=None
 ) -> float:
-	"""Give back up to `qty` of the serial / batch qty a cancelled row delivered on `sre_doc`.
+	"""Give back up to `qty` of the serial / batch qty a cancelled row delivered on `sre_doc`; return the row qty used.
 
 	The part of an entry that other deliveries still hold (`held_*`) is kept.
 	"""
-	from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_qty_to_undeliver
+	from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_qty_up_to_rounding
 
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
 	given_qty = 0
@@ -1598,22 +1607,25 @@ def give_back_serial_batch(
 		qty_left = flt(qty - given_qty, precision)
 		free_qty = entry.delivered_qty - get_held_qty(entry, held_serial_nos or [], held_batch_qty or {})
 		if entry.serial_no:
-			undelivered_qty = 1 if entry.serial_no in serial_nos and free_qty and qty_left >= 1 else 0
+			qty_to_give = undelivered_qty = (
+				1 if entry.serial_no in serial_nos and free_qty and qty_left >= 1 else 0
+			)
 			if undelivered_qty:
 				serial_nos.remove(entry.serial_no)
 		else:
 			# an entry with nothing to give back keeps its delivered qty as stored
 			qty_to_give = min(free_qty, batch_qty.get(entry.batch_no, 0), qty_left)
-			undelivered_qty = get_qty_to_undeliver(entry.delivered_qty, qty_to_give) if qty_to_give > 0 else 0
+			undelivered_qty = get_qty_up_to_rounding(qty_to_give, free_qty) if qty_to_give > 0 else 0
 			if undelivered_qty > 0:
-				batch_qty[entry.batch_no] -= undelivered_qty
+				batch_qty[entry.batch_no] -= qty_to_give
 
 		if undelivered_qty > 0:
 			entry.delivered_qty -= undelivered_qty
 			entry.db_update()
-			given_qty += undelivered_qty
+			sre_doc.delivered_qty -= undelivered_qty
+			# less than the qty given back when a delivery short of the entry by rounding closed it
+			given_qty += qty_to_give
 
-	sre_doc.delivered_qty -= given_qty
 	return given_qty
 
 
@@ -1634,9 +1646,13 @@ def get_held_qty(entry, held_serial_nos: list, held_batch_qty: dict) -> float:
 			return entry.delivered_qty
 		return 0
 
+	from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_qty_up_to_rounding
+
 	held_qty = min(entry.delivered_qty, held_batch_qty.get(entry.batch_no, 0))
 	if held_qty > 0:
 		held_batch_qty[entry.batch_no] -= held_qty
+		# a delivery short of the entry by rounding holds all of it
+		held_qty = get_qty_up_to_rounding(held_qty, entry.delivered_qty)
 	return held_qty
 
 

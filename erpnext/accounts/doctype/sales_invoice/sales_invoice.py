@@ -36,6 +36,8 @@ from erpnext.accounts.doctype.dunning.dunning import (
 	get_payment_schedule_outstanding,
 )
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
+	get_loyalty_amount,
+	get_loyalty_program,
 	get_loyalty_program_details_with_points,
 	validate_loyalty_points,
 )
@@ -348,6 +350,8 @@ class SalesInvoice(SellingController):
 
 		self.validate_auto_set_posting_time()
 		self.unlink_rate_adjustment_from_orders()
+		self.clear_stale_cash_discount()
+		self.set_loyalty_amount()
 		super().validate()
 
 		self.is_subcontracted()
@@ -425,6 +429,9 @@ class SalesInvoice(SellingController):
 		self.validate_against_pick_list_items()
 		self.set_serial_and_batch_bundle_from_pick_list()
 		self.update_packing_list()
+		# a consolidated invoice posts returns the POS already took back
+		if self.update_stock and not self.is_consolidated:
+			self.validate_putaway_capacity()
 		self.set_billing_hours_and_amount()
 		self.update_timesheet_billing_for_project()
 		self.set_status()
@@ -443,6 +450,14 @@ class SalesInvoice(SellingController):
 		self.reset_default_field_value("set_target_warehouse", "items", "target_warehouse")
 		self.validate_subcontracted_sales_order()
 		self.validate_scio_self_rm_qty()
+
+	def set_loyalty_amount(self):
+		# the totals count the loyalty amount as paid, so it must be set before they run
+		if not (self.redeem_loyalty_points and self.loyalty_points) or self.is_consolidated:
+			return
+
+		if loyalty_program := get_loyalty_program(self):
+			self.loyalty_amount = get_loyalty_amount(loyalty_program, self.loyalty_points)
 
 	def validate_update_stock_for_pick_list_reference(self):
 		if self.update_stock or self.is_return:
@@ -1041,8 +1056,12 @@ class SalesInvoice(SellingController):
 			paid_amount += data.amount
 			base_paid_amount += data.base_amount
 
-		self.paid_amount = paid_amount
-		self.base_paid_amount = base_paid_amount
+		if self.redeem_loyalty_points and self.loyalty_amount:
+			base_paid_amount += flt(self.loyalty_amount)
+			paid_amount += flt(self.loyalty_amount) / flt(self.conversion_rate)
+
+		self.paid_amount = flt(paid_amount, self.precision("paid_amount"))
+		self.base_paid_amount = flt(base_paid_amount, self.precision("base_paid_amount"))
 
 	@frappe.whitelist()
 	def set_account_for_mode_of_payment(self):
@@ -1279,6 +1298,11 @@ class SalesInvoice(SellingController):
 			self.validate_rate_with_reference_doc(
 				[["Sales Order", "sales_order", "so_detail"], ["Delivery Note", "delivery_note", "dn_detail"]]
 			)
+
+	def clear_stale_cash_discount(self):
+		# the form only hides this flag when the discount moves off Grand Total
+		if self.apply_discount_on != "Grand Total":
+			self.is_cash_or_non_trade_discount = 0
 
 	def unlink_rate_adjustment_from_orders(self):
 		"""A rate adjustment re-prices billed rows, so it must not bill their orders or delivery notes again."""

@@ -1173,6 +1173,17 @@ class TestStockEntry(ERPNextTestSuite):
 		)
 		self.assertFalse(gl_entries)
 
+	def test_additional_cost_without_expense_account_names_row_on_submit(self):
+		receipt = make_stock_entry(
+			item_code="_Test Item", target="Stores - TCP1", qty=5, basic_rate=100, do_not_save=True
+		)
+		receipt.append("additional_costs", {"description": "Freight", "amount": 10})
+		receipt.insert()
+
+		self.assertRaisesRegex(
+			frappe.ValidationError, "Row 1 of Additional Costs: enter an Expense Account", receipt.submit
+		)
+
 	def test_repack_with_additional_costs(self):
 		company = frappe.db.get_value("Warehouse", "Stores - TCP1", "company")
 
@@ -4010,7 +4021,10 @@ class TestStockEntry(ERPNextTestSuite):
 		item_doc.save()
 
 		batch = make_new_batch(
-			batch_id=frappe.generate_hash("", 5), item_code=item_doc.name, expiry_date=add_days(today(), -1)
+			batch_id=frappe.generate_hash("", 5),
+			item_code=item_doc.name,
+			manufacturing_date=add_days(today(), -2),
+			expiry_date=add_days(today(), -1),
 		)
 
 		se = make_stock_entry(

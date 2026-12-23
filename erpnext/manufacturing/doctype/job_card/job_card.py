@@ -7,7 +7,7 @@ import frappe
 from frappe import _, bold
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
-from frappe.query_builder import Case, Criterion
+from frappe.query_builder import Case
 from frappe.query_builder.functions import IfNull, Max, Min, Sum
 from frappe.utils import (
 	add_days,
@@ -315,6 +315,11 @@ class JobCard(Document):
 		made_qty = flt(self.total_completed_qty) + flt(self.process_loss_qty)
 		return flt(made_qty, precision) < flt(self.for_quantity, precision)
 
+	@property
+	def produced_item(self):
+		"""The semi-finished good this operation makes, else the Work Order's production item."""
+		return self.finished_good or self.production_item
+
 	def set_manufactured_qty(self):
 		table_name = "Stock Entry"
 		child_name = "Stock Entry Detail"
@@ -523,6 +528,8 @@ class JobCard(Document):
 
 	def validate_overlap_in_time_log(self, d):
 		self.validate_employee_time_overlap(d)
+		if not d.from_time:
+			return
 
 		open_job_cards = []
 		if d.get("employee"):
@@ -682,19 +689,15 @@ class JobCard(Document):
 		return time_logs
 
 	def get_base_overlap_query(self, jc, jctl, args, include_running=False):
-		# a running time log has no To Time yet and keeps the workstation busy
-		to_time = (args.to_time or RUNNING_TIME_LOG_END) if include_running else args.to_time
-		time_conditions = [
-			((jctl.from_time < args.from_time) & (jctl.to_time > args.from_time)),
-			((jctl.from_time < to_time) & (jctl.to_time > to_time)),
-			((jctl.from_time >= args.from_time) & (jctl.to_time <= to_time)),
-		]
-		if include_running and args.from_time:
-			time_conditions.append(jctl.to_time.isnull() & (jc.docstatus == 0) & (jctl.from_time < to_time))
+		to_time = args.to_time or (RUNNING_TIME_LOG_END if include_running else args.from_time)
+		ends_after_start = jctl.to_time > args.from_time
+		if include_running:
+			ends_after_start |= jctl.to_time.isnull() & (jc.docstatus == 0)
 
 		return (
 			frappe.qb.from_(jctl)
-			.from_(jc)
+			.inner_join(jc)
+			.on(jctl.parent == jc.name)
 			.select(
 				jc.name.as_("name"),
 				jctl.name.as_("row_name"),
@@ -704,8 +707,8 @@ class JobCard(Document):
 				jc.workstation_type,
 			)
 			.where(
-				(jctl.parent == jc.name)
-				& (Criterion.any(time_conditions))
+				(jctl.from_time < to_time)
+				& ends_after_start
 				& (jctl.name != f"{args.name or 'No Name'}")
 				& (jc.name != f"{args.parent or 'No Name'}")
 				& (jc.docstatus < 2)
@@ -1109,12 +1112,12 @@ class JobCard(Document):
 				frappe.throw(
 					_(
 						"Quality Inspection is required for the item {0} before completing the job card {1}"
-					).format(get_link_to_form("Item", self.finished_good), bold(self.name))
+					).format(get_link_to_form("Item", self.produced_item), bold(self.name))
 				)
 
 			from erpnext.stock.doctype.quality_inspection.quality_inspection import validate_qi_reference
 
-			validate_qi_reference(self, self, item_code=self.production_item)
+			validate_qi_reference(self, self, item_code=self.produced_item)
 
 			qa_status, docstatus = frappe.get_value(
 				"Quality Inspection", self.quality_inspection, ["status", "docstatus"]
@@ -1124,7 +1127,7 @@ class JobCard(Document):
 					frappe.throw(
 						_("Quality Inspection {0} is not submitted for the item: {1}").format(
 							get_link_to_form("Quality Inspection", self.quality_inspection),
-							get_link_to_form("Item", self.finished_good),
+							get_link_to_form("Item", self.produced_item),
 						),
 						title=_("Inspection Submission"),
 						exc=QualityInspectionNotSubmittedError,
@@ -1133,7 +1136,7 @@ class JobCard(Document):
 					frappe.msgprint(
 						_("Quality Inspection {0} is not submitted for the item: {1}").format(
 							get_link_to_form("Quality Inspection", self.quality_inspection),
-							get_link_to_form("Item", self.finished_good),
+							get_link_to_form("Item", self.produced_item),
 						),
 						alert=True,
 						indicator="orange",
@@ -1143,7 +1146,7 @@ class JobCard(Document):
 					frappe.throw(
 						_("Quality Inspection {0} is rejected for the item: {1}").format(
 							get_link_to_form("Quality Inspection", self.quality_inspection),
-							get_link_to_form("Item", self.finished_good),
+							get_link_to_form("Item", self.produced_item),
 						),
 						title=_("Inspection Rejected"),
 						exc=QualityInspectionRejectedError,
@@ -1152,7 +1155,7 @@ class JobCard(Document):
 					frappe.msgprint(
 						_("Quality Inspection {0} is rejected for the item: {1}").format(
 							get_link_to_form("Quality Inspection", self.quality_inspection),
-							get_link_to_form("Item", self.finished_good),
+							get_link_to_form("Item", self.produced_item),
 						),
 						alert=True,
 						indicator="orange",
@@ -1769,9 +1772,8 @@ class JobCard(Document):
 			self.wip_warehouse = frappe.get_cached_value("Company", self.company, "default_wip_warehouse")
 
 	def set_stock_uom(self):
-		item_code = self.finished_good or self.production_item
-		if item_code:
-			self.stock_uom = frappe.get_cached_value("Item", item_code, "stock_uom")
+		if self.produced_item:
+			self.stock_uom = frappe.get_cached_value("Item", self.produced_item, "stock_uom")
 
 	def set_operation_id(self):
 		if not (self.work_order and self.operation):
@@ -2474,7 +2476,12 @@ def make_subcontracting_po(source_name, target_doc=None):
 	def set_missing_values(source, target):
 		_item_details = get_subcontracting_boms_for_finished_goods(source.finished_good)
 
-		pending_qty = source.for_quantity - source.manufactured_qty
+		pending_qty = flt(
+			source.for_quantity - source.manufactured_qty - get_qty_to_receive(source.name),
+			frappe.get_precision("Purchase Order Item", "fg_item_qty"),
+		)
+		if pending_qty <= 0:
+			frappe.throw(_("Purchase Orders already cover the full qty of Job Card {0}").format(source.name))
 		service_item_qty = flt(_item_details.service_item_qty) or 1.0
 		fg_item_qty = flt(_item_details.finished_good_qty) or 1.0
 
@@ -2508,6 +2515,38 @@ def make_subcontracting_po(source_name, target_doc=None):
 	)
 
 	return doclist
+
+
+def get_qty_to_receive(job_card):
+	"""Finished good qty still to be received on the open purchase orders of the job card."""
+	po = frappe.qb.DocType("Purchase Order")
+	po_item = frappe.qb.DocType("Purchase Order Item")
+	rows = (
+		frappe.qb.from_(po_item)
+		.inner_join(po)
+		.on(po.name == po_item.parent)
+		.select(po_item.name, po_item.fg_item_qty)
+		.where((po_item.job_card == job_card) & (po.docstatus < 2) & (po.status != "Closed"))
+	).run(as_dict=True)
+	if not rows:
+		return 0
+
+	sco = frappe.qb.DocType("Subcontracting Order")
+	sco_item = frappe.qb.DocType("Subcontracting Order Item")
+	# a closed subcontracting order delivers no more than it has received
+	settled = dict(
+		frappe.qb.from_(sco_item)
+		.inner_join(sco)
+		.on(sco.name == sco_item.parent)
+		.select(
+			sco_item.purchase_order_item,
+			Sum(Case().when(sco.status == "Closed", sco_item.qty).else_(sco_item.received_qty)),
+		)
+		.where((sco_item.purchase_order_item.isin([d.name for d in rows])) & (sco.docstatus == 1))
+		.groupby(sco_item.purchase_order_item)
+		.run()
+	)
+	return sum(max(flt(d.fg_item_qty) - flt(settled.get(d.name)), 0) for d in rows)
 
 
 def merge_time_logs_per_job_card(time_logs):

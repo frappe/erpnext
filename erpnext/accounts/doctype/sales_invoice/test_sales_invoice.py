@@ -1274,6 +1274,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 		"Accounts Settings",
 		{"add_taxes_from_item_tax_template": 0, "add_taxes_from_taxes_and_charges_template": 0},
 	)
+	@ERPNextTestSuite.change_settings("Selling Settings", {"enable_discount_accounting": 0})
 	def test_rounded_total_with_cash_discount(self):
 		si = frappe.copy_doc(self.globalTestRecords["Sales Invoice"][2])
 
@@ -1289,12 +1290,19 @@ class TestSalesInvoice(ERPNextTestSuite):
 		si.set("taxes", [])
 		si.apply_discount_on = "Grand Total"
 		si.is_cash_or_non_trade_discount = 1
+		si.additional_discount_account = "_Test Account Discount - _TC"
 		si.discount_amount = 1
 		si.insert()
 
 		self.assertEqual(si.grand_total, 14959.66)
 		self.assertEqual(si.rounded_total, 14960)
 		self.assertEqual(si.rounding_adjustment, 0.34)
+
+		# moving the discount to Net Total must clear the hidden cash discount flag
+		si.apply_discount_on = "Net Total"
+		si.save()
+		self.assertEqual(si.is_cash_or_non_trade_discount, 0)
+		si.submit()
 
 	def test_payment(self):
 		w = self.make()
@@ -1479,6 +1487,40 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		self.assertEqual(pos_return.get("payments")[0].amount, -500)
 		self.assertEqual(pos_return.get("payments")[1].amount, -500)
+
+	def test_partial_pos_return_refunds_total(self):
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+
+		pos_profile = make_pos_profile()
+		pos_profile.payments = []
+		pos_profile.append("payments", {"default": 1, "mode_of_payment": "Cash"})
+		pos_profile.save()
+
+		for payments, currency, conversion_rate, refund_mode in (
+			({"Cash": 200}, "INR", 1, "Cash"),
+			({"Bank Draft": 200}, "INR", 1, "Bank Draft"),
+			({"Cash": 100, "Bank Draft": 100}, "INR", 1, "Cash"),
+			({"Cash": 200}, "USD", 50, "Cash"),
+		):
+			with self.subTest(payments=payments, currency=currency):
+				pos = create_sales_invoice(
+					qty=2, rate=100, currency=currency, conversion_rate=conversion_rate, do_not_save=True
+				)
+				pos.is_pos = 1
+				pos.pos_profile = pos_profile.name
+				pos.disable_rounded_total = 1
+				for mode_of_payment, amount in payments.items():
+					pos.append("payments", {"mode_of_payment": mode_of_payment, "amount": amount})
+				pos.save().submit()
+
+				pos_return = make_sales_return(pos.name)
+				pos_return.items[0].qty = -1
+				pos_return.save()
+
+				refunds = [(row.mode_of_payment, row.amount) for row in pos_return.payments if row.amount]
+				self.assertEqual(refunds, [(refund_mode, -100)])
+				self.assertEqual(pos_return.base_paid_amount, -100 * conversion_rate)
+				self.assertEqual(pos_return.outstanding_amount, 0)
 
 	def test_pos_change_amount(self):
 		make_pos_profile(
@@ -5685,6 +5727,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		with traced_field_context(si.__class__, "loyalty_program", forbidden_values=[None]):
 			si.insert()
+		self.assertEqual(si.paid_amount, 50)
 		si.submit()
 
 		# Check if loyalty points are applied correctly
@@ -5818,6 +5861,15 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		for doc in (invoice, mapped_invoice):
 			self.assertIn(payment_entry.name, [row.reference_name for row in doc.advances])
+
+		self.assertEqual(invoice.total_advance, sum(row.allocated_amount for row in invoice.advances))
+		self.assertEqual(invoice.outstanding_amount, invoice.grand_total - invoice.total_advance)
+
+		# advances are allocated again, not kept from the previous save
+		invoice.items[0].rate = 100
+		invoice.save()
+		self.assertEqual(sum(row.allocated_amount for row in invoice.advances), 100)
+		self.assertEqual((invoice.total_advance, invoice.outstanding_amount), (100, 0))
 
 	def test_taxes_merging_from_delivery_note(self):
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note

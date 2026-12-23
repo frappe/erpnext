@@ -88,6 +88,9 @@ class PutawayRule(Document):
 			)
 
 	def validate_capacity(self):
+		if self.disable:
+			return
+
 		stock_uom = frappe.db.get_value("Item", self.item_code, "stock_uom")
 		balance_qty = _get_stock_balance(self.item_code, self.warehouse, nowdate())
 
@@ -172,6 +175,7 @@ def _apply_putaway_rule(
 	company: str,
 	sync: str | bool | None = None,
 	purpose: str | None = None,
+	on_submit: bool = False,
 ):
 	"""Applies Putaway Rule on line items.
 
@@ -187,6 +191,22 @@ def _apply_putaway_rule(
 	sync = bool(sync and frappe.parse_json(sync))
 
 	items_not_accomodated, updated_table = [], []
+	row_doctype = "Stock Entry Detail" if doctype == "Stock Entry" else "Purchase Receipt Item"
+	qty_precision = frappe.get_precision(row_doctype, "qty")
+	stock_qty_precision = frappe.get_precision(
+		row_doctype, "transfer_qty" if doctype == "Stock Entry" else "stock_qty"
+	)
+
+	def is_pending(qty, stock_qty):
+		# A float residue such as 0.8 - 0.7 - 0.1 is zero in both UOMs; real qty shows in at least one
+		return flt(qty, qty_precision) > 0 or flt(stock_qty, stock_qty_precision) > 0
+
+	def get_row_stock_qty(qty, conversion_factor):
+		# Purchase Receipt rounds the qty before it sets the stock qty, Stock Entry does not
+		if doctype != "Stock Entry":
+			qty = flt(qty, qty_precision)
+		return flt(qty * conversion_factor, stock_qty_precision)
+
 	item_wise_rules = {}
 
 	for item in items:
@@ -202,15 +222,11 @@ def _apply_putaway_rule(
 		pending_qty, item_code = flt(item.qty), item.item_code
 		pending_stock_qty = pending_qty * item.conversion_factor
 		uom_must_be_whole_number = frappe.get_cached_value("UOM", item.uom, "must_be_whole_number")
+		warehouse = item.get("t_warehouse") or source_warehouse or item.get("warehouse")
 
-		if not pending_qty or not item_code:
+		if not is_pending(pending_qty, pending_stock_qty) or not item_code:
 			updated_table = add_row(
-				item,
-				pending_qty,
-				source_warehouse or item.warehouse,
-				updated_table,
-				serial_nos=serial_nos,
-				keep_rejected=True,
+				item, pending_qty, warehouse, updated_table, serial_nos=serial_nos, keep_rejected=True
 			)
 			continue
 
@@ -219,12 +235,6 @@ def _apply_putaway_rule(
 		at_capacity, rules = select_vacant_rules(item_wise_rules[item_code], source_warehouse)
 
 		if not rules:
-			warehouse = (
-				(source_warehouse or item.get("warehouse"))
-				if not item.get("t_warehouse")
-				else item.get("t_warehouse")
-			)
-
 			if at_capacity:
 				# rules available, but no free space
 				items_not_accomodated.append([item_code, pending_qty])
@@ -234,9 +244,9 @@ def _apply_putaway_rule(
 				)
 			continue
 
-		keep_rejected = True
+		keep_rejected, allocated_stock_qty = True, 0
 		for rule in rules:
-			if pending_stock_qty > 0 and rule.free_space:
+			if is_pending(pending_qty, pending_stock_qty) and rule.free_space:
 				stock_qty_to_allocate = (
 					flt(rule.free_space) if pending_stock_qty >= flt(rule.free_space) else pending_stock_qty
 				)
@@ -259,20 +269,28 @@ def _apply_putaway_rule(
 					keep_rejected=keep_rejected,
 				)
 				keep_rejected = False
+				allocated_stock_qty += get_row_stock_qty(qty_to_allocate, item.conversion_factor)
 
 				pending_stock_qty -= stock_qty_to_allocate
 				pending_qty -= qty_to_allocate
 				rule["free_space"] -= stock_qty_to_allocate
 
-				if pending_stock_qty <= 0:
+				if not is_pending(pending_qty, pending_stock_qty):
 					break
 
 		# if pending qty after applying all rules, add row without warehouse
-		if pending_stock_qty > 0:
+		if is_pending(pending_qty, pending_stock_qty):
 			items_not_accomodated.append([item.item_code, pending_qty])
+		else:
+			validate_rounding_shortfall(
+				item,
+				get_row_stock_qty(flt(item.qty), item.conversion_factor),
+				flt(allocated_stock_qty, stock_qty_precision),
+			)
 
 	if items_not_accomodated:
-		show_unassigned_items_message(items_not_accomodated)
+		# On submit the saved qty must not shrink, as the user never sees the rows change
+		show_unassigned_items_message(items_not_accomodated, throw=on_submit)
 
 	if updated_table and _items_changed(items, updated_table, doctype):
 		_split_bundles(updated_table, doctype, keep_original=not sync)
@@ -281,6 +299,17 @@ def _apply_putaway_rule(
 
 	if sync:  # sync with client side
 		return items
+
+
+def validate_rounding_shortfall(item, stock_qty, allocated_stock_qty):
+	"""Split rows, each rounded, can add up to less than the row's stock qty."""
+	if allocated_stock_qty < stock_qty:
+		frappe.throw(
+			_(
+				"Row #{0}: After rounding, the Putaway Rules can put away only {1} of the {2} stock qty of Item {3}. Change the qty or untick Apply Putaway Rule."
+			).format(item.idx, allocated_stock_qty, stock_qty, frappe.bold(item.item_code)),
+			title=_("Insufficient Capacity"),
+		)
 
 
 def _items_changed(old, new, doctype: str) -> bool:
@@ -465,7 +494,7 @@ def _slice_entries(entries, qtys, precision):
 	return slices
 
 
-def show_unassigned_items_message(items_not_accomodated):
+def show_unassigned_items_message(items_not_accomodated, throw=False):
 	msg = _("The following Items, having Putaway Rules, could not be accomodated:") + "<br><br>"
 	formatted_item_rows = ""
 
@@ -486,6 +515,9 @@ def show_unassigned_items_message(items_not_accomodated):
 		</table>
 	""".format(_("Item"), _("Unassigned Qty"), formatted_item_rows)
 
+	if throw:
+		frappe.throw(msg, title=_("Insufficient Capacity"), wide=True)
+
 	frappe.msgprint(msg, title=_("Insufficient Capacity"), is_minimizable=True, wide=True)
 
 
@@ -496,3 +528,51 @@ def get_serial_nos_to_allocate(serial_nos, to_allocate):
 		return "\n".join(allocated_serial_nos) if allocated_serial_nos else ""
 	else:
 		return ""
+
+
+def validate_putaway_capacity(doc):
+	"""Refuse a voucher that brings more stock into a warehouse than its Putaway Rule has space for."""
+	if not frappe.get_all("Putaway Rule", filters={"disable": 0}, limit=1):
+		return
+
+	# net, so stock that leaves and enters the same warehouse takes no space
+	net_qty = defaultdict(float)
+	for item_code, warehouse, qty in doc.get_stock_movements():
+		if warehouse:
+			net_qty[(item_code, warehouse)] += flt(qty)
+
+	precision = frappe.get_precision("Putaway Rule", "stock_capacity")
+	received_qty = {key: flt(qty, precision) for key, qty in net_qty.items() if flt(qty, precision) > 0}
+
+	for rule in get_enabled_putaway_rules(received_qty):
+		qty = received_qty[(rule.item_code, rule.warehouse)]
+		free_space = flt(_get_available_putaway_capacity(rule.name), precision)
+		if qty > free_space:
+			frappe.throw(_prepare_over_receipt_message(rule, qty, free_space), title=_("Over Receipt"))
+
+
+def get_enabled_putaway_rules(item_warehouses):
+	"""Enabled Putaway Rules of the (item, warehouse) pairs."""
+	if not item_warehouses:
+		return []
+
+	item_codes, warehouses = zip(*item_warehouses, strict=True)
+	rules = frappe.get_all(
+		"Putaway Rule",
+		filters={"item_code": ("in", item_codes), "warehouse": ("in", warehouses), "disable": 0},
+		fields=["name", "item_code", "warehouse"],
+	)
+	return [rule for rule in rules if (rule.item_code, rule.warehouse) in item_warehouses]
+
+
+def _prepare_over_receipt_message(rule, qty, free_space):
+	message = _("{0} qty of Item {1} is being received into Warehouse {2} with capacity {3}.").format(
+		frappe.bold(qty),
+		frappe.bold(rule.item_code),
+		frappe.bold(rule.warehouse),
+		frappe.bold(free_space),
+	)
+	message += "<br><br>"
+	rule_link = frappe.utils.get_link_to_form("Putaway Rule", rule.name)
+	message += _("Please adjust the qty or edit {0} to proceed.").format(rule_link)
+	return message

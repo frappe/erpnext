@@ -12,7 +12,7 @@ from dateutil.relativedelta import relativedelta
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
-from frappe.query_builder import Case, Order
+from frappe.query_builder import Case, CustomFunction, Order
 from frappe.query_builder.functions import Coalesce, CombineDatetime, Count, IfNull, Max, Min, Sum
 from frappe.utils import (
 	cint,
@@ -45,6 +45,7 @@ from erpnext.manufacturing.doctype.production_plan.work_order_quantities import 
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock.doctype.batch.batch import make_batch
 from erpnext.stock.doctype.item.item import get_item_defaults, validate_end_of_life
+from erpnext.stock.doctype.packed_item.packed_item import get_delivered_qty_of_packed_items
 from erpnext.stock.doctype.serial_no.serial_no import get_available_serial_nos, get_serial_nos
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 	StockReservation,
@@ -58,6 +59,25 @@ from erpnext.stock.utils import get_bin, get_latest_stock_qty_for_items, validat
 from erpnext.utilities.transaction_base import validate_uom_is_integer
 
 CONSUMPTION_PURPOSES = ("Manufacture", "Material Consumption for Manufacture")
+_SO_FIELDS = [
+	"item_code",
+	"name",
+	"stock_qty",
+	"stock_reserved_qty",
+	"warehouse",
+	"parent as voucher_no",
+	"parenttype as voucher_type",
+	"delivered_qty",
+	"conversion_factor",
+]
+_PACKED_ITEM_FIELDS = [
+	"item_code",
+	"name",
+	"qty",
+	"warehouse",
+	"parent as voucher_no",
+	"parenttype as voucher_type",
+]
 
 
 class OverProductionError(frappe.ValidationError):
@@ -212,9 +232,17 @@ class WorkOrder(Document):
 			return flt(self.qty) + flt(self.process_loss_qty)
 		return flt(self.qty)
 
-	def get_required_qty_for_target(self, required_qty):
+	def get_required_qty_for_target(self, required_qty, stock_uom=None):
+		"""Required qty of a row for the target qty, rounded up for a whole number UOM."""
+		from erpnext.stock.doctype.stock_entry.stock_entry import ceil_qty_if_uom_has_whole_number
+
 		extra_qty = self.target_qty - flt(self.qty)
-		return flt(required_qty) + flt(required_qty) * extra_qty / flt(self.qty)
+		if not extra_qty:
+			return flt(required_qty)
+
+		return ceil_qty_if_uom_has_whole_number(
+			flt(required_qty) + flt(required_qty) * extra_qty / flt(self.qty), stock_uom
+		)
 
 	@property
 	def secondary_items(self):
@@ -366,13 +394,10 @@ class WorkOrder(Document):
 			and not self.subcontracting_inward_order
 			and not self.production_plan_sub_assembly_item
 		):
-			warehouses = frappe.get_all(
-				"Sales Order Item",
-				filters={"parent": self.sales_order, "item_code": self.production_item},
-				pluck="warehouse",
-			)
+			so_items, packed_items = self.get_sales_order_rows(["warehouse"], ["warehouse"])
+			warehouses = [d.warehouse for d in so_items + packed_items if d.warehouse]
 
-			if self.fg_warehouse not in warehouses:
+			if warehouses and self.fg_warehouse not in warehouses:
 				frappe.throw(
 					_("Warehouse {0} is not allowed for Sales Order {1}, it should be {2}").format(
 						self.fg_warehouse, self.sales_order, warehouses[0]
@@ -706,18 +731,32 @@ class WorkOrder(Document):
 			self.wip_warehouse = frappe.get_cached_value("Company", self.company, "default_wip_warehouse")
 		if not self.fg_warehouse:
 			self.fg_warehouse = self.get_default_fg_warehouse()
+		self.set_default_source_warehouse()
 		if not self.scrap_warehouse:
 			self.scrap_warehouse = frappe.get_cached_value("Company", self.company, "default_scrap_warehouse")
 
+	def set_default_source_warehouse(self):
+		if not self.source_warehouse or self.has_bom_changed_without_source_warehouse():
+			self.source_warehouse = self.get_bom_warehouse("default_source_warehouse")
+
+	def has_bom_changed_without_source_warehouse(self):
+		previous = self.get_doc_before_save()
+		return bool(
+			previous
+			and not self.subcontracting_inward_order
+			and previous.bom_no != self.bom_no
+			and previous.source_warehouse == self.source_warehouse
+		)
+
 	def get_default_fg_warehouse(self):
 		return (
-			self.get_bom_target_warehouse()
+			self.get_bom_warehouse("default_target_warehouse")
 			or frappe.get_cached_value("Company", self.company, "default_fg_warehouse")
 			or self.get_production_item_warehouse()
 		)
 
-	def get_bom_target_warehouse(self):
-		warehouse = self.bom_no and frappe.get_cached_value("BOM", self.bom_no, "default_target_warehouse")
+	def get_bom_warehouse(self, fieldname):
+		warehouse = self.bom_no and frappe.get_cached_value("BOM", self.bom_no, fieldname)
 		if warehouse and frappe.get_cached_value("Warehouse", warehouse, "company") == self.company:
 			return warehouse
 
@@ -2149,6 +2188,7 @@ class WorkOrder(Document):
 		if not self.fg_warehouse:
 			self.fg_warehouse = self.get_default_fg_warehouse()
 
+		self.set_default_source_warehouse()
 		self.set_required_items()
 		self.set_work_order_operations()
 
@@ -2191,6 +2231,8 @@ class WorkOrder(Document):
 					if not d.operation:
 						d.operation = operation
 			else:
+				header = self.source_warehouse
+				is_user_pick = header != self.get_bom_warehouse("default_source_warehouse")
 				for item in sorted(item_dict.values(), key=lambda d: d["idx"] or float("inf")):
 					self.append(
 						"required_items",
@@ -2205,15 +2247,19 @@ class WorkOrder(Document):
 							"allow_alternative_item": item.allow_alternative_item,
 							"required_qty": item.qty,
 							"source_warehouse": (
-								self.source_warehouse
-								or item.source_warehouse
+								item.source_warehouse
+								or self.source_warehouse
 								or item.default_warehouse
 								or get_item_group_defaults(item.item_code, self.company).get(
 									"default_warehouse"
 								)
 							)
-							if not reset_source_warehouse
-							else self.source_warehouse,
+							# header wins if it is an inward order's customer warehouse or the user changed the BOM default
+							if not (
+								reset_source_warehouse
+								or (header and (self.subcontracting_inward_order or is_user_pick))
+							)
+							else header,
 							"include_item_in_manufacturing": item.include_item_in_manufacturing,
 							"operation_row_id": item.operation_row_id,
 						},
@@ -2508,10 +2554,12 @@ class WorkOrder(Document):
 	def validate_incoming_material_demand(self, incoming_qty_by_item):
 		"""Reject demand exceeding the pending requirement; callers must hold the
 		work order row lock (for_update=True)."""
-		required_by_item = {}
+		allowed_by_item = {}
 		uom_by_item = {}
 		for row in self.required_items:
-			required_by_item[row.item_code] = required_by_item.get(row.item_code, 0.0) + flt(row.required_qty)
+			allowed_by_item[row.item_code] = allowed_by_item.get(
+				row.item_code, 0.0
+			) + get_allowed_transfer_qty(row.required_qty, self, row.stock_uom)
 			uom_by_item.setdefault(row.item_code, row.stock_uom)
 
 		transferred = self._material_transfer_qty_by_item(is_return=0)
@@ -2520,11 +2568,11 @@ class WorkOrder(Document):
 		precision = frappe.get_precision("Work Order Item", "required_qty")
 
 		for item_code, incoming_qty in incoming_qty_by_item.items():
-			if item_code not in required_by_item:
+			if item_code not in allowed_by_item:
 				continue
 
 			pending = flt(
-				get_allowed_transfer_qty(required_by_item[item_code], self)
+				allowed_by_item[item_code]
 				- flt(transferred.get(item_code))
 				- flt(requested.get(item_code))
 				- flt(picked.get(item_code)),
@@ -3059,26 +3107,50 @@ class WorkOrder(Document):
 		)
 
 	def get_so_details(self):
-		filters = {"parent": self.sales_order, "item_code": self.production_item, "docstatus": 1}
-		if self.sales_order_item:
-			filters["name"] = self.sales_order_item
+		if frappe.db.get_value("Sales Order", self.sales_order, "status") == "Closed":
+			return []
 
-		return frappe.get_all(
+		so_items, packed_items = self.get_sales_order_rows(_SO_FIELDS, _PACKED_ITEM_FIELDS)
+		return so_items + self.set_packed_item_qty(packed_items)
+
+	def get_sales_order_rows(self, so_item_fields, packed_item_fields):
+		filters = {"parent": self.sales_order, "item_code": self.production_item, "docstatus": 1}
+		row = self.get_sales_order_row()
+		so_items = frappe.get_all(
 			"Sales Order Item",
-			filters=filters,
-			fields=[
-				"item_code",
-				"name",
-				"stock_qty",
-				"stock_reserved_qty",
-				"warehouse",
-				"parent as voucher_no",
-				"parenttype as voucher_type",
-				"delivered_qty",
-				"conversion_factor",
-			],
+			filters={**filters, "name": row} if row else filters,
+			fields=so_item_fields,
 			order_by="idx",
 		)
+		packed_items = frappe.get_all(
+			"Packed Item",
+			filters={**filters, "parenttype": "Sales Order"},
+			or_filters={"name": row, "parent_detail_docname": row} if row else None,
+			fields=packed_item_fields,
+			order_by="idx",
+		)
+		return so_items, packed_items
+
+	def get_sales_order_row(self):
+		if self.production_plan_item:
+			packed_item = frappe.db.get_value(
+				"Production Plan Item", self.production_plan_item, "sales_order_packed_item"
+			)
+			if packed_item:
+				return packed_item
+		return self.sales_order_item
+
+	def set_packed_item_qty(self, packed_items):
+		if not packed_items:
+			return packed_items
+
+		reserved = get_sre_reserved_qty_details_for_voucher("Sales Order", self.sales_order)
+		delivered_qty = get_delivered_qty_of_packed_items([d.name for d in packed_items])
+		for packed_item in packed_items:
+			packed_item.stock_qty = packed_item.qty
+			packed_item.stock_reserved_qty = flt(reserved.get(packed_item.name))
+			packed_item.delivered_qty = delivered_qty[packed_item.name]
+		return packed_items
 
 	def get_voucher_details(self, stock_entry):
 		vocher_detail_no = {}
@@ -3825,12 +3897,14 @@ def distribute_over_rows(rows, qty_by_item):
 	return qty_by_row
 
 
-def get_allowed_transfer_qty(required_qty, work_order=None):
+def get_allowed_transfer_qty(required_qty, work_order=None, stock_uom=None):
 	"""Required qty for the Work Order's target qty, plus the Transfer Extra Materials Percentage allowance."""
 	extra_pct = flt(
 		frappe.db.get_single_value("Manufacturing Settings", "transfer_extra_materials_percentage")
 	)
-	target_qty = work_order.get_required_qty_for_target(required_qty) if work_order else flt(required_qty)
+	target_qty = (
+		work_order.get_required_qty_for_target(required_qty, stock_uom) if work_order else flt(required_qty)
+	)
 	return target_qty + flt(required_qty) * extra_pct / 100
 
 
@@ -4230,11 +4304,15 @@ def _allocate_material_demand(work_order, fraction):
 	at the group's proportional share of the item's pending pool. Whole number UOMs
 	round up, within the item's rounded up total and its unrounded pending qty."""
 	required_by_item = {}
+	target_by_item = {}
 	covered_by_item = {}
 	required_by_group = {}
 	uom_by_item = {}
 	for row in work_order.required_items:
 		required_by_item[row.item_code] = required_by_item.get(row.item_code, 0.0) + flt(row.required_qty)
+		target_by_item[row.item_code] = target_by_item.get(
+			row.item_code, 0.0
+		) + work_order.get_required_qty_for_target(row.required_qty, row.stock_uom)
 		uom_by_item.setdefault(row.item_code, row.stock_uom)
 		covered_by_item.setdefault(row.item_code, flt(row.requested_qty) + flt(row.picked_qty))
 		covered_by_item[row.item_code] += flt(row.transferred_qty)
@@ -4243,8 +4321,8 @@ def _allocate_material_demand(work_order, fraction):
 
 	precision = frappe.get_precision("Work Order Item", "required_qty")
 	pending_pool = {
-		item_code: flt(required_qty - covered_by_item[item_code], precision)
-		for item_code, required_qty in required_by_item.items()
+		item_code: flt(target_qty - covered_by_item[item_code], precision)
+		for item_code, target_qty in target_by_item.items()
 	}
 
 	remaining_by_item = {
@@ -4334,20 +4412,21 @@ def get_reserved_qty_for_production(
 	"""Get total reserved quantity for any item in specified warehouse"""
 	wo = frappe.qb.DocType("Work Order")
 	wo_item = frappe.qb.DocType("Work Order Item")
+	stock_uom = frappe.get_cached_value("Item", item_code, "stock_uom")
+	round_up = cint(frappe.get_cached_value("UOM", stock_uom, "must_be_whole_number"))
+	required_qty = _target_required_qty(wo, wo_item, round_up)
 
 	if check_production_plan:
 		qty_field = wo_item.required_qty
 	else:
 		qty_field = Case()
-		qty_field = qty_field.when(
-			((wo.skip_transfer == 0) & (wo_item.transferred_qty > wo_item.required_qty)), 0.0
-		)
-		qty_field = qty_field.when(wo.skip_transfer == 0, wo_item.required_qty - wo_item.transferred_qty)
-		qty_field = qty_field.when(wo_item.consumed_qty > wo_item.required_qty, 0.0)
-		qty_field = qty_field.else_(wo_item.required_qty - wo_item.consumed_qty)
+		qty_field = qty_field.when((wo.skip_transfer == 0) & (wo_item.transferred_qty > required_qty), 0.0)
+		qty_field = qty_field.when(wo.skip_transfer == 0, required_qty - wo_item.transferred_qty)
+		qty_field = qty_field.when(wo_item.consumed_qty > required_qty, 0.0)
+		qty_field = qty_field.else_(required_qty - wo_item.consumed_qty)
 		# what Subcontracting Orders took over is their demand, not the Work Order's, even when they
 		# send what the Work Order already transferred
-		not_subcontracted = wo_item.required_qty - wo_item.subcontracted_qty
+		not_subcontracted = required_qty - wo_item.subcontracted_qty
 		qty_field = (
 			Case()
 			.when(not_subcontracted <= 0, 0.0)
@@ -4372,10 +4451,7 @@ def get_reserved_qty_for_production(
 	else:
 		query = query.where(
 			(wo.status.notin(["Stopped", "Completed", "Closed"]))
-			& (
-				(wo_item.required_qty > wo_item.transferred_qty)
-				| (wo_item.required_qty > wo_item.consumed_qty)
-			)
+			& ((required_qty > wo_item.transferred_qty) | (required_qty > wo_item.consumed_qty))
 			& ExistsCriterion(_earlier_operation_making_item(wo, wo_item)).negate()
 		)
 
@@ -4383,6 +4459,23 @@ def get_reserved_qty_for_production(
 		query = query.where(wo.production_plan.isin(non_completed_production_plans))
 
 	return query.run()[0][0] or 0.0
+
+
+def _target_required_qty(wo, wo_item, round_up):
+	"""Required qty for the Work Order's target qty, which includes lost qty it makes again.
+	A whole number UOM rounds it up, as `WorkOrder.get_required_qty_for_target` does."""
+	target_required_qty = wo_item.required_qty * (wo.qty + wo.process_loss_qty) / wo.qty
+	if round_up:
+		target_required_qty = CustomFunction("CEIL", ["qty"])(target_required_qty)
+
+	return (
+		Case()
+		.when(
+			(wo.complete_work_order_based_on == "Manufactured Qty") & (wo.process_loss_qty > 0),
+			target_required_qty,
+		)
+		.else_(wo_item.required_qty)
+	)
 
 
 def _earlier_operation_making_item(wo, wo_item):

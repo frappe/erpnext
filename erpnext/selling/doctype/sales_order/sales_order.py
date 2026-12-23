@@ -428,7 +428,7 @@ class SalesOrder(SellingController):
 							frappe.bold(
 								_("'Allow Multiple Sales Orders Against a Customer's Purchase Order'")
 							),
-							get_link_to_form("Selling Settings", "Selling Settings"),
+							get_link_to_form("Selling Settings", "Selling Settings", _("Selling Settings")),
 						)
 					)
 
@@ -635,11 +635,12 @@ class SalesOrder(SellingController):
 			"Unreconcile Payment",
 			"Unreconcile Payment Entries",
 		)
-		super().on_cancel()
-		super().update_prevdoc_status()
 		# Cannot cancel closed SO
 		if self.status == "Closed":
 			frappe.throw(_("Closed order cannot be cancelled. Unclose to cancel."))
+
+		super().on_cancel()
+		super().update_prevdoc_status()
 
 		self.delete_delivery_schedule_items()
 		self.check_nextdoc_docstatus()

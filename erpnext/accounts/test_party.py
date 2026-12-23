@@ -177,6 +177,19 @@ class PartyTestCase(ERPNextTestSuite):
 
 		self.assertEqual(party_details.selling_price_list, pos_price_list)
 
+	def test_currency_should_fall_back_to_the_pos_profile_currency(self):
+		pos_profile = make_pos_profile(currency="USD")
+		customer = self.create_customer().name
+
+		def currency(**kwargs):
+			return get_party_details(
+				party=customer, company="_Test Company", doctype="POS Invoice", **kwargs
+			).currency
+
+		self.assertEqual(currency(), "INR")
+		self.assertEqual(currency(pos_profile=pos_profile.name), "USD")
+		self.assertEqual(currency(pos_profile=pos_profile.name, currency="EUR"), "EUR")
+
 	def test_disabled_permitted_price_lists_should_clear_the_price_list(self):
 		permitted = [self.create_price_list(enabled=0), self.create_price_list(enabled=0)]
 		user = self.create_user_with_price_list_permissions(permitted)

@@ -65,6 +65,7 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 			"range5": 0.0,
 			"total_due": 200.0,
 			"future_amount": 0.0,
+			"draft_payment_amount": 0.0,
 			"sales_person": [],
 			"currency": si.currency,
 			"territory": customer_territory,
@@ -163,6 +164,7 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 			"range5": 0.0,
 			"total_due": 50.0,
 			"future_amount": 0.0,
+			"draft_payment_amount": 0.0,
 			"sales_person": [],
 			"currency": si.currency,
 			"territory": customer_territory,
@@ -187,6 +189,11 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 		rpt_output = report[1]
 		self.assertEqual(len(rpt_output), 1)
 		self.assertDictEqual(rpt_output[0], expected_data)
+
+		draft_payment = get_payment_entry(si.doctype, si.name, party_amount=20).insert()
+		expected_data.update({"draft_payment_amount": 20.0, "remaining_balance": 30.0})
+		self.assertDictEqual(execute(filters)[1][0], expected_data)
+		draft_payment.delete()
 
 		# invoice fully paid
 		pe = get_payment_entry(si.doctype, si.name).save().submit()

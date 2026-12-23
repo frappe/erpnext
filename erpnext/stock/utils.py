@@ -734,10 +734,12 @@ def add_additional_uom_columns(columns, result, include_uom, conversion_factors)
 
 	for row_idx, row in enumerate(result):
 		for convertible_col, data in convertible_column_map.items():
-			conversion_factor = conversion_factors.get(row.get("item_code")) or 1.0
+			conversion_factor = conversion_factors.get(row.get("item_code"))
 			for_type = data.for_type
 			value_before_conversion = row.get(convertible_col)
-			if for_type == "rate":
+			if not conversion_factor:
+				row[data.converted_col] = None
+			elif for_type == "rate":
 				row[data.converted_col] = flt(value_before_conversion) * conversion_factor
 			else:
 				row[data.converted_col] = flt(value_before_conversion) / conversion_factor

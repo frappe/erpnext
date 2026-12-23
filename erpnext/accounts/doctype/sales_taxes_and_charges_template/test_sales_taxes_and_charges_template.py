@@ -4,6 +4,7 @@ import unittest
 
 import frappe
 
+from erpnext.accounts.party import get_party_details
 from erpnext.tests.permission_test_utils import (
 	OTHER_COMPANY,
 	as_user,
@@ -70,6 +71,12 @@ class TestSalesTaxesandChargesTemplate(ERPNextTestSuite):
 			default = get_default_taxes_and_charges(TEMPLATE_DOCTYPE, company="_Test Company")
 		self.assertEqual(default["taxes_and_charges"], template)
 		self.assertTrue(default["taxes"])
+
+		# a party change with no Tax Rule falls back to the default
+		party_details = get_party_details(
+			"_Test Customer", company="_Test Company", doctype="Sales Invoice", fallback_tax_template=1
+		)
+		self.assertEqual(party_details.taxes_and_charges, template)
 
 	def test_get_default_taxes_and_charges_checks_another_companys_default(self):
 		from erpnext.controllers.accounts_controller import get_default_taxes_and_charges

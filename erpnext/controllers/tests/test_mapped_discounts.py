@@ -376,6 +376,7 @@ class TestMappedDiscounts(ERPNextTestSuite):
 			make_sales_invoice(discounted.name, frappe.as_json(invoice))
 
 		combined = self.combine(regular, discounted, mapper=SALES_INVOICE_FROM_ORDER, doctype="Sales Invoice")
+		combined.apply_discount_on = "Grand Total"
 		combined.is_cash_or_non_trade_discount = 1
 		with self.assertRaisesRegex(frappe.ValidationError, "cannot be combined"):
 			combined.save()

@@ -257,11 +257,10 @@ class TestSalesTeam(ERPNextTestSuite):
 		self.person.save()
 		self.assertFalse(self.person.enabled)
 
-	def test_group_sales_person_is_rejected(self):
+	def test_group_sales_person_is_allowed(self):
 		doc = self.make_transaction()
 		doc.sales_team[0].sales_person = self.make_person(is_group=1).name
-		with self.assertRaises(frappe.ValidationError):
-			doc.save()
+		doc.save()
 
 	def test_duplicate_sales_person_is_rejected(self):
 		doc = self.make_transaction()
