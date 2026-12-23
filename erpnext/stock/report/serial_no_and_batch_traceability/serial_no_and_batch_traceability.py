@@ -5,7 +5,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import CombineDatetime, Sum
+from frappe.query_builder.functions import Coalesce, CombineDatetime
 from frappe.utils import flt
 from pypika.terms import ExistsCriterion
 
@@ -461,19 +461,26 @@ class ReportData:
 		if not materials:
 			return []
 
-		produced_qty = self.get_produced_qty(work_order.name, min(row.entry_datetime for row in materials))
-
-		# each operation consumes an item for the whole work order qty, which over-production can exceed
+		goods = self.get_work_order_finished_goods(
+			work_order.name, min(row.entry_datetime for row in materials)
+		)
 		operations = self.get_job_card_operations({row.job_card for row in materials if row.job_card})
-		consumed_for_qty = defaultdict(float)
-		for _name, job_card, item_code, fg_completed_qty in {
-			(row.reference_name, row.job_card, row.item_code, row.fg_completed_qty) for row in materials
-		}:
-			consumed_for_qty[(operations.get(job_card), item_code)] += flt(fg_completed_qty)
+		# Count a consumption once per operation and item, even if it used several batches.
+		consumptions = defaultdict(dict)
+		for row in materials:
+			key = (operations.get(row.job_card), row.item_code)
+			consumptions[key][row.reference_name] = row
 
 		for material in materials:
 			key = (operations.get(material.job_card), material.item_code)
-			material.fg_completed_qty = max(consumed_for_qty[key], produced_qty)
+			eligible = [good for good in goods if good.made_on >= material.entry_datetime]
+			produced = sum(flt(good.qty) for good in eligible)
+			covered = sum(
+				flt(row.fg_completed_qty)
+				for row in consumptions[key].values()
+				if row.entry_datetime >= material.entry_datetime
+			)
+			material.fg_completed_qty = max(covered, produced)
 			material.qty = get_material_qty(material, sabb_data.qty)
 
 		return materials
@@ -510,21 +517,6 @@ class ReportData:
 		if work_order.production_item == sabb_data.item_code:
 			work_order.made_on = get_combine_datetime(manufacture.posting_date, manufacture.posting_time)
 			return work_order
-
-	def get_produced_qty(self, work_order, since):
-		"""Finished good qty the work order's Manufacture entries made since the datetime."""
-		stock_entry = frappe.qb.DocType("Stock Entry")
-		return flt(
-			frappe.qb.from_(stock_entry)
-			.select(Sum(stock_entry.fg_completed_qty))
-			.where(
-				(stock_entry.docstatus == 1)
-				& (stock_entry.purpose == "Manufacture")
-				& (stock_entry.work_order == work_order)
-				& (CombineDatetime(stock_entry.posting_date, stock_entry.posting_time) >= since)
-			)
-			.run()[0][0]
-		)
 
 	def get_material_rows(self, condition):
 		stock_entry = frappe.qb.DocType("Stock Entry")
@@ -626,24 +618,22 @@ class ReportData:
 
 		raw_key = (row.item_code, row.reference_name, row.serial_no, row.batch_no)
 		for fg_item in finished_goods:
-			key = (fg_item.item_code, fg_item.reference_name, None)
+			value = fg_item.serial_no or fg_item.batch_no
+			key = (fg_item.item_code, fg_item.reference_name, value)
 			if key in batch_details:
 				batch_details[key].raw_materials[raw_key] = row
 				continue
 
-			serial_no, batch_no = self.get_serial_batch_no(fg_item.serial_and_batch_bundle)
 			fg_item.update(
 				{
 					"work_order": work_order,
-					"serial_no": serial_no,
-					"batch_no": batch_no,
 					"indent": 0,
 					"raw_materials": frappe._dict({raw_key: row}),
 				}
 			)
 			batch_details[key] = fg_item
-			if serial_no or batch_no:
-				self.set_forward_data(serial_no or batch_no, fg_item.raw_materials)
+			if value:
+				self.set_forward_data(value, fg_item.raw_materials)
 
 	def get_work_order_finished_goods(self, work_order, since):
 		if not work_order:
@@ -652,6 +642,7 @@ class ReportData:
 		stock_entry = frappe.qb.DocType("Stock Entry")
 		stock_entry_detail = frappe.qb.DocType("Stock Entry Detail")
 		sabb = frappe.qb.DocType("Serial and Batch Bundle")
+		sabe = frappe.qb.DocType("Serial and Batch Entry")
 		production_item = frappe.db.get_value("Work Order", work_order, "production_item")
 
 		query = (
@@ -660,12 +651,16 @@ class ReportData:
 			.on(stock_entry.name == stock_entry_detail.parent)
 			.left_join(sabb)
 			.on(sabb.name == stock_entry_detail.serial_and_batch_bundle)
+			.left_join(sabe)
+			.on((sabe.parent == sabb.name) & (sabe.docstatus == 1))
 			.select(
 				stock_entry_detail.name,
 				stock_entry_detail.item_code,
 				stock_entry_detail.item_name,
-				stock_entry_detail.serial_and_batch_bundle,
-				stock_entry_detail.qty,
+				sabe.serial_no,
+				sabe.batch_no,
+				Coalesce(sabe.qty, stock_entry_detail.transfer_qty).as_("qty"),
+				CombineDatetime(stock_entry.posting_date, stock_entry.posting_time).as_("made_on"),
 				stock_entry_detail.parenttype.as_("reference_doctype"),
 				stock_entry_detail.parent.as_("reference_name"),
 				stock_entry_detail.t_warehouse.as_("warehouse"),
