@@ -3,7 +3,7 @@ import { ListHeader, ListHeaderCell, ListHeaderCellSort } from "frappe-ui/list";
 
 defineProps({
 	columns: { type: Array, required: true },
-	sort: { type: Object, required: true },
+	sort: { type: Object, default: null },
 });
 const emit = defineEmits(["sort"]);
 </script>
@@ -16,7 +16,7 @@ const emit = defineEmits(["sort"]);
 			</ListHeaderCell>
 			<ListHeaderCellSort
 				v-else
-				:direction="sort.field === column.field ? sort.dir : null"
+				:direction="sort?.field === column.field ? sort.dir : null"
 				:align="column.align"
 				@click="emit('sort', column.field)"
 			>

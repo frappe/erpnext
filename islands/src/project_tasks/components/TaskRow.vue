@@ -48,10 +48,12 @@ const can_add_subtask = computed(
 
 <template>
 	<!-- A button stretched over the row opens the task; controls sit above it with `relative`.
-	     It also takes the hover over the name, so it carries the title. -->
+	     It also takes the hover over the name, so it carries the title. `data-interactive` is
+	     what frappe-ui sets on a clickable row: the lines around it hide on hover. -->
 	<ListRow
 		ref="row"
 		:value="task.name"
+		data-interactive
 		class="group/row rounded-4 transition-colors duration-700"
 		:class="fresh ? 'bg-surface-gray-2' : 'hover:bg-surface-gray-1'"
 	>

@@ -18,7 +18,7 @@ const emit = defineEmits(["toggle"]);
 			<div class="flex min-w-0 flex-1 items-center gap-4">
 				<button
 					type="button"
-					class="flex min-w-0 items-center gap-1.5 rounded-4 text-left focus-visible:focus-ring"
+					class="flex min-w-0 items-center gap-2 rounded-4 text-left focus-visible:focus-ring"
 					:aria-expanded="expanded"
 					:title="title || label"
 					@click="emit('toggle')"

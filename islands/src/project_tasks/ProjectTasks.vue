@@ -10,7 +10,7 @@ import TaskGroup from "./components/TaskGroup.vue";
 import TaskListHeader from "./components/TaskListHeader.vue";
 import TaskRows from "./components/TaskRows.vue";
 import { grid, visible_columns } from "./lib/columns.js";
-import { DEFAULT_SORT, matches_search, next_sort, sorter } from "./lib/tasks.js";
+import { matches_search, next_sort, sorter } from "./lib/tasks.js";
 import { create_host_events } from "./host.js";
 import { provideTasks, useTaskEdits } from "./lib/context.js";
 import {
@@ -90,11 +90,11 @@ onBeforeUnmount(() => resize_observer?.disconnect());
 const columns = computed(() => visible_columns(data.value?.fields || [], width.value));
 const list_columns = computed(() => grid(columns.value));
 
-const sort = ref({ ...DEFAULT_SORT });
+const sort = ref(null);
 const sort_by = (field) => (sort.value = next_sort(sort.value, field));
 // changes for a new set of rows, not for an edit
 const view_key = computed(
-	() => `${props.group_by}|${props.search}|${sort.value.field}|${sort.value.dir}|${props.name}`
+	() => `${props.group_by}|${props.search}|${sort.value?.field}|${sort.value?.dir}|${props.name}`
 );
 
 const search_text = computed(() => props.search.trim().toLowerCase());
@@ -238,7 +238,7 @@ function toggle(group) {
 						:tasks="group.items"
 						:depths="group.depths"
 						:columns="columns"
-						:indent="20"
+						:indent="22"
 						:view_key="view_key"
 						:first="20"
 					/>

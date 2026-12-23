@@ -39,19 +39,21 @@ const SORTS = {
 	progress: { first: "desc", get: (task) => task.progress ?? null },
 };
 
-export const DEFAULT_SORT = { field: "exp_end_date", dir: "asc" };
+// the order while no column is sorted
+const DEFAULT_SORT = { field: "exp_end_date", dir: "asc" };
 
 /** Compare function for `sort`: Select fields by option order, empties last, ties by creation. */
 export function sorter(sort, options = {}) {
-	const spec = SORTS[sort.field];
-	const order = spec.select ? options[sort.field] || [] : null;
+	const { field, dir } = sort || DEFAULT_SORT;
+	const spec = SORTS[field];
+	const order = spec.select ? options[field] || [] : null;
 	const get = spec.select
 		? (task) => {
-				const position = order.indexOf(task[sort.field]);
-				return task[sort.field] && position >= 0 ? position : null;
+				const position = order.indexOf(task[field]);
+				return task[field] && position >= 0 ? position : null;
 		  }
 		: spec.get;
-	const sign = sort.dir === "asc" ? 1 : -1;
+	const sign = dir === "asc" ? 1 : -1;
 
 	return (a, b) => {
 		const x = get(a);
@@ -66,7 +68,9 @@ export function sorter(sort, options = {}) {
 	};
 }
 
+/** The sort after a click on a column: its first direction, the other one, then none (null). */
 export function next_sort(sort, field) {
-	if (sort.field !== field) return { field, dir: SORTS[field].first };
-	return { field, dir: sort.dir === "asc" ? "desc" : "asc" };
+	const { first } = SORTS[field];
+	if (sort?.field !== field) return { field, dir: first };
+	return sort.dir === first ? { field, dir: first === "asc" ? "desc" : "asc" } : null;
 }
