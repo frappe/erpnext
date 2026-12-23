@@ -1140,8 +1140,8 @@ def run_parallel_reposting():
 	if not in_configured_timeslot():
 		return
 
-	no_of_parallel_reposting = cint(
-		frappe.db.get_single_value("Stock Reposting Settings", "no_of_parallel_reposting")
+	no_of_parallel_reposting = frappe.db.get_single_value(
+		"Stock Reposting Settings", "no_of_parallel_reposting"
 	)
 	if no_of_parallel_reposting < 1:
 		no_of_parallel_reposting = 4
