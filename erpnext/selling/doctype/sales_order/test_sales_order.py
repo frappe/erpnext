@@ -94,6 +94,116 @@ class TestSalesOrder(ERPNextTestSuite):
 		dn.submit()
 		self.assertEqual(reserved_qty(group), 0)
 
+	def test_group_warehouse_order_counts_for_the_warehouses_under_it(self):
+		group = "_Test Warehouse Group - _TC"
+		child = "_Test Warehouse Group-C1 - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target=child, qty=10, rate=100)
+		make_sales_order(item_code=item, qty=10, warehouse=group)
+
+		# the stock is promised: the next order on the child or on the group has nothing left
+		for warehouse in (child, group):
+			so = make_sales_order(item_code=item, qty=1, warehouse=warehouse, do_not_submit=True)
+			self.assertEqual(so.items[0].projected_qty, 0)
+
+	def test_group_warehouse_purchase_order_is_shared_by_auto_reorder(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+		from erpnext.stock.reorder_item import _reorder_item
+
+		children = ["_Test Warehouse Group-C1 - _TC", "_Test Warehouse Group-C2 - _TC"]
+		levels = [
+			{
+				"warehouse": warehouse,
+				"warehouse_reorder_level": 5,
+				"warehouse_reorder_qty": 10,
+				"material_request_type": "Purchase",
+			}
+			for warehouse in children
+		]
+		# 10 bought on the group cover one child, whichever comes first, and 20 cover both
+		for ordered_qty, requested_qty in ((10, [10]), (20, [])):
+			item = make_item(properties={"is_stock_item": 1, "reorder_levels": levels}).name
+			create_purchase_order(item_code=item, qty=ordered_qty, warehouse="_Test Warehouse Group - _TC")
+			requested = [
+				row
+				for material_request in _reorder_item() or []
+				for row in material_request.items
+				if row.item_code == item
+			]
+			self.assertEqual([row.qty for row in requested], requested_qty)
+			self.assertTrue(all(row.warehouse in children for row in requested))
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"validate_selling_price": 1})
+	def test_group_warehouse_order_is_priced_against_the_stock_under_it(self):
+		group = "_Test Warehouse Group - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target="_Test Warehouse Group-C1 - _TC", qty=10, rate=100)
+		make_stock_entry(item_code=item, target="_Test Warehouse Group-C2 - _TC", qty=10, rate=200)
+
+		so = make_sales_order(item_code=item, qty=1, rate=160, warehouse=group, do_not_submit=True)
+		self.assertEqual(so.items[0].valuation_rate, 150)
+		self.assertEqual(so.items[0].gross_profit, 10)
+
+		so.items[0].rate = 140
+		self.assertRaisesRegex(frappe.ValidationError, "Selling rate for item .* is lower than its", so.save)
+
+	def test_group_warehouse_order_is_picked_under_the_group_first(self):
+		group = "_Test Warehouse Group - _TC"
+		child = "_Test Warehouse Group-C1 - _TC"
+		outside = "_Test Warehouse - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target=outside, qty=10, rate=100)
+		make_stock_entry(item_code=item, target=child, qty=3, rate=100)
+
+		pick_list = create_pick_list(make_sales_order(item_code=item, qty=4, warehouse=group).name)
+		pick_list.insert()
+		# the stock under the group first, the rest from where it is
+		self.assertEqual(
+			[(row.warehouse, row.qty) for row in pick_list.locations], [(child, 3), (outside, 1)]
+		)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"enable_stock_reservation": 1, "auto_reserve_stock": 1}
+	)
+	def test_group_warehouse_order_is_produced_under_the_group(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+
+		group = "_Test Warehouse Group - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		bom = make_bom(item=item, raw_materials=[make_item(properties={"is_stock_item": 1}).name])
+		so = make_sales_order(item_code=item, qty=2, warehouse=group)
+		row = {"item_code": item, "pending_qty": 2, "bom": bom.name, "warehouse": group, "description": item}
+		row["sales_order_item"] = so.items[0].name
+
+		# the target is left to be chosen, and has to be a leaf under the order's group
+		work_order = frappe.get_doc(
+			"Work Order", make_work_orders(json.dumps({"items": [row]}), so.name, so.company)[0]
+		)
+		self.assertFalse(work_order.fg_warehouse)
+		for warehouse, error in (
+			(group, "is a group warehouse"),
+			("_Test Warehouse - _TC", "is not allowed"),
+			("_Test Warehouse Group-C1 - _TC", None),
+		):
+			work_order.reload()
+			work_order.update({"fg_warehouse": warehouse, "wip_warehouse": "_Test Warehouse - _TC"})
+			if error:
+				self.assertRaisesRegex(frappe.ValidationError, error, work_order.save)
+			else:
+				work_order.save()
+
+	def test_group_warehouse_row_is_added_from_update_items(self):
+		group = "_Test Warehouse Group - _TC"
+		so = make_sales_order(item_code=make_item().name, qty=4, warehouse=group)
+		rows = [
+			{"item_code": so.items[0].item_code, "qty": 4, "rate": 100, "docname": so.items[0].name},
+			{"item_code": make_item().name, "qty": 1, "rate": 100, "warehouse": group},
+		]
+		update_child_qty_rate("Sales Order", json.dumps(rows), so.name)
+
+		so.reload()
+		self.assertEqual(so.items[1].warehouse, group)
+
 	def test_group_warehouse_is_refused_for_a_bundle_row(self):
 		component = make_item(properties={"is_stock_item": 1}).name
 		bundle = make_item(properties={"is_stock_item": 0}).name
@@ -1415,15 +1525,6 @@ class TestSalesOrder(ERPNextTestSuite):
 			update_child_qty_rate,
 			"Sales Order",
 			get_trans_item("_Test Warehouse 2 - _TC1"),
-			so.name,
-		)
-
-		self.assertRaisesRegex(
-			frappe.ValidationError,
-			"_Test Warehouse Group - _TC.* of item .*_Test Item 2.* is a group warehouse",
-			update_child_qty_rate,
-			"Sales Order",
-			get_trans_item("_Test Warehouse Group - _TC"),
 			so.name,
 		)
 
