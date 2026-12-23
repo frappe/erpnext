@@ -979,12 +979,12 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 		self.pos_profile.allow_partial_payment = 1
 		self.pos_profile.save()
 
-		part_paid_sale = create_pos_invoice(rate=100, do_not_submit=1)
+		part_paid_sale = create_pos_invoice(pos_profile=self.pos_profile.name, rate=100, do_not_submit=1)
 		part_paid_sale.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 50})
 		part_paid_sale.save().submit()
 		self.assertEqual(part_paid_sale.outstanding_amount, 50)
 
-		written_off_sale = create_pos_invoice(rate=100, do_not_submit=1)
+		written_off_sale = create_pos_invoice(pos_profile=self.pos_profile.name, rate=100, do_not_submit=1)
 		# the POS form sets the write-off from the flag
 		written_off_sale.write_off_outstanding_amount_automatically = 1
 		written_off_sale.write_off_amount = 0.5
