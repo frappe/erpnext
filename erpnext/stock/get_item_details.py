@@ -318,7 +318,7 @@ def maintain_same_rate_enabled(ctx: ItemDetailsCtx, doc) -> bool:
 
 
 def has_rate_write_access(parenttype: str) -> bool:
-	item_meta = frappe.get_meta(frappe.get_meta(parenttype).get_field("items").options)
+	item_meta = frappe.get_meta(f"{parenttype} Item")
 	permlevel = item_meta.get_field("rate").permlevel
 	return not permlevel or permlevel in item_meta.get_permlevel_access("write", parenttype)
 
