@@ -4,6 +4,7 @@ import frappe
 from frappe import _
 from frappe.query_builder.functions import IfNull
 from frappe.utils import flt
+from pypika import Case
 
 from .serial_batch import get_entry_target
 
@@ -16,6 +17,7 @@ def get_remaining_components(doc, sources):
 	se = frappe.qb.DocType("Stock Entry")
 	item = frappe.qb.DocType("Stock Entry Detail")
 	part = frappe.qb.DocType("Serial and Batch Entry")
+	product = frappe.qb.DocType("Item")
 	entries = list({entry for entry, _target in sources})
 	manufacture = se.name.isin(entries)
 	recovery = se.source_stock_entry.isin(entries)
@@ -29,6 +31,8 @@ def get_remaining_components(doc, sources):
 		frappe.qb.from_(se)
 		.join(item)
 		.on(item.parent == se.name)
+		.join(product)
+		.on(product.name == item.item_code)
 		.join(part)
 		.on(part.parent == item.serial_and_batch_bundle)
 		.select(
@@ -42,7 +46,10 @@ def get_remaining_components(doc, sources):
 			part.qty,
 			part.fg_serial_no,
 			part.fg_batch_no,
-			part.incoming_rate,
+			Case()
+			.when((product.has_serial_no == 1) & (product.use_serial_no_wise_valuation == 0), item.basic_rate)
+			.else_(part.incoming_rate)
+			.as_("incoming_rate"),
 		)
 		.where(
 			(se.docstatus == 1)
