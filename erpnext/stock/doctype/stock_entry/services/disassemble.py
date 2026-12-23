@@ -12,13 +12,14 @@ from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import get_combine_datetime
 
+from .disassembly_components import allocate_components, get_remaining_components
 from .manufacturing import (
 	get_bom_items,
 	get_production_item_details,
 	get_secondary_item_qty,
 	get_secondary_items,
 )
-from .serial_batch import get_entry_target, split_bundle_entries
+from .serial_batch import split_bundle_entries
 from .stock_entry_base import BaseStockEntry
 
 
@@ -630,13 +631,15 @@ class DisassembleStockEntry(BaseStockEntry):
 				for target, qty in get_fg_targets(serial_nos, batches).items():
 					sources[(self.doc.source_stock_entry, target)] += qty
 
-		mapped = get_mapped_materials([self.doc.source_stock_entry])
+		components = get_remaining_components(self.doc, sources)
 		made = get_fg_targets_made([self.doc.source_stock_entry])
 		for row, source_row in rows:
 			if not row.is_finished_item:
 				self._apply_bundle_to_disassembly_row(
-					row, source_row, bundle_data, used, sources, mapped, made
+					row, source_row, bundle_data, used, sources, components, made
 				)
+
+		validate_returned_serial_parts(components, sources)
 
 	def get_serial_batches_used_by_earlier_disassemblies(self) -> frappe._dict:
 		"""Serial nos and batch qty by source warehouse that submitted disassemblies of the source entry
@@ -684,7 +687,7 @@ class DisassembleStockEntry(BaseStockEntry):
 		return used
 
 	def _apply_bundle_to_disassembly_row(
-		self, row, source_row, bundle_data, used, sources=None, mapped=None, made=None
+		self, row, source_row, bundle_data, used, sources=None, components=None, made=None
 	):
 		source_warehouse = source_row.s_warehouse or source_row.t_warehouse
 		key = (source_row.item_code, source_warehouse, self.doc.source_stock_entry)
@@ -698,10 +701,10 @@ class DisassembleStockEntry(BaseStockEntry):
 			batch_nos=self._get_source_batches(source_row, source_bundle, row, used_batch_qty),
 			serial_nos=self._get_source_serial_nos(source_row, source_bundle, used.serial_nos),
 		)
-		if row.t_warehouse and sources:
-			consumed = {self.doc.source_stock_entry: available}
-			pools = get_component_pools(row.item_code, sources, mapped, consumed, made, self.doc.name)
-			serial_nos, batches = self.give_back_components(row, sources, pools, available)
+		if row.t_warehouse and sources and row.item_code in components:
+			serial_nos, batches = self.give_back_components(
+				row, sources, components[row.item_code], made, available, source_warehouse
+			)
 		else:
 			serial_nos, batches = self.pick_serial_batch(row, available.batch_nos, available.serial_nos)
 			self._set_serial_batch_bundle_for_disassembly_row(row, serial_nos, batches)
@@ -847,7 +850,8 @@ class DisassembleStockEntry(BaseStockEntry):
 					sources[source] += qty
 
 		entries = {entry for entry, _target in sources}
-		mapped, made = get_mapped_materials(entries), get_fg_targets_made(entries)
+		components = get_remaining_components(self.doc, sources)
+		made = get_fg_targets_made(entries)
 		for row in self.doc.items:
 			if row.is_finished_item:
 				continue
@@ -856,15 +860,15 @@ class DisassembleStockEntry(BaseStockEntry):
 			if not (materials := available_materials.get(key)):
 				continue
 
-			if row.t_warehouse and sources:
+			if row.t_warehouse and row.item_code in components:
 				available = frappe._dict(batch_nos=materials.batch_details, serial_nos=materials.serial_nos)
-				consumed = {entry: get_consumed_material(entry, row.item_code, data) for entry in entries}
-				pools = get_component_pools(row.item_code, sources, mapped, consumed, made, self.doc.name)
-				self.give_back_components(row, sources, pools, available)
+				self.give_back_components(row, sources, components[row.item_code], made, available)
 			else:
 				self._set_serial_batch_bundle_for_disassembly_row(
 					row, *self.get_oldest_serial_batch(row, materials.batch_details, materials.serial_nos)
 				)
+
+		validate_returned_serial_parts(components, sources)
 
 	def _apply_finished_good_bundle(self, row, available_materials, left):
 		"""Take apart the finished goods picked, if the work order made them in any warehouse, else the
@@ -896,78 +900,24 @@ class DisassembleStockEntry(BaseStockEntry):
 		_deduct_consumed_material_qty(left, taken)
 		return serial_nos, batches
 
-	def give_back_components(self, row, sources, pools, available):
-		"""For each finished good taken apart, give back its share of the row: the raw materials its Manufacture
-		entry mapped to it, then the ones the entry left unmapped; then the oldest available for the rest.
-
-		A part is mapped to the finished good it came out of when that is known: the Manufacture entry mapped
-		it or made only that finished good, or only one finished good is taken apart.
-		"""
-		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
-		left = frappe._dict(batch_nos=dict(available.batch_nos), serial_nos=set(available.serial_nos))
-		targets = {target for _entry, target in sources}
-		known_target = next(iter(targets)) if len(targets) == 1 else None
-		batch_parts, serial_parts = [], []
-		fg_qty, shared_fg_qty, shared_qty = sum(sources.values()), 0, 0
-		for (entry, target), entry_fg_qty in sources.items():
-			# shares of a running total, so they add up to the row
-			shared_fg_qty += entry_fg_qty
-			qty = flt(get_running_share(row, shared_fg_qty / fg_qty) - shared_qty, precision)
-			shared_qty = flt(shared_qty + qty, precision)
-			serial_qty = round(int(row.transfer_qty) * shared_fg_qty / fg_qty) - len(serial_parts)
-
-			for material, part_target in (
-				(pools.mapped.get((entry, target)), target),
-				(pools.unmapped.get(entry), pools.unmapped_targets.get(entry) or known_target),
-			):
-				if not material:
-					continue
-
-				batches, serial_nos = self.take_material(material, left, qty, serial_qty)
-				batch_parts += [(batch_no, batch_qty, part_target) for batch_no, batch_qty in batches.items()]
-				serial_parts += [(serial_no, part_target) for serial_no in serial_nos]
-				qty = flt(qty - sum(batches.values()), precision)
-				serial_qty -= len(serial_nos)
-
-		left_qty = flt(
-			row.transfer_qty - sum(batch_qty for _batch_no, batch_qty, _target in batch_parts), precision
+	def give_back_components(self, row, sources, parts, made, available, warehouse=None):
+		units = get_whole_number_units(row)
+		selected = allocate_components(
+			row, parts, sources, made, available, warehouse, units[1] if units else None
 		)
-		for batch_no, batch_qty in self._collect_available_batches(left.batch_nos, left_qty).items():
-			batch_parts.append((batch_no, batch_qty, known_target))
-
-		left_serial_nos = [serial_no for serial_no in available.serial_nos if serial_no in left.serial_nos]
-		serial_parts += [
-			(serial_no, known_target)
-			for serial_no in left_serial_nos[: int(row.transfer_qty) - len(serial_parts)]
-		]
-
-		serial_nos = [serial_no for serial_no, _target in serial_parts]
+		batch_parts, serial_parts = [], []
 		batches = defaultdict(float)
-		for batch_no, batch_qty, _target in batch_parts:
-			batches[batch_no] = flt(batches[batch_no] + batch_qty, precision)
+		for part, qty, target in selected:
+			if part.serial_no:
+				serial_parts.append((part.serial_no, target))
+			if part.batch_no:
+				batch_parts.append((part.batch_no, qty, target))
+				batches[part.batch_no] += qty
 
+		serial_nos = [serial_no for serial_no, _ in serial_parts]
 		self._set_serial_batch_bundle_for_disassembly_row(row, serial_nos, batches)
 		map_parts_to_finished_goods(row.serial_and_batch_bundle, batch_parts, serial_parts)
 		return serial_nos, batches
-
-	def take_material(self, material, left, qty, serial_qty):
-		"""Take up to the qty and serial qty from the material, as far as it is still available."""
-		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
-		batches = self._collect_available_batches(
-			{
-				batch_no: min(batch_qty, left.batch_nos.get(batch_no, 0))
-				for batch_no, batch_qty in material.batch_nos.items()
-			},
-			qty,
-		)
-		for batch_no, batch_qty in batches.items():
-			left.batch_nos[batch_no] = flt(left.batch_nos[batch_no] - batch_qty, precision)
-			material.batch_nos[batch_no] = flt(material.batch_nos[batch_no] - batch_qty, precision)
-
-		serial_nos = [serial_no for serial_no in material.serial_nos if serial_no in left.serial_nos]
-		serial_nos = serial_nos[: max(serial_qty, 0)]
-		left.serial_nos.difference_update(serial_nos)
-		return batches, serial_nos
 
 	def _collect_available_batches(self, batch_details, transfer_qty):
 		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
@@ -1018,6 +968,18 @@ class DisassembleStockEntry(BaseStockEntry):
 			)
 
 
+def validate_returned_serial_parts(components, sources):
+	"""A finished serial is taken apart in full."""
+	for parts in components.values():
+		for part in parts:
+			if part.qty and part.fg_serial_no and (part.name, part.target) in sources:
+				frappe.throw(
+					_(
+						"Some parts mapped to {0} would be left behind. Take the finished goods apart together."
+					).format(frappe.bold(part.fg_serial_no))
+				)
+
+
 def get_available_materials(work_order, stock_entry_doc=None, data=None) -> dict:
 	if data is None:
 		data = get_stock_entry_data(work_order, stock_entry_doc=stock_entry_doc)
@@ -1036,15 +998,6 @@ def get_empty_material(row) -> frappe._dict:
 	return frappe._dict(
 		{"item_details": row, "batch_details": defaultdict(float), "qty": 0, "serial_nos": []}
 	)
-
-
-def get_running_share(row, ratio) -> float:
-	"""The ratio of the row's qty, in whole units when its UOM takes whole numbers only."""
-	qty = flt(row.transfer_qty) * ratio
-	if whole_number_units := get_whole_number_units(row):
-		unit = whole_number_units[1]
-		return round(qty / unit) * unit
-	return qty
 
 
 def get_finished_goods_left(item_code, data) -> frappe._dict:
@@ -1121,50 +1074,6 @@ def get_fg_targets(serial_nos, batches) -> dict:
 	return {("fg_batch_no", batch_no): qty for batch_no, qty in batches.items()}
 
 
-def get_mapped_materials(entries) -> dict:
-	"""Raw material serial / batch nos that Manufacture entries mapped to their finished goods, by entry and
-	item, then by finished good."""
-	if not entries:
-		return {}
-
-	sed = frappe.qb.DocType("Stock Entry Detail")
-	sabb = frappe.qb.DocType("Serial and Batch Bundle")
-	sabe = frappe.qb.DocType("Serial and Batch Entry")
-	rows = (
-		frappe.qb.from_(sed)
-		.inner_join(sabb)
-		.on(sed.serial_and_batch_bundle == sabb.name)
-		.inner_join(sabe)
-		.on(sabb.name == sabe.parent)
-		.select(
-			sed.parent,
-			sed.item_code,
-			sabe.serial_no,
-			sabe.batch_no,
-			sabe.qty,
-			sabe.fg_serial_no,
-			sabe.fg_batch_no,
-		)
-		.where(
-			sed.parent.isin(list(entries))
-			& (sed.is_finished_item == 0)
-			& (IfNull(sed.s_warehouse, "") != "")
-			& (IfNull(sed.t_warehouse, "") == "")
-			& (sabb.docstatus == 1)
-			& ((IfNull(sabe.fg_serial_no, "") != "") | (IfNull(sabe.fg_batch_no, "") != ""))
-		)
-		.orderby(sed.idx)
-		.orderby(sabe.idx)
-	).run(as_dict=True)
-
-	mapped = defaultdict(dict)
-	for row in rows:
-		material = mapped[(row.parent, row.item_code)].setdefault(get_entry_target(row), get_empty_part())
-		add_part(material, row.batch_no, abs(flt(row.qty)), row.serial_no)
-
-	return mapped
-
-
 def get_fg_targets_made(entries) -> dict:
 	"""Finished good serial nos, or batch nos when they have none, that each Manufacture entry made."""
 	if not entries:
@@ -1196,100 +1105,6 @@ def get_fg_targets_made(entries) -> dict:
 	return made
 
 
-def get_component_pools(item_code, sources, mapped, consumed, made, disassembly) -> frappe._dict:
-	"""The item's raw materials that each Manufacture entry mapped to a finished good taken apart, less
-	what other disassemblies gave back for it, and the ones it left unmapped, which all went into its
-	finished good when it made only one."""
-	given_back = get_parts_given_back(item_code, {target for _entry, target in sources}, disassembly)
-	pools = frappe._dict(mapped={}, unmapped={}, unmapped_targets={})
-	for entry, target in sources:
-		by_target = mapped.get((entry, item_code), {})
-		if target in by_target:
-			pools.mapped[(entry, target)] = take_out_part(
-				copy_part(by_target[target]), given_back.get(target)
-			)
-
-		if entry not in pools.unmapped:
-			unmapped = copy_part(consumed.get(entry) or get_empty_part())
-			for material in by_target.values():
-				for batch_no, qty in material.batch_nos.items():
-					unmapped.batch_nos[batch_no] = unmapped.batch_nos.get(batch_no, 0) - qty
-				unmapped.serial_nos = [
-					serial_no for serial_no in unmapped.serial_nos if serial_no not in material.serial_nos
-				]
-			pools.unmapped[entry] = unmapped
-			if len(made.get(entry, ())) == 1:
-				pools.unmapped_targets[entry] = target
-
-	return pools
-
-
-def get_parts_given_back(item_code, targets, disassembly) -> dict:
-	"""Serial / batch nos of the item that other submitted disassemblies gave back, by the finished good
-	they came out of."""
-	values = defaultdict(list)
-	for fg_field, value in targets:
-		values[fg_field].append(value)
-
-	sed = frappe.qb.DocType("Stock Entry Detail")
-	se = frappe.qb.DocType("Stock Entry")
-	sabe = frappe.qb.DocType("Serial and Batch Entry")
-	rows = (
-		frappe.qb.from_(sed)
-		.inner_join(se)
-		.on(se.name == sed.parent)
-		.inner_join(sabe)
-		.on(sabe.parent == sed.serial_and_batch_bundle)
-		.select(sabe.serial_no, sabe.batch_no, sabe.qty, sabe.fg_serial_no, sabe.fg_batch_no)
-		.where(
-			(se.purpose == "Disassemble")
-			& (se.docstatus == 1)
-			& (se.name != disassembly)
-			& (sed.item_code == item_code)
-			& (IfNull(sed.t_warehouse, "") != "")
-			& (
-				sabe.fg_serial_no.isin(values["fg_serial_no"] or [""])
-				| sabe.fg_batch_no.isin(values["fg_batch_no"] or [""])
-			)
-		)
-	).run(as_dict=True)
-
-	given_back = defaultdict(get_empty_part)
-	for row in rows:
-		add_part(given_back[get_entry_target(row)], row.batch_no, abs(flt(row.qty)), row.serial_no)
-
-	return given_back
-
-
-def take_out_part(material, part):
-	"""The material without the part."""
-	if part:
-		for batch_no, qty in part.batch_nos.items():
-			material.batch_nos[batch_no] = max(material.batch_nos.get(batch_no, 0) - qty, 0)
-		material.serial_nos = [
-			serial_no for serial_no in material.serial_nos if serial_no not in part.serial_nos
-		]
-
-	return material
-
-
-def get_empty_part() -> frappe._dict:
-	return frappe._dict(batch_nos=defaultdict(float), serial_nos=[])
-
-
-def copy_part(material) -> frappe._dict:
-	return frappe._dict(
-		batch_nos=defaultdict(float, material.batch_nos), serial_nos=list(material.serial_nos)
-	)
-
-
-def add_part(material, batch_no, qty, serial_no=None):
-	if batch_no:
-		material.batch_nos[batch_no] += qty
-	if serial_no:
-		material.serial_nos.append(serial_no)
-
-
 def map_parts_to_finished_goods(bundle_name, batch_parts, serial_parts):
 	"""Map the entries of a component bundle to the finished goods its parts came out of."""
 	if not bundle_name or not any(part[-1] for part in batch_parts + serial_parts):
@@ -1313,20 +1128,6 @@ def map_parts_to_finished_goods(bundle_name, batch_parts, serial_parts):
 			]
 
 	split_bundle_entries(bundle_name, parts_by_entry)
-
-
-def get_consumed_material(entry, item_code, data) -> frappe._dict:
-	"""Qty of each batch, and the serial nos, of a component that a Manufacture entry consumed."""
-	consumed = frappe._dict(batch_nos=defaultdict(float), serial_nos=[])
-	for row in get_rows_once(data):
-		if row.name == entry and row.item_code == item_code and row.s_warehouse:
-			for batch_no in row.batch_nos or ([row.batch_no] if row.batch_no else []):
-				consumed.batch_nos[batch_no] += get_batch_qty_of_row(row, batch_no)
-			consumed.serial_nos += [
-				serial_no for serial_no in row.serial_nos or [] if serial_no not in consumed.serial_nos
-			]
-
-	return consumed
 
 
 def get_rows_once(data):
