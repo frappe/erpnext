@@ -321,9 +321,18 @@ class AssetValueAdjustment(Document):
 		else:
 			asset.value_adjustment_amount = flt(asset.value_adjustment_amount) + flt(difference_amount)
 
-		asset.value_after_depreciation += flt(difference_amount)
+		if self.adjusts_default_finance_book(asset):
+			asset.value_after_depreciation += flt(difference_amount)
+
 		asset.db_update()
 		return asset
+
+	def adjusts_default_finance_book(self, asset):
+		if not asset.calculate_depreciation:
+			return True
+
+		default_book = asset.finance_books[asset.get_default_finance_book_idx() or 0]
+		return cstr(default_book.finance_book) == cstr(self.finance_book)
 
 	def get_adjusted_salvage_value_amount(self, row, difference_amount):
 		return flt((difference_amount * row.salvage_value_percentage) / 100)
