@@ -278,7 +278,9 @@ class PurchaseReceipt(BuyingController):
 		from erpnext.stock.doctype.putaway_rule.putaway_rule import _apply_putaway_rule
 
 		if self.get("items") and self.apply_putaway_rule and not self.get("is_return"):
-			_apply_putaway_rule(self.doctype, self.get("items"), self.company)
+			_apply_putaway_rule(
+				self.doctype, self.get("items"), self.company, on_submit=self._action == "submit"
+			)
 
 	def validate(self):
 		self.validate_posting_time()
