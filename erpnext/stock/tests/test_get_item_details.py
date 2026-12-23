@@ -838,24 +838,60 @@ class TestGetItemDetail(ERPNextTestSuite):
 
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 0})
 	def test_mapped_row_keeps_source_rate_the_user_cannot_write(self):
-		from frappe.custom.doctype.property_setter.property_setter import make_property_setter
-
 		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 
-		for fieldname in ("price_list_rate", "discount_percentage", "discount_amount", "rate"):
-			make_property_setter("Delivery Note Item", fieldname, "permlevel", 1, "Int")
-		self.addCleanup(frappe.clear_cache, doctype="Delivery Note Item")
-
+		user = self.make_user_without_rate_access("Delivery Note Item")
 		first_so = make_sales_order(price_list_rate=2000, discount_percentage=10)
 		second_so = make_sales_order(price_list_rate=2000, discount_percentage=10)
-		user = make_fenced_user("_test_rate_permlevel_user@example.com", ["Stock User", "Sales User"])
 
 		with as_user(user):
 			dn = make_delivery_note(first_so.name).insert()
 			dn = make_delivery_note(second_so.name, target_doc=dn).save()
 
 		self.assertEqual([row.rate for row in dn.items], [1800, 1800])
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 0})
+	def test_mapped_row_keeps_the_rate_of_the_document_it_was_mapped_from(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_invoice
+
+		user = self.make_user_without_rate_access("Sales Invoice Item")
+		dns = []
+		for _ in range(2):
+			dn = make_delivery_note(make_sales_order(rate=1800).name)
+			dn.items[0].rate = 1700
+			dns.append(dn.insert().submit())
+
+		with as_user(user):
+			si = make_sales_invoice(dns[0].name).insert()
+			si = make_sales_invoice(dns[1].name, target_doc=si).save()
+
+		self.assertEqual([row.rate for row in si.items], [1700, 1700])
+
+	def test_return_row_keeps_source_rate_the_user_cannot_write(self):
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		user = self.make_user_without_rate_access("Delivery Note Item")
+		dn = create_delivery_note(rate=1800)
+
+		with as_user(user):
+			return_dn = make_sales_return(dn.name).insert()
+			return_dn.process_item_selection(item_idx=1)
+
+		self.assertEqual(return_dn.items[0].rate, 1800)
+
+	def make_user_without_rate_access(self, item_doctype):
+		from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+		for fieldname in ("price_list_rate", "discount_percentage", "discount_amount", "rate"):
+			make_property_setter(item_doctype, fieldname, "permlevel", 1, "Int")
+		self.addCleanup(frappe.clear_cache, doctype=item_doctype)
+		return make_fenced_user(
+			"_test_rate_permlevel_user@example.com", ["Stock User", "Sales User", "Accounts User"]
+		)
 
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 1})
 	def test_delivery_note_to_sales_invoice_keeps_item_rates(self):
