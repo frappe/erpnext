@@ -1498,6 +1498,54 @@ class TestGetItemDetail(ERPNextTestSuite):
 		ctx.update(currency="EUR", conversion_rate=90)
 		self.assertEqual(get_price_list_currency_and_exchange_rate(ctx).plc_conversion_rate, 90)
 
+	def test_apply_price_list_returns_currency_when_exchange_rate_is_missing(self):
+		"""The form needs the new price list currency to show the exchange rate field."""
+		from erpnext.stock.get_item_details import apply_price_list
+
+		frappe.db.delete("Currency Exchange", {"from_currency": "EUR", "to_currency": "INR"})
+		frappe.db.delete("Currency Exchange", {"from_currency": "INR", "to_currency": "EUR"})
+		price_list = frappe.get_doc(
+			{"doctype": "Price List", "price_list_name": "_Test EUR Selling", "currency": "EUR", "selling": 1}
+		).insert()
+		self.make_item_price("_Test Item", price_list.name, 100)
+
+		def apply(price_list_currency, plc_conversion_rate):
+			return apply_price_list(
+				frappe._dict(
+					doctype="Sales Order",
+					company="_Test Company",
+					customer="_Test Customer",
+					currency="INR",
+					conversion_rate=1,
+					price_list=price_list.name,
+					price_list_currency=price_list_currency,
+					plc_conversion_rate=plc_conversion_rate,
+					transaction_date=today(),
+					ignore_pricing_rule=1,
+					items=[
+						frappe._dict(
+							doctype="Sales Order Item",
+							parenttype="Sales Order",
+							item_code="_Test Item",
+							uom="_Test UOM",
+							stock_uom="_Test UOM",
+							conversion_factor=1,
+							qty=1,
+						)
+					],
+				)
+			)
+
+		# the price list was just changed from an INR one, so the form has cleared the rate
+		result = apply("INR", "")
+		self.assertEqual(result["parent"].price_list_currency, "EUR")
+		self.assertEqual(result["parent"].plc_conversion_rate, 0)
+		self.assertIsNone(result["children"][0].get("price_list_rate"))
+
+		# the user types the rate
+		result = apply("EUR", 0.5)
+		self.assertEqual(result["children"][0].price_list_rate, 50)
+
 	def test_apply_price_list_keeps_normalised_transaction_type_for_rows(self):
 		"""A row in `items` must not replace the context's transaction type, which the
 		Pricing Rule query uses as a column name."""
