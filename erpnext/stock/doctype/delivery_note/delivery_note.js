@@ -349,21 +349,12 @@ erpnext.stock.DeliveryNoteController = class DeliveryNoteController extends (
 			}
 		}
 
-<<<<<<< HEAD
-		if (doc.docstatus == 1 && doc.status === "Closed" && this.frm.has_perm("submit")) {
-=======
 		// after every Create button, as the group is hidden if it is still empty here
 		if (doc.docstatus == 1 && !doc.is_return && doc.status != "Closed") {
 			this.frm.page.set_inner_btn_group_as_primary(__("Create"));
 		}
 
-		if (
-			doc.docstatus == 1 &&
-			doc.status === "Closed" &&
-			this.frm.has_perm("submit") &&
-			!doc.items.every((item) => item.closed)
-		) {
->>>>>>> 9d8f741 (fix: show the create menu on a delivery note when sales invoice is its only button (#72569))
+		if (doc.docstatus == 1 && doc.status === "Closed" && this.frm.has_perm("submit")) {
 			this.frm.add_custom_button(
 				__("Reopen"),
 				function () {
