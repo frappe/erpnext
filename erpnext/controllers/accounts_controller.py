@@ -2535,7 +2535,10 @@ class AccountsController(TransactionBase):
 			for item in self.get("items"):
 				if item.get("discount_amount") and item.get("discount_account"):
 					discount_amount = item.discount_amount * item.qty
-					income_account = self.get_item_income_account(item, deferred_return_items)
+					# Deferred revenue recognises only the net amount; the discount is offset in income
+					income_account = item.income_account
+					if self.reverses_discount_in_deferred_revenue(item, deferred_return_items):
+						income_account = item.deferred_revenue_account
 
 					account_currency = get_account_currency(item.discount_account)
 					gl_entries.append(
