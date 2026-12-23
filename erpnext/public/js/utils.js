@@ -1030,9 +1030,9 @@ erpnext.utils.update_child_items = function (opts) {
 						if (!r.exc) {
 							if (this.doc.conversion_factor == r.message.conversion_factor) return;
 
-							const docname = this.doc.docname;
+							const name = this.doc.name;
 							dialog.fields_dict.trans_items.df.data.some((doc) => {
-								if (doc.docname == docname) {
+								if (doc.name == name) {
 									doc.conversion_factor = r.message.conversion_factor;
 									dialog.fields_dict.trans_items.grid.refresh();
 									return true;
