@@ -95,6 +95,21 @@ class TestStockEntry(FrappeTestCase):
 		entry.save()
 		self.assertEqual(entry.items[0].cost_center, "_Test Cost Center 2 - _TC")
 
+	def test_group_warehouse_error_names_warehouse_and_item(self):
+		se = make_stock_entry(
+			item_code="_Test Item",
+			target="_Test Warehouse Group - _TC",
+			qty=1,
+			basic_rate=100,
+			do_not_submit=True,
+		)
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"_Test Warehouse Group - _TC.* of item .*_Test Item.* is a group warehouse",
+			se.submit,
+		)
+
 	def test_stock_entry_qty(self):
 		item_code = "_Test Item 2"
 		warehouse = "_Test Warehouse - _TC"
