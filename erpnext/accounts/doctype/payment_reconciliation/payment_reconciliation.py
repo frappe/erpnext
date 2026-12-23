@@ -634,10 +634,31 @@ class PaymentReconciliation(Document):
 				return
 
 		self.validate_allocation()
+		self.set_difference_amounts()
 		self.reconcile_allocations()
 		msgprint(_("Successfully Reconciled"))
 
 		self.get_unreconciled_entries()
+
+	def set_difference_amounts(self):
+		exchange_rates = self.get_invoice_exchange_map(self.allocation, self.allocation)
+		for row in self.allocation:
+			payment_rate = exchange_rates.get(row.reference_name)
+			if row.reference_type == "Journal Entry":
+				payment_rate = frappe.db.get_value(
+					"Journal Entry Account",
+					{"name": row.reference_row, "parent": row.reference_name},
+					"exchange_rate",
+				)
+
+			row.exchange_rate = exchange_rates.get(row.invoice_number)
+			row.difference_amount = self.get_difference_amount(
+				{"exchange_rate": flt(payment_rate) or 1},
+				{"exchange_rate": row.exchange_rate, "invoice_type": row.invoice_type},
+				row.allocated_amount,
+			)
+			if row.difference_amount and row.difference_account:
+				erpnext.require_permission("Account", row.difference_account)
 
 	def get_payment_details(self, row, dr_or_cr):
 		payment_details = frappe._dict(
