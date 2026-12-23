@@ -507,19 +507,38 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 	if not active_rules and not known_rules:
 		return []
 
-	coverage = []
-	for rule in frappe.get_docs(
+	rules = frappe.get_docs(
 		"Pricing Rule", filters={"name": ("in", known_rules.union(active_rules)), "mixed_conditions": 1}
-	):
+	)
+	variant_templates = {}
+	if any(rule.apply_on == "Item Code" and not rule.apply_rule_on_other for rule in rules):
+		item_codes = {
+			row.get("item_code") for row in rows if row.get("item_code") and not row.get("is_free_item")
+		}
+		variant_templates = dict(
+			frappe.get_all(
+				"Item",
+				filters={"name": ("in", item_codes), "variant_of": ("is", "set")},
+				fields=["name", "variant_of"],
+				as_list=True,
+			)
+		)
+
+	def matches_coverage(row, field, values):
+		value = row.get(field)
+		return value in values or (field == "item_code" and variant_templates.get(value, value) in values)
+
+	coverage = []
+	for rule in rules:
 		if rule.apply_rule_on_other or rule.apply_on not in apply_on_dict:
 			continue
 		field = frappe.scrub(rule.apply_on)
-		values = get_pricing_rule_items(rule)
+		values = set(get_pricing_rule_items(rule))
 		# A row can contribute to the mixed total even when a different rule wins on that row.
 		if (
 			check_all_mixed_groups
 			or rule.name in known_rules
-			or any(row.get(field) in values for row in edited_rows)
+			or any(matches_coverage(row, field, values) for row in edited_rows)
 		):
 			coverage.append((field, values))
 	if not coverage:
@@ -530,7 +549,7 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 	for row in rows:
 		if not row.get("item_code") or row.get("is_free_item") or row.get("name") in priced_names:
 			continue
-		if not any(row.get(field) in values for field, values in coverage):
+		if not any(matches_coverage(row, field, values) for field, values in coverage):
 			continue
 		if any(row.get(field) for field in source_fields):
 			continue

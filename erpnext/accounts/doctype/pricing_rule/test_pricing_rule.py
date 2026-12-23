@@ -373,6 +373,51 @@ class TestPricingRule(ERPNextTestSuite):
 		details = get_item_details(args)
 		self.assertEqual(details.get("discount_percentage"), 17.5)
 
+	def test_mixed_item_rule_refresh_covers_variants_of_a_listed_template(self):
+		from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule
+		from erpnext.controllers.item_variant import create_variant
+
+		template = "_Test Variant Item"
+		variant = create_variant(template, {"Test Size": "Small"}).insert(ignore_if_duplicate=True).name
+		item = make_item("Mixed Variant Companion", {"is_stock_item": 0}).name
+		mixed_rule = make_item_pricing_rule(
+			items=[{"item_code": template}, {"item_code": item}],
+			mixed_conditions=1,
+			min_qty=2,
+			discount_percentage=5,
+		)
+		order = frappe.get_doc(
+			doctype="Sales Order", company="_Test Company", currency="INR", transaction_date=today()
+		)
+		for code in (item, variant):
+			order.append(
+				"items",
+				{
+					"name": code,
+					"item_code": code,
+					"uom": frappe.get_cached_value("Item", code, "stock_uom"),
+					"qty": 2,
+					"stock_qty": 2,
+					"price_list_rate": 100,
+				},
+			)
+
+		def reprice(row):
+			args = order.as_dict()
+			args["items"] = [{**row.as_dict(), "child_docname": row.name}]
+			return apply_pricing_rule(args, doc=order.as_dict())
+
+		selected, sibling = order.items
+		details = {row.name: row for row in reprice(selected)}
+		self.assertEqual(frappe.parse_json(details[sibling.name].pricing_rules), [mixed_rule.name])
+		self.assertEqual(details[sibling.name].discount_percentage, 5)
+
+		# The mixed rule should trigger a refresh even when another rule wins for the edited variant.
+		variant_rule = make_item_pricing_rule(variant, has_priority=1, priority="2", discount_percentage=10)
+		details = {row.name: row for row in reprice(sibling)}
+		self.assertEqual(frappe.parse_json(details[sibling.name].pricing_rules), [variant_rule.name])
+		self.assertEqual(frappe.parse_json(details[selected.name].pricing_rules), [mixed_rule.name])
+
 	def test_pricing_rule_with_template_and_its_variant(self):
 		if not frappe.db.exists("Item", "Test Variant PRT"):
 			variant = frappe.new_doc("Item")
