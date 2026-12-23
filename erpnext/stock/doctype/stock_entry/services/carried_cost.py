@@ -248,3 +248,14 @@ def validate_consumption_cancel(doc):
 			),
 			title=_("Cost Carried Forward"),
 		)
+
+
+def validate_consumption_account_change(doc):
+	if carrying_entries := get_carrying_entries(doc.name):
+		frappe.throw(
+			_("Cannot change the Difference Account because {0} carries the cost of {1} from it.").format(
+				", ".join(get_link_to_form("Stock Entry", name) for name in carrying_entries),
+				doc.name,
+			),
+			title=_("Cost Carried Forward"),
+		)

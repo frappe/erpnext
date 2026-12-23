@@ -16,6 +16,8 @@ MAX_VOUCHERS_PER_REPOST = 50
 
 HANDLED_VOUCHER_STATUSES = ("Reposted", "Skipped")
 
+STOCK_VOUCHER_TYPES = ("Purchase Receipt", "Stock Entry")
+
 
 class RepostAccountingLedger(Document):
 	# begin: auto-generated types
@@ -159,7 +161,7 @@ class RepostAccountingLedger(Document):
 			doc = frappe.get_doc(x.voucher_type, x.voucher_no)
 			if doc.doctype in ["Payment Entry", "Journal Entry"]:
 				gle_map = doc.build_gl_map()
-			elif doc.doctype == "Purchase Receipt":
+			elif doc.doctype in STOCK_VOUCHER_TYPES:
 				inventory_account_map = doc.get_inventory_account_map()
 				gle_map = doc.get_gl_entries(inventory_account_map)
 			else:
@@ -390,8 +392,8 @@ def _repost_vouchers(doc, delete_cancelled_entries: bool | int | None):
 	if doc.doctype in ["Sales Invoice", "Purchase Invoice"]:
 		_repost_invoices(doc, delete_cancelled_entries)
 
-	elif doc.doctype == "Purchase Receipt":
-		_repost_purchase_receipt(doc, delete_cancelled_entries)
+	elif doc.doctype in STOCK_VOUCHER_TYPES:
+		_repost_stock_voucher(doc, delete_cancelled_entries)
 
 	elif doc.doctype in ["Payment Entry", "Journal Entry"]:
 		_repost_pe_je(doc, delete_cancelled_entries)
@@ -413,13 +415,13 @@ def _repost_invoices(invoice_doc, delete_cancelled_entries):
 	invoice_doc.make_gl_entries()
 
 
-def _repost_purchase_receipt(receipt_doc, delete_cancelled_entries):
+def _repost_stock_voucher(stock_doc, delete_cancelled_entries):
 	if not delete_cancelled_entries:
-		receipt_doc.docstatus = 2
-		receipt_doc.make_gl_entries_on_cancel(from_repost=True)
+		stock_doc.docstatus = 2
+		stock_doc.make_gl_entries_on_cancel(from_repost=True)
 
-	receipt_doc.docstatus = 1
-	receipt_doc.make_gl_entries(from_repost=True)
+	stock_doc.docstatus = 1
+	stock_doc.make_gl_entries(from_repost=True)
 
 
 def _repost_pe_je(entry_doc, delete_cancelled_entries):

@@ -22,6 +22,10 @@ from frappe.utils import (
 
 import erpnext
 from erpnext.accounts.default_accounts import COST_OF_GOODS_SOLD, STOCK_ADJUSTMENT, get_default_account
+from erpnext.accounts.doctype.repost_accounting_ledger.repost_accounting_ledger import (
+	validate_docs_for_voucher_types,
+)
+from erpnext.accounts.services.taxes import validate_account_head, validate_account_is_not_party_account
 from erpnext.buying.utils import check_on_hold_or_closed_status
 from erpnext.controllers.taxes_and_totals import init_landed_taxes_and_totals
 from erpnext.manufacturing.doctype.bom.bom import (
@@ -49,7 +53,7 @@ from erpnext.stock.utils import (
 	validate_warehouse_company,
 )
 
-from .services.carried_cost import CarriedCost
+from .services.carried_cost import CarriedCost, validate_consumption_account_change
 from .services.disassemble import DisassembleStockEntry
 from .services.manufacturing import (
 	DuplicateEntryForWorkOrderError,
@@ -603,6 +607,8 @@ class StockEntry(StockController, SubcontractingInwardController):
 			"GL Entry",
 			"Stock Ledger Entry",
 			"Repost Item Valuation",
+			"Repost Accounting Ledger",
+			"Repost Accounting Ledger Items",
 			"Serial and Batch Bundle",
 			"Quality Inspection",
 		)
@@ -623,6 +629,41 @@ class StockEntry(StockController, SubcontractingInwardController):
 	def on_update(self):
 		super().on_update()
 		self.set_serial_and_batch_bundle()
+
+	def on_update_after_submit(self):
+		# without perpetual inventory a repost would reverse the ledger and book nothing in its place
+		if not cint(erpnext.is_perpetual_inventory_enabled(self.company)):
+			return
+
+		child_tables = {"items": ("expense_account",), "additional_costs": ()}
+		if self.check_if_fields_updated(fields_to_check=[], child_tables=child_tables):
+			self.validate_for_repost()
+			self.repost_accounting_entries()
+
+	def validate_for_repost(self):
+		validate_docs_for_voucher_types(["Stock Entry"])
+		self.validate_difference_account()
+		for row in self.items:
+			validate_account_head(row.idx, row.expense_account, self.company, _("Difference"))
+			validate_account_is_not_party_account(row.idx, row.expense_account, _("Difference"))
+
+		if self.is_difference_account_changed():
+			self.validate_difference_account_is_not_booked_elsewhere()
+
+	def is_difference_account_changed(self):
+		accounts = {row.name: row.expense_account for row in self.get_doc_before_save().items}
+		return any(accounts.get(row.name) != row.expense_account for row in self.items)
+
+	def validate_difference_account_is_not_booked_elsewhere(self):
+		"""Other vouchers book against the accounts of these rows. A repost of this entry leaves those as is."""
+		if self.asset_repair:
+			frappe.throw(
+				_(
+					"Cannot change the Difference Account because Asset Repair {0} is booked against it"
+				).format(get_link_to_form("Asset Repair", self.asset_repair))
+			)
+
+		validate_consumption_account_change(self)
 
 	def validate_job_card_fg_item(self):
 		if not self.job_card:

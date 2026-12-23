@@ -1,6 +1,7 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+from collections import defaultdict
 from unittest.mock import patch
 
 from frappe.permissions import add_user_permission, remove_user_permission
@@ -703,6 +704,75 @@ class TestStockEntry(ERPNextTestSuite):
 		)
 
 		self.assertTrue(frappe.db.exists("GL Entry", {"voucher_type": "Stock Entry", "voucher_no": mr.name}))
+
+	def make_submitted_manufacture_entry(self, raw_material_account):
+		make_stock_entry(item_code="_Test Item", target="Stores - TCP1", qty=5, basic_rate=100)
+		entry = make_stock_entry(
+			company="_Test Company with perpetual inventory", purpose="Manufacture", do_not_save=True
+		)
+		entry.items = []
+		entry.append(
+			"items",
+			{
+				"item_code": "_Test Item",
+				"s_warehouse": "Stores - TCP1",
+				"qty": 5,
+				"expense_account": raw_material_account,
+			},
+		)
+		entry.append(
+			"items",
+			{
+				"item_code": "_Test FG Item",
+				"t_warehouse": "Stores - TCP1",
+				"qty": 5,
+				"is_finished_item": 1,
+				"expense_account": "Stock Adjustment - TCP1",
+			},
+		)
+		entry.set_stock_entry_type()
+		entry.insert()
+		entry.submit()
+		entry.reload()
+		return entry
+
+	def get_ledger_balances(self, entry):
+		balances = defaultdict(float)
+		for row in frappe.get_all(
+			"GL Entry",
+			filters={"voucher_no": entry.name, "is_cancelled": 0},
+			fields=["account", "debit", "credit"],
+		):
+			balances[row.account] += row.debit - row.credit
+		return dict(balances)
+
+	def test_change_of_difference_account_after_submit_reposts_ledger(self):
+		entry = self.make_submitted_manufacture_entry("Miscellaneous Expenses - TCP1")
+		amount = entry.items[0].amount
+		booked = {"Miscellaneous Expenses - TCP1": amount, "Stock Adjustment - TCP1": -amount}
+		self.assertEqual(self.get_ledger_balances(entry), booked)
+
+		entry.items[0].expense_account = "Stock Adjustment - TCP1"
+		entry.save()
+		self.assertEqual(self.get_ledger_balances(entry), {})
+
+		# the entry has no active ledger now, and must still get one
+		entry.reload()
+		entry.items[0].expense_account = "Miscellaneous Expenses - TCP1"
+		entry.save()
+		self.assertEqual(self.get_ledger_balances(entry), booked)
+
+		entry.reload()
+		entry.cancel()
+		self.assertEqual(self.get_ledger_balances(entry), {})
+
+	def test_invalid_difference_account_is_rejected_after_submit(self):
+		entry = self.make_submitted_manufacture_entry("Miscellaneous Expenses - TCP1")
+		for account in (None, "Stock Adjustment - _TC", "Expenses - TCP1", "Debtors - TCP1"):
+			with self.subTest(account=account):
+				entry.reload()
+				entry.items[0].expense_account = account
+				self.assertRaises(frappe.ValidationError, entry.save)
 
 	def test_material_issue_gl_entry(self):
 		company = frappe.db.get_value("Warehouse", "Stores - TCP1", "company")
