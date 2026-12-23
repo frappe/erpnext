@@ -540,6 +540,81 @@
            },
            "isCustomVueComponent": true,
            "visibilityCondition": "{{ !loaded && !loadFailed }}"
+          },
+          {
+           "baseStyles": {
+            "alignItems": "center",
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": "12px",
+            "justifyContent": "center",
+            "padding": "64px 0px",
+            "width": "100%"
+           },
+           "blockName": "Load failed",
+           "children": [
+            {
+             "baseStyles": {
+              "alignItems": "center",
+              "background": "var(--surface-gray-2)",
+              "borderRadius": "9999px",
+              "display": "flex",
+              "justifyContent": "center",
+              "padding": "12px"
+             },
+             "blockName": "Icon circle",
+             "children": [
+              {
+               "blockName": "Icon",
+               "children": [],
+               "classes": [
+                "size-6",
+                "text-ink-gray-5"
+               ],
+               "componentId": "span-homefail-account",
+               "componentName": "Icon",
+               "componentProps": {
+                "icon": "lucide-cloud-off"
+               }
+              }
+             ],
+             "componentId": "div-homefailicon-account",
+             "componentName": "div",
+             "originalElement": "div"
+            },
+            {
+             "baseStyles": {
+              "color": "var(--ink-gray-7)"
+             },
+             "blockName": "TextBlock",
+             "children": [],
+             "componentId": "TextBlock-homefailtitle-account",
+             "componentName": "TextBlock",
+             "componentProps": {
+              "fontSize": "text-base",
+              "tag": "span",
+              "text": "{{ __('We could not load this page') }}"
+             }
+            },
+            {
+             "baseStyles": {
+              "color": "var(--ink-gray-5)"
+             },
+             "blockName": "TextBlock",
+             "children": [],
+             "componentId": "TextBlock-homefailtext-account",
+             "componentName": "TextBlock",
+             "componentProps": {
+              "fontSize": "text-sm",
+              "tag": "span",
+              "text": "{{ __('Please check your connection and try again.') }}"
+             }
+            }
+           ],
+           "componentId": "div-homefail-account",
+           "componentName": "div",
+           "originalElement": "div",
+           "visibilityCondition": "{{ loadFailed && !loaded }}"
           }
          ],
          "componentId": "div-2ph5cn879",

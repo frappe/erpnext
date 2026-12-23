@@ -148,6 +148,9 @@
            "originalElement": "div"
           }
          ],
+         "classes": [
+          "portal-doc-header"
+         ],
          "componentId": "div-8anrxom2o",
          "componentName": "div",
          "originalElement": "div"
@@ -521,6 +524,27 @@
                        "blockName": "ListCell",
                        "children": [
                         {
+                         "blockName": "Phone label",
+                         "children": [
+                          {
+                           "blockName": "TextBlock",
+                           "componentId": "TextBlock-2iwdwppnj-label",
+                           "componentName": "TextBlock",
+                           "componentProps": {
+                            "fontSize": "text-sm",
+                            "tag": "span",
+                            "text": "{{ __('Quantity') }}"
+                           }
+                          }
+                         ],
+                         "classes": [
+                          "portal-cell-label"
+                         ],
+                         "componentId": "div-9y67onknc-label",
+                         "componentName": "div",
+                         "originalElement": "div"
+                        },
+                        {
                          "baseStyles": {
                           "color": "var(--ink-gray-7)",
                           "fontFeatureSettings": "'tnum'",
@@ -551,6 +575,27 @@
                        },
                        "blockName": "ListCell",
                        "children": [
+                        {
+                         "blockName": "Phone label",
+                         "children": [
+                          {
+                           "blockName": "TextBlock",
+                           "componentId": "TextBlock-lxh78ks1u-label",
+                           "componentName": "TextBlock",
+                           "componentProps": {
+                            "fontSize": "text-sm",
+                            "tag": "span",
+                            "text": "{{ __('Rate') }}"
+                           }
+                          }
+                         ],
+                         "classes": [
+                          "portal-cell-label"
+                         ],
+                         "componentId": "div-ygq8imdhq-label",
+                         "componentName": "div",
+                         "originalElement": "div"
+                        },
                         {
                          "baseStyles": {
                           "alignItems": "flex-end",
@@ -612,6 +657,27 @@
                        "blockName": "ListCell",
                        "children": [
                         {
+                         "blockName": "Phone label",
+                         "children": [
+                          {
+                           "blockName": "TextBlock",
+                           "componentId": "TextBlock-ycd8w4wn4-label",
+                           "componentName": "TextBlock",
+                           "componentProps": {
+                            "fontSize": "text-sm",
+                            "tag": "span",
+                            "text": "{{ __('Amount') }}"
+                           }
+                          }
+                         ],
+                         "classes": [
+                          "portal-cell-label"
+                         ],
+                         "componentId": "div-11rg8p01x-label",
+                         "componentName": "div",
+                         "originalElement": "div"
+                        },
+                        {
                          "baseStyles": {
                           "color": "var(--ink-gray-7)",
                           "fontFeatureSettings": "'tnum'",
@@ -650,7 +716,9 @@
                 }
                ],
                "classes": [
-                "list-gap-3.5"
+                "list-gap-3.5",
+                "portal-items",
+                "portal-items-3"
                ],
                "componentId": "List-y4uy290yv",
                "componentName": "List",
@@ -1407,7 +1475,8 @@
           },
           {
            "baseStyles": {
-            "color": "var(--ink-gray-7)"
+            "color": "var(--ink-gray-7)",
+            "textAlign": "center"
            },
            "blockName": "TextBlock",
            "componentId": "TextBlock-nftqtn",
@@ -1420,7 +1489,8 @@
           },
           {
            "baseStyles": {
-            "color": "var(--ink-gray-5)"
+            "color": "var(--ink-gray-5)",
+            "textAlign": "center"
            },
            "blockName": "TextBlock",
            "componentId": "TextBlock-nfcqtn",

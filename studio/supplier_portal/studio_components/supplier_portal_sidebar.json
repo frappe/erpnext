@@ -308,6 +308,23 @@
     "componentName": "div",
     "originalElement": "div",
     "visibilityCondition": "{{ notificationsOpen }}"
+   },
+   {
+    "blockName": "Phone navigation",
+    "componentEvents": {
+     "notifications": {
+      "action": "Run Script",
+      "script": "toggleNotifications()"
+     }
+    },
+    "componentId": "PortalMobileNav-sidebar",
+    "componentName": "PortalMobileNav",
+    "componentProps": {
+     "account": "{{ user.supplier }}",
+     "menu": "{{ userMenuOptions }}",
+     "unreadCount": "{{ notifications.unreadCount }}"
+    },
+    "isCustomVueComponent": true
    }
   ],
   "componentId": "div-r5ko8bl0d",

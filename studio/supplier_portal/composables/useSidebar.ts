@@ -92,11 +92,6 @@ const CSS = `
 
 /* Cross-reference rows on the detail pages: keyboard focus, like the fold arrow. */
 .portal-link:focus-visible { outline: 2px solid var(--outline-gray-3); outline-offset: 2px; border-radius: 2px; }
-
-/* A drawer has no edge to fold at. */
-@media (max-width: 640px) {
-	.portal-sidebar-edge, .portal-sidebar-arrow { display: none; }
-}
 `
 
 function injectStyle(): void {

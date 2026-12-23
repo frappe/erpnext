@@ -125,6 +125,9 @@
            "children": [
             {
              "blockName": "Status filter",
+             "classes": [
+              "portal-tabs"
+             ],
              "componentId": "TabButtons-grkmwvy1n",
              "componentName": "TabButtons",
              "componentProps": {
@@ -187,6 +190,9 @@
              ],
              "componentId": "div-phoy9dw41",
              "componentName": "div",
+             "mobileStyles": {
+              "flex": "1 1 100%"
+             },
              "originalElement": "div"
             }
            ],
@@ -516,7 +522,8 @@
            ],
            "classes": [
             "-mx-3",
-            "list-row-px-3"
+            "list-row-px-3",
+            "portal-stack"
            ],
            "componentId": "List-h1q9tolby",
            "componentName": "List",

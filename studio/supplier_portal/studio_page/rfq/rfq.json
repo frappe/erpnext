@@ -190,6 +190,9 @@
            "originalElement": "div"
           }
          ],
+         "classes": [
+          "portal-doc-header"
+         ],
          "componentId": "div-8anrxom2o",
          "componentName": "div",
          "originalElement": "div"
@@ -655,6 +658,43 @@
                        "blockName": "ListCell",
                        "children": [
                         {
+                         "blockName": "Phone label",
+                         "children": [
+                          {
+                           "blockName": "TextBlock",
+                           "componentId": "TextBlock-24d6ddac3f-label",
+                           "componentName": "TextBlock",
+                           "componentProps": {
+                            "fontSize": "text-sm",
+                            "tag": "span",
+                            "text": "{{ __('Quantity') }}"
+                           }
+                          },
+                          {
+                           "attributes": {
+                            "aria-hidden": "true"
+                           },
+                           "baseStyles": {
+                            "color": "var(--ink-red-5)"
+                           },
+                           "blockName": "Required",
+                           "componentId": "TextBlock-01cf1cae14-label",
+                           "componentName": "TextBlock",
+                           "componentProps": {
+                            "fontSize": "text-sm",
+                            "tag": "span",
+                            "text": "*"
+                           }
+                          }
+                         ],
+                         "classes": [
+                          "portal-cell-label"
+                         ],
+                         "componentId": "div-0b7b7597fb-label",
+                         "componentName": "div",
+                         "originalElement": "div"
+                        },
+                        {
                          "baseStyles": {
                           "width": "100%"
                          },
@@ -689,6 +729,43 @@
                        },
                        "blockName": "ListCell",
                        "children": [
+                        {
+                         "blockName": "Phone label",
+                         "children": [
+                          {
+                           "blockName": "TextBlock",
+                           "componentId": "TextBlock-77bdf932d0-label",
+                           "componentName": "TextBlock",
+                           "componentProps": {
+                            "fontSize": "text-sm",
+                            "tag": "span",
+                            "text": "{{ rateLabel }}"
+                           }
+                          },
+                          {
+                           "attributes": {
+                            "aria-hidden": "true"
+                           },
+                           "baseStyles": {
+                            "color": "var(--ink-red-5)"
+                           },
+                           "blockName": "Required",
+                           "componentId": "TextBlock-92bfc06207-label",
+                           "componentName": "TextBlock",
+                           "componentProps": {
+                            "fontSize": "text-sm",
+                            "tag": "span",
+                            "text": "*"
+                           }
+                          }
+                         ],
+                         "classes": [
+                          "portal-cell-label"
+                         ],
+                         "componentId": "div-b81344a064-label",
+                         "componentName": "div",
+                         "originalElement": "div"
+                        },
                         {
                          "baseStyles": {
                           "width": "100%"
@@ -725,6 +802,27 @@
                        "blockName": "ListCell",
                        "children": [
                         {
+                         "blockName": "Phone label",
+                         "children": [
+                          {
+                           "blockName": "TextBlock",
+                           "componentId": "TextBlock-64e213d42c-label",
+                           "componentName": "TextBlock",
+                           "componentProps": {
+                            "fontSize": "text-sm",
+                            "tag": "span",
+                            "text": "{{ __('Discount %') }}"
+                           }
+                          }
+                         ],
+                         "classes": [
+                          "portal-cell-label"
+                         ],
+                         "componentId": "div-d1d82ab09a-label",
+                         "componentName": "div",
+                         "originalElement": "div"
+                        },
+                        {
                          "baseStyles": {
                           "width": "100%"
                          },
@@ -759,6 +857,27 @@
                        },
                        "blockName": "ListCell",
                        "children": [
+                        {
+                         "blockName": "Phone label",
+                         "children": [
+                          {
+                           "blockName": "TextBlock",
+                           "componentId": "TextBlock-7b8dfbcc01-label",
+                           "componentName": "TextBlock",
+                           "componentProps": {
+                            "fontSize": "text-sm",
+                            "tag": "span",
+                            "text": "{{ __('You deliver by') }}"
+                           }
+                          }
+                         ],
+                         "classes": [
+                          "portal-cell-label"
+                         ],
+                         "componentId": "div-7d7c27bee6-label",
+                         "componentName": "div",
+                         "originalElement": "div"
+                        },
                         {
                          "baseStyles": {
                           "width": "100%"
@@ -796,6 +915,27 @@
                        },
                        "blockName": "ListCell",
                        "children": [
+                        {
+                         "blockName": "Phone label",
+                         "children": [
+                          {
+                           "blockName": "TextBlock",
+                           "componentId": "TextBlock-157d3c8998-label",
+                           "componentName": "TextBlock",
+                           "componentProps": {
+                            "fontSize": "text-sm",
+                            "tag": "span",
+                            "text": "{{ __('Amount') }}"
+                           }
+                          }
+                         ],
+                         "classes": [
+                          "portal-cell-label"
+                         ],
+                         "componentId": "div-7cbd373be8-label",
+                         "componentName": "div",
+                         "originalElement": "div"
+                        },
                         {
                          "baseStyles": {
                           "color": "var(--ink-gray-7)",
@@ -835,7 +975,9 @@
                 }
                ],
                "classes": [
-                "list-gap-3.5"
+                "list-gap-3.5",
+                "portal-items",
+                "portal-items-form"
                ],
                "componentId": "List-e3d5cc05e2",
                "componentName": "List",
@@ -1133,6 +1275,27 @@
                        "blockName": "ListCell",
                        "children": [
                         {
+                         "blockName": "Phone label",
+                         "children": [
+                          {
+                           "blockName": "TextBlock",
+                           "componentId": "TextBlock-a6a501a20f-label",
+                           "componentName": "TextBlock",
+                           "componentProps": {
+                            "fontSize": "text-sm",
+                            "tag": "span",
+                            "text": "{{ __('Quantity') }}"
+                           }
+                          }
+                         ],
+                         "classes": [
+                          "portal-cell-label"
+                         ],
+                         "componentId": "div-3343d953a8-label",
+                         "componentName": "div",
+                         "originalElement": "div"
+                        },
+                        {
                          "baseStyles": {
                           "color": "var(--ink-gray-7)",
                           "fontFeatureSettings": "'tnum'",
@@ -1163,6 +1326,27 @@
                        },
                        "blockName": "ListCell",
                        "children": [
+                        {
+                         "blockName": "Phone label",
+                         "children": [
+                          {
+                           "blockName": "TextBlock",
+                           "componentId": "TextBlock-74ec829a19-label",
+                           "componentName": "TextBlock",
+                           "componentProps": {
+                            "fontSize": "text-sm",
+                            "tag": "span",
+                            "text": "{{ __('Rate') }}"
+                           }
+                          }
+                         ],
+                         "classes": [
+                          "portal-cell-label"
+                         ],
+                         "componentId": "div-82e6380d39-label",
+                         "componentName": "div",
+                         "originalElement": "div"
+                        },
                         {
                          "baseStyles": {
                           "alignItems": "flex-end",
@@ -1224,6 +1408,27 @@
                        "blockName": "ListCell",
                        "children": [
                         {
+                         "blockName": "Phone label",
+                         "children": [
+                          {
+                           "blockName": "TextBlock",
+                           "componentId": "TextBlock-ycd8w4wn4-label",
+                           "componentName": "TextBlock",
+                           "componentProps": {
+                            "fontSize": "text-sm",
+                            "tag": "span",
+                            "text": "{{ __('Amount') }}"
+                           }
+                          }
+                         ],
+                         "classes": [
+                          "portal-cell-label"
+                         ],
+                         "componentId": "div-11rg8p01x-label",
+                         "componentName": "div",
+                         "originalElement": "div"
+                        },
+                        {
                          "baseStyles": {
                           "color": "var(--ink-gray-7)",
                           "fontFeatureSettings": "'tnum'",
@@ -1262,7 +1467,9 @@
                 }
                ],
                "classes": [
-                "list-gap-3.5"
+                "list-gap-3.5",
+                "portal-items",
+                "portal-items-3"
                ],
                "componentId": "List-y4uy290yv",
                "componentName": "List",
@@ -2323,7 +2530,8 @@
           },
           {
            "baseStyles": {
-            "color": "var(--ink-gray-7)"
+            "color": "var(--ink-gray-7)",
+            "textAlign": "center"
            },
            "blockName": "TextBlock",
            "componentId": "TextBlock-nftqtn",
@@ -2336,7 +2544,8 @@
           },
           {
            "baseStyles": {
-            "color": "var(--ink-gray-5)"
+            "color": "var(--ink-gray-5)",
+            "textAlign": "center"
            },
            "blockName": "TextBlock",
            "componentId": "TextBlock-nfcqtn",

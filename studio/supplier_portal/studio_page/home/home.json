@@ -162,6 +162,9 @@
              },
              "blockName": "Summary strip",
              "children": [],
+             "classes": [
+              "portal-counters"
+             ],
              "componentId": "Repeater-po6760oc7",
              "componentName": "Repeater",
              "componentProps": {
@@ -568,7 +571,8 @@
                  ],
                  "classes": [
                   "-mx-3",
-                  "list-row-px-3"
+                  "list-row-px-3",
+                  "portal-stack"
                  ],
                  "componentId": "List-j0nmqgk2l",
                  "componentName": "List",

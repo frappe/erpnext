@@ -53,7 +53,8 @@ function money(value: number | null | undefined, currency: string | undefined, f
 	const number = withMinusSign(formatNumber(value, { numberFormat, precision: fractionDigits }))
 	const symbol = boot.hide_currency_symbol ? "" : settings.symbol || code
 	if (!symbol) return number
-	return settings.symbol_on_right ? `${number} ${symbol}` : `${symbol} ${number}`
+	// non-breaking: a symbol at the end of one line and its number on the next reads as neither
+	return settings.symbol_on_right ? `${number}\u00a0${symbol}` : `${symbol}\u00a0${number}`
 }
 
 /** A negative prints a hyphen; in a column of figures it reads as a dash. */
