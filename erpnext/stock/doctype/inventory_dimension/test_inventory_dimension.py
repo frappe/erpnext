@@ -499,6 +499,136 @@ class TestInventoryDimension(ERPNextTestSuite):
 		finally:
 			dimension.db_set("reqd", 0)
 
+	def test_stock_reconciliation_outward_dimension_excluded_on_opening_entry(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		dimension = create_inventory_dimension(
+			reference_document="Pallet",
+			dimension_name="Pallet Outward Only Reco",
+			apply_to_all_doctypes=0,
+			document_type="Stock Reconciliation Item",
+			type_of_transaction="Outward",
+		)
+		item_code = make_item(properties={"is_stock_item": 1}).name
+		warehouse = "_Test Warehouse - _TC"
+
+		if not frappe.db.exists("Pallet", "Pallet Outward Value"):
+			frappe.get_doc({"doctype": "Pallet", "pallet_name": "Pallet Outward Value"}).insert(
+				ignore_permissions=True
+			)
+
+		reco = create_stock_reconciliation(
+			item_code=item_code,
+			warehouse=warehouse,
+			purpose="Stock Reconciliation",
+			qty=5,
+			rate=100,
+			do_not_save=True,
+		)
+		reco.items[0].pallet_outward_only_reco = "Pallet Outward Value"
+		reco.save()
+		reco.submit()
+
+		sle = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": reco.name, "is_cancelled": 0},
+			["qty_after_transaction", "stock_value", dimension.target_fieldname],
+			as_dict=True,
+		)
+		self.assertEqual(sle.qty_after_transaction, 5.0)
+		self.assertEqual(sle.stock_value, 500.0)
+		self.assertFalse(sle.get(dimension.target_fieldname))
+
+	def test_standard_cost_opening_reconciliation_preserves_balance_with_dimension(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		dimension = create_inventory_dimension(
+			reference_document="Cost Center",
+			dimension_name="Cost Center Std Reco",
+			apply_to_all_doctypes=0,
+			istable=1,
+			document_type="Stock Reconciliation Item",
+			fetch_from_parent="cost_center",
+		)
+		item_code = make_item(properties={"is_stock_item": 1, "valuation_method": "Standard Cost"}).name
+		warehouse = "_Test Warehouse - _TC"
+		frappe.get_doc(
+			{
+				"doctype": "Item Standard Cost",
+				"item_code": item_code,
+				"company": "_Test Company",
+				"standard_rate": 100,
+			}
+		).insert().submit()
+
+		reco = create_stock_reconciliation(
+			item_code=item_code,
+			warehouse=warehouse,
+			purpose="Stock Reconciliation",
+			qty=5,
+			rate=100,
+			do_not_save=True,
+		)
+		reco.cost_center = "Main - _TC"
+		reco.save()
+		reco.submit()
+
+		sle = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": reco.name, "is_cancelled": 0},
+			["qty_after_transaction", "stock_value", dimension.target_fieldname],
+			as_dict=True,
+		)
+		self.assertEqual(sle.qty_after_transaction, 5.0)
+		self.assertEqual(sle.stock_value, 500.0)
+		self.assertEqual(sle.get(dimension.target_fieldname), "Main - _TC")
+
+	def test_bundle_batch_reconciliation_keeps_fetch_from_parent_negative_stock_check(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		dimension = create_inventory_dimension(
+			reference_document="Cost Center",
+			dimension_name="Cost Center Bundle Reco",
+			apply_to_all_doctypes=0,
+			istable=1,
+			document_type="Stock Reconciliation Item",
+			fetch_from_parent="cost_center",
+			validate_negative_stock=1,
+		)
+		dimension.db_set("validate_negative_stock", 1)
+		try:
+			item_code = make_item(
+				properties={"is_stock_item": 1, "has_batch_no": 1, "create_new_batch": 1}
+			).name
+			warehouse = "_Test Warehouse - _TC"
+
+			pr = make_purchase_receipt(item_code=item_code, warehouse=warehouse, qty=5, rate=100)
+			self.assertEqual(pr.docstatus, 1)
+			batch_no = frappe.db.get_value(
+				"Serial and Batch Entry", {"parent": pr.items[0].serial_and_batch_bundle}, "batch_no"
+			)
+
+			reco = create_stock_reconciliation(
+				item_code=item_code,
+				warehouse=warehouse,
+				purpose="Stock Reconciliation",
+				batch_no=batch_no,
+				qty=2,
+				rate=100,
+				do_not_save=True,
+			)
+			reco.cost_center = "Main - _TC"
+			reco.save()
+			self.assertRaises(InventoryDimensionNegativeStockError, reco.submit)
+		finally:
+			dimension.db_set("validate_negative_stock", 0)
+
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
 		module = "erpnext.stock.doctype.inventory_dimension.inventory_dimension"

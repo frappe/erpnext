@@ -184,7 +184,13 @@ class StockLedgerService:
 			if (
 				not sl_dict.get(dimension.target_fieldname)
 				and dimension.fetch_from_parent
-				and not (self.doc.doctype == "Stock Reconciliation" and not row.batch_no and row.current_qty)
+				and not (
+					self.doc.doctype == "Stock Reconciliation"
+					and not row.batch_no
+					and not row.serial_and_batch_bundle
+					and not row.current_serial_and_batch_bundle
+					and row.current_qty
+				)
 			):
 				sl_dict[dimension.target_fieldname] = self.doc.get(dimension.fetch_from_parent)
 
