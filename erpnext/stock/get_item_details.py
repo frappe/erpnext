@@ -4,14 +4,9 @@
 
 import datetime
 import json
-<<<<<<< HEAD
 import typing
-from functools import WRAPPER_ASSIGNMENTS, wraps
-=======
-from collections import defaultdict
 from collections.abc import Iterator
-from typing import Any
->>>>>>> ed9bd3a (fix(stock): use the item's default warehouse for the finished good fetched from a BOM (#72662))
+from functools import WRAPPER_ASSIGNMENTS, wraps
 
 import frappe
 from frappe import _, throw
