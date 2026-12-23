@@ -317,7 +317,9 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 			if source and has_source_doc_permission(source.parenttype, source.parent, frappe.session.user):
 				source.skip_pricing_rules = same_rate
 				if is_return:
-					set_rates_in_return_uom(source, source_doctype, ctx)
+					convert_source_rates(source, source_doctype, ctx, get_return_uom_factor(source, ctx))
+				elif not same_rate:
+					convert_source_rates(source, source_doctype, ctx, get_currency_factor(source, ctx))
 				return source
 	return None
 
@@ -346,11 +348,25 @@ def is_rate_read_only(parenttype: str) -> bool:
 	return frappe.has_permission(parenttype, "create")
 
 
-def set_rates_in_return_uom(source_row, source_doctype: str, ctx: ItemDetailsCtx) -> None:
-	"""A row can be returned in another UOM than its source row, so convert the per unit prices."""
+def get_return_uom_factor(source_row, ctx: ItemDetailsCtx) -> float:
+	"""A row can be returned in another UOM than its source row."""
 	source_factor = flt(source_row.conversion_factor) or 1
-	target_factor = flt(ctx.conversion_factor) or source_factor
-	if target_factor == source_factor:
+	return (flt(ctx.conversion_factor) or source_factor) / source_factor
+
+
+def get_currency_factor(source_row, ctx: ItemDetailsCtx) -> float:
+	"""A Sales Order can be in another currency than its Quotation."""
+	source = frappe.db.get_value(
+		source_row.parenttype, source_row.parent, ["currency", "conversion_rate"], as_dict=True, cache=True
+	)
+	if not ctx.currency or ctx.currency == source.currency:
+		return 1
+
+	return flt(source.conversion_rate) / (flt(ctx.conversion_rate) or 1)
+
+
+def convert_source_rates(source_row, source_doctype: str, ctx: ItemDetailsCtx, factor: float) -> None:
+	if factor == 1:
 		return
 
 	fieldnames = ["rate", "price_list_rate", "discount_amount"]
@@ -359,7 +375,7 @@ def set_rates_in_return_uom(source_row, source_doctype: str, ctx: ItemDetailsCtx
 
 	for fieldname in fieldnames:
 		precision = frappe.get_precision(source_doctype, fieldname, currency=ctx.currency)
-		source_row[fieldname] = flt(flt(source_row[fieldname]) * target_factor / source_factor, precision)
+		source_row[fieldname] = flt(flt(source_row[fieldname]) * factor, precision)
 
 
 def lock_source_rate(out: frappe._dict, source_row) -> None:
