@@ -118,11 +118,9 @@ class BaseManufactureStockEntry(BaseStockEntry):
 				item_args["set_basic_rate_manually"] = 1
 				item_args["basic_rate"] = flt(row.get("manual_rate"))
 
-			item_args["t_warehouse"] = self.get_secondary_item_warehouse(row.secondary_item_type)
-			if not item_args.get("t_warehouse"):
-				item_args["t_warehouse"] = frappe.get_cached_value(
-					"BOM", self.doc.bom_no, "default_target_warehouse"
-				)
+			item_args["t_warehouse"] = (
+				self.get_secondary_item_warehouse(row.secondary_item_type) or self.get_target_warehouse()
+			)
 
 			item_args["qty"] = get_secondary_item_qty(row, self.doc.fg_completed_qty)
 			# the BOM's rounded loss or the row's precision can take the whole qty
@@ -133,10 +131,14 @@ class BaseManufactureStockEntry(BaseStockEntry):
 	def get_secondary_item_warehouse(self, secondary_item_type):
 		if secondary_item_type == "Scrap" and self.wo_doc and self.wo_doc.get("scrap_warehouse"):
 			return self.wo_doc.scrap_warehouse
-		return self.get_target_warehouse()
+		return self.doc.to_warehouse
 
 	def get_target_warehouse(self):
-		return self.doc.to_warehouse or (self.wo_doc and self.wo_doc.fg_warehouse)
+		return (
+			self.doc.to_warehouse
+			or (self.wo_doc and self.wo_doc.fg_warehouse)
+			or frappe.get_cached_value("BOM", self.doc.bom_no, "default_target_warehouse")
+		)
 
 	def get_bom_secondary_items(self):
 		return get_secondary_items(self.doc.bom_no, self.doc.work_order)
@@ -189,10 +191,8 @@ class BaseManufactureStockEntry(BaseStockEntry):
 			self.doc.append("items", item_details)
 
 	def get_finished_good_warehouse(self, item_code):
-		return (
-			self.get_target_warehouse()
-			or frappe.get_cached_value("BOM", self.doc.bom_no, "default_target_warehouse")
-			or get_accessible_warehouse(*get_default_warehouses(item_code, self.doc.company))
+		return self.get_target_warehouse() or get_accessible_warehouse(
+			*get_default_warehouses(item_code, self.doc.company)
 		)
 
 	def set_serial_nos_for_finished_good(self, item_details, existing_row=None):
