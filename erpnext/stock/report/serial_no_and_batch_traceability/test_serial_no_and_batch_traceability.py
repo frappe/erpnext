@@ -1798,6 +1798,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
 	def test_parts_of_a_split_batch_add_up_in_the_backward_trace(self):
 		raw = self.make_batch_item("TRYR")
 		finished_good = self.make_subcontracted_batch_item("TRYF", raw)
@@ -1819,6 +1820,10 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 		receipt.reload()
 		receipt.submit()
+		self.assertCountEqual(
+			self.get_bundle_parts(receipt.supplied_items[0].serial_and_batch_bundle),
+			[(-6, batch), (-4, None)],
+		)
 
 		rows = self.get_traced_rows(finished_good, batch, "Backward")
 		self.assertEqual(
