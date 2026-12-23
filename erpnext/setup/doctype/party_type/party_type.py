@@ -47,8 +47,9 @@ def get_party_type(doctype: str, txt: str, searchfield: str, start: int, page_le
 		if account_type in ["Receivable", "Payable"]:
 			# Include Employee regardless of its configured account_type, but still respect the text filter
 			condition_list.append((PartyType.account_type == account_type) | (PartyType.name == "Employee"))
-		else:
+		elif account_type:
 			condition_list.append(PartyType.account_type == account_type)
+		# an account without an Account Type can take any party type, as Journal Entry allows it
 
 	for condition in condition_list:
 		get_party_type_query = get_party_type_query.where(condition)

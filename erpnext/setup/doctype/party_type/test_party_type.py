@@ -4,6 +4,7 @@
 import frappe
 
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
+from erpnext.setup.doctype.party_type.party_type import get_party_type
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -55,3 +56,31 @@ class TestPartyType(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, party_type.save)
 		journal.cancel()
 		self.assertRaises(frappe.ValidationError, party_type.save)
+
+	def test_party_type_search_for_account_without_account_type(self):
+		account = frappe.get_doc(
+			doctype="Account",
+			account_name=f"Shared Payable {frappe.generate_hash(length=6)}",
+			parent_account="Current Liabilities - _TC",
+			company="_Test Company",
+		).insert()
+		self.assertFalse(account.account_type)
+
+		result = [
+			row[0] for row in get_party_type("Party Type", "", "name", 0, 20, {"account": account.name})
+		]
+		for party_type in ("Customer", "Supplier", "Employee"):
+			self.assertIn(party_type, result)
+
+		result = [
+			row[0] for row in get_party_type("Party Type", "Emp", "name", 0, 20, {"account": account.name})
+		]
+		self.assertEqual(result, ["Employee"])
+
+	def test_party_type_search_for_receivable_account(self):
+		result = [
+			row[0] for row in get_party_type("Party Type", "", "name", 0, 20, {"account": "Debtors - _TC"})
+		]
+		self.assertIn("Customer", result)
+		self.assertIn("Employee", result)
+		self.assertNotIn("Supplier", result)
