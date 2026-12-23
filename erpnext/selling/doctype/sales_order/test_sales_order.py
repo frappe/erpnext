@@ -64,6 +64,55 @@ class TestSalesOrder(ERPNextTestSuite):
 			},
 		)
 
+	def test_group_warehouse_order_reserves_on_the_group_and_delivers_from_a_leaf(self):
+		group = "_Test Warehouse Group - _TC"
+		child = "_Test Warehouse Group-C1 - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target=child, qty=10, rate=100)
+
+		so = make_sales_order(item_code=item, qty=4, warehouse=group)
+		self.assertEqual(so.items[0].warehouse, group)
+		# projected when the order was saved, from the stock of the group's children
+		self.assertEqual(so.items[0].projected_qty, 10)
+		reserved_qty = lambda warehouse: flt(  # noqa: E731
+			frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "reserved_qty")
+		)
+		self.assertEqual(reserved_qty(group), 4)
+		self.assertEqual(reserved_qty(child), 0)
+
+		# only the order takes a group: the delivery is refused until a leaf is chosen
+		dn = make_delivery_note(so.name)
+		self.assertRaisesRegex(frappe.ValidationError, "Group node warehouse is not allowed", dn.save)
+
+		dn.items[0].warehouse = child
+		dn.submit()
+		self.assertEqual(reserved_qty(group), 0)
+
+	def test_group_warehouse_is_refused_for_a_bundle_row(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle, [component])
+
+		so = make_sales_order(
+			item_code=bundle, qty=2, warehouse="_Test Warehouse Group - _TC", do_not_save=True
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "Group node warehouse is not allowed", so.save)
+
+	def test_group_warehouse_is_refused_for_a_bundle_row_beside_a_normal_row(self):
+		group = "_Test Warehouse Group - _TC"
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle, [component])
+
+		so = make_sales_order(item_code=make_item().name, qty=1, warehouse=group, do_not_save=True)
+		so.append("items", {"item_code": bundle, "qty": 2, "rate": 100, "warehouse": group})
+		self.assertRaisesRegex(frappe.ValidationError, "Group node warehouse is not allowed", so.save)
+
+	def test_group_warehouse_is_refused_as_an_order_target_warehouse(self):
+		so = make_sales_order(do_not_save=True)
+		so.items[0].target_warehouse = "_Test Warehouse Group - _TC"
+		self.assertRaisesRegex(frappe.ValidationError, "Group node warehouse is not allowed", so.save)
+
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings",
 		{
