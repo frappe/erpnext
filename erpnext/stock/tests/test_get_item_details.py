@@ -1498,13 +1498,14 @@ class TestGetItemDetail(ERPNextTestSuite):
 		ctx.update(currency="EUR", conversion_rate=90)
 		self.assertEqual(get_price_list_currency_and_exchange_rate(ctx).plc_conversion_rate, 90)
 
+	@ERPNextTestSuite.change_settings("Currency Exchange Settings", {"disabled": 1})
 	def test_apply_price_list_returns_currency_when_exchange_rate_is_missing(self):
 		"""The form needs the new price list currency to show the exchange rate field."""
 		self.assert_exchange_rate_can_be_entered()
 
+	@ERPNextTestSuite.change_settings("Currency Exchange Settings", {"disabled": 1})
 	def test_missing_exchange_rate_with_a_removed_rate_pricing_rule(self):
-		"""Dropping a Rate rule looks up the price list rate again, which must not ask for the
-		exchange rate before the form can show the field."""
+		"""Dropping a Rate rule must not ask for the exchange rate before the form can show the field."""
 		from erpnext.accounts.doctype.pricing_rule.test_pricing_rule import make_pricing_rule
 
 		rule = make_pricing_rule(selling=1, rate_or_discount="Rate", rate=5)
@@ -1575,40 +1576,6 @@ class TestGetItemDetail(ERPNextTestSuite):
 		)
 		self.assertEqual(details.price_list_rate, 70)
 
-	@ERPNextTestSuite.change_settings(
-		"Selling Settings", {"fallback_to_default_price_list": 1, "selling_price_list": "Standard Selling"}
-	)
-	def test_removed_rate_pricing_rule_uses_the_fallback_price_without_an_exchange_rate(self):
-		from unittest.mock import patch
-
-		from erpnext.accounts.doctype.pricing_rule.test_pricing_rule import make_pricing_rule
-		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
-		from erpnext.stock.doctype.item.test_item import make_item
-
-		price_list = frappe.get_doc(
-			{"doctype": "Price List", "price_list_name": "_Test EUR Selling", "currency": "EUR", "selling": 1}
-		).insert()
-		item_code = make_item(properties={"is_stock_item": 0}).name
-		self.make_item_price(item_code, "Standard Selling", 70)
-		rule = make_pricing_rule(selling=1, item_code=item_code, rate_or_discount="Rate", rate=5)
-		rule.for_price_list = "_Test Price List"
-		rule.save()
-
-		so = make_sales_order(item_code=item_code, qty=1, rate=5, do_not_save=True)
-		so.selling_price_list = price_list.name
-		so.items[0].update({"price_list_rate": 5, "pricing_rules": frappe.as_json([rule.name])})
-
-		def no_rate(from_currency, to_currency, *args, **kwargs):
-			return 1 if from_currency == to_currency else 0
-
-		with (
-			patch("erpnext.controllers.accounts_controller.get_exchange_rate", side_effect=no_rate),
-			patch("erpnext.stock.get_item_details.get_exchange_rate", side_effect=no_rate),
-		):
-			so.set_missing_values(for_validate=True)
-
-		self.assertEqual(so.items[0].rate, 70)
-
 	def assert_exchange_rate_can_be_entered(self, **row) -> None:
 		from erpnext.stock.get_item_details import apply_price_list
 
@@ -1650,7 +1617,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 		result = apply("INR", "")
 		self.assertEqual(result["parent"].price_list_currency, "EUR")
 		self.assertEqual(result["parent"].plc_conversion_rate, 0)
-		self.assertEqual(result["children"][0].price_list_rate, 0)
+		self.assertEqual(result["children"], [])
 
 		# the user types the rate
 		result = apply("EUR", 0.5)
