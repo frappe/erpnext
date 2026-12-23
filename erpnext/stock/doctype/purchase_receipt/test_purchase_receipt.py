@@ -3729,6 +3729,33 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(pr.status, "Partly Billed")
 		self.assertAlmostEqual(pr.per_billed, 50.0, places=2)
 
+	def test_receipt_must_match_its_linked_purchase_invoice(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import (
+			make_purchase_receipt as make_purchase_receipt_from_invoice,
+		)
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+
+		item = make_item(properties={"is_stock_item": 1, "uoms": [{"uom": "Box", "conversion_factor": 12}]})
+		other_item = make_item(properties={"is_stock_item": 1})
+		pi = make_purchase_invoice(item_code=item.name, qty=2)
+
+		pr = make_purchase_receipt_from_invoice(pi.name)
+		pr.supplier = "_Test Supplier 1"
+		self.assertRaisesRegex(
+			frappe.ValidationError, "Supplier must be equal to", pr.validate_with_previous_doc
+		)
+
+		for values, message in (
+			({"item_code": other_item.name}, "Item Code must be equal to"),
+			({"uom": "Box", "conversion_factor": 12}, "UOM must be equal to"),
+		):
+			pr = make_purchase_receipt_from_invoice(pi.name)
+			pr.items[0].update(values)
+			self.assertRaisesRegex(frappe.ValidationError, message, pr.validate_with_previous_doc)
+
+		make_purchase_receipt_from_invoice(pi.name).submit()
+		self.assertEqual(frappe.db.get_value("Purchase Invoice", pi.name, "per_received"), 100)
+
 	def test_purchase_receipt_with_exchange_rate_difference(self):
 		from erpnext.accounts.doctype.purchase_invoice.mapper import (
 			make_purchase_receipt as create_purchase_receipt,
