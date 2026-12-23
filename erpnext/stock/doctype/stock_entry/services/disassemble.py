@@ -786,13 +786,24 @@ class DisassembleStockEntry(BaseStockEntry):
 
 		bundle_data = get_voucher_wise_serial_batch_from_bundle(voucher_no=self.source_entries)
 		source_rows_by_name = {r.name: r for r in self.get_items_from_manufacture_stock_entry()}
+		own_by_row = self.get_serial_batches_by_source_row()
 		used = self.get_serial_batches_used_by_earlier_disassemblies()
 		for row in self.doc.items:
 			if not row.ste_detail:
 				continue
 			source_row = source_rows_by_name.get(row.ste_detail)
 			if source_row:
-				self._apply_bundle_to_disassembly_row(row, source_row, bundle_data, used)
+				self._apply_bundle_to_disassembly_row(
+					row, source_row, bundle_data, used, own_by_row[source_row.name]
+				)
+
+	def get_serial_batches_by_source_row(self) -> dict[str, set]:
+		from erpnext.stock.serial_batch_bundle.bundle_entries import get_ledgers_from_serial_batch_bundle
+
+		by_row = defaultdict(set)
+		for entry in get_ledgers_from_serial_batch_bundle(voucher_no=self.source_entries):
+			by_row[entry.voucher_detail_no].update((entry.serial_no, entry.batch_no))
+		return by_row
 
 	def get_serial_batches_used_by_earlier_disassemblies(self) -> frappe._dict:
 		"""Serial nos by source entry, and batch qty by source entry and warehouse, that submitted
@@ -830,20 +841,29 @@ class DisassembleStockEntry(BaseStockEntry):
 				used.batch_qty[(row.voucher_no, row.warehouse)][row.batch_no] += abs(flt(row.qty))
 		return used
 
-	def _apply_bundle_to_disassembly_row(self, row, source_row, bundle_data, used):
+	def _apply_bundle_to_disassembly_row(self, row, source_row, bundle_data, used, own):
 		source_warehouse = source_row.s_warehouse or source_row.t_warehouse
 		key = (source_row.item_code, source_warehouse, source_row.parent)
-		source_bundle = bundle_data.get(key, {})
+		source_bundle = self.put_own_first(bundle_data.get(key, {}), own)
 		used_batch_qty = used.batch_qty[(source_row.parent, source_warehouse)]
 		used_serial_nos = used.serial_nos[source_row.parent]
 		batches = self._extract_batches(source_row, source_bundle, row, used_batch_qty)
 		serial_nos = self._extract_serial_nos(source_row, source_bundle, row, used_serial_nos)
 		self._set_serial_batch_bundle_for_disassembly_row(row, serial_nos, batches)
 
-		# rows of the same item and warehouse share the source bundle
 		used_serial_nos.update(serial_nos)
 		for batch_no, qty in batches.items():
 			used_batch_qty[batch_no] += qty
+
+	@staticmethod
+	def put_own_first(source_bundle, own) -> dict:
+		"""Rows of the same item and warehouse share the bundle, so each takes what it moved itself first."""
+		return {
+			"serial_nos": sorted(source_bundle.get("serial_nos") or [], key=lambda name: name not in own),
+			"batch_nos": dict(
+				sorted((source_bundle.get("batch_nos") or {}).items(), key=lambda batch: batch[0] not in own)
+			),
+		}
 
 	def _extract_batches(self, source_row, source_bundle, row, used_batch_qty):
 		"""Fill the row from the source batches in order, skipping qty earlier disassemblies moved."""
