@@ -74,13 +74,21 @@ maintain_same_rate_source_fields = {
 # The same links for a user who cannot write the rate. The document a row was mapped
 # from comes first, as its rate can differ from the order's.
 mapped_source_fields = {
-	"Purchase Order": {"supplier_quotation_item": "Supplier Quotation Item"},
+	"Purchase Order": {
+		"sales_order_item": "Sales Order Item",
+		"supplier_quotation_item": "Supplier Quotation Item",
+	},
 	"Purchase Receipt": {
+		"delivery_note_item": "Delivery Note Item",
 		"purchase_invoice_item": "Purchase Invoice Item",
 		"purchase_order_item": "Purchase Order Item",
 	},
-	"Purchase Invoice": {"pr_detail": "Purchase Receipt Item", "po_detail": "Purchase Order Item"},
-	"Sales Order": {"quotation_item": "Quotation Item"},
+	"Purchase Invoice": {
+		"sales_invoice_item": "Sales Invoice Item",
+		"pr_detail": "Purchase Receipt Item",
+		"po_detail": "Purchase Order Item",
+	},
+	"Sales Order": {"purchase_order_item": "Purchase Order Item", "quotation_item": "Quotation Item"},
 	"Delivery Note": {"si_detail": "Sales Invoice Item", "so_detail": "Sales Order Item"},
 	"Sales Invoice": {"dn_detail": "Delivery Note Item", "so_detail": "Sales Order Item"},
 }
@@ -331,9 +339,6 @@ def get_read_only_rate_source_row(ctx: ItemDetailsCtx, doc, row) -> frappe._dict
 	if not source_fields or not is_rate_read_only(parenttype):
 		return None
 
-	if not cint(ctx.get("is_return")):
-		source_fields = {**get_inter_company_source_field(parenttype, doc), **source_fields}
-
 	for link_field, source_doctype in source_fields.items():
 		if source_name := row.get(link_field):
 			source = get_readable_source_row(source_doctype, source_name)
@@ -386,22 +391,17 @@ def is_approved_source(source_row, ctx: ItemDetailsCtx, doc, row) -> bool:
 			source_row.parent, doc.get("customer")
 		)
 
+	# a Purchase Order row can also link a Sales Order row it is only bought for
+	reference_field, counterpart = COUNTERPART_REFERENCE.get(ctx.parenttype or ctx.doctype, (None, None))
+	if source_row.parenttype == counterpart:
+		return source_row.parent == doc.get(reference_field)
+
 	return True
 
 
 def is_quoted_customer(quotation: str, customer: str | None) -> bool:
 	quoted_party = frappe.db.get_value("Quotation", quotation, ["quotation_to", "party_name"], cache=True)
 	return get_existing_customer_name(*quoted_party) == customer
-
-
-def get_inter_company_source_field(parenttype: str, doc) -> dict[str, str]:
-	"""A Purchase Order row can also link a Sales Order row it is only bought for, so the reference is needed."""
-	reference_field, source_doctype = COUNTERPART_REFERENCE.get(parenttype, (None, None))
-	if not reference_field or not doc.get(reference_field):
-		return {}
-
-	item_doctype = f"{source_doctype} Item"
-	return {frappe.scrub(item_doctype): item_doctype}
 
 
 def is_rate_read_only(parenttype: str) -> bool:
