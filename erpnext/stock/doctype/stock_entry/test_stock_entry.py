@@ -4812,6 +4812,47 @@ class TestStockEntry(ERPNextTestSuite):
 		se.save()
 		se.submit()
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
+	def test_get_items_from_bom_follows_use_serial_batch_fields(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+
+		fg_item = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "GIUSBF-.#####"}
+		).name
+		rm_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "GIUSBF-B-.#####",
+			}
+		).name
+		warehouse = "_Test Warehouse - _TC"
+		bom_no = make_bom(item=fg_item, raw_materials=[rm_item]).name
+
+		for purpose in ("Manufacture", "Repack"):
+			se = frappe.new_doc("Stock Entry")
+			se.company = "_Test Company"
+			se.stock_entry_type = purpose
+			se.purpose = purpose
+			se.from_bom = 1
+			se.bom_no = bom_no
+			se.fg_completed_qty = 1
+			se.from_warehouse = warehouse
+			se.to_warehouse = warehouse
+			se.get_items()
+
+			self.assertTrue(se.items)
+			for row in se.items:
+				self.assertEqual(row.use_serial_batch_fields, 1, f"{purpose}: {row.item_code}")
+
+			# fetching again rebuilds the table and must apply the setting again
+			for row in se.items:
+				row.use_serial_batch_fields = 0
+			se.get_items()
+			for row in se.items:
+				self.assertEqual(row.use_serial_batch_fields, 1, f"{purpose}: {row.item_code}")
+
 	def test_manufacture_with_zero_valued_raw_material(self):
 		# A finished good produced from free inputs is worth nothing. Falling back to the item's
 		# own valuation would create value out of nothing and inflate it on every production run.

@@ -2160,9 +2160,19 @@ class StockEntry(StockController, SubcontractingInwardController):
 			self.purpose_cls(self).add_items()
 
 		self.set_serial_batch_from_reserved_entry()
+		self.set_use_serial_batch_fields()
 		self.set_actual_qty()
 		self.validate_customer_provided_item()
 		self.calculate_rate_and_amount(raise_error_if_no_rate=False)
+
+	def set_use_serial_batch_fields(self):
+		"""Follow "Use Serial / Batch fields" in Stock Settings on fetched rows, as on rows added by hand."""
+		if not frappe.get_single_value("Stock Settings", "use_serial_batch_fields"):
+			return
+
+		for row in self.items:
+			if not row.serial_and_batch_bundle:
+				row.use_serial_batch_fields = 1
 
 	def check_source_documents_permission(self):
 		for doctype, name in (
