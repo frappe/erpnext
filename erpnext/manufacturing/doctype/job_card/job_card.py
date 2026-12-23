@@ -395,8 +395,8 @@ class JobCard(Document):
 	def get_qty_with_overproduction(self, qty):
 		return flt(qty) + flt(qty) * self.overproduction_percentage / 100
 
-	def is_within_overproduction(self, accounted_qty, for_quantity, pending_qty):
-		if self.track_semi_finished_goods or flt(pending_qty):
+	def is_within_overproduction(self, accounted_qty, for_quantity, pending_qty, process_loss_qty):
+		if self.track_semi_finished_goods or flt(pending_qty) or flt(process_loss_qty):
 			return False
 
 		precision = self.precision("total_completed_qty")
@@ -1243,7 +1243,9 @@ class JobCard(Document):
 		if not self.for_quantity or flt(accounted_qty, precision) == flt(self.for_quantity, precision):
 			return
 
-		if self.is_within_overproduction(accounted_qty, self.for_quantity, self.pending_qty):
+		if self.is_within_overproduction(
+			accounted_qty, self.for_quantity, self.pending_qty, self.process_loss_qty
+		):
 			return
 
 		message = _(
@@ -1264,7 +1266,7 @@ class JobCard(Document):
 			processed_qty
 		)
 		return " " + _(
-			"With no Pending Qty, they can add up to {0} as per the Overproduction Percentage For Work Order ({1}) in Manufacturing Settings."
+			"With no Pending Qty and no Process Loss Qty, the Completed Qty can be up to {0} as per the Overproduction Percentage For Work Order ({1}) in Manufacturing Settings."
 		).format(
 			bold(self.get_qty_with_uom(allowed_qty)),
 			frappe.format(self.overproduction_percentage, {"fieldtype": "Percent"}),
@@ -2402,7 +2404,10 @@ class JobCard(Document):
 
 		processed_qty = self.get_processed_qty(kwargs)
 		if self.is_within_overproduction(
-			processed_qty + accounted_qty, processed_qty + flt(kwargs.for_quantity), kwargs.pending_qty
+			processed_qty + accounted_qty,
+			processed_qty + flt(kwargs.for_quantity),
+			kwargs.pending_qty,
+			flt(self.process_loss_qty) + flt(kwargs.process_loss_qty),
 		):
 			return
 

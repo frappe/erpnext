@@ -2055,7 +2055,7 @@ class TestJobCard(ERPNextTestSuite):
 		job_card.submit()
 		self.assertEqual(job_card.docstatus, 1)
 
-	def complete_overproduction_job_card(self, work_order, completed_qty, pending_qty=0):
+	def complete_overproduction_job_card(self, work_order, completed_qty, pending_qty=0, process_loss_qty=0):
 		job_card = self.get_first_job_card(work_order.name)
 		job_card.append("time_logs", {"from_time": "2024-03-01 08:00:00"})
 		job_card.save()
@@ -2063,7 +2063,7 @@ class TestJobCard(ERPNextTestSuite):
 			qty=completed_qty,
 			for_quantity=job_card.for_quantity,
 			pending_qty=pending_qty,
-			process_loss_qty=0,
+			process_loss_qty=process_loss_qty,
 			end_time="2024-03-01 09:00:00",
 		)
 		job_card.reload()
@@ -2089,7 +2089,7 @@ class TestJobCard(ERPNextTestSuite):
 	def test_completion_past_overproduction_is_blocked(self):
 		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
 
-		with self.assertRaisesRegex(frappe.ValidationError, "can add up to <strong>9.1"):
+		with self.assertRaisesRegex(frappe.ValidationError, "can be up to <strong>9.1"):
 			self.complete_overproduction_job_card(work_order, 9.2)
 
 		job_card = self.get_first_job_card(work_order.name)
@@ -2109,6 +2109,22 @@ class TestJobCard(ERPNextTestSuite):
 
 		with self.assertRaisesRegex(frappe.ValidationError, "must add up to the Qty to Manufacture"):
 			self.complete_overproduction_job_card(work_order, 8, pending_qty=1)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 30}
+	)
+	def test_overproduction_is_blocked_with_process_loss(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+
+		for completed_qty, process_loss_qty in ((8, 1), (6, 2)):
+			with self.assertRaisesRegex(frappe.ValidationError, "no Process Loss Qty"):
+				self.complete_overproduction_job_card(
+					work_order, completed_qty, process_loss_qty=process_loss_qty
+				)
+
+		job_card = self.get_first_job_card(work_order.name)
+		self.assertEqual(flt(job_card.total_completed_qty), 0)
+		self.assertEqual(flt(job_card.process_loss_qty), 0)
 
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 0}
