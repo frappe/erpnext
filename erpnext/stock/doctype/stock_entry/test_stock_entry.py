@@ -3810,8 +3810,27 @@ class TestStockEntry(ERPNextTestSuite):
 		self.assertEqual(se.value_difference, 0.0)
 		self.assertEqual(se.total_incoming_value, se.total_outgoing_value)
 
+		self.assertEqual(se.items[0].expense_account, "Stock Adjustment - _TC")
+		self.assertEqual(se.items[1].expense_account, "Stock Adjustment - _TC")
+
+		se.items[0].expense_account = "_Test Account Cost for Goods Sold - _TC"
+		se.save()
 		self.assertEqual(se.items[0].expense_account, "_Test Account Cost for Goods Sold - _TC")
-		self.assertEqual(se.items[1].expense_account, "_Test Account Cost for Goods Sold - _TC")
+
+	def test_get_items_for_manufacture_sets_stock_adjustment_account(self):
+		set_default_account("_Test Company", STOCK_ADJUSTMENT, "Stock Adjustment - _TC")
+		entry = frappe.new_doc(
+			"Stock Entry",
+			purpose="Manufacture",
+			company="_Test Company",
+			from_bom=1,
+			bom_no=frappe.db.get_value("BOM", {"item": "_Test FG Item", "is_default": 1, "docstatus": 1}),
+			fg_completed_qty=1,
+			from_warehouse="_Test Warehouse - _TC",
+			to_warehouse="_Test Warehouse - _TC",
+		)
+		entry.get_items()
+		self.assertEqual({row.expense_account for row in entry.items}, {"Stock Adjustment - _TC"})
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_negative_stock": 0})
 	def test_future_negative_sle(self):

@@ -2085,6 +2085,10 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		if self.purpose == "Material Issue":
 			ret["expense_account"] = item.get("expense_account") or item_group_defaults.get("expense_account")
+		elif self.purpose == "Manufacture":
+			ret["expense_account"] = (
+				get_default_account(self.company, STOCK_ADJUSTMENT) or ret["expense_account"]
+			)
 		elif self.purpose in ("Subcontracting Delivery", "Subcontracting Return"):
 			ret["expense_account"] = get_default_account(self.company, COST_OF_GOODS_SOLD)
 
@@ -2159,10 +2163,18 @@ class StockEntry(StockController, SubcontractingInwardController):
 		if self.purpose_cls and hasattr(self.purpose_cls, "add_items"):
 			self.purpose_cls(self).add_items()
 
+		if self.purpose == "Manufacture":
+			self.set_stock_adjustment_account()
+
 		self.set_serial_batch_from_reserved_entry()
 		self.set_actual_qty()
 		self.validate_customer_provided_item()
 		self.calculate_rate_and_amount(raise_error_if_no_rate=False)
+
+	def set_stock_adjustment_account(self):
+		stock_adjustment_account = get_default_account(self.company, STOCK_ADJUSTMENT)
+		for row in self.items:
+			row.expense_account = row.expense_account or stock_adjustment_account
 
 	def check_source_documents_permission(self):
 		for doctype, name in (
