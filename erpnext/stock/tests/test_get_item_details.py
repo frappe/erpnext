@@ -900,6 +900,25 @@ class TestGetItemDetail(ERPNextTestSuite):
 		with as_user(user):
 			self.assertEqual(get_rate_locked_source_row(ctx, {"doctype": "Delivery Note"}).rate, 200)
 
+	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 0})
+	def test_order_in_another_currency_converts_the_quotation_rate(self):
+		from erpnext.selling.doctype.quotation.test_quotation import make_quotation
+		from erpnext.stock.get_item_details import get_rate_locked_source_row
+
+		user = self.make_user_without_rate_access("Sales Order Item")
+		quotation = make_quotation(rate=20, currency="USD", do_not_save=True)
+		quotation.conversion_rate = 80
+		quotation.insert()
+		ctx = frappe._dict(
+			doctype="Sales Order",
+			quotation_item=quotation.items[0].name,
+			currency="INR",
+			conversion_rate=1,
+		)
+
+		with as_user(user):
+			self.assertEqual(get_rate_locked_source_row(ctx, {"doctype": "Sales Order"}).rate, 1600)
+
 	def make_user_without_rate_access(self, item_doctype):
 		from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
