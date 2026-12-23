@@ -2170,6 +2170,66 @@ class TestJobCard(ERPNextTestSuite):
 		with self.assertRaisesRegex(frappe.ValidationError, "Completed Qty cannot be greater"):
 			job_card.submit()
 
+	def submit_operation_job_cards(self, work_order, completed_qtys):
+		job_cards = frappe.get_all(
+			"Job Card", filters={"work_order": work_order.name}, order_by="sequence_id", pluck="name"
+		)
+		for index, completed_qty in enumerate(completed_qtys):
+			job_card = frappe.get_doc("Job Card", job_cards[index])
+			job_card.append(
+				"time_logs",
+				{
+					"from_time": add_to_date("2024-03-01 08:00:00", hours=index),
+					"to_time": add_to_date("2024-03-01 08:00:00", hours=index, minutes=30),
+					"completed_qty": completed_qty,
+				},
+			)
+			job_card.save()
+			job_card.submit()
+
+	def make_overproduction_manufacture_entry(self, work_order, qty):
+		for item in frappe.get_all(
+			"Work Order Item", {"parent": work_order.name}, ["item_code", "source_warehouse"]
+		):
+			make_stock_entry(item_code=item.item_code, target=item.source_warehouse, qty=qty, basic_rate=100)
+
+		return frappe.get_doc(make_stock_entry_for_work_order(work_order.name, "Manufacture", qty))
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 50}
+	)
+	def test_overproduction_flows_through_all_operations(self):
+		work_order = self.make_two_operation_work_order(qty=10)
+		self.submit_operation_job_cards(work_order, [15, 15])
+
+		work_order.reload()
+		self.assertEqual([flt(row.completed_qty) for row in work_order.operations], [15, 15])
+		self.assertEqual({row.status for row in work_order.operations}, {"Completed"})
+
+		self.make_overproduction_manufacture_entry(work_order, 15).submit()
+		work_order.reload()
+		self.assertEqual(flt(work_order.produced_qty), 15)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 50}
+	)
+	def test_later_operation_cannot_overproduce_past_earlier_operation(self):
+		work_order = self.make_two_operation_work_order(qty=10)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "cannot be greater than the completed quantity"):
+			self.submit_operation_job_cards(work_order, [10, 15])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 50}
+	)
+	def test_earlier_operation_overproduction_with_later_operation_at_qty(self):
+		work_order = self.make_two_operation_work_order(qty=10)
+		self.submit_operation_job_cards(work_order, [15, 10])
+
+		work_order.reload()
+		self.assertEqual([flt(row.completed_qty) for row in work_order.operations], [15, 10])
+		self.make_overproduction_manufacture_entry(work_order, 10).submit()
+
 	def test_completion_qty_keeps_for_quantity_across_cycles(self):
 		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=5)
 
