@@ -1425,11 +1425,15 @@ def set_work_order_ops(name: str):
 def get_disassembly_available_qty(stock_entry_name: str, current_se_name: str | None = None) -> float:
 	frappe.has_permission("Stock Entry", "read", doc=stock_entry_name, throw=True)
 	se = frappe.db.get_value(
-		"Stock Entry", stock_entry_name, ["fg_completed_qty", "process_loss_qty"], as_dict=True
+		"Stock Entry", stock_entry_name, ["fg_completed_qty", "process_loss_qty", "work_order"], as_dict=True
 	)
 	if not se:
 		return 0.0
 
+	from erpnext.stock.doctype.stock_entry.services.disassemble import get_source_balances
+
+	balances = get_source_balances(stock_entry_name, se.work_order, current_se_name)
+	remaining = [qty for (finished, _, _), qty in balances.items() if finished]
 	filters = {
 		"source_stock_entry": stock_entry_name,
 		"purpose": "Disassemble",
@@ -1441,10 +1445,10 @@ def get_disassembly_available_qty(stock_entry_name: str, current_se_name: str | 
 
 	already_disassembled = flt(frappe.db.get_value("Stock Entry", filters, [{"SUM": "fg_completed_qty"}]))
 
-	return flt(
-		flt(se.fg_completed_qty) - flt(se.process_loss_qty) - already_disassembled,
-		frappe.get_precision("Stock Entry", "fg_completed_qty"),
-	)
+	available = flt(se.fg_completed_qty) - flt(se.process_loss_qty) - already_disassembled
+	if remaining:
+		available = min(available, sum(remaining))
+	return flt(available, frappe.get_precision("Stock Entry", "fg_completed_qty"))
 
 
 @frappe.whitelist()
