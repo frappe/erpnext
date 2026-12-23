@@ -1042,10 +1042,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 			self.assertIsNone(get_rate_locked_source_row(ctx, po))
 
 			po["inter_company_order_reference"] = so.name
-			source = get_rate_locked_source_row(ctx, po)
-			self.assertEqual(source.rate, 1800)
-			self.assertTrue(source.skip_pricing_rules)
-			self.assertEqual(source.pricing_rules, "")
+			self.assertEqual(get_rate_locked_source_row(ctx, po).rate, 1800)
 
 			# an order for another company is not the counterpart
 			self.assertIsNone(get_rate_locked_source_row(ctx, {**po, "company": "_Test Company"}))
@@ -1053,27 +1050,53 @@ class TestGetItemDetail(ERPNextTestSuite):
 			po["inter_company_order_reference"] = other_so.name
 			self.assertIsNone(get_rate_locked_source_row(ctx, po))
 
-	def test_inter_company_sales_order_row_applies_pricing_rules(self):
+	def test_pricing_rule_limit_uses_the_list_price_when_the_counterpart_has_none(self):
+		from erpnext.accounts.doctype.pricing_rule.test_pricing_rule import make_pricing_rule
 		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
-		from erpnext.stock.get_item_details import get_rate_locked_source_row
+		from erpnext.stock.doctype.item.test_item import make_item
 
 		user = self.make_user_without_rate_access("Sales Order Item", ["Purchase User", "Sales User"])
 		company = "_Test Company with perpetual inventory"
+		item_code = make_item(properties={"stock_uom": "Nos"}).name
+		frappe.get_doc(
+			doctype="Item Price", item_code=item_code, price_list="_Test Price List", price_list_rate=2000
+		).insert()
 		po = create_purchase_order(
-			company=company, supplier="_Test Internal Supplier 2", warehouse="Stores - TCP1", rate=1800
+			company=company,
+			supplier="_Test Internal Supplier 2",
+			warehouse="Stores - TCP1",
+			item_code=item_code,
+			qty=1,
+			rate=1800,
 		)
+		po.items[0].db_set("price_list_rate", 0)
 		# the company comes from the supplier, not from the copy on the order
 		po.db_set("represents_company", None)
-		ctx = frappe._dict(
-			doctype="Sales Order", item_code=po.items[0].item_code, purchase_order_item=po.items[0].name
+		make_pricing_rule(
+			company=company, selling=1, item_code=item_code, min_amt=1900, discount_percentage=10
 		)
+
 		so = {"doctype": "Sales Order", "company": company, "inter_company_order_reference": po.name}
+		ctx = frappe._dict(
+			so,
+			item_code=item_code,
+			qty=1,
+			uom="Nos",
+			conversion_factor=1,
+			currency="INR",
+			conversion_rate=1,
+			price_list="_Test Price List",
+			price_list_currency="INR",
+			plc_conversion_rate=1,
+			transaction_date=today(),
+			purchase_order_item=po.items[0].name,
+		)
 
 		with as_user(user):
-			source = get_rate_locked_source_row(ctx, so)
+			details = get_item_details(ctx, so)
 
-		self.assertEqual(source.rate, 1800)
-		self.assertFalse(source.skip_pricing_rules)
+		self.assertEqual(details.price_list_rate, 1800)
+		self.assertEqual(details.discount_percentage, 10)
 
 	def make_user_without_rate_access(
 		self, item_doctype, roles=("Stock User", "Sales User", "Accounts User")
