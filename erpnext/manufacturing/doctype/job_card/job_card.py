@@ -894,23 +894,42 @@ class JobCard(Document):
 						_("Row #{0}: From Time and To Time fields are required").format(row.idx),
 					)
 
+		self.validate_total_completed_qty()
+
+	def validate_total_completed_qty(self):
 		precision = self.precision("total_completed_qty")
 		total_completed_qty = flt(
-			flt(self.total_completed_qty, precision) + flt(self.process_loss_qty, precision)
+			flt(self.total_completed_qty, precision) + flt(self.process_loss_qty, precision), precision
+		)
+		for_quantity = flt(self.for_quantity, precision)
+		allowed_qty = flt(self.get_qty_with_overproduction(self.for_quantity), precision)
+		if not for_quantity or for_quantity <= total_completed_qty <= allowed_qty:
+			return
+
+		message = _("The {0} ({1}) must be equal to {2} ({3})").format(
+			bold(_("Total Completed Qty")),
+			bold(total_completed_qty),
+			bold(_("Qty to Manufacture")),
+			bold(self.for_quantity),
+		)
+		if self.overproduction_percentage:
+			message += " " + _(
+				"It can be up to {0} as per the Overproduction Percentage For Work Order ({1}) in Manufacturing Settings."
+			).format(
+				bold(allowed_qty),
+				frappe.format(self.overproduction_percentage, {"fieldtype": "Percent"}),
+			)
+
+		frappe.throw(message)
+
+	@property
+	def overproduction_percentage(self):
+		return flt(
+			frappe.db.get_single_value("Manufacturing Settings", "overproduction_percentage_for_work_order")
 		)
 
-		if self.for_quantity and flt(total_completed_qty, precision) != flt(self.for_quantity, precision):
-			total_completed_qty_label = bold(_("Total Completed Qty"))
-			qty_to_manufacture = bold(_("Qty to Manufacture"))
-
-			frappe.throw(
-				_("The {0} ({1}) must be equal to {2} ({3})").format(
-					total_completed_qty_label,
-					bold(flt(total_completed_qty, precision)),
-					qty_to_manufacture,
-					bold(self.for_quantity),
-				)
-			)
+	def get_qty_with_overproduction(self, qty):
+		return flt(qty) + flt(qty) * self.overproduction_percentage / 100
 
 	def set_expected_and_actual_time(self):
 		if not self.time_logs:
