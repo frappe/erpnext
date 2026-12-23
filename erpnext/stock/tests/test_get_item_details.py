@@ -1024,6 +1024,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 
 		user = self.make_user_without_rate_access("Purchase Order Item", ["Purchase User", "Sales User"])
 		so = make_sales_order(rate=1800)
+		other_so = make_sales_order(rate=1800)
 		ctx = frappe._dict(
 			doctype="Purchase Order",
 			item_code=so.items[0].item_code,
@@ -1037,6 +1038,9 @@ class TestGetItemDetail(ERPNextTestSuite):
 
 			po["inter_company_order_reference"] = so.name
 			self.assertEqual(get_rate_locked_source_row(ctx, po).rate, 1800)
+
+			po["inter_company_order_reference"] = other_so.name
+			self.assertIsNone(get_rate_locked_source_row(ctx, po))
 
 	def make_user_without_rate_access(
 		self, item_doctype, roles=("Stock User", "Sales User", "Accounts User")
