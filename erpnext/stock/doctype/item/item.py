@@ -1267,6 +1267,10 @@ class Item(Document):
 				"BOM",
 			]
 
+		stock_impact_only_doctypes = {"Sales Invoice Item"}
+		if "is_stock_item" not in changed_fields:
+			stock_impact_only_doctypes.add("Purchase Invoice Item")
+
 		for doctype in linked_doctypes:
 			filters = {"item_code": self.name, "docstatus": 1}
 
@@ -1281,14 +1285,7 @@ class Item(Document):
 				if linked_doc := frappe.db.get_value(doctype, filters, fieldname, as_dict=True):
 					return linked_doc.update({"doctype": doctype})
 
-			elif (
-				doctype
-				in (
-					"Purchase Invoice Item",
-					"Sales Invoice Item",
-				)
-				and "is_stock_item" not in changed_fields
-			):
+			elif doctype in stock_impact_only_doctypes:
 				# If Invoice has Stock impact, only then consider it.
 				if linked_doc := frappe.db.get_value(
 					"Stock Ledger Entry",
