@@ -2,7 +2,7 @@
 # See license.txt
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests.utils import FrappeTestCase, change_settings
 
 from erpnext.stock.doctype.batch.test_batch import make_new_batch
 from erpnext.stock.doctype.item.test_item import make_item
@@ -35,6 +35,9 @@ class TestPutawayRule(FrappeTestCase):
 			new_uom = frappe.new_doc("UOM")
 			new_uom.uom_name = "Bag"
 			new_uom.save()
+
+	def tearDown(self):
+		frappe.db.rollback()
 
 	def assertUnchangedItemsOnResave(self, doc):
 		"""Check if same items remain even after reapplication of rules.
@@ -568,6 +571,7 @@ class TestPutawayRule(FrappeTestCase):
 
 		self.assertRaises(frappe.ValidationError, stock_entry.submit)
 
+	@change_settings("System Settings", {"float_precision": 2})
 	def test_split_is_refused_when_its_rounded_rows_add_up_to_less(self):
 		item_code = make_item(
 			properties={
@@ -603,6 +607,7 @@ class TestPutawayRule(FrappeTestCase):
 			"Purchase Receipt",
 			[{**row, "qty": 0.0001, "rejected_qty": 5}, {**row, "qty": 100, "rejected_qty": 0}],
 			"_Test Company",
+			sync=True,
 		)
 
 		self.assertEqual(

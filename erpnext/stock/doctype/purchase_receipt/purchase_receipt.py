@@ -278,14 +278,9 @@ class PurchaseReceipt(BuyingController):
 		from erpnext.stock.doctype.putaway_rule.putaway_rule import _apply_putaway_rule
 
 		if self.get("items") and self.apply_putaway_rule and not self.get("is_return"):
-<<<<<<< HEAD
-			_apply_putaway_rule(self.doctype, self.get("items"), self.company)
-=======
-			if items := _apply_putaway_rule(
+			_apply_putaway_rule(
 				self.doctype, self.get("items"), self.company, on_submit=self._action == "submit"
-			):
-				self.items = items
->>>>>>> f80c4f8 (fix: refuse submit when putaway rules no longer fit the saved qty (#72408))
+			)
 
 	def validate(self):
 		self.validate_posting_time()

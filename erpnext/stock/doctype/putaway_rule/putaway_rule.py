@@ -168,18 +168,11 @@ def get_row_conversion_factor(item):
 
 def _apply_putaway_rule(
 	doctype: str,
-<<<<<<< HEAD
 	items: InstanceOf[list] | str,
 	company: str,
 	sync: str | bool | None = None,
 	purpose: str | None = None,
-=======
-	items: list | str,
-	company: str,
-	sync: str | bool | None = None,
-	purpose: str | None = None,
 	on_submit: bool = False,
->>>>>>> f80c4f8 (fix: refuse submit when putaway rules no longer fit the saved qty (#72408))
 ):
 	"""Applies Putaway Rule on line items.
 
@@ -195,9 +188,6 @@ def _apply_putaway_rule(
 	sync = bool(sync and frappe.parse_json(sync))
 
 	items_not_accomodated, updated_table = [], []
-<<<<<<< HEAD
-	item_wise_rules = {}
-=======
 	row_doctype = "Stock Entry Detail" if doctype == "Stock Entry" else "Purchase Receipt Item"
 	qty_precision = frappe.get_precision(row_doctype, "qty")
 	stock_qty_precision = frappe.get_precision(
@@ -214,10 +204,7 @@ def _apply_putaway_rule(
 			qty = flt(qty, qty_precision)
 		return flt(qty * conversion_factor, stock_qty_precision)
 
-	item_wise_rules = get_putaway_rules(
-		{item.get("item_code") for item in items if item.get("item_code") and flt(item.get("qty"))}, company
-	)
->>>>>>> f80c4f8 (fix: refuse submit when putaway rules no longer fit the saved qty (#72408))
+	item_wise_rules = {}
 
 	for item in items:
 		if isinstance(item, dict):
@@ -285,11 +272,7 @@ def _apply_putaway_rule(
 				pending_qty -= qty_to_allocate
 				rule["free_space"] -= stock_qty_to_allocate
 
-<<<<<<< HEAD
-				if not pending_stock_qty > 0:
-=======
 				if not is_pending(pending_qty, pending_stock_qty):
->>>>>>> f80c4f8 (fix: refuse submit when putaway rules no longer fit the saved qty (#72408))
 					break
 
 		# if pending qty after applying all rules, add row without warehouse
@@ -508,13 +491,8 @@ def _slice_entries(entries, qtys, precision):
 	return slices
 
 
-<<<<<<< HEAD
-def show_unassigned_items_message(items_not_accomodated):
-	msg = _("The following Items, having Putaway Rules, could not be accomodated:") + "<br><br>"
-=======
 def show_unassigned_items_message(items_not_accomodated, throw=False):
-	msg = _("The following Items, having Putaway Rules, could not be accommodated:") + "<br><br>"
->>>>>>> f80c4f8 (fix: refuse submit when putaway rules no longer fit the saved qty (#72408))
+	msg = _("The following Items, having Putaway Rules, could not be accomodated:") + "<br><br>"
 	formatted_item_rows = ""
 
 	for entry in items_not_accomodated:
