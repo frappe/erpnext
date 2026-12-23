@@ -14,7 +14,11 @@ from erpnext.manufacturing.doctype.production_plan.services.work_order_quantitie
 )
 from erpnext.manufacturing.doctype.work_order.mapper import get_upstream_process_loss
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
-from erpnext.stock.get_item_details import get_conversion_factor
+from erpnext.stock.get_item_details import (
+	get_accessible_warehouse,
+	get_conversion_factor,
+	get_default_warehouses,
+)
 from erpnext.stock.serial_batch_bundle import (
 	SerialBatchCreation,
 	get_batch_nos,
@@ -114,11 +118,9 @@ class BaseManufactureStockEntry(BaseStockEntry):
 				item_args["set_basic_rate_manually"] = 1
 				item_args["basic_rate"] = flt(row.get("manual_rate"))
 
-			item_args["t_warehouse"] = self.get_secondary_item_warehouse(row.secondary_item_type)
-			if not item_args.get("t_warehouse"):
-				item_args["t_warehouse"] = frappe.get_cached_value(
-					"BOM", self.doc.bom_no, "default_target_warehouse"
-				)
+			item_args["t_warehouse"] = (
+				self.get_secondary_item_warehouse(row.secondary_item_type) or self.get_target_warehouse()
+			)
 
 			item_args["qty"] = get_secondary_item_qty(row, self.doc.fg_completed_qty)
 			# the BOM's rounded loss or the row's precision can take the whole qty
@@ -130,6 +132,13 @@ class BaseManufactureStockEntry(BaseStockEntry):
 		if secondary_item_type == "Scrap" and self.wo_doc and self.wo_doc.get("scrap_warehouse"):
 			return self.wo_doc.scrap_warehouse
 		return self.doc.to_warehouse
+
+	def get_target_warehouse(self):
+		return (
+			self.doc.to_warehouse
+			or (self.wo_doc and self.wo_doc.fg_warehouse)
+			or frappe.get_cached_value("BOM", self.doc.bom_no, "default_target_warehouse")
+		)
 
 	def get_bom_secondary_items(self):
 		return get_secondary_items(self.doc.bom_no, self.doc.work_order)
@@ -154,8 +163,7 @@ class BaseManufactureStockEntry(BaseStockEntry):
 				"conversion_factor": 1,
 				"uom": item_details.stock_uom,
 				"qty": ceil_qty_if_uom_has_whole_number(fg_item_qty, item_details.stock_uom),
-				"t_warehouse": self.doc.to_warehouse
-				or frappe.get_cached_value("BOM", self.doc.bom_no, "default_target_warehouse"),
+				"t_warehouse": self.get_finished_good_warehouse(item_details.name),
 				"s_warehouse": None,
 				"is_finished_item": 1,
 			}
@@ -181,6 +189,11 @@ class BaseManufactureStockEntry(BaseStockEntry):
 				self.set_batchwise_finished_goods(item_details)
 		else:
 			self.doc.append("items", item_details)
+
+	def get_finished_good_warehouse(self, item_code):
+		return self.get_target_warehouse() or get_accessible_warehouse(
+			*get_default_warehouses(item_code, self.doc.company)
+		)
 
 	def set_serial_nos_for_finished_good(self, item_details, existing_row=None):
 		serial_nos = self.get_available_serial_nos_for_fg(item_details.item_code)
