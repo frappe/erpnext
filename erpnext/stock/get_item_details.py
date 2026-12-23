@@ -349,6 +349,8 @@ def get_read_only_rate_source_row(ctx: ItemDetailsCtx, doc, row) -> frappe._dict
 			if source and is_approved_source(source, ctx, doc, row):
 				factor = get_uom_factor(source, ctx) * get_currency_factor(source, ctx)
 				convert_source_rates(source, ctx, factor)
+				# the mappers to purchase documents ignore pricing rules on these rows too
+				source.skip_pricing_rules = source.parenttype == counterpart
 				return source
 	return None
 
@@ -398,7 +400,9 @@ def is_approved_source(source_row, ctx: ItemDetailsCtx, doc, row) -> bool:
 	# a Purchase Order row can also link a Sales Order row it is only bought for
 	reference_field, counterpart = COUNTERPART_REFERENCE.get(ctx.parenttype or ctx.doctype, (None, None))
 	if source_row.parenttype == counterpart:
-		return source_row.parent == doc.get(reference_field)
+		return source_row.parent == doc.get(reference_field) and doc.get("company") == frappe.db.get_value(
+			counterpart, source_row.parent, "represents_company", cache=True
+		)
 
 	return True
 
@@ -455,9 +459,9 @@ def convert_source_rates(source_row, ctx: ItemDetailsCtx, factor: float) -> None
 
 def lock_source_rate(out: frappe._dict, source_row) -> None:
 	"""Copy the source row's whole pricing block onto out so a mapped row keeps its
-	exact rate. With maintain same rate on, pricing rules are skipped for these rows, so
-	nothing re-derives it and the manual discount or margin that made rate differ from
-	price_list_rate survives.
+	exact rate. With maintain same rate on or on an inter-company row, pricing rules are
+	skipped, so nothing re-derives it and the manual discount or margin that made rate
+	differ from price_list_rate survives.
 	"""
 	out.price_list_rate = flt(source_row.get("price_list_rate")) or flt(source_row.get("rate"))
 	out.rate = flt(source_row.get("rate"))
