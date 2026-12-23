@@ -366,7 +366,8 @@ def get_currency_factor(source_row, ctx: ItemDetailsCtx) -> float:
 	if not ctx.currency or ctx.currency == source.currency:
 		return 1
 
-	return flt(source.conversion_rate) / (flt(ctx.conversion_rate) or 1)
+	validate_conversion_rate(ctx, frappe.get_meta(ctx.parenttype or ctx.doctype))
+	return flt(source.conversion_rate) / flt(ctx.conversion_rate)
 
 
 def convert_source_rates(source_row, source_doctype: str, ctx: ItemDetailsCtx, factor: float) -> None:
