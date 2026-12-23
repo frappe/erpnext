@@ -1022,17 +1022,20 @@ erpnext.utils.update_child_items = function (opts) {
 				filters: { item_code: row.item_code },
 			}),
 			onchange: function () {
+				const uom = this.value;
 				frappe.call({
 					method: "erpnext.stock.get_item_details.get_conversion_factor",
 					type: "GET",
-					args: { item_code: this.doc.item_code, uom: this.value },
+					args: { item_code: this.doc.item_code, uom },
 					callback: (r) => {
 						if (!r.exc) {
+							// a late response for a UOM the row no longer has
+							if (this.doc.uom != uom) return;
 							if (this.doc.conversion_factor == r.message.conversion_factor) return;
 
-							const docname = this.doc.docname;
+							const name = this.doc.name;
 							dialog.fields_dict.trans_items.df.data.some((doc) => {
-								if (doc.docname == docname) {
+								if (doc.name == name) {
 									doc.conversion_factor = r.message.conversion_factor;
 									dialog.fields_dict.trans_items.grid.refresh();
 									return true;
