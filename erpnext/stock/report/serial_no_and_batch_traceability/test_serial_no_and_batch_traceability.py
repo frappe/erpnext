@@ -2000,6 +2000,10 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			item_code=raw, from_warehouse="Stores - _TC", qty=1, batch_no=raw_batch, use_serial_batch_fields=1
 		)
 
+		backward = self.get_trace(raw, raw_batch, "Backward")
+		self.assertIn((0, raw_batch, disassembly.name, 2), backward)
+		self.assertIn((2, raw_batch, issue.name, -1), self.get_trace(raw, raw_batch, "Forward"))
+
 		# the part given back keeps its batch, whose consumption in the Manufacture entry is left out
 		self.assertEqual(
 			self.get_trace(finished_good, fg_batch, "Forward"),
