@@ -61,14 +61,18 @@ NOT_APPLICABLE_TAX = "N/A"
 # document item, mapped to that source item doctype. When "maintain same rate" is
 # on, or the user cannot write the rate, a mapped row keeps the persisted source
 # pricing (read straight from that row), so an unsaved edit on the target row can
-# never lock in a non-source rate.
+# never lock in a non-source rate. The document a row was mapped from comes first, as
+# its rate can differ from the order's.
 maintain_same_rate_source_fields = {
 	"Purchase Order": {"supplier_quotation_item": "Supplier Quotation Item"},
-	"Purchase Receipt": {"purchase_order_item": "Purchase Order Item"},
-	"Purchase Invoice": {"po_detail": "Purchase Order Item", "pr_detail": "Purchase Receipt Item"},
+	"Purchase Receipt": {
+		"purchase_invoice_item": "Purchase Invoice Item",
+		"purchase_order_item": "Purchase Order Item",
+	},
+	"Purchase Invoice": {"pr_detail": "Purchase Receipt Item", "po_detail": "Purchase Order Item"},
 	"Sales Order": {"quotation_item": "Quotation Item"},
-	"Delivery Note": {"so_detail": "Sales Order Item", "si_detail": "Sales Invoice Item"},
-	"Sales Invoice": {"so_detail": "Sales Order Item", "dn_detail": "Delivery Note Item"},
+	"Delivery Note": {"si_detail": "Sales Invoice Item", "so_detail": "Sales Order Item"},
+	"Sales Invoice": {"dn_detail": "Delivery Note Item", "so_detail": "Sales Order Item"},
 }
 
 LOCKED_RATE_FIELDS = [
@@ -299,7 +303,6 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 			if source and has_source_doc_permission(source.parenttype, source.parent, frappe.session.user):
 				source.skip_pricing_rules = same_rate
 				return source
-			return None
 	return None
 
 
