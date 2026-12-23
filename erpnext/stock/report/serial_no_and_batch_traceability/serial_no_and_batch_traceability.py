@@ -5,7 +5,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import Coalesce, CombineDatetime, IfNull
+from frappe.query_builder.functions import Coalesce, CombineDatetime, IfNull, Min
 from frappe.utils import flt
 from pypika.terms import ExistsCriterion
 
@@ -57,6 +57,15 @@ CONSUMPTION = "Material Consumption for Manufacture"
 
 # the batch moves within stock, so the trace goes on from its next outward entry
 TRANSFER_PURPOSES = ("Material Transfer", "Material Transfer for Manufacture", "Send to Subcontractor")
+
+
+def get_ledger_creation(bundle):
+	ledger = frappe.qb.DocType("Stock Ledger Entry")
+	return (
+		frappe.qb.from_(ledger)
+		.select(Min(ledger.creation))
+		.where((ledger.serial_and_batch_bundle == bundle) & (ledger.is_cancelled == 0))
+	)
 
 
 class ReportData:
@@ -961,7 +970,7 @@ class ReportData:
 				),
 				Coalesce(sabe.name, item.name).as_("entry"),
 				sabe.posting_datetime,
-				sabe.creation,
+				get_ledger_creation(sabe.parent).as_("ledger_creation"),
 			)
 			.where(item.parent.isin(list(receipts)))
 		).run(as_dict=True)
@@ -1005,7 +1014,7 @@ class ReportData:
 				sabe.qty,
 				sabe.name.as_("entry"),
 				sabe.posting_datetime,
-				sabe.creation,
+				get_ledger_creation(sabe.parent).as_("ledger_creation"),
 			)
 			.where(
 				(item.parent == stock_entry)
@@ -1057,6 +1066,12 @@ class ReportData:
 			.where((SLE.serial_and_batch_bundle == SABB.name) & (SLE.is_cancelled == 0))
 		)
 
+		if after:
+			posted = posted.where(
+				(SLE.posting_datetime > after.posting_datetime)
+				| ((SLE.posting_datetime == after.posting_datetime) & (SLE.creation > after.ledger_creation))
+			)
+
 		query = (
 			frappe.qb.from_(SABB)
 			.inner_join(SABE)
@@ -1085,12 +1100,6 @@ class ReportData:
 		)
 
 		query = query.where((SABE.serial_no == value) | (SABE.batch_no == value))
-		if after:
-			# in stock ledger order
-			query = query.where(
-				(SABB.posting_datetime > after.posting_datetime)
-				| ((SABB.posting_datetime == after.posting_datetime) & (SABB.creation > after.creation))
-			)
 
 		if condition := get_allowed_companies_condition(SABB.company, "Serial and Batch Bundle"):
 			query = query.where(condition)
