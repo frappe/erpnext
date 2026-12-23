@@ -8,7 +8,7 @@ from collections import defaultdict
 import frappe
 from frappe import _, bold
 from frappe.model.document import Document
-from frappe.query_builder import Interval
+from frappe.query_builder import Criterion, Interval
 from frappe.query_builder.functions import Count, CurDate, UnixTimestamp
 from frappe.utils import (
 	cint,
@@ -1225,6 +1225,50 @@ class Item(Document):
 
 			frappe.throw(msg, title=_("Linked with submitted documents"))
 
+		if "is_stock_item" in changed_fields and not self.is_stock_item:
+			self.validate_no_open_quantity_in_bin()
+
+	def validate_no_open_quantity_in_bin(self):
+		bin_table = frappe.qb.DocType("Bin")
+		quantity_fields = (
+			"reserved_qty",
+			"ordered_qty",
+			"indented_qty",
+			"planned_qty",
+			"reserved_qty_for_production",
+			"reserved_qty_for_sub_contract",
+			"reserved_qty_for_production_plan",
+			"reserved_stock",
+		)
+		open_bin = (
+			frappe.qb.from_(bin_table)
+			.select(bin_table.warehouse, *(bin_table[field] for field in quantity_fields))
+			.where(bin_table.item_code == self.name)
+			.where(Criterion.any([bin_table[field] != 0 for field in quantity_fields]))
+			.limit(1)
+			.run(as_dict=True)
+		)
+		if not open_bin:
+			return
+
+		bin_meta = frappe.get_meta("Bin")
+		open_quantities = ", ".join(
+			f"{_(bin_meta.get_label(field))}: {frappe.format(open_bin[0][field], {'fieldtype': 'Float'})}"
+			for field in quantity_fields
+			if open_bin[0][field]
+		)
+		frappe.throw(
+			_(
+				"Cannot disable {0} for Item {1} because warehouse {2} has open quantities ({3}). Complete, close or cancel the transactions that hold them first."
+			).format(
+				bold(self.meta.get_label("is_stock_item")),
+				bold(self.name),
+				bold(open_bin[0].warehouse),
+				open_quantities,
+			),
+			title=_("Open Quantities"),
+		)
+
 	def validate_serialized_change_with_bundle(self):
 		"""Block turning a serialized item non-serialized while any Serial and Batch Bundle still exists
 		for it. Such bundles carry the item's serial numbers; the user must delete or cancel them first."""
@@ -1261,11 +1305,13 @@ class Item(Document):
 			"Stock Reconciliation Item",
 		]
 
+		if "is_stock_item" in changed_fields:
+			linked_doctypes.append("Purchase Invoice Item")
+
 		# For "Is Stock Item", following doctypes is important
 		# because reserved_qty, ordered_qty and requested_qty updated from these doctypes
-		if "is_stock_item" in changed_fields:
+		if "is_stock_item" in changed_fields and self.is_stock_item:
 			linked_doctypes += [
-				"Purchase Invoice Item",
 				"Sales Order Item",
 				"Purchase Order Item",
 				"Material Request Item",
