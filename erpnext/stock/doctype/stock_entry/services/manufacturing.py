@@ -17,7 +17,7 @@ from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.get_item_details import (
 	get_accessible_warehouse,
 	get_conversion_factor,
-	get_default_warehouse,
+	get_default_warehouses,
 )
 from erpnext.stock.serial_batch_bundle import (
 	SerialBatchCreation,
@@ -192,7 +192,7 @@ class BaseManufactureStockEntry(BaseStockEntry):
 		return (
 			self.get_target_warehouse()
 			or frappe.get_cached_value("BOM", self.doc.bom_no, "default_target_warehouse")
-			or get_accessible_warehouse(get_default_warehouse(item_code, self.doc.company))
+			or get_accessible_warehouse(*get_default_warehouses(item_code, self.doc.company))
 		)
 
 	def set_serial_nos_for_finished_good(self, item_details, existing_row=None):
