@@ -435,7 +435,6 @@ class StockEntry(StockController):
 		)
 		return item_warehouses
 
-<<<<<<< HEAD
 	def validate_finished_good_serial_batch_for_work_order(self):
 		if not (
 			self.work_order
@@ -722,12 +721,9 @@ class StockEntry(StockController):
 				"use_serial_batch_fields": 0,
 			}
 		)
-=======
+
 	def before_submit(self):
 		self.validate_additional_cost_accounts()
-		if self.purpose_cls and hasattr(self.purpose_cls, "before_submit"):
-			self.purpose_cls(self).before_submit()
->>>>>>> 307e21e (fix: name the additional cost row with no expense account on submit (#72519))
 
 	def on_submit(self):
 		self.set_serial_batch_for_disassembly()
