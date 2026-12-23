@@ -358,8 +358,6 @@ def is_approved_source(source_row, row, doc) -> bool:
 
 
 def is_quoted_customer(quotation: str, customer: str | None) -> bool:
-	from erpnext.selling.doctype.quotation.mapper import get_existing_customer_name
-
 	quoted_party = frappe.db.get_value("Quotation", quotation, ["quotation_to", "party_name"], cache=True)
 	return get_existing_customer_name(*quoted_party) == customer
 
