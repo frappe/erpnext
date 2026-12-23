@@ -16,6 +16,7 @@ class TestAvailableBatchReport(ERPNextTestSuite):
 				"doctype": "Batch",
 				"item": item,
 				"batch_id": frappe.generate_hash(length=10),
+				"manufacturing_date": add_days(today(), -10),
 				"expiry_date": expiry_date,
 			}
 		).insert()
