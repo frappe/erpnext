@@ -43,6 +43,7 @@ from erpnext.stock.doctype.item.item import make_item_price
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.get_item_details import get_bin_details
+from erpnext.stock.reorder_item import get_item_warehouse_projected_qty
 from erpnext.stock.utils import InvalidWarehouseCompany
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -79,6 +80,8 @@ class TestSalesOrder(ERPNextTestSuite):
 		)
 		self.assertEqual(reserved_qty(group), 4)
 		self.assertEqual(reserved_qty(child), 0)
+		# auto reorder for the group sees the stock of its children less the order
+		self.assertEqual(get_item_warehouse_projected_qty({item: 1})[item][group], 6)
 
 		# only the order takes a group: the delivery is refused until a leaf is chosen
 		dn = make_delivery_note(so.name)
