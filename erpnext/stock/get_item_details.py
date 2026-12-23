@@ -293,7 +293,7 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 		return None
 
 	same_rate = not is_return and maintain_same_rate_enabled(ctx, doc)
-	if not same_rate and has_rate_write_access(parenttype):
+	if not same_rate and not is_rate_read_only(parenttype):
 		return None
 
 	row = (
@@ -336,10 +336,14 @@ def maintain_same_rate_enabled(ctx: ItemDetailsCtx, doc) -> bool:
 	)
 
 
-def has_rate_write_access(parenttype: str) -> bool:
+def is_rate_read_only(parenttype: str) -> bool:
+	"""Whether the user can create the document, as its mappers require, but not write its rate."""
 	item_meta = frappe.get_meta(f"{parenttype} Item")
 	permlevel = item_meta.get_field("rate").permlevel
-	return not permlevel or permlevel in item_meta.get_permlevel_access("write", parenttype)
+	if not permlevel or permlevel in item_meta.get_permlevel_access("write", parenttype):
+		return False
+
+	return frappe.has_permission(parenttype, "create")
 
 
 def set_rates_in_return_uom(source_row, source_doctype: str, ctx: ItemDetailsCtx) -> None:
