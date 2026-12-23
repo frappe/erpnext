@@ -4661,6 +4661,37 @@ class TestWorkOrder(ERPNextTestSuite):
 			"get_rm_cost_from_consumption_entry": 0,
 		},
 	)
+	def test_disassembly_needs_access_to_consumption_entries(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.permissions import add_user_permission
+
+		from erpnext.projects.doctype.project.test_project import make_project
+
+		work_order = make_transferred_consumption_work_order()
+		consumption = frappe.get_doc(
+			make_stock_entry(work_order.name, "Material Consumption for Manufacture", 10)
+		).submit()
+		make_manufacture_entry_without_materials(work_order, 10)
+		disassembly = frappe.get_doc(make_stock_entry(work_order.name, "Disassemble", 10))
+
+		allowed, hidden = (
+			make_project({"project_name": f"_Test Disassembly {name}"}).name for name in ("Allowed", "Hidden")
+		)
+		consumption.db_set("project", hidden)
+		user = create_user("wo-disassembly-restricted@example.com", "Manufacturing User", "Stock User")
+		add_user_permission("Project", allowed, user.name)
+
+		with self.set_user(user.name):
+			self.assertRaises(frappe.PermissionError, disassembly.insert)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{
+			"backflush_raw_materials_based_on": "BOM",
+			"material_consumption": 1,
+			"get_rm_cost_from_consumption_entry": 0,
+		},
+	)
 	def test_disassembly_skips_material_that_rounds_to_zero(self):
 		work_order = make_transferred_consumption_work_order(rm_qty=10)
 		rm_item = frappe.get_doc("Item", work_order.required_items[0].item_code)
