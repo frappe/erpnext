@@ -314,8 +314,7 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 				[*LOCKED_RATE_FIELDS, "conversion_factor", "docstatus", "parent", "parenttype"],
 				as_dict=True,
 			)
-			# a draft is not approved, so its rate must not replace one the user cannot write
-			if source and not same_rate and source.docstatus != 1:
+			if source and not same_rate and not is_approved_source(source, row):
 				continue
 
 			if source and has_source_doc_permission(source.parenttype, source.parent, frappe.session.user):
@@ -340,6 +339,14 @@ def maintain_same_rate_enabled(ctx: ItemDetailsCtx, doc) -> bool:
 	return bool(
 		cint(frappe.get_cached_value("Selling Settings", "Selling Settings", "maintain_same_sales_rate"))
 	)
+
+
+def is_approved_source(source_row, row) -> bool:
+	"""A Sales Order only checks the status of the Quotation in prevdoc_docname, so it must be the same one."""
+	if source_row.docstatus != 1:
+		return False
+
+	return source_row.parenttype != "Quotation" or row.get("prevdoc_docname") == source_row.parent
 
 
 def is_rate_read_only(parenttype: str) -> bool:
