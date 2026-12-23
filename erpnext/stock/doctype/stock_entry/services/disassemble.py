@@ -640,6 +640,8 @@ class DisassembleStockEntry(BaseStockEntry):
 				)
 
 		validate_returned_serial_parts(components, sources)
+		if components:
+			self.doc.calculate_rate_and_amount()
 
 	def get_serial_batches_used_by_earlier_disassemblies(self) -> frappe._dict:
 		"""Serial nos and batch qty by source warehouse that submitted disassemblies of the source entry
@@ -869,6 +871,8 @@ class DisassembleStockEntry(BaseStockEntry):
 				)
 
 		validate_returned_serial_parts(components, sources)
+		if components:
+			self.doc.calculate_rate_and_amount()
 
 	def _apply_finished_good_bundle(self, row, available_materials, left):
 		"""Take apart the finished goods picked, if the work order made them in any warehouse, else the
@@ -905,6 +909,11 @@ class DisassembleStockEntry(BaseStockEntry):
 		selected = allocate_components(
 			row, parts, sources, made, available, warehouse, units[1] if units else None
 		)
+		# The selected batch can come from a different manufacture row than the draft rate.
+		amount = sum(flt(part.incoming_rate) * qty for part, qty, _target in selected)
+		row.basic_rate = flt(amount / row.transfer_qty, row.precision("basic_rate"))
+		row.allow_zero_valuation_rate = not row.basic_rate
+
 		batch_parts, serial_parts = [], []
 		batches = defaultdict(float)
 		for part, qty, target in selected:
