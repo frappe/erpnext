@@ -951,6 +951,10 @@ class TestGetItemDetail(ERPNextTestSuite):
 		with self.change_settings("Buying Settings", {"maintain_same_rate": 1}):
 			# only a user who cannot write the rate needs the invoice rate
 			self.assertIsNone(get_rate_locked_source_row(ctx, pr))
+			with as_user(user):
+				invoice_row = get_rate_locked_source_row(ctx, pr)
+			self.assertEqual(invoice_row.rate, 1600)
+			self.assertFalse(invoice_row.skip_pricing_rules)
 
 			ctx.purchase_order_item = po.items[0].name
 			with as_user(user):
