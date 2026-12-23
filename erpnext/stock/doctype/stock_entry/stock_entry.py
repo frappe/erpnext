@@ -48,9 +48,11 @@ from erpnext.stock.doctype.stock_reconciliation.stock_reconciliation import (
 )
 from erpnext.stock.get_item_details import (
 	_get_bin_details,
+	get_accessible_warehouse,
 	get_barcode_data,
 	get_conversion_factor,
 	get_default_cost_center,
+	get_default_warehouses,
 )
 from erpnext.stock.serial_batch_bundle import (
 	SerialBatchCreation,
@@ -3619,10 +3621,14 @@ class StockEntry(StockController):
 		if self.purpose != "Send to Subcontractor" and self.purpose in ["Manufacture", "Repack"]:
 			scrap_item_dict = self.get_bom_scrap_material(self.fg_completed_qty)
 			for item in scrap_item_dict.values():
-				if self.pro_doc and self.pro_doc.scrap_warehouse:
-					item["to_warehouse"] = self.pro_doc.scrap_warehouse
+				item["to_warehouse"] = (
+					self.pro_doc and self.pro_doc.scrap_warehouse
+				) or self.get_target_warehouse()
 
 			self.add_to_stock_entry_detail(scrap_item_dict, bom_no=self.bom_no)
+
+	def get_target_warehouse(self):
+		return self.to_warehouse or (self.work_order and self.pro_doc.fg_warehouse)
 
 	def set_process_loss_qty(self):
 		from erpnext.manufacturing.doctype.work_order.work_order import get_upstream_process_loss
@@ -3689,13 +3695,9 @@ class StockEntry(StockController):
 			to_warehouse = self.pro_doc.fg_warehouse
 		else:
 			item_code = frappe.db.get_value("BOM", self.bom_no, "item")
-			to_warehouse = self.to_warehouse
+			to_warehouse = self.get_finished_good_warehouse(item_code)
 
 		item = get_item_defaults(item_code, self.company)
-
-		if not self.work_order and not to_warehouse:
-			# in case of BOM
-			to_warehouse = item.get("default_warehouse")
 
 		expense_account = item.get("expense_account")
 		if not expense_account:
@@ -3773,6 +3775,11 @@ class StockEntry(StockController):
 			args["serial_and_batch_bundle"] = _id
 			args["use_serial_batch_fields"] = 0
 			self.add_finished_goods(args, item)
+
+	def get_finished_good_warehouse(self, item_code):
+		return self.get_target_warehouse() or get_accessible_warehouse(
+			*get_default_warehouses(item_code, self.company)
+		)
 
 	def add_finished_goods(self, args, item):
 		self.add_to_stock_entry_detail({item.name: args}, bom_no=self.bom_no)
