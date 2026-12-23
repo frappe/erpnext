@@ -756,12 +756,7 @@ erpnext.utils.update_child_items = function (opts) {
 				const uom = this.value;
 				frappe.call({
 					method: "erpnext.stock.get_item_details.get_conversion_factor",
-<<<<<<< HEAD
-					args: { item_code: this.doc.item_code, uom: this.value },
-=======
-					type: "GET",
 					args: { item_code: this.doc.item_code, uom },
->>>>>>> 70d2c86 (fix: set the conversion factor on the changed row in update items (#72657))
 					callback: (r) => {
 						if (!r.exc) {
 							// a late response for a UOM the row no longer has
