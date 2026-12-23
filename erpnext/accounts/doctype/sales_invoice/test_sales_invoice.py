@@ -16,6 +16,7 @@ import erpnext
 from erpnext.accounts.default_accounts import (
 	ADVANCE_RECEIVED,
 	ASSET_DISPOSAL,
+	INCOME,
 	INVENTORY,
 	ROUND_OFF,
 	ROUND_OFF_FOR_OPENING,
@@ -131,6 +132,42 @@ class TestSalesInvoice(ERPNextTestSuite):
 		w.insert()
 		w.submit()
 		return w
+
+	def test_row_without_item_code_gets_company_income_account(self):
+		company_income_account = get_default_account("_Test Company", INCOME)
+		item_income_account = frappe.get_doc(
+			doctype="Account",
+			account_name=f"Item Income {frappe.generate_hash(length=6)}",
+			parent_account="Direct Income - _TC",
+			company="_Test Company",
+		).insert()
+		self.assertNotEqual(item_income_account.name, company_income_account)
+		free_text_row = {
+			"item_name": "Consulting",
+			"description": "Consulting",
+			"qty": 1,
+			"uom": "Nos",
+			"stock_uom": "Nos",
+			"conversion_factor": 1,
+			"rate": 100,
+			"cost_center": "_Test Cost Center - _TC",
+			"income_account": None,
+		}
+
+		for free_text_first in (True, False):
+			with self.subTest(free_text_first=free_text_first):
+				si = create_sales_invoice(income_account=item_income_account.name, do_not_save=True)
+				if free_text_first:
+					item_row = si.items[0]
+					si.set("items", [])
+					si.append("items", free_text_row)
+					si.append("items", item_row)
+				else:
+					si.append("items", free_text_row)
+				si.insert()
+
+				row = next(d for d in si.items if not d.item_code)
+				self.assertEqual(row.income_account, company_income_account)
 
 	def test_sales_invoice_qty(self):
 		si = create_sales_invoice(qty=0, do_not_save=True)

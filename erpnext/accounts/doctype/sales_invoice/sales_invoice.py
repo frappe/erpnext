@@ -12,7 +12,7 @@ from frappe.utils import cint, flt, formatdate, get_link_to_form
 from frappe.utils.data import comma_and
 
 import erpnext
-from erpnext.accounts.default_accounts import WRITE_OFF, get_default_account
+from erpnext.accounts.default_accounts import INCOME, WRITE_OFF, get_default_account
 from erpnext.accounts.deferred_revenue import (
 	validate_deferred_revenue_return_cancellation,
 	validate_service_stop_date,
@@ -467,6 +467,9 @@ class SalesInvoice(SellingController):
 
 	def validate_income_account(self):
 		for item in self.get("items"):
+			if not item.income_account:
+				# reported by the mandatory check
+				continue
 			validate_account_head(item.idx, item.income_account, self.company, _("Income"))
 			validate_account_is_not_party_account(item.idx, item.income_account, _("Income"))
 
@@ -783,6 +786,7 @@ class SalesInvoice(SellingController):
 			)
 
 		super().set_missing_values(for_validate)
+		self.set_income_account_for_rows_without_item()
 
 		print_format = pos.get("print_format") if pos else None
 		if not print_format and not cint(frappe.db.get_value("Print Format", "POS Invoice", "disabled")):
@@ -799,6 +803,16 @@ class SalesInvoice(SellingController):
 				"allow_print_before_pay": pos.get("allow_print_before_pay"),
 				"set_default_payment": pos.get("set_grand_total_to_default_mop", 1),
 			}
+
+	def set_income_account_for_rows_without_item(self):
+		"""Rows without an Item Code get no item defaults, so give them the company's income account."""
+		rows = [row for row in self.get("items") if not row.item_code and not row.income_account]
+		if not rows:
+			return
+
+		income_account = get_default_account(self.company, INCOME)
+		for row in rows:
+			row.income_account = income_account
 
 	# Called by POS Invoice
 	def set_pos_fields(self, for_validate=False):

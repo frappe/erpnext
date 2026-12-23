@@ -568,13 +568,19 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 
 	items_add(doc, cdt, cdn) {
 		const row = frappe.get_doc(cdt, cdn);
-		const field_copy = ["income_account", "discount_account", "cost_center"];
+		const field_copy = ["discount_account", "cost_center"];
 		if (doc.project) {
 			frappe.model.set_value(cdt, cdn, "project", doc.project);
 		} else {
 			field_copy.push("project");
 		}
 		this.frm.script_manager.copy_from_first_row("items", row, field_copy);
+
+		// row 1's income account belongs to row 1's item; start a new row from the company default,
+		// which picking an item replaces with the item's own account
+		if (!row.income_account) {
+			row.income_account = erpnext.utils.get_default_account(doc.company, "INCOME");
+		}
 	}
 
 	set_dynamic_labels() {
