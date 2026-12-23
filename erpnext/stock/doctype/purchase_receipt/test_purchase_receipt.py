@@ -3756,6 +3756,27 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		make_purchase_receipt_from_invoice(pi.name).submit()
 		self.assertEqual(frappe.db.get_value("Purchase Invoice", pi.name, "per_received"), 100)
 
+	def test_receipt_conversion_factor_must_match_its_linked_purchase_invoice(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import (
+			make_purchase_receipt as make_purchase_receipt_from_invoice,
+		)
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+
+		item = make_item(properties={"is_stock_item": 1, "uoms": [{"uom": "Box", "conversion_factor": 12}]})
+		pi = make_purchase_invoice(item_code=item.name, qty=1, do_not_save=True)
+		pi.items[0].update({"uom": "Box", "conversion_factor": 12})
+		pi.submit()
+
+		pr = make_purchase_receipt_from_invoice(pi.name)
+		pr.items[0].conversion_factor = 6
+		self.assertRaisesRegex(
+			frappe.ValidationError, "Conversion Factor must be equal to", pr.validate_with_previous_doc
+		)
+
+		with self.change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_purchase": 1}):
+			pr.submit()
+		self.assertEqual(pr.items[0].stock_qty, 6)
+
 	def test_duplicated_receipt_drops_its_purchase_invoice(self):
 		from erpnext.accounts.doctype.purchase_invoice.mapper import (
 			make_purchase_receipt as make_purchase_receipt_from_invoice,
