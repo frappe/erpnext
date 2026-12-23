@@ -341,6 +341,11 @@ class PurchaseReceipt(BuyingController):
 
 		# a return is checked against its receipt, which may differ from the invoice
 		if not self.is_return:
+			item_fields = [["item_code", "="], ["uom", "="]]
+			# with this setting, the stock qty of a UOM may differ in each document
+			if not frappe.get_single_value("Stock Settings", "allow_to_edit_stock_uom_qty_for_purchase"):
+				item_fields.append(["conversion_factor", "="])
+
 			super().validate_with_previous_doc(
 				{
 					"Purchase Invoice": {
@@ -349,7 +354,7 @@ class PurchaseReceipt(BuyingController):
 					},
 					"Purchase Invoice Item": {
 						"ref_dn_field": "purchase_invoice_item",
-						"compare_fields": [["uom", "="], ["item_code", "="]],
+						"compare_fields": item_fields,
 						"is_child_table": True,
 						"allow_duplicate_prev_row_id": True,
 					},
