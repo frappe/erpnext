@@ -2095,13 +2095,12 @@ def apply_price_list_on_item(ctx, doc=None):
 	if source_row:
 		item_details = frappe._dict()
 		lock_source_rate(item_details, source_row)
-	elif (
-		ctx.price_list
-		and not ctx.plc_conversion_rate
-		and get_item_or_template_rate(ctx, item_doc) is not None
-	):
-		# leave the row as it is, so that the form can ask for the exchange rate
-		return None
+	elif ctx.price_list and not ctx.plc_conversion_rate:
+		if get_item_or_template_rate(ctx, item_doc) is not None:
+			# leave the row as it is, so that the form can ask for the exchange rate
+			return None
+
+		item_details = frappe._dict()
 	else:
 		item_details = get_price_list_rate(ctx, item_doc)
 
