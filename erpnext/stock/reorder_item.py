@@ -196,20 +196,13 @@ def get_item_warehouse_projected_qty(items_to_consider):
 		fields=["item_code", "warehouse", "projected_qty"],
 		as_list=True,
 	):
-		if item_code not in item_warehouse_projected_qty:
-			item_warehouse_projected_qty.setdefault(item_code, {})
+		warehouse_qty = item_warehouse_projected_qty.setdefault(item_code, {})
 
-		if warehouse not in item_warehouse_projected_qty.get(item_code):
-			item_warehouse_projected_qty[item_code][warehouse] = flt(projected_qty)
-
-		parent_warehouse = warehouse_parent_map.get(warehouse)
-
-		while parent_warehouse:
-			if not item_warehouse_projected_qty.get(item_code, {}).get(parent_warehouse):
-				item_warehouse_projected_qty.setdefault(item_code, {})[parent_warehouse] = flt(projected_qty)
-			else:
-				item_warehouse_projected_qty[item_code][parent_warehouse] += flt(projected_qty)
-			parent_warehouse = warehouse_parent_map.get(parent_warehouse)
+		# a group warehouse can have a Bin of its own, for the sales orders taken on it:
+		# add every Bin to its warehouse and to each parent, in whichever order they come
+		while warehouse:
+			warehouse_qty[warehouse] = warehouse_qty.get(warehouse, 0) + flt(projected_qty)
+			warehouse = warehouse_parent_map.get(warehouse)
 
 	return item_warehouse_projected_qty
 
