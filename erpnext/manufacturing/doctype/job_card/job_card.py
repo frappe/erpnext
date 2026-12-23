@@ -173,6 +173,8 @@ class JobCard(Document):
 		)
 		self.set_onload("work_order_closed", self.is_work_order_closed())
 		self.set_onload("has_stock_entry", self.has_stock_entry())
+		if not self.track_semi_finished_goods:
+			self.set_onload("overproduction_percentage", self.overproduction_percentage)
 		if self.docstatus == 0:
 			self.set_onload("max_completable_qty", self.get_max_completable_qty())
 
@@ -395,11 +397,28 @@ class JobCard(Document):
 			self.throw_extra_qty_error()
 
 	def get_allowed_wo_qty(self):
-		wo_qty = self.get_work_order_qty_details().operation_qty
-		over_production_percentage = flt(
+		return self.get_qty_with_overproduction(self.get_work_order_qty_details().operation_qty)
+
+	@property
+	def overproduction_percentage(self):
+		return flt(
 			frappe.db.get_single_value("Manufacturing Settings", "overproduction_percentage_for_work_order")
 		)
-		return wo_qty + (wo_qty * over_production_percentage / 100)
+
+	def get_qty_with_overproduction(self, qty):
+		return flt(qty) + flt(qty) * self.overproduction_percentage / 100
+
+	def is_within_overproduction(self, accounted_qty, for_quantity, pending_qty):
+		if self.track_semi_finished_goods or flt(pending_qty):
+			return False
+
+		precision = self.precision("total_completed_qty")
+		accounted_qty = flt(accounted_qty, precision)
+		return (
+			flt(for_quantity, precision)
+			< accounted_qty
+			<= flt(self.get_qty_with_overproduction(for_quantity), precision)
+		)
 
 	def get_work_order_qty_details(self):
 		work_order = (
@@ -1317,17 +1336,35 @@ class JobCard(Document):
 			+ flt(self.pending_qty, precision)
 		)
 
-		if self.for_quantity and flt(accounted_qty, precision) != flt(self.for_quantity, precision):
-			frappe.throw(
-				_(
-					"Total Completed Qty ({0}), Process Loss Qty ({1}) and Pending Qty ({2}) must add up to the Qty to Manufacture ({3})."
-				).format(
-					bold(self.get_qty_with_uom(self.total_completed_qty)),
-					bold(self.get_qty_with_uom(self.process_loss_qty)),
-					bold(self.get_qty_with_uom(self.pending_qty)),
-					bold(self.get_qty_with_uom(self.for_quantity)),
-				)
-			)
+		if not self.for_quantity or flt(accounted_qty, precision) == flt(self.for_quantity, precision):
+			return
+
+		if self.is_within_overproduction(accounted_qty, self.for_quantity, self.pending_qty):
+			return
+
+		message = _(
+			"Total Completed Qty ({0}), Process Loss Qty ({1}) and Pending Qty ({2}) must add up to the Qty to Manufacture ({3})."
+		).format(
+			bold(self.get_qty_with_uom(self.total_completed_qty)),
+			bold(self.get_qty_with_uom(self.process_loss_qty)),
+			bold(self.get_qty_with_uom(self.pending_qty)),
+			bold(self.get_qty_with_uom(self.for_quantity)),
+		)
+		frappe.throw(message + self.get_overproduction_hint(self.for_quantity))
+
+	def get_overproduction_hint(self, for_quantity, processed_qty=0.0):
+		if self.track_semi_finished_goods or not self.overproduction_percentage:
+			return ""
+
+		allowed_qty = self.get_qty_with_overproduction(flt(processed_qty) + flt(for_quantity)) - flt(
+			processed_qty
+		)
+		return " " + _(
+			"With no Pending Qty, they can add up to {0} as per the Overproduction Percentage For Work Order ({1}) in Manufacturing Settings."
+		).format(
+			bold(self.get_qty_with_uom(allowed_qty)),
+			frappe.format(self.overproduction_percentage, {"fieldtype": "Percent"}),
+		)
 
 	def set_expected_and_actual_time(self):
 		if not self.time_logs:
@@ -2492,16 +2529,27 @@ class JobCard(Document):
 		if flt(accounted_qty, precision) == flt(kwargs.for_quantity, precision):
 			return
 
-		frappe.throw(
-			_(
-				"Completed Quantity ({0}), Pending Quantity ({1}) and Process Loss Quantity ({2}) must add up to the Qty to Manufacture ({3})."
-			).format(
-				bold(self.get_qty_with_uom(kwargs.qty)),
-				bold(self.get_qty_with_uom(kwargs.pending_qty)),
-				bold(self.get_qty_with_uom(kwargs.process_loss_qty)),
-				bold(self.get_qty_with_uom(kwargs.for_quantity)),
-			)
+		processed_qty = self.get_processed_qty(kwargs)
+		if self.is_within_overproduction(
+			processed_qty + accounted_qty, processed_qty + flt(kwargs.for_quantity), kwargs.pending_qty
+		):
+			return
+
+		message = _(
+			"Completed Quantity ({0}), Pending Quantity ({1}) and Process Loss Quantity ({2}) must add up to the Qty to Manufacture ({3})."
+		).format(
+			bold(self.get_qty_with_uom(kwargs.qty)),
+			bold(self.get_qty_with_uom(kwargs.pending_qty)),
+			bold(self.get_qty_with_uom(kwargs.process_loss_qty)),
+			bold(self.get_qty_with_uom(kwargs.for_quantity)),
 		)
+		frappe.throw(message + self.get_overproduction_hint(kwargs.for_quantity, processed_qty))
+
+	def get_processed_qty(self, kwargs):
+		if sub_operation := self.get_cycle_sub_operation(kwargs):
+			return self.get_sub_operation_processed_qty(sub_operation)
+
+		return flt(self.total_completed_qty) + flt(self.process_loss_qty)
 
 	def validate_sub_operation_has_open_time_log(self, kwargs):
 		"""With no open time log, the qty would go on the latest log, which may belong to another sub operation."""
