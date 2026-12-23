@@ -613,6 +613,7 @@ class PaymentReconciliation(Document):
 
 	@frappe.whitelist()
 	def reconcile(self):
+		self.check_permission("write")
 		self.validate_access()
 		if frappe.get_single_value("Accounts Settings", "auto_reconcile_payments"):
 			running_doc = is_any_doc_running(
@@ -953,6 +954,7 @@ def reconcile_dr_cr_note(dr_cr_notes, company, active_dimensions=None):
 		jv.remark = None
 		jv.flags.skip_remarks_creation = True
 		jv.is_system_generated = True
+		jv.flags.ignore_permissions = True
 		jv.submit()
 
 		if inv.difference_amount != 0:
