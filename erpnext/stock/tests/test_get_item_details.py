@@ -1320,6 +1320,37 @@ class TestGetItemDetail(ERPNextTestSuite):
 
 		self.assertEqual(details.price_list_rate, 1000)
 
+	def test_fallback_price_list_price_is_converted_from_its_own_currency(self):
+		item_code = self.make_multi_uom_item()
+		default_list = self.make_selling_price_list("_Test Fallback Default Price List")
+		self.make_item_price(item_code, default_list.name, 8300, uom="_Test UOM")
+		usd_list = frappe.get_doc(
+			{
+				"doctype": "Price List",
+				"price_list_name": "_Test Fallback USD Price List",
+				"currency": "USD",
+				"selling": 1,
+			}
+		).insert(ignore_if_duplicate=True)
+
+		ctx = self.get_uom_rate_context(item_code, usd_list.name)
+		ctx.update(
+			currency="USD",
+			conversion_rate=83,
+			price_list_currency="USD",
+			plc_conversion_rate=83,
+			uom="_Test UOM",
+			conversion_factor=1,
+		)
+		with self.change_settings(
+			"Selling Settings",
+			{"fallback_to_default_price_list": 1, "selling_price_list": default_list.name},
+		):
+			details = get_item_details(ctx)
+
+		# 8,300 INR at 83 INR per USD, not 8,300 USD
+		self.assertEqual(details.price_list_rate, 100)
+
 	def test_last_purchase_rate_fallback_in_row_uom(self):
 		item_code = self.make_item_with_last_purchase_fallback()
 
