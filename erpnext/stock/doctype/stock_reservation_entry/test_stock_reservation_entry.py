@@ -1986,6 +1986,44 @@ class TestStockReservationEntry(FrappeTestCase):
 		item.reload()
 		self.assertEqual(item.stock_reserved_qty, 3.6)
 
+	@change_settings(
+		"Stock Settings",
+		{
+			"enable_stock_reservation": 1,
+			"allow_negative_stock": 0,
+			"auto_reserve_serial_and_batch": 1,
+			"use_serial_batch_fields": 1,
+		},
+	)
+	def test_reserved_serial_no_cannot_be_received_again(self):
+		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+			SerialNoDuplicateError,
+		)
+
+		item_code = make_item(properties={"is_stock_item": 1, "has_serial_no": 1}).name
+		make_stock_entry(
+			item_code=item_code,
+			target="_Test Warehouse - _TC",
+			qty=1,
+			basic_rate=100,
+			serial_no=f"{item_code}-1",
+			use_serial_batch_fields=1,
+		)
+		sales_order = make_sales_order(item_code=item_code, warehouse="_Test Warehouse - _TC", qty=1)
+		sales_order.create_stock_reservation_entries(notify=False)
+		self.assertTrue(has_reserved_stock("Sales Order", sales_order.name))
+
+		receipt = make_stock_entry(
+			item_code=item_code,
+			target="Stores - _TC",
+			qty=1,
+			basic_rate=100,
+			serial_no=f"{item_code}-1",
+			use_serial_batch_fields=1,
+			do_not_submit=True,
+		)
+		self.assertRaises(SerialNoDuplicateError, receipt.submit)
+
 
 def get_bundle_serial_nos(row) -> list:
 	return sorted(
