@@ -104,7 +104,7 @@
   {
    "fieldname": "show_future_payments",
    "fieldtype": "Check",
-   "label": "Show Future Payments",
+   "label": "Show Future and Draft Payments",
    "mandatory": 0,
    "wildcard_filter": 0
   },
@@ -133,7 +133,7 @@
  "generate_csv": 0,
  "idx": 0,
  "is_standard": "Yes",
- "modified": "2026-12-10 21:28:38.050317",
+ "modified": "2026-12-22 11:34:42.434047",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Consolidated Accounts Payable",

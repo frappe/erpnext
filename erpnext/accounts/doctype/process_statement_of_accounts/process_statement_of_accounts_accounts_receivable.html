@@ -120,6 +120,7 @@
 					{{ frappe.utils.fmt_money(frappe.utils.flt(balance_row["outstanding"]), currency=balance_row["currency"]) }}
 				</td>
 			</tr>
+			<tr>
 				<td>{{ _("Future Payments") }}</td>
 				<td></td>
 				<td></td>
@@ -130,6 +131,19 @@
 				<td class="text-right">
 					{{ frappe.utils.fmt_money(frappe.utils.flt(balance_row["future_amount"]), currency=balance_row["currency"]) }}
 				</td>
+			</tr>
+			<tr>
+				<td>{{ _("PDC (Draft)") }}</td>
+				<td></td>
+				<td></td>
+				<td></td>
+				<td></td>
+				<td></td>
+				<td></td>
+				<td class="text-right">
+					{{ frappe.utils.fmt_money(frappe.utils.flt(balance_row["draft_payment_amount"]), currency=balance_row["currency"]) }}
+				</td>
+			</tr>
 			<tr class="cvs-footer">
 				<th class="text-left">{{ _("Cheques Required") }}</th>
 				<th></th>
@@ -139,7 +153,7 @@
 				<th></th>
 				<th></th>
 				<th class="text-right">
-					{{ frappe.utils.fmt_money(frappe.utils.flt(balance_row["outstanding"] - balance_row["future_amount"]), currency=balance_row["currency"]) }}</th>
+					{{ frappe.utils.fmt_money(frappe.utils.flt(balance_row["outstanding"] - balance_row["future_amount"] - frappe.utils.flt(balance_row["draft_payment_amount"])), currency=balance_row["currency"]) }}</th>
 			</tr>
 		</tbody>
 
