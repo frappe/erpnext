@@ -1116,7 +1116,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		late = self.make_work_order_entry(order, "Material Consumption for Manufacture", 1)
 		output = self.make_work_order_entry(order, "Manufacture", 2)
 
-		batch = self.get_batch(late, 0)
+		batch = self.get_batch(late.reload(), 0)
 		rows = self.get_traced_rows(fg, self.get_fg_batch(output), "Backward")
 		self.assertEqual([row["qty"] for row in rows if row["batch_no"] == batch], [1])
 
