@@ -2797,6 +2797,13 @@ class TestPricingRule(ERPNextTestSuite):
 		gift_rule = make_item_pricing_rule(
 			price_or_product_discount="Product", free_item=gift, free_qty=1, priority="2", **mixed_fields
 		)
+		make_item_pricing_rule(
+			sibling.item_code,
+			price_or_product_discount="Product",
+			free_item=gift,
+			free_qty=1,
+			condition='po_no == "Exclusive Gift"',
+		)
 		order_with_gift = frappe.get_doc(order.as_dict())
 		order_with_gift.process_item_selection(selected.idx)
 		self.assertEqual([row.item_code for row in order_with_gift.items if row.is_free_item], [gift])
@@ -2851,6 +2858,12 @@ class TestPricingRule(ERPNextTestSuite):
 					self.assertIn(gift_rule.name, frappe.parse_json(existing.items[1].pricing_rules))
 					self.assertEqual([row.item_code for row in existing.items if row.is_free_item], [gift])
 
+					updated.po_no = "Exclusive Gift"
+					updated.ignore_pricing_rule = 0
+					updated.process_item_selection(selected.idx)
+					self.assertEqual(updated.items[1].rate, 90)
+					self.assertFalse(any(row.is_free_item for row in updated.items))
+
 				legacy_args = order.as_dict()
 				legacy_args.price_list = order.selling_price_list
 				legacy_args["items"] = [{**selected.as_dict(), "child_docname": selected.name}]
@@ -2870,6 +2883,71 @@ class TestPricingRule(ERPNextTestSuite):
 							[row["item_code"] for row in updates[1].free_item_data],
 							[gift] if can_read_gift else [],
 						)
+
+	def test_price_list_uses_the_refreshed_price_for_mixed_rule_totals(self):
+		order = make_mixed_pricing_order("PR Mixed Packing Price")
+		selected, sibling = order.items
+		frappe.get_doc(
+			doctype="Item Price",
+			item_code=selected.item_code,
+			price_list=order.selling_price_list,
+			price_list_rate=60,
+			packing_unit=2,
+			valid_from=order.transaction_date,
+		).insert()
+		rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=selected.item_group,
+			mixed_conditions=1,
+			min_amt=250,
+			discount_percentage=5,
+		)
+		selected.qty = selected.stock_qty = 3
+		order.process_item_selection(selected.idx)
+		self.assertEqual(frappe.parse_json(sibling.pricing_rules), [rule.name])
+
+		for qty, rate, expected_rules in ((2, 60, []), (3, 100, [rule.name])):
+			with self.subTest(qty=qty):
+				selected.qty = selected.stock_qty = qty
+				args = order.as_dict()
+				args.price_list = order.selling_price_list
+				args["items"] = [{**selected.as_dict(), "child_docname": selected.name}]
+				previous_rate = selected.price_list_rate
+				updates = apply_price_list(args, doc=order)["children"]
+				self.assertEqual(selected.price_list_rate, previous_rate)
+				self.assertEqual([row.name for row in updates], [selected.name, sibling.name])
+				self.assertEqual(updates[0].price_list_rate, rate)
+				for row, details in zip(order.items, updates, strict=True):
+					self.assertEqual(frappe.parse_json(details.pricing_rules or "[]"), expected_rules)
+					row.pricing_rules = details.pricing_rules
+				selected.price_list_rate = rate
+
+	def test_item_selection_revokes_the_same_item_gift_for_only_the_affected_item(self):
+		order = make_mixed_pricing_order("PR Revoked Same Item Gift")
+		first, second = order.items
+		gift_rule = make_item_pricing_rule(
+			first.item_code, price_or_product_discount="Product", same_item=1, free_qty=1, priority="1"
+		)
+		gift_rule.append("items", {"item_code": second.item_code})
+		gift_rule.save()
+		trigger = make_item("PR Revoke Gift Trigger", {"is_stock_item": 0}).name
+		make_item_price(trigger, order.selling_price_list, 100)
+		mixed = make_item_pricing_rule(
+			first.item_code, mixed_conditions=1, min_qty=4, discount_percentage=10, priority="2"
+		)
+		mixed.append("items", {"item_code": trigger})
+		mixed.save()
+
+		order.process_item_selection(first.idx)
+		order.process_item_selection(second.idx)
+		self.assertEqual(
+			{row.item_code for row in order.items if row.is_free_item}, {first.item_code, second.item_code}
+		)
+		selected = order.append("items", {"name": "trigger-row", "item_code": trigger, "qty": 3})
+		order.process_item_selection(selected.idx)
+		self.assertEqual(frappe.parse_json(first.pricing_rules), [mixed.name])
+		self.assertEqual(frappe.parse_json(second.pricing_rules), [gift_rule.name])
+		self.assertEqual([row.item_code for row in order.items if row.is_free_item], [second.item_code])
 
 	def test_item_selection_preserves_the_quantity_of_an_existing_optional_sibling_gift(self):
 		order = make_mixed_pricing_order("PR Optional Sibling Gift")

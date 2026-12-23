@@ -488,11 +488,14 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 		return []
 
 	known_rules = set()
+	refreshed_rates = {}
 	for item, details in zip(items, priced, strict=True):
 		if not item.get("is_free_item"):
 			previous_rules = item.get("previous_pricing_rules", item.get("pricing_rules"))
 			known_rules.update(get_applied_pricing_rules(previous_rules))
 			known_rules.update(get_applied_pricing_rules(details.get("pricing_rules")))
+			if details.get("price_list_rate") is not None:
+				refreshed_rates[item.get("child_docname") or item.get("name")] = details.price_list_rate
 	if reprice_applied_mixed_rules:
 		# Replacing an item can remove a contribution even when only a sibling had the mixed rule.
 		for row in rows:
@@ -576,6 +579,18 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 				"Item", filters=item_filters, fields=["name", "item_group", "brand", "variant_of"]
 			)
 		}
+	if refreshed_rates and any(
+		row.get("name") in refreshed_rates and row.get("price_list_rate") != refreshed_rates[row.get("name")]
+		for row in rows
+	):
+		# Mixed-rule amounts must use the rates just returned for priced rows.
+		doc = doc.as_dict() if isinstance(doc, Document) else dict(doc)
+		doc["items"] = [
+			dict(row, price_list_rate=refreshed_rates[row.get("name")])
+			if row.get("name") in refreshed_rates
+			else row
+			for row in doc["items"]
+		]
 	doc = frappe.get_doc(doc)
 	transaction_date = doc.get("transaction_date") or doc.get("posting_date")
 	for row_args in siblings:
@@ -766,13 +781,7 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None)
 			if pricing_rule.get("suggestion"):
 				continue
 
-			if (
-				batch is not None
-				and pricing_rule.price_or_product_discount == "Product"
-				and not pricing_rule.same_item
-				and not pricing_rule.validate_applied_rule
-				and pricing_rule.free_item in batch.unreadable_gift_items
-			):
+			if batch is not None and batch.withholds_gift(pricing_rule):
 				# Keep an earned gift without returning any Item details the caller cannot read.
 				if pricing_rule.name in applied_rules:
 					rules.append(get_pricing_rule_details(args, pricing_rule))

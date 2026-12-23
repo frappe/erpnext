@@ -2104,6 +2104,8 @@ def apply_price_list_on_item(ctx, doc=None):
 		item_details = get_price_list_rate(ctx, item_doc)
 
 	if not source_row:
+		if "price_list_rate" in item_details:
+			ctx.price_list_rate = item_details.price_list_rate
 		item_details.update(get_pricing_rule_for_item(ctx, doc=doc))
 
 	return item_details

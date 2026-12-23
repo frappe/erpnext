@@ -61,6 +61,7 @@ def get_pricing_rules(args, doc=None, *, batch=None):
 		if args.get("coupon_code")
 		else None
 	)
+	applied_rules = set(get_applied_pricing_rules(args.get("pricing_rules"))) if batch is not None else set()
 	for apply_on in apply_on_table:
 		matches = (
 			_get_pricing_rules(apply_on, args, values)
@@ -68,7 +69,12 @@ def get_pricing_rules(args, doc=None, *, batch=None):
 			else batch.candidates[args.child_docname].get(apply_on, ())
 		)
 		if batch is not None:
-			matches = (rule for rule in matches if can_price_sibling(rule, args))
+			matches = (
+				rule
+				for rule in matches
+				if can_price_sibling(rule, args)
+				and (rule.name in applied_rules or not batch.withholds_gift(rule))
+			)
 		candidates = [
 			copy.copy(rule) if batch is not None else rule
 			for rule in matches
@@ -176,6 +182,14 @@ class PricingRuleBatch:
 				for field in ("item_code", "item_group", "brand")
 				if all(row.get(field) for row in paid_rows)
 			}
+
+	def withholds_gift(self, rule):
+		return (
+			rule.free_item in self.unreadable_gift_items
+			and rule.price_or_product_discount == "Product"
+			and not rule.same_item
+			and not rule.validate_applied_rule
+		)
 
 	def get_mixed_totals(self, doc, rule, args):
 		if frappe.scrub(rule.apply_on) not in self.shared_total_fields:

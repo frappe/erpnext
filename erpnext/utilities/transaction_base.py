@@ -508,7 +508,9 @@ class TransactionBase(StatusUpdater):
 			return
 
 		previous_pricing_rules = item_obj.get("pricing_rules")
+		previous_selected_code = item_obj.item_code
 		if cint(reset_item_details):
+			previous_selected_code = previous_item_code or previous_selected_code
 			self.reset_pricing_rule_values(item_obj)
 			# Do not carry item-specific values from the previously selected item.
 			for fieldname in (
@@ -544,7 +546,9 @@ class TransactionBase(StatusUpdater):
 		self.conversion_factor(item_obj, item_details)
 		repriced_siblings = []
 		if parentfield == "items":
-			previous_rules = set(get_applied_pricing_rules(previous_pricing_rules))
+			previous_item_rules = {
+				(rule, previous_selected_code) for rule in get_applied_pricing_rules(previous_pricing_rules)
+			}
 			set_transaction_type(ctx)
 			ctx.transaction_date = self.get("transaction_date") or self.get("posting_date")
 			selected = {"name": item_obj.name, "previous_pricing_rules": previous_pricing_rules}
@@ -556,7 +560,9 @@ class TransactionBase(StatusUpdater):
 				reprice_applied_mixed_rules=cint(reset_item_details),
 			):
 				row = self.get("items", {"name": details.name})[0]
-				previous_rules.update(get_applied_pricing_rules(row.get("pricing_rules")))
+				previous_item_rules.update(
+					(rule, row.item_code) for rule in get_applied_pricing_rules(row.get("pricing_rules"))
+				)
 				valuation_rate = row.rate
 				details.setdefault("price_list_rate", row.price_list_rate)
 				self.set_fetched_values(row, details)
@@ -566,14 +572,17 @@ class TransactionBase(StatusUpdater):
 					# Repricing a sibling has no effect on its stock valuation inputs.
 					row.rate = valuation_rate
 				repriced_siblings.append(row)
-			if previous_rules:
-				previous_rules.difference_update(
-					rule
+			if previous_item_rules:
+				active_item_rules = {
+					(rule, row.item_code)
 					for row in self.items
 					if not row.get("is_free_item")
 					for rule in get_applied_pricing_rules(row.get("pricing_rules"))
-				)
-				self.remove_free_items_for_rules(previous_rules)
+				}
+				removed_rules = {rule for rule, _ in previous_item_rules} - {
+					rule for rule, _ in active_item_rules
+				}
+				self.remove_free_items_for_rules(removed_rules, previous_item_rules - active_item_rules)
 		self.calculate_taxes_and_totals(preserve_item_rates=uses_valuation_rate)
 		self.set_item_selection_derived_fields(item_obj, repriced_siblings)
 
@@ -721,17 +730,43 @@ class TransactionBase(StatusUpdater):
 
 			self.copy_from_first_row(row_to_modify, ["expense_account", "income_account"])
 
-	def remove_free_items_for_rules(self, rules: set[str]) -> None:
-		if not rules:
+	def remove_free_items_for_rules(
+		self, rules: set[str], item_rules: set[tuple[str, str]] | None = None
+	) -> None:
+		if not rules and not item_rules:
 			return
 
-		for row in self.items[:]:
-			if (
-				row.get("is_free_item")
-				and row.pricing_rules in rules
-				and not frappe.get_cached_value(
-					"Pricing Rule", row.pricing_rules, "dont_enforce_free_item_qty"
-				)
+		gifts = [
+			row
+			for row in self.items
+			if row.get("is_free_item")
+			and (row.pricing_rules in rules or (row.pricing_rules, row.item_code) in (item_rules or ()))
+		]
+		if not gifts:
+			return
+
+		rule_details = {
+			rule.name: rule
+			for rule in frappe.get_all(
+				"Pricing Rule",
+				filters={"name": ("in", {row.pricing_rules for row in gifts})},
+				fields=[
+					"name",
+					"same_item",
+					"apply_on",
+					"price_or_product_discount",
+					"dont_enforce_free_item_qty",
+				],
+			)
+		}
+		for row in gifts:
+			rule = rule_details.get(row.pricing_rules, {})
+			if rule.get("dont_enforce_free_item_qty"):
+				continue
+			if row.pricing_rules in rules or (
+				rule.get("price_or_product_discount") == "Product"
+				and rule.get("same_item")
+				and rule.get("apply_on") != "Transaction"
 			):
 				self.remove(row)
 
