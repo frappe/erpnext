@@ -63,6 +63,9 @@ class ReportData:
 		self.filters = filters
 		self.doctype_name = self.get_doctype()
 		self.mapped_fg_entries = {}
+		self.loaded_receipts = set()
+		self.receipt_rows = {}
+		self.receipt_goods = defaultdict(list)
 		self.forward_trace_path = set()
 		self.backward_trace_path = set()
 
@@ -674,6 +677,7 @@ class ReportData:
 		try:
 			rows = self.get_sabb_entries(value)
 			stock_entries = self.get_stock_entries(rows)
+			self.load_receipts(rows)
 			reconciled_qty = self.get_reconciled_qty(value, rows)
 			for row in rows:
 				if row.reference_doctype == "Stock Reconciliation":
@@ -813,20 +817,28 @@ class ReportData:
 				self.set_forward_data(value, good.raw_materials)
 
 	def get_receipt_goods(self, row):
-		"""Finished goods, rejected goods and secondary items of the receipt row a supplied material went into."""
-		receipt_row = frappe.db.get_value(
+		receipt_row = self.receipt_rows.get((row.reference_name, row.serial_and_batch_bundle))
+		return [frappe._dict(good) for good in self.receipt_goods.get(receipt_row, ())]
+
+	def load_receipts(self, rows):
+		"""Load supplied bundles and their outputs once per receipt."""
+		receipts = {row.reference_name for row in rows if row.reference_doctype == "Subcontracting Receipt"}
+		receipts -= self.loaded_receipts
+		if not receipts:
+			return
+
+		self.loaded_receipts.update(receipts)
+		for supplied in frappe.get_all(
 			"Subcontracting Receipt Supplied Item",
-			{"parent": row.reference_name, "serial_and_batch_bundle": row.serial_and_batch_bundle},
-			"reference_name",
-		)
-		# not a supplied material, such as goods sent back on a return
-		if not receipt_row:
-			return []
+			filters={"parent": ("in", list(receipts))},
+			fields=["parent", "serial_and_batch_bundle", "reference_name"],
+		):
+			self.receipt_rows[(supplied.parent, supplied.serial_and_batch_bundle)] = supplied.reference_name
 
 		item = frappe.qb.DocType("Subcontracting Receipt Item")
 		sabe = frappe.qb.DocType("Serial and Batch Entry")
 
-		return (
+		goods = (
 			frappe.qb.from_(item)
 			.left_join(sabe)
 			.on(
@@ -837,6 +849,8 @@ class ReportData:
 				& (sabe.docstatus == 1)
 			)
 			.select(
+				item.name,
+				item.reference_name.as_("main_row"),
 				item.item_code,
 				item.item_name,
 				item.parenttype.as_("reference_doctype"),
@@ -848,11 +862,11 @@ class ReportData:
 				Coalesce(sabe.name, item.name).as_("entry"),
 				sabe.posting_datetime,
 			)
-			.where(
-				(item.parent == row.reference_name)
-				& ((item.name == receipt_row) | (item.reference_name == receipt_row))
-			)
+			.where(item.parent.isin(list(receipts)))
 		).run(as_dict=True)
+
+		for good in goods:
+			self.receipt_goods[good.main_row or good.name].append(good)
 
 	def get_reconciled_qty(self, value, rows):
 		"""Qty of the serial / batch no each Stock Reconciliation in rows put back, by voucher, warehouse and serial no."""
