@@ -42,6 +42,7 @@ def get_remaining_components(doc, sources):
 			part.qty,
 			part.fg_serial_no,
 			part.fg_batch_no,
+			part.incoming_rate,
 		)
 		.where(
 			(se.docstatus == 1)
