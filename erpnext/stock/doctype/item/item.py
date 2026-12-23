@@ -9,7 +9,7 @@ import frappe
 from frappe import _, bold
 from frappe.model.document import Document
 from frappe.model.naming import NamingSeries
-from frappe.query_builder import Interval
+from frappe.query_builder import Criterion, Interval
 from frappe.query_builder.functions import Count, CurDate, UnixTimestamp
 from frappe.utils import (
 	cint,
@@ -1322,6 +1322,50 @@ class Item(Document):
 
 			frappe.throw(msg, title=_("Linked with submitted documents"))
 
+		if "is_stock_item" in changed_fields and not self.is_stock_item:
+			self.validate_no_open_quantity_in_bin()
+
+	def validate_no_open_quantity_in_bin(self):
+		bin_table = frappe.qb.DocType("Bin")
+		quantity_fields = (
+			"reserved_qty",
+			"ordered_qty",
+			"indented_qty",
+			"planned_qty",
+			"reserved_qty_for_production",
+			"reserved_qty_for_sub_contract",
+			"reserved_qty_for_production_plan",
+			"reserved_stock",
+		)
+		open_bin = (
+			frappe.qb.from_(bin_table)
+			.select(bin_table.warehouse, *(bin_table[field] for field in quantity_fields))
+			.where(bin_table.item_code == self.name)
+			.where(Criterion.any([bin_table[field] != 0 for field in quantity_fields]))
+			.limit(1)
+			.run(as_dict=True)
+		)
+		if not open_bin:
+			return
+
+		bin_meta = frappe.get_meta("Bin")
+		open_quantities = ", ".join(
+			f"{_(bin_meta.get_label(field))}: {frappe.format(open_bin[0][field], {'fieldtype': 'Float'})}"
+			for field in quantity_fields
+			if open_bin[0][field]
+		)
+		frappe.throw(
+			_(
+				"Cannot disable {0} for Item {1} because warehouse {2} has open quantities ({3}). Complete, close or cancel the transactions that hold them first."
+			).format(
+				bold(self.meta.get_label("is_stock_item")),
+				bold(self.name),
+				bold(open_bin[0].warehouse),
+				open_quantities,
+			),
+			title=_("Open Quantities"),
+		)
+
 	def validate_serial_no_wise_valuation(self):
 		if self.is_new() or not self._doc_before_save:
 			return
@@ -1385,19 +1429,28 @@ class Item(Document):
 			)
 
 	def _get_linked_submitted_documents(self, changed_fields: list[str]) -> dict[str, str] | None:
+		if linked_doc := frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"item_code": self.name, "is_cancelled": 0},
+			["voucher_no as docname", "voucher_type as doctype"],
+			as_dict=True,
+		):
+			return linked_doc
+
 		linked_doctypes = [
 			"Delivery Note Item",
-			"Sales Invoice Item",
 			"POS Invoice Item",
 			"Purchase Receipt Item",
-			"Purchase Invoice Item",
 			"Stock Entry Detail",
 			"Stock Reconciliation Item",
 		]
 
+		if "is_stock_item" in changed_fields:
+			linked_doctypes.append("Purchase Invoice Item")
+
 		# For "Is Stock Item", following doctypes is important
 		# because reserved_qty, ordered_qty and requested_qty updated from these doctypes
-		if "is_stock_item" in changed_fields:
+		if "is_stock_item" in changed_fields and self.is_stock_item:
 			linked_doctypes += [
 				"Sales Order Item",
 				"Purchase Order Item",
@@ -1420,23 +1473,6 @@ class Item(Document):
 
 				if linked_doc := frappe.db.get_value(doctype, filters, fieldname, as_dict=True):
 					return linked_doc.update({"doctype": doctype})
-
-			elif (
-				doctype
-				in (
-					"Purchase Invoice Item",
-					"Sales Invoice Item",
-				)
-				and "is_stock_item" not in changed_fields
-			):
-				# If Invoice has Stock impact, only then consider it.
-				if linked_doc := frappe.db.get_value(
-					"Stock Ledger Entry",
-					{"item_code": self.name, "is_cancelled": 0},
-					["voucher_no as docname", "voucher_type as doctype"],
-					as_dict=True,
-				):
-					return linked_doc
 
 			elif linked_doc := frappe.db.get_value(
 				doctype,
