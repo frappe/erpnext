@@ -1500,6 +1500,20 @@ class TestGetItemDetail(ERPNextTestSuite):
 
 	def test_apply_price_list_returns_currency_when_exchange_rate_is_missing(self):
 		"""The form needs the new price list currency to show the exchange rate field."""
+		self.assert_exchange_rate_can_be_entered()
+
+	def test_missing_exchange_rate_with_a_removed_rate_pricing_rule(self):
+		"""Dropping a Rate rule looks up the price list rate again, which must not ask for the
+		exchange rate before the form can show the field."""
+		from erpnext.accounts.doctype.pricing_rule.test_pricing_rule import make_pricing_rule
+
+		rule = make_pricing_rule(selling=1, rate_or_discount="Rate", rate=5)
+		rule.for_price_list = "_Test Price List"
+		rule.save()
+
+		self.assert_exchange_rate_can_be_entered(pricing_rules=frappe.as_json([rule.name]), price_list_rate=5)
+
+	def assert_exchange_rate_can_be_entered(self, **row) -> None:
 		from erpnext.stock.get_item_details import apply_price_list
 
 		frappe.db.delete("Currency Exchange", {"from_currency": "EUR", "to_currency": "INR"})
@@ -1521,7 +1535,6 @@ class TestGetItemDetail(ERPNextTestSuite):
 					price_list_currency=price_list_currency,
 					plc_conversion_rate=plc_conversion_rate,
 					transaction_date=today(),
-					ignore_pricing_rule=1,
 					items=[
 						frappe._dict(
 							doctype="Sales Order Item",
@@ -1531,6 +1544,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 							stock_uom="_Test UOM",
 							conversion_factor=1,
 							qty=1,
+							**row,
 						)
 					],
 				)
