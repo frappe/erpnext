@@ -17,6 +17,7 @@ from frappe.model.document import Document
 from frappe.query_builder import Case, CustomFunction, Order
 from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import cint, flt, parse_json
+from frappe.utils.nestedset import get_descendants_of
 from pypika import functions as fn
 from pypika.terms import ExistsCriterion
 
@@ -29,6 +30,7 @@ from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry impor
 	get_sre_reserved_qty_details_for_voucher,
 	has_reserved_stock,
 )
+from erpnext.stock.utils import is_group_warehouse
 
 _SCIO_FIELDS = [
 	"item_code",
@@ -91,7 +93,19 @@ class WorkOrderStockReservation:
 			keep_closed_selected_row=True,
 		)
 		warehouses = [d.warehouse for d in so_items + packed_items if d.warehouse]
-		if warehouses and self.doc.fg_warehouse not in warehouses:
+		# an order row on a group warehouse is produced in any warehouse under it, chosen on the work order
+		allowed, on_group = set(warehouses), False
+		for warehouse in warehouses:
+			if frappe.get_cached_value("Warehouse", warehouse, "is_group"):
+				on_group = True
+				allowed.update(get_descendants_of("Warehouse", warehouse, ignore_permissions=True))
+
+		if on_group:
+			if not self.doc.fg_warehouse:
+				return
+			is_group_warehouse(self.doc.fg_warehouse)
+
+		if warehouses and self.doc.fg_warehouse not in allowed:
 			self._throw_warehouse_not_allowed(warehouses)
 
 	def _throw_warehouse_not_allowed(self, warehouses):

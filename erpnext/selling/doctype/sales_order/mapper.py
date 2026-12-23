@@ -950,7 +950,9 @@ def make_work_orders(items: str | dict, sales_order: str, company: str, project:
 			sales_order=sales_order,
 			sales_order_item=i["sales_order_item"],
 			project=project,
-			fg_warehouse=i["warehouse"],
+			fg_warehouse=None
+			if frappe.get_cached_value("Warehouse", i.get("warehouse"), "is_group")
+			else i.get("warehouse"),
 			description=i["description"],
 		).insert()
 		work_order.set_work_order_operations()

@@ -835,6 +835,9 @@ class PickList(TransactionBase):
 		for item_doc in items:
 			item_code = item_doc.item_code
 			priority_warehouses = [item_doc.warehouse] if item_doc.warehouse and not self.work_order else []
+			if priority_warehouses and frappe.get_cached_value("Warehouse", item_doc.warehouse, "is_group"):
+				# an order row on a group is picked from the warehouses under it first
+				priority_warehouses.extend(get_descendants_of("Warehouse", item_doc.warehouse))
 
 			if self.work_order and item_warehouse_dict.get(item_code):
 				source_warehouse = item_warehouse_dict.get(item_code)

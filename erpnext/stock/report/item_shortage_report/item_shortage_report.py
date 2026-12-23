@@ -4,6 +4,7 @@
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Sum
 from frappe.utils.nestedset import get_descendants_of
 
 from erpnext.accounts.report.utils import get_filter_values
@@ -43,6 +44,7 @@ def get_data(filters):
 			bin.reserved_qty_for_production_plan,
 			bin.projected_qty,
 			wh.company,
+			wh.is_group,
 			item.item_name,
 			item.description,
 		)
@@ -61,7 +63,41 @@ def get_data(filters):
 	if filters.get("company"):
 		query = query.where(wh.company == filters.get("company"))
 
-	return query.run(as_dict=True)
+	data = []
+	for row in query.run(as_dict=True):
+		if row.pop("is_group"):
+			# a group is short only by what the warehouses under it cannot cover
+			row.update(get_group_warehouse_qty(row.item_code, row.warehouse))
+			if row.projected_qty >= 0:
+				continue
+		data.append(row)
+
+	return sorted(data, key=lambda row: row.projected_qty)
+
+
+QTY_FIELDS = (
+	"actual_qty",
+	"ordered_qty",
+	"indented_qty",
+	"planned_qty",
+	"reserved_qty",
+	"reserved_qty_for_production",
+	"reserved_qty_for_sub_contract",
+	"reserved_qty_for_production_plan",
+	"projected_qty",
+)
+
+
+def get_group_warehouse_qty(item_code: str, warehouse: str) -> dict:
+	bin = frappe.qb.DocType("Bin")
+	return (
+		frappe.qb.from_(bin)
+		.select(*[Sum(bin[field]).as_(field) for field in QTY_FIELDS])
+		.where(
+			(bin.item_code == item_code)
+			& bin.warehouse.isin([warehouse, *get_descendants_of("Warehouse", warehouse)])
+		)
+	).run(as_dict=True)[0]
 
 
 def get_warehouses_with_descendants(warehouses):
