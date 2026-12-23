@@ -56,11 +56,7 @@ class DisassembleStockEntry(BaseStockEntry):
 		):
 			return []
 
-		return frappe.get_all(
-			"Stock Entry",
-			filters={"work_order": self.doc.work_order, "purpose": CONSUMPTION, "docstatus": 1},
-			pluck="name",
-		)
+		return self.get_submitted_entries(CONSUMPTION)
 
 	@cached_property
 	def source_entries(self) -> list[str]:
@@ -484,14 +480,12 @@ class DisassembleStockEntry(BaseStockEntry):
 
 		# Auto-set source_stock_entry if WO has exactly one manufacture entry
 		if not self.doc.get("source_stock_entry") and self.doc.work_order:
-			manufacture_entries = self.get_manufacture_entries()
+			manufacture_entries = self.get_submitted_entries("Manufacture")
 			if len(manufacture_entries) == 1:
 				self.doc.source_stock_entry = manufacture_entries[0]
 
 		if self.doc.work_order:
 			erpnext.require_permission("Work Order", self.doc.work_order)
-		for name in self.consumption_entries:
-			erpnext.require_permission("Stock Entry", name)
 
 		if self.doc.get("source_stock_entry"):
 			return self._add_items_for_disassembly_from_stock_entry()
@@ -501,15 +495,15 @@ class DisassembleStockEntry(BaseStockEntry):
 
 		return self._add_items_for_disassembly_from_bom()
 
-	def get_manufacture_entries(self) -> list[str]:
-		manufacture_entries = frappe.get_all(
+	def get_submitted_entries(self, purpose) -> list[str]:
+		entries = frappe.get_all(
 			"Stock Entry",
-			filters={"work_order": self.doc.work_order, "purpose": "Manufacture", "docstatus": 1},
+			filters={"work_order": self.doc.work_order, "purpose": purpose, "docstatus": 1},
 			pluck="name",
 		)
-		for name in manufacture_entries:
+		for name in entries:
 			erpnext.require_permission("Stock Entry", name)
-		return manufacture_entries
+		return entries
 
 	def _add_items_for_disassembly_from_stock_entry(self):
 		source_fg_qty = self.get_source_fg_qty()
