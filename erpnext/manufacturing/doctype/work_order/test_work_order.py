@@ -4639,6 +4639,28 @@ class TestWorkOrder(ERPNextTestSuite):
 			"get_rm_cost_from_consumption_entry": 0,
 		},
 	)
+	def test_disassembly_returns_whole_units_of_several_consumption_entries(self):
+		work_order = make_transferred_consumption_work_order(rm_properties={"stock_uom": "Nos"})
+		for _ in range(5):
+			frappe.get_doc(
+				make_stock_entry(work_order.name, "Material Consumption for Manufacture", 2)
+			).submit()
+		make_manufacture_entry_without_materials(work_order, 10)
+
+		# each entry consumed 4, so 20% of it is not a whole unit
+		for qty in (2, 8):
+			disassembly = frappe.get_doc(make_stock_entry(work_order.name, "Disassemble", qty)).submit()
+			returned_qty = sum(row.qty for row in disassembly.items if not row.is_finished_item)
+			self.assertEqual(returned_qty, qty * 2)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{
+			"backflush_raw_materials_based_on": "BOM",
+			"material_consumption": 1,
+			"get_rm_cost_from_consumption_entry": 0,
+		},
+	)
 	def test_disassembly_skips_material_that_rounds_to_zero(self):
 		work_order = make_transferred_consumption_work_order(rm_qty=10)
 		rm_item = frappe.get_doc("Item", work_order.required_items[0].item_code)
