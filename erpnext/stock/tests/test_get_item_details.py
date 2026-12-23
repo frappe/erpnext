@@ -727,7 +727,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 				"doctype": "Purchase Receipt",
 				"items": [{"name": "r1", "item_code": "_Test Item", "purchase_order_item": po.items[0].name}],
 			}
-			ctx = frappe._dict(doctype="Purchase Receipt", child_docname="r1")
+			ctx = frappe._dict(doctype="Purchase Receipt", item_code="_Test Item", child_docname="r1")
 
 			# an authorized caller receives the source row
 			self.assertIsNotNone(get_rate_locked_source_row(ctx.copy(), dict(pr_doc)))
@@ -779,7 +779,9 @@ class TestGetItemDetail(ERPNextTestSuite):
 
 		with patch("frappe.has_permission", wraps=frappe.has_permission) as has_permission:
 			for row in po.items:
-				ctx = frappe._dict(doctype="Purchase Receipt", purchase_order_item=row.name)
+				ctx = frappe._dict(
+					doctype="Purchase Receipt", item_code=row.item_code, purchase_order_item=row.name
+				)
 				self.assertIsNotNone(get_rate_locked_source_row(ctx, {"doctype": "Purchase Receipt"}))
 
 		has_permission.assert_called_once()
@@ -804,6 +806,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 			}
 			ctx = frappe._dict(
 				doctype="Purchase Receipt",
+				item_code=second_po.items[0].item_code,
 				child_docname=None,
 				purchase_order_item=second_po.items[0].name,
 			)
@@ -823,7 +826,10 @@ class TestGetItemDetail(ERPNextTestSuite):
 		supplier = create_internal_supplier("_Test Sister Supplier", "_Test Company 1", "_Test Company")
 		po = create_purchase_order(supplier=supplier, rate=90)
 		ctx = frappe._dict(
-			doctype="Purchase Receipt", is_internal_supplier=1, purchase_order_item=po.items[0].name
+			doctype="Purchase Receipt",
+			item_code=po.items[0].item_code,
+			is_internal_supplier=1,
+			purchase_order_item=po.items[0].name,
 		)
 		pr_doc = {
 			"doctype": "Purchase Receipt",
@@ -894,12 +900,20 @@ class TestGetItemDetail(ERPNextTestSuite):
 		dn.items[0].update({"uom": "Box", "conversion_factor": 12})
 		dn.submit()
 		ctx = frappe._dict(
-			doctype="Delivery Note", is_return=1, dn_detail=dn.items[0].name, conversion_factor=1
+			doctype="Delivery Note",
+			item_code=item.name,
+			is_return=1,
+			dn_detail=dn.items[0].name,
+			uom="Nos",
+			conversion_factor=1,
 		)
 		return_doc = {"doctype": "Delivery Note", "is_return": 1, "return_against": dn.name}
 
 		with as_user(user):
 			self.assertEqual(get_rate_locked_source_row(ctx, return_doc).rate, 200)
+
+			ctx.update({"uom": "Box", "conversion_factor": 10})
+			self.assertEqual(get_rate_locked_source_row(ctx, return_doc).rate, 2000)
 
 			return_doc["return_against"] = None
 			self.assertIsNone(get_rate_locked_source_row(ctx, return_doc))
@@ -914,7 +928,9 @@ class TestGetItemDetail(ERPNextTestSuite):
 		pi = make_purchase_invoice(item_code=item.name, qty=1, rate=2400, do_not_save=True)
 		pi.items[0].update({"uom": "Box", "conversion_factor": 12})
 		pi.submit()
-		ctx = frappe._dict(doctype="Purchase Receipt", purchase_invoice_item=pi.items[0].name)
+		ctx = frappe._dict(
+			doctype="Purchase Receipt", item_code=item.name, purchase_invoice_item=pi.items[0].name
+		)
 
 		for same_rate in (0, 1):
 			with self.change_settings("Buying Settings", {"maintain_same_rate": same_rate}), as_user(user):
@@ -923,6 +939,9 @@ class TestGetItemDetail(ERPNextTestSuite):
 
 				ctx.update({"uom": "Box", "conversion_factor": 10})
 				self.assertEqual(get_rate_locked_source_row(ctx, {"doctype": "Purchase Receipt"}).rate, 2400)
+
+				changed_item = frappe._dict(ctx, item_code="_Test Item")
+				self.assertIsNone(get_rate_locked_source_row(changed_item, {"doctype": "Purchase Receipt"}))
 
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 0})
 	def test_order_in_another_currency_converts_the_quotation_rate(self):
@@ -935,6 +954,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 		quotation.submit()
 		ctx = frappe._dict(
 			doctype="Sales Order",
+			item_code=quotation.items[0].item_code,
 			company=quotation.company,
 			quotation_item=quotation.items[0].name,
 			prevdoc_docname=quotation.name,
@@ -959,6 +979,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 		quotation = make_quotation(rate=20, do_not_submit=True)
 		ctx = frappe._dict(
 			doctype="Sales Order",
+			item_code=quotation.items[0].item_code,
 			quotation_item=quotation.items[0].name,
 			prevdoc_docname=quotation.name,
 		)
