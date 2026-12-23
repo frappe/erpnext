@@ -640,9 +640,20 @@ def validate_warehouse_company(warehouse, company):
 		)
 
 
-def is_group_warehouse(warehouse):
-	if frappe.db.get_value("Warehouse", warehouse, "is_group", cache=True):
-		frappe.throw(_("Group node warehouse is not allowed to select for transactions"))
+def is_group_warehouse(warehouse, item_code=None):
+	if not frappe.db.get_value("Warehouse", warehouse, "is_group", cache=True):
+		return
+
+	if item_code:
+		message = _(
+			"Warehouse {0} of item {1} is a group warehouse. Select a warehouse that is not a group."
+		).format(frappe.bold(warehouse), frappe.bold(item_code))
+	else:
+		message = _("Warehouse {0} is a group warehouse. Select a warehouse that is not a group.").format(
+			frappe.bold(warehouse)
+		)
+
+	frappe.throw(message, title=_("Group Warehouse"))
 
 
 def validate_disabled_warehouse(warehouse):
