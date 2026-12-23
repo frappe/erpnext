@@ -239,8 +239,21 @@ class ReportData:
 		if condition := get_allowed_companies_condition(sabb.company, "Serial and Batch Bundle"):
 			query = query.where(condition)
 
-		if before:
-			query = query.where(sabb.posting_datetime <= before)
+		if before and before.posting_datetime:
+			ledger = frappe.qb.DocType("Stock Ledger Entry")
+			earlier = (
+				frappe.qb.from_(ledger)
+				.select(ledger.name)
+				.where(
+					(ledger.serial_and_batch_bundle == sabb.name)
+					& (ledger.is_cancelled == 0)
+					& (ledger.creation < before.ledger_creation)
+				)
+			)
+			query = query.where(
+				(sabb.posting_datetime < before.posting_datetime)
+				| ((sabb.posting_datetime == before.posting_datetime) & ExistsCriterion(earlier))
+			)
 
 		production_entries = defaultdict(dict)
 		for row in query.run(as_dict=True):
@@ -278,6 +291,7 @@ class ReportData:
 				sabb_entry.qty,
 				sabb_entry.warehouse,
 				sabb_entry.posting_datetime,
+				get_ledger_creation(sabb.name).as_("ledger_creation"),
 			)
 			.where(
 				(sabb.voucher_type == row.reference_doctype)
@@ -347,7 +361,7 @@ class ReportData:
 		value = material.serial_no or material.batch_no
 		key = (material.item_code, material.reference_name, material.name, value)
 		if key not in sabb_data.raw_materials:
-			for idx, details in enumerate(self.get_component_sources(value, sabb_data.posting_datetime)):
+			for idx, details in enumerate(self.get_component_sources(value, sabb_data)):
 				sabb_data.raw_materials[key if idx == 0 else (*key, details.reference_name)] = details
 
 		sources = [details for node_key, details in sabb_data.raw_materials.items() if node_key[:4] == key]
