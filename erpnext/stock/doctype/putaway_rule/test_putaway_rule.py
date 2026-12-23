@@ -627,6 +627,20 @@ class TestPutawayRule(FrappeTestCase):
 		get_data(warehouse=self.warehouse_1)
 		rule.delete()
 
+	def test_putaway_rule_can_be_disabled_when_stock_exceeds_its_capacity(self):
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target=self.warehouse_1, qty=10, basic_rate=100)
+		rule = create_putaway_rule(item_code=item, warehouse=self.warehouse_1, capacity=10)
+		frappe.db.set_value("Putaway Rule", rule.name, {"capacity": 6, "stock_capacity": 6})
+		rule.reload()
+
+		rule.disable = 1
+		rule.save()
+		self.assertEqual(frappe.db.get_value("Putaway Rule", rule.name, "disable"), 1)
+
+		rule.disable = 0
+		self.assertRaises(frappe.ValidationError, rule.save)
+
 	def make_item_with_two_batches(self):
 		"""Receive batch 1 before batch 2 so a FIFO auto-pick would take batch 1."""
 		item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1}).name
