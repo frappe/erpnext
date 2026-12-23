@@ -713,7 +713,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		issue.update(
 			{"purpose": "Material Issue", "stock_entry_type": "Material Issue", "company": "_Test Company"}
 		)
-		for warehouse, qty in (("Stores - _TC", 2), ("Finished Goods - _TC", 1)):
+		for warehouse, qty in (("Stores - _TC", 2), ("Stores - _TC", 1), ("Finished Goods - _TC", 1)):
 			issue.append(
 				"items",
 				{
@@ -730,7 +730,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 
 		self.assertCountEqual(
 			[(row["warehouse"], row["qty"]) for row in rows if row.get("reference_name") == issue.name],
-			[("Stores - _TC", -2), ("Finished Goods - _TC", -1)],
+			[("Stores - _TC", -3), ("Finished Goods - _TC", -1)],
 		)
 
 	def test_forward_trace_shows_the_customer_only_to_users_who_can_read_the_invoice(self):
