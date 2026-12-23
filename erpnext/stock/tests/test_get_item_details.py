@@ -1017,15 +1017,36 @@ class TestGetItemDetail(ERPNextTestSuite):
 			ctx.prevdoc_docname = None
 			self.assertIsNone(get_rate_locked_source_row(ctx, order))
 
-	def make_user_without_rate_access(self, item_doctype):
+	@ERPNextTestSuite.change_settings("Buying Settings", {"maintain_same_rate": 0})
+	def test_inter_company_row_keeps_the_counterpart_rate(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.get_item_details import get_rate_locked_source_row
+
+		user = self.make_user_without_rate_access("Purchase Order Item", ["Purchase User", "Sales User"])
+		so = make_sales_order(rate=1800)
+		ctx = frappe._dict(
+			doctype="Purchase Order",
+			item_code=so.items[0].item_code,
+			sales_order_item=so.items[0].name,
+		)
+		po = {"doctype": "Purchase Order"}
+
+		with as_user(user):
+			# a row that is only bought for the order must not take its selling rate
+			self.assertIsNone(get_rate_locked_source_row(ctx, po))
+
+			po["inter_company_order_reference"] = so.name
+			self.assertEqual(get_rate_locked_source_row(ctx, po).rate, 1800)
+
+	def make_user_without_rate_access(
+		self, item_doctype, roles=("Stock User", "Sales User", "Accounts User")
+	):
 		from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
 		for fieldname in ("price_list_rate", "discount_percentage", "discount_amount", "rate"):
 			make_property_setter(item_doctype, fieldname, "permlevel", 1, "Int")
 		self.addCleanup(frappe.clear_cache, doctype=item_doctype)
-		return make_fenced_user(
-			"_test_rate_permlevel_user@example.com", ["Stock User", "Sales User", "Accounts User"]
-		)
+		return make_fenced_user("_test_rate_permlevel_user@example.com", roles)
 
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 1})
 	def test_delivery_note_to_sales_invoice_keeps_item_rates(self):
