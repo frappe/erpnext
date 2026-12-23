@@ -1744,7 +1744,9 @@ class SubcontractingController(StockController):
 			if sco and sco_item_rows:
 				sco_doc = frappe.get_doc("Subcontracting Order", sco)
 
-				if sco_doc.status in ["Closed", "Cancelled"]:
+				if sco_doc.status == "Cancelled" or (
+					sco_doc.status == "Closed" and not self.get("is_return")
+				):
 					frappe.throw(
 						_("{0} {1} is cancelled or closed").format(_("Subcontracting Order"), sco),
 						frappe.InvalidStatusError,
@@ -1857,7 +1859,9 @@ class SubcontractingController(StockController):
 			if self.subcontract_orders:
 				for sco in set(self.subcontract_orders):
 					sco_doc = frappe.get_doc("Subcontracting Order", sco)
-					sco_doc.update_status(update_bin=update_bin)
+					# a return must not reopen a closed order
+					status = "Closed" if self.is_return and sco_doc.status == "Closed" else None
+					sco_doc.update_status(status, update_bin=update_bin)
 
 	def calculate_additional_costs(self):
 		self.total_additional_costs = sum(flt(item.amount) for item in self.get("additional_costs"))
