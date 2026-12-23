@@ -34,8 +34,9 @@ from erpnext.selling.doctype.sales_order.services.delivery_schedule import Deliv
 from erpnext.selling.doctype.sales_order.services.reservation import SalesOrderStockReservation
 from erpnext.selling.doctype.sales_order.services.status import StatusService
 from erpnext.selling.doctype.sales_order.services.subcontracting import SubcontractingService
-from erpnext.stock.doctype.packed_item.packed_item import make_packing_list
+from erpnext.stock.doctype.packed_item.packed_item import is_product_bundle, make_packing_list
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import has_reserved_stock
+from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
 from erpnext.stock.get_item_details import get_default_bom
 from erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom import (
 	sync_service_and_finished_good_qty,
@@ -386,9 +387,19 @@ class SalesOrder(SellingController):
 			)
 			bin_data = {(b.item_code, b.warehouse): flt(b.projected_qty) for b in bins}
 
+		# a group warehouse projects the stock of its children, less what is ordered on the group
+		warehouses = {
+			warehouse: get_child_warehouses(warehouse)
+			if frappe.get_cached_value("Warehouse", warehouse, "is_group")
+			else [warehouse]
+			for warehouse in {pair[1] for pair in item_warehouse_pairs}
+		}
+
 		for d in self.get("items"):
 			d.transaction_date = self.transaction_date
-			d.projected_qty = bin_data.get((d.item_code, d.warehouse), 0.0)
+			d.projected_qty = sum(
+				bin_data.get((d.item_code, warehouse), 0.0) for warehouse in warehouses.get(d.warehouse, [])
+			)
 
 	def product_bundle_has_stock_item(self, product_bundle):
 		"""Returns true if the active bundle for `product_bundle` (a parent item code) has a stock item"""
@@ -513,6 +524,16 @@ class SalesOrder(SellingController):
 				frappe.throw(
 					_("Source warehouse required for stock item {0}").format(d.item_code), WarehouseRequired
 				)
+
+	def allows_group_warehouse(self, row, fieldname: str) -> bool:
+		"""An order row can be taken on a group warehouse; every other document still needs a leaf."""
+		return bool(
+			fieldname == "warehouse"
+			and row.doctype == "Sales Order Item"
+			and frappe.get_cached_value("Warehouse", row.warehouse, "is_group")
+			# a bundle's components are stock rows of their own and take a leaf
+			and not is_product_bundle(row.item_code)
+		)
 
 	def validate_with_previous_doc(self):
 		super().validate_with_previous_doc(

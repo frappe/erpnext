@@ -222,14 +222,15 @@ frappe.ui.form.on("Sales Order", {
 			};
 		});
 
+		// an order row can be taken on a group warehouse
+		const source_warehouse_query = () => ({
+			filters: [["Warehouse", "company", "in", ["", cstr(frm.doc.company)]]],
+		});
+		frm.set_query("set_warehouse", source_warehouse_query);
+
 		frm.set_query("warehouse", "items", function (doc, cdt, cdn) {
 			let row = locals[cdt][cdn];
-			let query = {
-				filters: [
-					["Warehouse", "company", "in", ["", cstr(frm.doc.company)]],
-					["Warehouse", "is_group", "=", 0],
-				],
-			};
+			let query = source_warehouse_query();
 			if (row.item_code) {
 				query.query = "erpnext.controllers.queries.warehouse_query";
 				query.filters.push(["Bin", "item_code", "=", row.item_code]);

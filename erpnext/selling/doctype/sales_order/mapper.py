@@ -549,6 +549,10 @@ def make_sales_invoice(
 		target.base_amount = target.amount * flt(source_parent.conversion_rate)
 		target.qty = source.qty if is_unit_price_row(source) else get_pending_qty(source)
 
+		if frappe.get_cached_value("Warehouse", source.warehouse, "is_group"):
+			# only the order is taken on a group warehouse
+			target.warehouse = None
+
 		if source_parent.project:
 			target.cost_center = frappe.db.get_value("Project", source_parent.project, "cost_center")
 		if target.item_code:
