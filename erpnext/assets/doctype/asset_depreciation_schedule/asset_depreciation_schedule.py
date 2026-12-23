@@ -986,12 +986,11 @@ def get_shift_depr_amount(asset_depr_schedule, asset, row, schedule_idx):
 
 def get_period_share(asset, row, schedule_idx):
 	# the pro-rata first and last rows together cover one period
-	days, total_days = _get_first_period_days(asset, row)
-	if days >= total_days:
+	first_period_share = get_first_period_share(asset, row)
+	if first_period_share == 1:
 		return 1
 
-	first_period_share = flt(days) / flt(total_days)
-	if schedule_idx == 0 and not asset.opening_accumulated_depreciation:
+	if schedule_idx == 0:
 		return first_period_share
 
 	if schedule_idx == cint(row.total_number_of_depreciations) - cint(
@@ -1003,12 +1002,20 @@ def get_period_share(asset, row, schedule_idx):
 
 
 def get_final_number_of_depreciations(asset, row):
-	days, total_days = _get_first_period_days(asset, row)
 	return (
 		cint(row.total_number_of_depreciations)
 		- cint(asset.opening_number_of_booked_depreciations)
-		+ (1 if days < total_days else 0)
+		+ (1 if get_first_period_share(asset, row) < 1 else 0)
 	)
+
+
+def get_first_period_share(asset, row):
+	# an existing asset's first row is not pro-rated, so its pending value is spread over full periods
+	if asset.opening_accumulated_depreciation:
+		return 1
+
+	days, total_days = _get_first_period_days(asset, row)
+	return min(flt(days) / flt(total_days), 1)
 
 
 def get_row_shift(asset_depr_schedule, asset, schedule_idx):

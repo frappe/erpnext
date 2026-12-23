@@ -188,6 +188,24 @@ class TestAssetShiftAllocation(FrappeTestCase):
 			asset.save()
 			self.assertEqual(get_draft_schedule_amounts(asset.name), expected_amounts)
 
+	def test_existing_asset_schedule_unchanged_on_resave(self):
+		asset = create_asset(
+			calculate_depreciation=1,
+			is_existing_asset=1,
+			available_for_use_date="2026-01-15",
+			purchase_date="2026-01-15",
+			gross_purchase_amount=12000,
+			opening_accumulated_depreciation=6000,
+			opening_number_of_booked_depreciations=6,
+			depreciation_start_date="2026-07-31",
+			total_number_of_depreciations=12,
+			frequency_of_depreciation=1,
+			shift_based=1,
+		)
+		asset.reload()
+		asset.save()
+		self.assertEqual(get_draft_schedule_amounts(asset.name), [1000.0] * 6)
+
 
 def create_shift_based_asset():
 	return create_asset(
