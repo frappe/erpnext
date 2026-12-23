@@ -88,6 +88,22 @@ def get_ledger_creation(bundle):
 	)
 
 
+def get_reference(row):
+	return row.reference_doctype, row.reference_name
+
+
+def add_original_sources(sources, original):
+	"""Recovery adds a source to a received batch without replacing its original receipt."""
+	if any(source.purpose != "Disassemble" for source in sources):
+		return sources
+
+	if sources:
+		references = {get_reference(source) for source in sources}
+		original = [row for row in original if row.reference_name and get_reference(row) not in references]
+
+	return [*original, *sources]
+
+
 def is_posted_before(source, before):
 	if not (source.posting_datetime and before.posting_datetime):
 		return True
@@ -223,13 +239,11 @@ class ReportData:
 
 		result = []
 		for row in rows:
-			entries = production_entries.get(row[value_field])
-			if not entries:
-				result.append(row)
-				continue
-
-			for doctype, name in entries:
-				result.append(frappe._dict(row, reference_doctype=doctype, reference_name=name))
+			sources = [
+				frappe._dict(row, reference_doctype=doctype, reference_name=name, purpose=purpose)
+				for (doctype, name), purpose in production_entries.get(row[value_field], {}).items()
+			]
+			result.extend(add_original_sources(sources, [row]))
 
 		return result
 
@@ -254,13 +268,17 @@ class ReportData:
 				sabe[value_field].as_("value"),
 				sabb.voucher_type.as_("reference_doctype"),
 				sabb.voucher_no.as_("reference_name"),
+				stock_entry.purpose,
 			)
 			.where(
 				(sabb.type_of_transaction == "Inward")
 				& (sabb.is_cancelled == 0)
 				& (sabe.docstatus == 1)
 				# a return brings supplied materials back, it makes nothing
-				& (stock_entry.purpose.isin(["Manufacture", "Repack"]) | (receipt.is_return == 0))
+				& (
+					stock_entry.purpose.isin(["Manufacture", "Repack", "Disassemble"])
+					| (receipt.is_return == 0)
+				)
 				& (sabe[value_field].isin(values))
 			)
 			.orderby(sabb.posting_datetime)
@@ -269,11 +287,9 @@ class ReportData:
 		if condition := get_allowed_companies_condition(sabb.company, "Serial and Batch Bundle"):
 			query = query.where(condition)
 
-		production_entries = defaultdict(list)
+		production_entries = defaultdict(dict)
 		for row in self.get_visible_rows(query.run(as_dict=True)):
-			entry = (row.reference_doctype, row.reference_name)
-			if entry not in production_entries[row.value]:
-				production_entries[row.value].append(entry)
+			production_entries[row.value][(row.reference_doctype, row.reference_name)] = row.purpose
 
 		return production_entries
 
@@ -405,8 +421,9 @@ class ReportData:
 
 		made, original = self.component_sources[key]
 		sources = (
-			self.get_earlier_sources(made, before)
-			or self.get_earlier_sources(original, before)
+			add_original_sources(
+				self.get_earlier_sources(made, before), self.get_earlier_sources(original, before)
+			)
 			or self.get_earlier_sources(self.get_inward_entries(value, value_field), before)[:1]
 			# consumed before any of it was in stock
 			or [source for source in original if source.reference_name not in self.backward_trace_path]
@@ -441,8 +458,11 @@ class ReportData:
 			return [], []
 
 		made = self.split_by_production_entries([details], value_field)
-		original = [source for source in made if source == details] or [details]
-		for source in made if details in made else [*made, details]:
+		original = [source for source in made if get_reference(source) == get_reference(details)]
+		if not original:
+			original = [details]
+
+		for source in made if original[0] in made else [*made, details]:
 			source.update(self.get_data_from_sabb(source))
 
 		return made, original
@@ -904,7 +924,9 @@ class ReportData:
 		)
 
 	def set_forward_data(self, value, sabb_data, value_field=None, after=None):
-		path_key = (value_field, value)
+		# a Disassemble gives back a part that went out before, so the part is followed again after it
+		recovery = after.reference_name if after and after.reference_name in self.disassembled_parts else None
+		path_key = (value_field, value, recovery)
 		if path_key in self.forward_trace_path:
 			return
 
