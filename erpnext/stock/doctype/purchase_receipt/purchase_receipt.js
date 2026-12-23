@@ -54,6 +54,30 @@ frappe.ui.form.on("Purchase Receipt", {
 		erpnext.queries.setup_queries(frm, "Warehouse", function () {
 			return erpnext.queries.warehouse(frm.doc);
 		});
+
+		// An Asset links only submitted receipts. When this receipt was created from an Asset's
+		// Purchase Receipt field, hold back the return to the Asset until it is submitted,
+		// instead of returning on the first save of the draft.
+		if (frm.is_new()) {
+			delete frm.asset_from_link;
+			const from_link = frappe._from_link;
+			if (
+				from_link?.field_obj?.frm?.doctype === "Asset" &&
+				from_link.field_obj.df?.fieldname === "purchase_receipt"
+			) {
+				frm.asset_from_link = from_link;
+				delete frappe._from_link;
+			}
+		}
+	},
+
+	on_submit: function (frm) {
+		const from_link = frm.asset_from_link;
+		delete frm.asset_from_link;
+		if (from_link && from_link.doc?.docstatus === 0 && !from_link.doc.purchase_receipt) {
+			frappe._from_link = from_link;
+			frappe.ui.form.update_calling_link(frm.doc);
+		}
 	},
 
 	refresh: function (frm) {
