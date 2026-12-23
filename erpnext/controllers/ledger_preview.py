@@ -93,6 +93,7 @@ def get_payment_ledger_preview(doc, filters):
 
 def get_stock_ledger_preview(doc, filters):
 	from erpnext.stock.report.stock_ledger.stock_ledger import get_columns as get_sl_columns
+	from erpnext.stock.report.utils import get_masked_stock_value_columns, mask_stock_value_columns
 
 	sl_columns, sl_data = [], []
 	fields = [
@@ -133,9 +134,16 @@ def get_stock_ledger_preview(doc, filters):
 			sl_entries = mask_dict_results(
 				get_sl_entries_for_preview(doc.doctype, doc.name, fields), masked_fields
 			)
+			# in_out_rate is worked out from stock_value_difference, so it is masked along with it
+			masked_columns = get_masked_stock_value_columns(("in_out_rate",))
+			mask_stock_value_columns([], sl_entries, masked_columns)
 
 			sl_columns = get_columns(
-				columns, columns_fields, get_company_currency(filters.company), masked_fields
+				columns,
+				columns_fields,
+				get_company_currency(filters.company),
+				masked_fields,
+				masked_fieldnames=masked_columns,
 			)
 			sl_data = get_data(columns_fields, sl_entries)
 		finally:
@@ -200,8 +208,8 @@ def make_serial_and_batch_bundles_for_preview(doc):
 		doc.make_bundle_using_old_serial_batch_fields(table_name)
 
 
-def get_columns(raw_columns, fields, currency, masked_fields):
-	masked_fieldnames = {df.fieldname for df in masked_fields}
+def get_columns(raw_columns, fields, currency, masked_fields, masked_fieldnames=()):
+	masked_fieldnames = {df.fieldname for df in masked_fields} | set(masked_fieldnames)
 	columns = []
 	for source_column in raw_columns:
 		fieldname = source_column.get("fieldname")

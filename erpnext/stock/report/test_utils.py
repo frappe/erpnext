@@ -1,11 +1,12 @@
 from copy import deepcopy
+from unittest.mock import patch
 
 import frappe
 from frappe.desk.query_report import build_xlsx_data, get_linked_doctypes
 
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.report.available_serial_no.available_serial_no import process_stock_ledger_entries
-from erpnext.stock.report.utils import prepare_serial_batch_report
+from erpnext.stock.report.utils import mask_stock_value_columns, prepare_serial_batch_report
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -133,3 +134,43 @@ class TestSerialBatchReportUtils(ERPNextTestSuite):
 				"company": "_Test Company",
 			}
 		).insert()
+
+
+class TestMaskStockValueColumns(ERPNextTestSuite):
+	def get_report(self):
+		columns = [
+			{"fieldname": "item_code", "fieldtype": "Link", "options": "Item"},
+			{"fieldname": "bal_val", "fieldtype": "Currency", "options": "currency"},
+		]
+		data = [frappe._dict(item_code="ITEM-A", bal_val=1250.0), frappe._dict(item_code="ITEM-B", bal_val=0)]
+		return columns, data
+
+	def masked_sle_fields(self, *fieldnames):
+		meta = frappe.get_meta("Stock Ledger Entry")
+		return patch.object(
+			type(meta),
+			"get_masked_fields",
+			lambda self, parenttype=None: (
+				[frappe._dict(fieldname=f) for f in fieldnames] if self.name == "Stock Ledger Entry" else []
+			),
+		)
+
+	def test_calculated_columns_are_masked_with_a_masked_stock_value_field(self):
+		columns, data = self.get_report()
+		with self.masked_sle_fields("stock_value_difference"):
+			columns, data = mask_stock_value_columns(columns, data, ("bal_val",))
+
+		self.assertEqual(data[0].bal_val, "XXXXXXXX")
+		# an empty value stays as it is, like a masked DocField
+		self.assertEqual(data[1].bal_val, 0)
+		self.assertEqual(data[0].item_code, "ITEM-A")
+		self.assertEqual(columns[1]["fieldtype"], "Data")
+		self.assertNotIn("options", columns[1])
+
+	def test_calculated_columns_are_kept_without_a_masked_stock_value_field(self):
+		columns, data = self.get_report()
+		with self.masked_sle_fields("batch_no"):
+			columns, data = mask_stock_value_columns(columns, data, ("bal_val",))
+
+		self.assertEqual(data[0].bal_val, 1250.0)
+		self.assertEqual(columns[1]["fieldtype"], "Currency")

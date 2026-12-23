@@ -1,6 +1,7 @@
 import frappe
 from frappe import _
 from frappe.desk.query_report import get_column_as_dict, normalize_result
+from frappe.model.utils.mask import mask_field_value
 from frappe.utils import cstr
 
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
@@ -66,3 +67,37 @@ def get_reference_ids(row, reference):
 	if reference["doctype"] == "Batch":
 		return [name for name in cstr(value).split("\n") if name]
 	return get_serial_nos(value)
+
+
+# Stock Ledger Entry fields any stock value can be worked out from: a rate and a qty give the
+# value, and a value and a qty give the rate.
+STOCK_VALUE_FIELDS = frozenset(("incoming_rate", "valuation_rate", "stock_value", "stock_value_difference"))
+
+
+def get_masked_stock_value_columns(fieldnames) -> set[str]:
+	"""Calculated columns to mask: all of them when the user may not see any stock value of
+	Stock Ledger Entry. Report and preview masking only covers columns named after a DocField."""
+	masked_fields = {df.fieldname for df in frappe.get_meta("Stock Ledger Entry").get_masked_fields()}
+	return set(fieldnames) if masked_fields & STOCK_VALUE_FIELDS else set()
+
+
+def mask_stock_value_columns(columns, data, fieldnames):
+	"""Mask calculated stock value columns as a masked DocField would be masked."""
+	to_mask = get_masked_stock_value_columns(fieldnames)
+	if not to_mask:
+		return columns, data
+
+	for column in columns:
+		if isinstance(column, dict) and column.get("fieldname") in to_mask:
+			# masked values are placeholder text, not numbers
+			column["fieldtype"] = "Data"
+			column.pop("options", None)
+
+	field = frappe._dict(fieldtype="Currency")
+	for row in data:
+		if isinstance(row, dict):
+			for fieldname in to_mask:
+				if fieldname in row:
+					row[fieldname] = mask_field_value(field, row[fieldname])
+
+	return columns, data

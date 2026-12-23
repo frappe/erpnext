@@ -25,6 +25,7 @@ from erpnext.stock.report.stock_ageing.stock_ageing import (
 	get_average_age,
 	normalize_fifo_queue,
 )
+from erpnext.stock.report.utils import mask_stock_value_columns
 from erpnext.stock.utils import add_additional_uom_columns
 from erpnext.stock.valuation_adjustment import AdjustmentNetting
 
@@ -46,10 +47,13 @@ class StockBalanceFilter(TypedDict):
 SLEntry = dict[str, Any]
 
 
+STOCK_BALANCE_VALUE_COLUMNS = ("opening_val", "in_val", "out_val", "bal_val", "val_rate")
+
+
 def execute(filters: StockBalanceFilter | None = None):
 	validate_date_range(filters)
 
-	return StockBalanceReport(filters).run()
+	return mask_stock_value_columns(*StockBalanceReport(filters).run(), STOCK_BALANCE_VALUE_COLUMNS)
 
 
 def execute_snapshot_report(filters: StockBalanceFilter | None = None):
@@ -57,7 +61,7 @@ def execute_snapshot_report(filters: StockBalanceFilter | None = None):
 
 	validate_date_range(filters)
 
-	return execute_from_snapshot(filters)
+	return mask_stock_value_columns(*execute_from_snapshot(filters), STOCK_BALANCE_VALUE_COLUMNS)
 
 
 def formatter(value, column, data, default_formatter):

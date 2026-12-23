@@ -16,7 +16,7 @@ from erpnext.stock.report.stock_ledger.stock_ledger import (
 	get_opening_balance,
 	get_stock_ledger_entries,
 )
-from erpnext.stock.report.utils import prepare_serial_batch_report
+from erpnext.stock.report.utils import mask_stock_value_columns, prepare_serial_batch_report
 from erpnext.stock.utils import is_reposting_item_valuation_in_progress
 
 
@@ -42,7 +42,10 @@ def execute(filters=None):
 	data = process_stock_ledger_entries(
 		sl_entries, item_details, opening_row, precision, filters=filters, opening_entries=opening_entries
 	)
-	return prepare_serial_batch_report(columns, data, serial_fields=("serial_no", "balance_serial_no"))
+	return mask_stock_value_columns(
+		*prepare_serial_batch_report(columns, data, serial_fields=("serial_no", "balance_serial_no")),
+		("in_out_rate",),
+	)
 
 
 def process_stock_ledger_entries(
