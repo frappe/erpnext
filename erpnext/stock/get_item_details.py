@@ -321,9 +321,9 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 			if source and has_source_doc_permission(source.parenttype, source.parent, frappe.session.user):
 				source.skip_pricing_rules = same_rate
 				if is_return:
-					convert_source_rates(source, source_doctype, ctx, get_return_uom_factor(source, ctx))
+					convert_source_rates(source, ctx, get_return_uom_factor(source, ctx))
 				elif not same_rate:
-					convert_source_rates(source, source_doctype, ctx, get_currency_factor(source, ctx))
+					convert_source_rates(source, ctx, get_currency_factor(source, ctx))
 				return source
 	return None
 
@@ -370,7 +370,7 @@ def get_currency_factor(source_row, ctx: ItemDetailsCtx) -> float:
 	return flt(source.conversion_rate) / flt(ctx.conversion_rate)
 
 
-def convert_source_rates(source_row, source_doctype: str, ctx: ItemDetailsCtx, factor: float) -> None:
+def convert_source_rates(source_row, ctx: ItemDetailsCtx, factor: float) -> None:
 	if factor == 1:
 		return
 
@@ -378,8 +378,9 @@ def convert_source_rates(source_row, source_doctype: str, ctx: ItemDetailsCtx, f
 	if source_row.margin_type == "Amount":
 		fieldnames.append("margin_rate_or_amount")
 
+	item_doctype = f"{ctx.parenttype or ctx.doctype} Item"
 	for fieldname in fieldnames:
-		precision = frappe.get_precision(source_doctype, fieldname, currency=ctx.currency)
+		precision = frappe.get_precision(item_doctype, fieldname, currency=ctx.currency)
 		source_row[fieldname] = flt(flt(source_row[fieldname]) * factor, precision)
 
 
