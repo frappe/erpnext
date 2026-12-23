@@ -310,7 +310,8 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 			# caller allowed to read the source document
 			source = frappe.db.get_value(
 				source_doctype,
-				source_name,
+				# a mapped row keeps its link when its item is changed
+				{"name": source_name, "item_code": ctx.item_code},
 				[*LOCKED_RATE_FIELDS, "uom", "conversion_factor", "docstatus", "parent", "parenttype"],
 				as_dict=True,
 			)
