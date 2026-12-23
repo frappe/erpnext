@@ -1514,6 +1514,49 @@ class TestGetItemDetail(ERPNextTestSuite):
 
 		self.assert_exchange_rate_can_be_entered(pricing_rules=frappe.as_json([rule.name]), price_list_rate=5)
 
+	@ERPNextTestSuite.change_settings("Currency Exchange Settings", {"disabled": 1})
+	def test_missing_exchange_rate_does_not_hold_back_a_row_without_a_price(self):
+		"""Its pricing rules do not need the exchange rate, so the old price list's discount goes."""
+		from erpnext.accounts.doctype.pricing_rule.test_pricing_rule import make_pricing_rule
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.get_item_details import apply_price_list
+
+		price_list = frappe.get_doc(
+			{"doctype": "Price List", "price_list_name": "_Test EUR Selling", "currency": "EUR", "selling": 1}
+		).insert()
+		item_code = make_item(properties={"is_stock_item": 0}).name
+		rule = make_pricing_rule(selling=1, item_code=item_code, discount_percentage=10)
+		rule.for_price_list = "_Test Price List"
+		rule.save()
+
+		result = apply_price_list(
+			frappe._dict(
+				doctype="Sales Order",
+				company="_Test Company",
+				customer="_Test Customer",
+				currency="INR",
+				conversion_rate=1,
+				price_list=price_list.name,
+				price_list_currency="INR",
+				transaction_date=today(),
+				items=[
+					frappe._dict(
+						doctype="Sales Order Item",
+						parenttype="Sales Order",
+						item_code=item_code,
+						uom="Nos",
+						stock_uom="Nos",
+						qty=1,
+						price_list_rate=40,
+						discount_percentage=10,
+						pricing_rules=frappe.as_json([rule.name]),
+					)
+				],
+			)
+		)
+		row = result["children"][0]
+		self.assertEqual((row.rate, row.discount_percentage, row.pricing_rules), (40, 0, ""))
+
 	def test_missing_exchange_rate_is_looked_up_once_for_all_rows(self):
 		from unittest.mock import patch
 
