@@ -1,6 +1,7 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
+from urllib.parse import urlencode
 
 import frappe
 from frappe import _
@@ -224,7 +225,7 @@ class RequestforQuotation(BuyingController):
 
 		self.validate_email_id(rfq_supplier)
 
-		message = self.supplier_rfq_mail(rfq_supplier, "", self.get_link(), True)
+		message = self.supplier_rfq_mail(rfq_supplier, "", self.get_link(rfq_supplier.supplier), True)
 		message["message"] = sanitize_html(message["message"])
 
 		return message
@@ -234,19 +235,22 @@ class RequestforQuotation(BuyingController):
 		for rfq_supplier in self.suppliers:
 			if rfq_supplier.email_id is not None and rfq_supplier.send_email:
 				self.validate_email_id(rfq_supplier)
+				link = self.get_link(rfq_supplier.supplier)
 
 				# make new user if required
-				update_password_link, contact = self.update_supplier_contact(rfq_supplier, self.get_link())
+				update_password_link, contact = self.update_supplier_contact(rfq_supplier, link)
 
 				self.update_supplier_part_no(rfq_supplier.supplier)
-				self.supplier_rfq_mail(rfq_supplier, update_password_link, self.get_link())
+				self.supplier_rfq_mail(rfq_supplier, update_password_link, link)
 				rfq_supplier.email_sent = 1
 				if not rfq_supplier.contact:
 					rfq_supplier.contact = contact
 				rfq_supplier.save()
 
-	def get_link(self):
-		return get_url(f"/rfq/{self.name}")
+	def get_link(self, supplier: str | None = None):
+		"""The RFQ's page on the supplier portal, opened for this supplier: a user can act for several."""
+		link = f"/supplier-portal/rfqs/{self.name}"
+		return get_url(f"{link}?{urlencode({'supplier': supplier})}" if supplier else link)
 
 	def update_supplier_part_no(self, supplier):
 		self.vendor = supplier
