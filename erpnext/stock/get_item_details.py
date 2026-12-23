@@ -306,12 +306,12 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 	if not row:
 		return None
 
-	same_rate = not cint(ctx.get("is_return")) and maintain_same_rate_enabled(ctx, doc)
-	source = get_same_rate_source_row(ctx, row) if same_rate else None
-	source = source or get_read_only_rate_source_row(ctx, doc, row)
-	if source:
-		source.skip_pricing_rules = same_rate
-	return source
+	if not cint(ctx.get("is_return")) and maintain_same_rate_enabled(ctx, doc):
+		if source := get_same_rate_source_row(ctx, row):
+			source.skip_pricing_rules = True
+			return source
+
+	return get_read_only_rate_source_row(ctx, doc, row)
 
 
 def get_same_rate_source_row(ctx: ItemDetailsCtx, row) -> frappe._dict | None:
