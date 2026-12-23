@@ -14,6 +14,7 @@ from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import get_combine_datetime
 
+from .carried_cost import CONSUMPTION
 from .manufacturing import (
 	get_bom_items,
 	get_production_item_details,
@@ -21,8 +22,6 @@ from .manufacturing import (
 	get_secondary_items,
 )
 from .stock_entry_base import BaseStockEntry
-
-CONSUMPTION = "Material Consumption for Manufacture"
 
 
 def _qty_tolerance(precision: int) -> float:
@@ -346,15 +345,14 @@ class DisassembleStockEntry(BaseStockEntry):
 			)
 			return self.get_progress(SE.work_order == self.doc.work_order, key, source_fg_qty)
 
-		progress = self.get_progress(
+		return self.get_progress(
 			SE.source_stock_entry == self.doc.source_stock_entry, SED.ste_detail, source_fg_qty
 		)
-		return progress
 
 	@cached_property
-	def consumption_progress(self) -> frappe._dict:
-		"""Share of what is left of each material in the consumption entries that this disassembly returns.
-		Those entries serve every Manufacture entry of the Work Order, so they are shared over its produced qty."""
+	def consumption_return_qty(self) -> dict[str, float]:
+		"""Stock qty of each consumption row that this disassembly returns. Those entries serve every
+		Manufacture entry of the Work Order, so each material is shared over its produced qty."""
 		SE = frappe.qb.DocType("Stock Entry")
 		SED = frappe.qb.DocType("Stock Entry Detail")
 		work_order = frappe.db.get_value(
@@ -363,36 +361,73 @@ class DisassembleStockEntry(BaseStockEntry):
 		progress = self.get_progress(
 			SE.work_order == self.doc.work_order, SED.ste_detail, flt(work_order.produced_qty)
 		)
-		rows = (
-			frappe.qb.from_(SED)
-			.join(SE)
-			.on(SED.parent == SE.name)
-			.select(SED.name, SED.parent, SED.item_code, SED.transfer_qty, SE.fg_completed_qty)
-			.where(SE.name.isin(self.consumption_entries))
-			.run(as_dict=True)
-		)
-
-		materials = defaultdict(lambda: frappe._dict(consumed=0.0, returned=0.0, fg_qty_by_entry={}))
-		for row in rows:
-			material = materials[row.item_code]
-			material.consumed += flt(row.transfer_qty)
-			material.returned += progress.moved_qty.get(row.name, 0)
-			material.fg_qty_by_entry[row.parent] = flt(row.fg_completed_qty)
+		materials = defaultdict(list)
+		for row in self.get_consumption_rows():
+			row.rest = max(flt(row.transfer_qty) - progress.moved_qty.get(row.name, 0), 0)
+			materials[row.item_code].append(row)
 
 		# when the finished good takes its cost from these entries, it carries all they consumed
 		carries_full_cost = self.doc.is_rm_cost_from_consumption_entries()
+		return_qty = {}
+		for rows in materials.values():
+			used_share = 1.0 if carries_full_cost else self.get_used_share(rows, work_order)
+			return_qty.update(self.share_over_consumption_rows(rows, progress.share_to_date * used_share))
+		return return_qty
+
+	def get_consumption_rows(self) -> list[frappe._dict]:
+		SE = frappe.qb.DocType("Stock Entry")
+		SED = frappe.qb.DocType("Stock Entry Detail")
+		return (
+			frappe.qb.from_(SED)
+			.join(SE)
+			.on(SED.parent == SE.name)
+			.select(
+				SED.name,
+				SED.parent,
+				SED.item_code,
+				SED.qty,
+				SED.uom,
+				SED.stock_uom,
+				SED.conversion_factor,
+				SED.transfer_qty,
+				SE.fg_completed_qty,
+			)
+			.where(SE.name.isin(self.consumption_entries))
+			.orderby(SE.creation, SE.name, SED.idx)
+			.run(as_dict=True)
+		)
+
+	def get_used_share(self, rows, work_order) -> float:
+		"""Material consumed ahead belongs to finished goods that are not made yet."""
+		fg_qty_by_entry = {row.parent: flt(row.fg_completed_qty) for row in rows}
+		consumed_for_qty = min(sum(fg_qty_by_entry.values()), flt(work_order.qty))
 		processed_qty = flt(work_order.produced_qty) + flt(work_order.process_loss_qty)
-		progress.share_of_rest = {}
-		for item_code, material in materials.items():
-			used_share = 1.0
-			if not carries_full_cost:
-				# material consumed ahead belongs to finished goods that are not made yet
-				consumed_for_qty = min(sum(material.fg_qty_by_entry.values()), flt(work_order.qty))
-				used_share = processed_qty / max(processed_qty, consumed_for_qty)
-			to_return = material.consumed * progress.share_to_date * used_share - material.returned
-			rest = material.consumed - material.returned
-			progress.share_of_rest[item_code] = min(max(to_return / rest, 0), 1) if rest > 0 else 0
-		return progress
+		return processed_qty / max(processed_qty, consumed_for_qty)
+
+	def share_over_consumption_rows(self, rows, share_to_date) -> dict[str, float]:
+		"""Share the qty of a material that is due over its rows, by what is left of each. What a row
+		cannot return because of rounding goes to the next one, so whole units are not lost per row."""
+		consumed = sum(flt(row.transfer_qty) for row in rows)
+		rest = sum(row.rest for row in rows)
+		if rest <= 0:
+			return {row.name: 0 for row in rows}
+
+		share = min(max((consumed * share_to_date - (consumed - rest)) / rest, 0), 1)
+		return_qty, due = {}, 0.0
+		for row in rows:
+			due += row.rest * share
+			return_qty[row.name] = max(min(self.round_to_row_units(due, row), row.rest), 0)
+			due -= return_qty[row.name]
+		return return_qty
+
+	def round_to_row_units(self, stock_qty, row) -> float:
+		if whole_number_units := get_whole_number_units(row):
+			step = whole_number_units[1]
+			precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+			return floor(flt(stock_qty / step, precision)) * step
+
+		precision = frappe.get_precision("Stock Entry Detail", "qty")
+		return flt(stock_qty / flt(row.conversion_factor), precision) * flt(row.conversion_factor)
 
 	def get_progress(self, source_filter, key, source_fg_qty) -> frappe._dict:
 		SE = frappe.qb.DocType("Stock Entry")
@@ -424,16 +459,11 @@ class DisassembleStockEntry(BaseStockEntry):
 	def get_component_stock_qty(self, source_row, progress) -> float:
 		"""Stock qty of a source row this disassembly moves, taken off the running total so the
 		disassembly that completes the source takes the remainder. Whole-number rows are rounded down."""
+		if source_row.parent in self.consumption_entries:
+			return self.consumption_return_qty[source_row.name]
+
 		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
 		whole_number_units = get_whole_number_units(source_row)
-		if source_row.parent in self.consumption_entries:
-			rest = flt(source_row.transfer_qty) - self.consumption_progress.moved_qty.get(source_row.name, 0)
-			qty = max(rest, 0) * self.consumption_progress.share_of_rest[source_row.item_code]
-			if not whole_number_units:
-				return flt(qty, precision)
-			step = whole_number_units[1]
-			return floor(flt(qty / step, precision)) * step
-
 		moved_qty = progress.moved_qty.get(source_row.get("name") or source_row.item_code, 0)
 		if not whole_number_units:
 			return flt(max(flt(source_row.transfer_qty) * progress.share_to_date - moved_qty, 0), precision)
