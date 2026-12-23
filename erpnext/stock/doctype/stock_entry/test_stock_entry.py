@@ -5701,6 +5701,41 @@ class TestStockEntry(ERPNextTestSuite):
 		with self.assertRaisesRegex(frappe.ValidationError, "mapped to another finished good"):
 			disassembly.insert().submit()
 
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{"auto_create_serial_and_batch_bundle_for_outward": 1, "auto_map_raw_materials_to_finished_goods": 0},
+	)
+	def test_previous_work_order_does_not_exhaust_a_reused_batch(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+		from erpnext.stock.doctype.stock_entry.services.serial_batch import (
+			get_raw_material_entries,
+			set_fg_mapping,
+		)
+
+		first, raw, fg, entries = self.make_disassembly_work_order(
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DRFG-.#####"},
+			qty_per_entry=(1,),
+		)
+		finished_batch = self.get_row_bundle(entries[0], fg, get_batch_from_bundle)
+		reused_batch = self.get_row_bundle(entries[0], raw, get_batch_from_bundle)
+		frappe.get_doc(make_wo_stock_entry(first.name, "Disassemble", 1)).insert().submit()
+
+		warehouse = "_Test Warehouse - _TC"
+		make_stock_entry(item_code=raw, target=warehouse, qty=1, basic_rate=100)
+		second = make_wo_order_test_record(item=fg, qty=2, skip_transfer=1, source_warehouse=warehouse)
+		production = frappe.get_doc(make_wo_stock_entry(second.name, "Manufacture", 2))
+		output = next(row for row in production.items if row.is_finished_item)
+		output.update({"use_serial_batch_fields": 1, "batch_no": finished_batch})
+		production.insert().submit()
+		reused = next(
+			row for row in get_raw_material_entries(production.name) if row.batch_no == reused_batch
+		)
+		set_fg_mapping(production.name, {reused.name: finished_batch})
+
+		recovery = frappe.get_doc(make_wo_stock_entry(second.name, "Disassemble", 1)).insert().submit()
+		self.assertEqual(self.get_row_bundle(recovery, raw, get_batch_from_bundle), reused_batch)
+
 	def test_disassemblies_of_a_finished_good_give_back_each_part_mapped_to_it_once(self):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
