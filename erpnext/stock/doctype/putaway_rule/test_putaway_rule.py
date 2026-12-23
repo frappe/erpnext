@@ -603,6 +603,7 @@ class TestPutawayRule(ERPNextTestSuite):
 			"Purchase Receipt",
 			[{**row, "qty": 0.0001, "rejected_qty": 5}, {**row, "qty": 100, "rejected_qty": 0}],
 			"_Test Company",
+			sync=True,
 		)
 
 		self.assertEqual(
