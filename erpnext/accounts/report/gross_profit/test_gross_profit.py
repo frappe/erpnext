@@ -22,6 +22,8 @@ class TestGrossProfit(ERPNextTestSuite):
 		dimension = frappe.get_doc(
 			{"doctype": "Accounting Dimension", "document_type": "Sales Invoice"}
 		).insert()
+		# Custom field DDL commits the dimension, so its deletion must be committed too
+		self.addCleanup(frappe.db.commit)  # nosemgrep
 		self.addCleanup(dimension.delete)
 		self.assertEqual(dimension.fieldname, "sales_invoice")
 
