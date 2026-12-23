@@ -409,7 +409,7 @@ class StockLedgerEntry(Document):
 	def block_transactions_against_group_warehouse(self):
 		from erpnext.stock.utils import is_group_warehouse
 
-		is_group_warehouse(self.warehouse)
+		is_group_warehouse(self.warehouse, self.item_code)
 
 	def validate_with_last_transaction_posting_time(self):
 		authorized_role = frappe.get_single_value(
