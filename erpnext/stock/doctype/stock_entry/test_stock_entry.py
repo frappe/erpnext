@@ -5632,9 +5632,16 @@ class TestStockEntry(ERPNextTestSuite):
 
 		warehouse = "_Test Warehouse - _TC"
 		raw = make_item(
-			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DMRC-.#####"}
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "DMRC-.#####",
+			}
 		).name
-		fg = make_item(properties={"has_serial_no": 1, "serial_no_series": "DMFC-.#####"}).name
+		fg = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "DMFC-.#####"}
+		).name
 		make_bom(item=fg, raw_materials=[raw], rm_qty=2, source_warehouse=warehouse, rate=100)
 		wo = make_wo_order_test_record(item=fg, qty=2, skip_transfer=1, source_warehouse=warehouse)
 		production = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 2))
@@ -5644,6 +5651,8 @@ class TestStockEntry(ERPNextTestSuite):
 			receipt = make_stock_entry(item_code=raw, target=warehouse, qty=qty, basic_rate=rate)
 			batch = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
 			batches.append(batch)
+			if quantities[0] != quantities[1]:
+				continue
 			row = production.append("items", raw_row.as_dict(no_default_fields=True)) if idx else raw_row
 			row.update({"qty": qty, "use_serial_batch_fields": 1, "batch_no": batch})
 		production.insert().submit()
@@ -5663,6 +5672,30 @@ class TestStockEntry(ERPNextTestSuite):
 		fg_row.serial_no = frappe.db.get_value("Serial No", serials[1], "serial_no")
 		return disassembly, raw, batches[1]
 
+	def test_disassembly_values_each_row_at_the_rate_of_the_returned_batch(self):
+		disassembly, raw, batch = self.make_mapped_disassembly((2, 2), (10, 30))
+		disassembly.insert().submit()
+		disassembly.reload()
+		self.assertEqual(
+			[
+				get_batch_from_bundle(row.serial_and_batch_bundle)
+				for row in disassembly.items
+				if row.item_code == raw
+			],
+			[batch, batch],
+		)
+		self.assertEqual(
+			frappe.get_all(
+				"Stock Ledger Entry",
+				filters={"voucher_no": disassembly.name, "item_code": raw},
+				pluck="stock_value_difference",
+			),
+			[30, 30],
+		)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
+	)
 	def test_disassembly_never_takes_parts_mapped_to_another_serial(self):
 		disassembly, _, _batch = self.make_mapped_disassembly((3, 1), (100, 100))
 		with self.assertRaisesRegex(frappe.ValidationError, "mapped to another finished good"):
