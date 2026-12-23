@@ -54,21 +54,14 @@ frappe.ui.form.on("Asset Value Adjustment", {
 		frm.trigger("set_current_asset_value");
 	},
 
+	date: function (frm) {
+		frm.trigger("set_current_asset_value");
+	},
+
 	set_current_asset_value: function (frm) {
 		if (frm.doc.asset) {
-			frm.call({
-				method: "erpnext.assets.doctype.asset.asset.get_asset_value_after_depreciation",
-				type: "GET",
-				args: {
-					asset_name: frm.doc.asset,
-					finance_book: frm.doc.finance_book,
-				},
-				callback: function (r) {
-					if (r.message) {
-						frm.set_value("current_asset_value", r.message);
-					}
-				},
-			});
+			// the server also deducts the depreciation due on or before the date
+			frm.call("set_current_asset_value");
 		}
 	},
 
