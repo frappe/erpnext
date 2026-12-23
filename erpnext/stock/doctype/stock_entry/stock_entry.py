@@ -531,7 +531,6 @@ class StockEntry(StockController, SubcontractingInwardController):
 			if not row.is_finished_item:
 				continue
 
-<<<<<<< HEAD
 			if self.check_invalid_serial_batch_nos_for_finished_good_item(row):
 				had_selection = row.serial_no or row.batch_no or row.serial_and_batch_bundle
 				self.reset_serial_batch_on_fg_row(row)
@@ -799,12 +798,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 				"use_serial_batch_fields": 0,
 			}
 		)
-=======
+
 	def before_submit(self):
 		self.validate_additional_cost_accounts()
-		if self.purpose_cls and hasattr(self.purpose_cls, "before_submit"):
-			self.purpose_cls(self).before_submit()
->>>>>>> 307e21e (fix: name the additional cost row with no expense account on submit (#72519))
 
 	def on_submit(self):
 		self.set_serial_batch_for_disassembly()
