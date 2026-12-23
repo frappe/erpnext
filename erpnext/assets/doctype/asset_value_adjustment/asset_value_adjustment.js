@@ -73,6 +73,11 @@ frappe.ui.form.on("Asset Value Adjustment", {
 				args: {
 					asset_name: frm.doc.asset,
 				},
+				callback: function (r) {
+					if (r.message) {
+						frm.set_value(r.message);
+					}
+				},
 			});
 		}
 	},
