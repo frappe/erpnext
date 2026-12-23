@@ -7318,6 +7318,52 @@ class TestStockEntryCoverage(ERPNextTestSuite):
 		self.assertEqual(se.process_loss_percentage, 5)
 		self.assertEqual(self.get_finished_good_row(se).qty, 190)
 
+	def test_get_items_sets_default_warehouse_on_finished_good(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+
+		company = "_Test Company"
+		group_warehouse, item_warehouse = "_Test Warehouse - _TC", "_Test Warehouse 1 - _TC"
+		item_group = frappe.get_doc(
+			{
+				"doctype": "Item Group",
+				"item_group_name": "Default Warehouse FG Group",
+				"parent_item_group": "All Item Groups",
+				"item_group_defaults": [{"company": company, "default_warehouse": group_warehouse}],
+			}
+		).insert()
+		fg_item = make_item(
+			"Default Warehouse FG",
+			properties={"is_stock_item": 1, "item_group": item_group.name},
+		)
+		rm_item = make_item("Default Warehouse RM", properties={"is_stock_item": 1}).name
+		bom = make_bom(item=fg_item.name, quantity=1, raw_materials=[rm_item])
+		fg_item.reload()  # the BOM sets itself as the item's default
+
+		for item_default, expected_warehouse in (
+			(None, group_warehouse),
+			(item_warehouse, item_warehouse),
+		):
+			fg_item.set("item_defaults", [{"company": company, "default_warehouse": item_default}])
+			fg_item.save()
+			for purpose in ("Manufacture", "Repack"):
+				se = make_stock_entry(
+					item_code=fg_item.name, qty=1, purpose=purpose, company=company, do_not_save=True
+				)
+				se.update({"from_bom": 1, "bom_no": bom.name, "fg_completed_qty": 1})
+				se.get_items()
+				self.assertEqual(self.get_finished_good_row(se).t_warehouse, expected_warehouse, purpose)
+
+	def test_get_items_receives_finished_good_in_work_order_warehouse(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+
+		work_order = make_wo_order_test_record(qty=1, skip_transfer=1)
+		se = frappe.get_doc(make_wo_stock_entry(work_order.name, "Manufacture", 1))
+		se.to_warehouse = None
+		se.get_items()
+
+		self.assertEqual(self.get_finished_good_row(se).t_warehouse, work_order.fg_warehouse)
+
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings",
 		{"backflush_raw_materials_based_on": "Material Transferred for Manufacture"},
