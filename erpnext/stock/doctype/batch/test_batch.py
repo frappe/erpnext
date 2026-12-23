@@ -15,6 +15,7 @@ from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
 	BatchNegativeStockError,
+	get_available_serial_nos,
 )
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
 	get_batch_from_bundle,
@@ -24,7 +25,6 @@ from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.get_item_details import ItemDetailsCtx, get_item_details
 from erpnext.stock.report.stock_qty_vs_batch_qty.stock_qty_vs_batch_qty import execute, update_batch_qty
 from erpnext.stock.serial_batch_bundle import SerialBatchCreation
-from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_available_serial_nos
 from erpnext.tests.permission_test_utils import as_user, make_fenced_user
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -605,8 +605,8 @@ class TestBatch(ERPNextTestSuite):
 
 	def test_backdated_delivery_takes_only_what_is_left_in_a_batch_after_its_posting_date(self):
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import get_auto_batch_nos
 		from erpnext.stock.serial_batch_bundle import get_batch_nos
-		from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batch_nos
 
 		item = make_item(
 			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BLEFT-.#####"}
