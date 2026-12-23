@@ -339,7 +339,11 @@ def get_read_only_rate_source_row(ctx: ItemDetailsCtx, doc, row) -> frappe._dict
 	if not source_fields or not is_rate_read_only(parenttype):
 		return None
 
+	reference_field, counterpart = COUNTERPART_REFERENCE.get(parenttype, (None, None))
 	for link_field, source_doctype in source_fields.items():
+		if source_doctype == f"{counterpart} Item" and not doc.get(reference_field):
+			continue
+
 		if source_name := row.get(link_field):
 			source = get_readable_source_row(source_doctype, source_name)
 			if source and is_approved_source(source, ctx, doc, row):
