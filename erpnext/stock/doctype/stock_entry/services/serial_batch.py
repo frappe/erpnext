@@ -621,12 +621,18 @@ def set_fg_mapping_on_submit(doc):
 
 		per_fg = -(-len(rows) // len(fg_targets))
 		mapped_count = defaultdict(int)
+		mapped_batches = set()
 		for row in rows:
 			if row.fg_target:
 				mapped_count[row.fg_target] += 1
+				if not row.serial_no:
+					mapped_batches.add((row.parent, row.batch_no))
 
 		for row in rows:
-			if row.fg_target or (len(fg_targets) > 1 and not row.serial_no):
+			# A split can have one blank part. Do not duplicate its sibling's target.
+			if row.fg_target or (
+				not row.serial_no and (len(fg_targets) > 1 or (row.parent, row.batch_no) in mapped_batches)
+			):
 				continue
 
 			target = next((t for t in fg_targets if mapped_count[t] < per_fg), None)
