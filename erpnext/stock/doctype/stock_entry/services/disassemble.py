@@ -911,7 +911,8 @@ class DisassembleStockEntry(BaseStockEntry):
 		)
 		# The selected batch can come from a different manufacture row than the draft rate.
 		amount = sum(flt(part.incoming_rate) * qty for part, qty, _target in selected)
-		row.basic_rate = flt(amount / row.transfer_qty, row.precision("basic_rate"))
+		# Stock Entry rounds the extended amount. Rounding the unit rate here loses value.
+		row.basic_rate = amount / row.transfer_qty
 		row.allow_zero_valuation_rate = not row.basic_rate
 
 		batch_parts, serial_parts = [], []
