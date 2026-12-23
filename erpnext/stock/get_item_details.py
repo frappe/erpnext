@@ -311,9 +311,13 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 			source = frappe.db.get_value(
 				source_doctype,
 				source_name,
-				[*LOCKED_RATE_FIELDS, "conversion_factor", "parent", "parenttype"],
+				[*LOCKED_RATE_FIELDS, "conversion_factor", "docstatus", "parent", "parenttype"],
 				as_dict=True,
 			)
+			# a draft is not approved, so its rate must not replace one the user cannot write
+			if source and not same_rate and source.docstatus != 1:
+				continue
+
 			if source and has_source_doc_permission(source.parenttype, source.parent, frappe.session.user):
 				source.skip_pricing_rules = same_rate
 				if is_return:
