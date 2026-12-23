@@ -214,10 +214,7 @@ def _get_item_details(
 		ctx.customer = None
 
 	source_row = get_rate_locked_source_row(ctx, doc)
-	if source_row:
-		lock_source_rate(out, source_row)
-		ctx.price_list_rate = out.price_list_rate
-	else:
+	if not source_row or not (source_row.skip_pricing_rules or source_row.price_list_rate):
 		out.update(get_price_list_rate(ctx, item))
 
 		if (
@@ -229,6 +226,12 @@ def _get_item_details(
 			fallback_args.price_list = frappe.get_single_value("Selling Settings", "selling_price_list")
 			fallback_args.price_list_uom_dependant = None
 			out.update(get_price_list_rate(fallback_args, item))
+
+	if source_row:
+		# pricing rules check their limits on the list price, also when the source row has none
+		list_price = out.price_list_rate
+		lock_source_rate(out, source_row)
+		ctx.price_list_rate = list_price or out.price_list_rate
 
 	ctx.customer = current_customer
 
