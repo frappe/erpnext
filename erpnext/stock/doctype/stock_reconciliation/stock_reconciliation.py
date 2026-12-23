@@ -1250,10 +1250,6 @@ class StockReconciliation(StockController):
 			data.qty_after_transaction = flt(row.qty, row.precision("qty"))
 
 		dimensions = get_inventory_dimensions()
-		has_dimensions = False
-		for dimension in dimensions:
-			if row.get(dimension.get("fieldname")):
-				has_dimensions = True
 
 		if self.docstatus == 2:
 			if self.is_adjustment_row(row):
@@ -1280,14 +1276,18 @@ class StockReconciliation(StockController):
 				data.valuation_rate = flt(row.valuation_rate)
 				data.stock_value_difference = -1 * flt(row.amount_difference)
 
-		elif self.docstatus == 1 and has_dimensions and (not row.batch_no or not row.serial_and_batch_bundle):
-			data.actual_qty = row.qty
-			data.qty_after_transaction = 0.0
-			data.incoming_rate = flt(row.valuation_rate)
-
 		from erpnext.stock.services.stock_ledger_service import StockLedgerService
 
 		StockLedgerService(self).update_inventory_dimensions(row, data)
+
+		if (
+			self.docstatus == 1
+			and (not row.batch_no or not row.serial_and_batch_bundle)
+			and any(data.get(d.get("fieldname")) for d in dimensions)
+		):
+			data.actual_qty = row.qty
+			data.qty_after_transaction = 0.0
+			data.incoming_rate = flt(row.valuation_rate)
 
 		return data
 

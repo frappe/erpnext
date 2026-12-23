@@ -452,6 +452,53 @@ class TestInventoryDimension(ERPNextTestSuite):
 		finally:
 			dimension.db_set("reqd", 0)
 
+	def test_stock_reconciliation_with_fetch_from_parent_mandatory_dimension(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		dimension = create_inventory_dimension(
+			reference_document="Cost Center",
+			dimension_name="Cost Center Reco",
+			apply_to_all_doctypes=0,
+			istable=1,
+			document_type="Stock Reconciliation Item",
+			fetch_from_parent="cost_center",
+		)
+		item_code = make_item(properties={"is_stock_item": 1, "valuation_method": "Moving Average"}).name
+		warehouse = "_Test Warehouse - _TC"
+
+		dimension.db_set("reqd", 1)
+		try:
+			pr = make_purchase_receipt(item_code=item_code, warehouse=warehouse, qty=5, rate=100)
+			self.assertEqual(pr.docstatus, 1)
+
+			reco = create_stock_reconciliation(
+				item_code=item_code,
+				warehouse=warehouse,
+				purpose="Stock Reconciliation",
+				qty=8,
+				rate=100,
+				do_not_save=True,
+			)
+			reco.cost_center = "Main - _TC"
+			reco.save()
+			reco.submit()
+
+			self.assertEqual(
+				frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"),
+				8.0,
+			)
+			self.assertFalse(
+				frappe.db.get_value(
+					"Stock Ledger Entry",
+					{"voucher_no": reco.name, "is_cancelled": 0},
+					dimension.target_fieldname,
+				)
+			)
+		finally:
+			dimension.db_set("reqd", 0)
+
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
 		module = "erpnext.stock.doctype.inventory_dimension.inventory_dimension"

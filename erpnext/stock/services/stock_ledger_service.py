@@ -181,7 +181,11 @@ class StockLedgerService:
 			elif row.get(dimension.source_fieldname):
 				sl_dict[dimension.target_fieldname] = row.get(dimension.source_fieldname)
 
-			if not sl_dict.get(dimension.target_fieldname) and dimension.fetch_from_parent:
+			if (
+				not sl_dict.get(dimension.target_fieldname)
+				and dimension.fetch_from_parent
+				and not (self.doc.doctype == "Stock Reconciliation" and not row.batch_no and row.current_qty)
+			):
 				sl_dict[dimension.target_fieldname] = self.doc.get(dimension.fetch_from_parent)
 
 				# Get value based on doctype name
