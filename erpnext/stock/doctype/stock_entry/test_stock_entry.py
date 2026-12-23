@@ -5799,7 +5799,7 @@ class TestStockEntry(FrappeTestCase):
 		fg_item.reload()  # the BOM sets itself as the item's default
 
 		for item_default, expected_warehouse in (
-			(None, group_warehouse),
+			("", group_warehouse),  # None would be replaced by the Stock Settings default
 			(item_warehouse, item_warehouse),
 		):
 			fg_item.set("item_defaults", [{"company": company, "default_warehouse": item_default}])
