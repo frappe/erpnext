@@ -2,7 +2,7 @@
 # See license.txt
 
 
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import frappe
 from frappe.tests import change_settings
@@ -480,6 +480,11 @@ class TestRequestforQuotation(ERPNextTestSuite):
 		rfq = make_request_for_quotation()
 		parsed_link = urlparse(rfq.get_link())
 		self.assertEqual(parsed_link.path, f"/supplier-portal/rfqs/{rfq.name}")
+
+		# a user can act for several suppliers: the mail to each opens the RFQ for that one
+		link = urlparse(rfq.get_link("Rock & Roll Supplies"))
+		self.assertEqual(link.path, parsed_link.path)
+		self.assertEqual(parse_qs(link.query), {"supplier": ["Rock & Roll Supplies"]})
 
 	def test_email_preview_keeps_formatting_and_drops_event_handlers(self):
 		rfq = make_request_for_quotation(

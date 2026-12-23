@@ -6,7 +6,7 @@ import { usePagedList } from "@app/composables/usePagedList"
 import { usePortalIdentity } from "@app/composables/usePortalIdentity"
 import { useSession } from "@app/composables/useSession"
 import { formatQty, magnitude } from "@app/utils"
-import { previewNames, receiptNote, statusText, statusTheme } from "@app/lib/documents"
+import { forSupplier, previewNames, receiptNote, statusText, statusTheme } from "@app/lib/documents"
 import { usePortalNotifications } from "@app/composables/useNotifications"
 
 export default function setup(context) {
@@ -23,7 +23,7 @@ export default function setup(context) {
 			name: r.name,
 			id: r.name,
 			route: "/receipts/" + encodeURIComponent(r.name),
-			items: previewNames(r.items),
+			items: forSupplier(r, previewNames(r.items)),
 			note: receiptNote(r),
 			urgent: false,
 			status: statusText(r.status),

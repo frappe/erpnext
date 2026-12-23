@@ -75,6 +75,7 @@ QUOTE_FIELDS = (
 
 QUOTE_LIST_FIELDS = (
 	"name",
+	"supplier",
 	"status",
 	"transaction_date",
 	"valid_till",
@@ -128,6 +129,7 @@ TOTAL_FIELDS = (
 
 ORDER_LIST_FIELDS = (
 	"name",
+	"supplier",
 	"status",
 	"transaction_date",
 	"schedule_date",
@@ -156,7 +158,7 @@ ORDER_FIELDS = (
 # the quotation each line came from, for the order page's "From quotation" link
 ORDER_ITEM_FIELDS = (*ITEM_FIELDS, "schedule_date", "received_qty", "supplier_part_no", "supplier_quotation")
 
-RECEIPT_LIST_FIELDS = ("name", "status", "posting_date", "is_return", "total_qty", "company")
+RECEIPT_LIST_FIELDS = ("name", "supplier", "status", "posting_date", "is_return", "total_qty", "company")
 
 RECEIPT_FIELDS = (
 	"name",
@@ -189,6 +191,7 @@ RECEIPT_ITEM_FIELDS = (
 
 INVOICE_LIST_FIELDS = (
 	"name",
+	"supplier",
 	"status",
 	"posting_date",
 	"due_date",
@@ -249,18 +252,8 @@ LIST_PAGE_LENGTH = LIST_PAGE_LENGTHS[0]
 # `deadline`, soonest first) before the rest, newest first. `scope` gives the filters for a tab's
 # value, limited to the user's suppliers, and anything each row carries besides its fields.
 LIST_PAGES = {
-	"rfqs": {
-		"doctype": "Request for Quotation",
-		"fields": RFQ_LIST_FIELDS,
-		"date_field": "transaction_date",
-		"tabs": {"To quote": "Pending", "All": None, "Quoted": "Received"},
-		"search": ("name",),
-		"scope": lambda: _rfq_scope(),
-		# not quoted yet, and the goods are needed within a week (or already were)
-		"urgent": lambda: [["schedule_date", "<=", add_days(today(), 7)]],
-		"urgent_status": "Pending",
-		"deadline": "schedule_date",
-	},
+	# by quote status: an RFQ names no supplier of its own, so `_rfq_page` lists it by invitation
+	"rfqs": {"tabs": {"To quote": "Pending", "All": None, "Quoted": "Received"}},
 	"quotations": {
 		"doctype": "Supplier Quotation",
 		"fields": QUOTE_LIST_FIELDS,
@@ -337,31 +330,28 @@ def get_list_page(
 	if page_length not in LIST_PAGE_LENGTHS:
 		page_length = LIST_PAGE_LENGTH
 
-	scope, extra = config["scope"]()
-	rows, total = _list_page(config, scope, extra, tab, search, start, page_length)
-	return {
-		"rows": rows,
-		"total": total,
-		"counts": {name: _count(config["doctype"], scope(value)) for name, value in config["tabs"].items()},
-		**_sizes(page_length),
-	}
+	if kind == "rfqs":
+		invited = _invited_rfqs()
+		rows, total = _rfq_page(invited, config["tabs"][tab], search, start, page_length)
+		counts = {name: len(_with_status(invited, status)) for name, status in config["tabs"].items()}
+	else:
+		scope, extra = config["scope"]()
+		rows, total = _list_page(config, scope, extra, tab, search, start, page_length)
+		counts = {name: _count(config["doctype"], scope(value)) for name, value in config["tabs"].items()}
+	return {"rows": rows, "total": total, "counts": counts, **_sizes(page_length)}
 
 
 def _list_page(config: dict, scope, extra, tab: str, search: str, start: int, page_length: int):
 	"""The rows of one page of a tab, and how many documents match in all."""
 	doctype = config["doctype"]
 	conditions = scope(config["tabs"][tab])
-	term = (search or "").strip()
-	# matched as typed: % and _ are not wildcards here
-	escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-	matching = [[field, "like", f"%{escaped}%"] for field in config["search"]] if term else None
+	matching = _matching(config["search"], search)
 
 	urgent = []
 	if config["urgent"]:
 		urgent = frappe.get_all(
 			doctype,
-			# an RFQ is urgent only while the supplier has still to quote it
-			filters=conditions + scope(config.get("urgent_status")) + config["urgent"](),
+			filters=conditions + config["urgent"](),
 			or_filters=matching,
 			pluck="name",
 			order_by=f"{config['deadline']} asc, creation desc",
@@ -385,22 +375,56 @@ def _list_page(config: dict, scope, extra, tab: str, search: str, start: int, pa
 	return _list_rows(config, names, extra), len(urgent) + _count(doctype, rest, matching)
 
 
-def _rfq_scope(invited: dict[str, str] | None = None):
-	"""The RFQs the user's suppliers are invited to, by their quote status, and that status per row."""
-	invited = _invited_rfqs() if invited is None else invited
-	return (lambda status: _scope(invited, status)), (lambda rows: _rfq_row_extras(rows, invited))
+def _matching(fields: tuple[str, ...], search: str) -> list | None:
+	"""Filters for the search box, matched as typed: % and _ are not wildcards here."""
+	term = (search or "").strip()
+	if not term:
+		return None
+	escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+	return [[field, "like", f"%{escaped}%"] for field in fields]
 
 
-def _rfq_row_extras(rows: list, invited: dict[str, str]) -> dict:
-	"""Each row's quote status, and for an RFQ with no date of its own, the earliest date on its lines."""
-	dates = _line_dates([row.name for row in rows if not row.schedule_date])
-	return {
-		row.name: {
-			"quote_status": invited[row.name],
-			**({"schedule_date": dates[row.name]} if row.name in dates else {}),
-		}
-		for row in rows
-	}
+def _rfq_page(
+	invited: dict[tuple[str, str], str], status: str | None, search: str, start: int, page_length: int
+) -> tuple[list[dict], int]:
+	"""One page of the RFQs with this quote status, and how many there are in all. The buyer asks each
+	supplier for a quotation of their own, so an RFQ sent to two of the user's suppliers is two rows."""
+	asked: dict[str, list[str]] = {}
+	for rfq, supplier in _with_status(invited, status):
+		asked.setdefault(rfq, []).append(supplier)
+	rfqs = frappe.get_all(
+		"Request for Quotation",
+		filters={"name": ["in", list(asked) or [""]]},
+		or_filters=_matching(("name",), search),
+		fields=RFQ_LIST_FIELDS,
+		order_by="transaction_date desc, creation desc",
+	)
+	rows = [
+		frappe._dict(rfq, supplier=supplier, quote_status=invited[(rfq.name, supplier)])
+		for rfq in rfqs
+		for supplier in asked[rfq.name]
+	]
+
+	# first those not quoted yet whose goods are needed within a week (or already were), soonest first
+	soon = getdate(add_days(today(), 7))
+	urgent, rest = [], []
+	for row in rows:
+		due = row.quote_status == "Pending" and row.schedule_date and getdate(row.schedule_date) <= soon
+		(urgent if due else rest).append(row)
+	urgent.sort(key=lambda row: getdate(row.schedule_date))
+
+	start = max(cint(start), 0)
+	page = (urgent + rest)[start : start + page_length]
+	# an RFQ with no date of its own shows the earliest date on its lines
+	dates = _line_dates([row.name for row in page if not row.schedule_date])
+	for row in page:
+		row.schedule_date = row.schedule_date or dates.get(row.name)
+	return _describe_rows("Request for Quotation", page), len(rows)
+
+
+def _with_status(invited: dict[tuple[str, str], str], status: str | None) -> list[tuple[str, str]]:
+	"""The (RFQ, supplier) invitations with this quote status, or all of them."""
+	return [invitation for invitation, quote_status in invited.items() if status in (None, quote_status)]
 
 
 def _line_dates(rfqs: list[str]) -> dict:
@@ -430,6 +454,22 @@ def _user_suppliers() -> list[str]:
 	if "Supplier" not in frappe.get_roles():
 		return []
 	return get_parents_for_user("Supplier")
+
+
+def _supplier_names() -> dict[str, str]:
+	"""The names of the user's suppliers when they act for several, so each document can say whose it
+	is. None for a user with one supplier: every document is theirs."""
+	suppliers = _user_suppliers()
+	if len(suppliers) < 2:
+		return {}
+	return dict(
+		frappe.get_all(
+			"Supplier",
+			filters={"name": ["in", suppliers]},
+			fields=["name", "supplier_name"],
+			as_list=True,
+		)
+	)
 
 
 def _supplier_filters(doctype: str) -> list:
@@ -587,38 +627,34 @@ def _latest_dates(
 	return {name: {key: date} for name, date in query.run()}
 
 
-def _invited_rfqs() -> dict[str, str]:
-	"""The submitted RFQs the user's suppliers are invited to, each with its quote status.
-
-	An RFQ has no supplier of its own: it belongs to every supplier on its `suppliers` table.
-	When two of the user's suppliers are on one RFQ, it stays Pending until both have quoted."""
+def _invited_rfqs() -> dict[tuple[str, str], str]:
+	"""The submitted RFQs the user's suppliers are invited to, as (RFQ, supplier), each with that
+	supplier's quote status. An RFQ belongs to every supplier on its `suppliers` table."""
 	suppliers = _user_suppliers()
 	if not suppliers:
 		return {}
 
 	rows = frappe.get_all(
 		"Request for Quotation Supplier",
-		filters={"parenttype": "Request for Quotation", "supplier": ["in", suppliers]},
+		# a draft is not the supplier's business, and a cancelled one is nobody's
+		filters={"parenttype": "Request for Quotation", "supplier": ["in", suppliers], "docstatus": 1},
 		fields=["parent", "supplier"],
+		order_by="parent, idx",
 	)
 	quoted = _quoted(suppliers, list({row.parent for row in rows}))
-	invited = {}
-	supplier_for = {}
-	for row in rows:
-		if invited.get(row.parent) != "Pending":
-			invited[row.parent] = "Received" if (row.supplier, row.parent) in quoted else "Pending"
-			supplier_for[row.parent] = row.supplier
+	invited = {
+		(row.parent, row.supplier): "Received" if (row.supplier, row.parent) in quoted else "Pending"
+		for row in rows
+	}
 
-	# a draft is not the supplier's business, and a cancelled one is nobody's
-	submitted = frappe.get_all(
-		"Request for Quotation", filters={"name": ["in", list(invited)], "docstatus": 1}, pluck="name"
-	)
 	# every item already ordered from other suppliers, quoted or not: nothing is left to win, so it
 	# leaves "To quote" and "Quoted". "Closed" is the portal's own word; ERPNext has only Pending
 	# and Received here.
-	for name in _all_ordered_elsewhere({name: supplier_for[name] for name in submitted}):
-		invited[name] = "Closed"
-	return {name: invited[name] for name in submitted}
+	for supplier in suppliers:
+		asked = {rfq: supplier for rfq, invitee in invited if invitee == supplier}
+		for rfq in _all_ordered_elsewhere(asked):
+			invited[(rfq, supplier)] = "Closed"
+	return invited
 
 
 def _all_ordered_elsewhere(pending: dict[str, str]) -> set[str]:
@@ -694,13 +730,6 @@ def _quotations_query():
 	return frappe.qb.from_(sqi).inner_join(sq).on(sqi.parent == sq.name), sq, sqi
 
 
-def _scope(invited: dict[str, str], status: str | None) -> list:
-	"""Filters for the invited RFQs with this quote status, or all of them."""
-	names = [name for name, quote_status in invited.items() if status in (None, quote_status)]
-	# `in` an empty list would match nothing anyway; spelled out so it never widens
-	return [["name", "in", names or [""]]]
-
-
 def _item_names(parenttype: str, parents: list[str]) -> dict[str, list[str]]:
 	"""Item names per document, in their order on the document, from one query."""
 	if not parents:
@@ -743,11 +772,19 @@ def _list_rows(config: dict, names: list[str], extra) -> list[dict]:
 		for row in frappe.get_all(config["doctype"], filters={"name": ["in", names]}, fields=config["fields"])
 	}
 	rows = [found[name] for name in names if name in found]
-	item_names = _item_names(config["doctype"], names)
 	added = extra(rows)
 	for row in rows:
-		row["items"] = item_names.get(row.name, [])
 		row.update(added.get(row.name, {}))
+	return _describe_rows(config["doctype"], rows)
+
+
+def _describe_rows(doctype: str, rows: list[dict]) -> list[dict]:
+	"""List rows with what each is for: its item names, and whose it is when the user has several suppliers."""
+	item_names = _item_names(doctype, [row.name for row in rows])
+	supplier_names = _supplier_names()
+	for row in rows:
+		row["items"] = item_names.get(row.name, [])
+		row["supplier_name"] = supplier_names.get(row.supplier)
 	return rows
 
 
@@ -767,9 +804,8 @@ def get_rfq(name: str, supplier: str | None = None) -> dict:
 			for row in _item_rows(rfq, RFQ_ITEM_FIELDS)
 		],
 		"quote_status": quote_status,
-		# whom this page quotes for, and the others the user could quote for instead
 		"supplier": supplier,
-		"suppliers": _supplier_names(_invited_suppliers(name)),
+		"supplier_name": _supplier_names().get(supplier),
 		"currency": _quote_currency(supplier, rfq.company),
 		"quotation": quotation,
 		"ordered_elsewhere": _ordered_elsewhere(supplier, name, (quotation or {}).get("status")),
@@ -917,19 +953,6 @@ def _invited_suppliers(rfq: str) -> list[str]:
 		pluck="supplier",
 		order_by="idx",
 	)
-
-
-def _supplier_names(suppliers: list[str]) -> list[dict]:
-	"""These suppliers with the names people know them by, in the order given."""
-	names = dict(
-		frappe.get_all(
-			"Supplier",
-			filters={"name": ["in", suppliers or [""]]},
-			fields=["name", "supplier_name"],
-			as_list=True,
-		)
-	)
-	return [{"name": name, "supplier_name": names.get(name) or name} for name in suppliers]
 
 
 def _quoting_supplier(rfq: str, supplier: str | None) -> str:
@@ -1114,6 +1137,7 @@ def get_quotation(name: str) -> dict:
 		),
 		"taxes": _taxes(quotation),
 		"supplier": quotation.supplier,
+		"supplier_name": _supplier_names().get(quotation.supplier),
 		"rfq": rfq,
 		"orders": sorted(
 			set(
@@ -1154,6 +1178,7 @@ def get_order(name: str) -> dict:
 	order = _supplier_doc("Purchase Order", name)
 	return {
 		**_reply(order, ORDER_FIELDS, ORDER_ITEM_FIELDS),
+		"supplier_name": _supplier_names().get(order.supplier),
 		"quotation_numbers": _quotation_numbers(order),
 		"next_due": _next_due([name]).get(name),
 		"receipts": _booked_against(name, "Purchase Receipt"),
@@ -1202,6 +1227,7 @@ def get_receipt(name: str) -> dict:
 	receipt = _supplier_doc("Purchase Receipt", name)
 	return {
 		**_pick(receipt, RECEIPT_FIELDS),
+		"supplier_name": _supplier_names().get(receipt.supplier),
 		"items": [_pick(row, RECEIPT_ITEM_FIELDS) for row in receipt.items],
 		"order_lines": _order_lines(receipt),
 	}
@@ -1215,6 +1241,7 @@ def get_invoice(name: str) -> dict:
 	invoice = _supplier_doc("Purchase Invoice", name)
 	return {
 		**_reply(invoice, INVOICE_FIELDS, INVOICE_ITEM_FIELDS),
+		"supplier_name": _supplier_names().get(invoice.supplier),
 		"payments": _payments(invoice),
 		"party_total": get_total_in_party_account_currency(invoice),
 		"debited": 0 if invoice.is_return else _debited(invoice.name),
@@ -1571,10 +1598,11 @@ def get_home() -> dict:
 	"""What needs the supplier, and the first rows of each list as the list itself orders them:
 	urgent first, then newest."""
 	invited = _invited_rfqs()
-	lists = {}
-	for kind in ("rfqs", "orders", "invoices"):
+	rows, total = _rfq_page(invited, None, "", 0, HOME_ROWS)
+	lists = {"rfqs": {"rows": rows, "total": total}}
+	for kind in ("orders", "invoices"):
 		config = LIST_PAGES[kind]
-		scope, extra = _rfq_scope(invited) if kind == "rfqs" else config["scope"]()
+		scope, extra = config["scope"]()
 		rows, total = _list_page(config, scope, extra, "All", "", 0, HOME_ROWS)
 		lists[kind] = {"rows": rows, "total": total}
 	return {
@@ -1591,9 +1619,9 @@ def get_home() -> dict:
 	}
 
 
-def _home_summary(invited: dict[str, str]) -> dict:
+def _home_summary(invited: dict[tuple[str, str], str]) -> dict:
 	"""Home's figures, counted in the database."""
-	to_quote = [name for name, status in invited.items() if status == "Pending"]
+	to_quote = [rfq for rfq, _supplier in _with_status(invited, "Pending")]
 	# by the RFQ's own date, or else its lines' earliest: an RFQ without either is not late
 	header = dict(
 		frappe.get_all(
@@ -1604,7 +1632,7 @@ def _home_summary(invited: dict[str, str]) -> dict:
 		)
 	)
 	lines = _line_dates([name for name, date in header.items() if not date])
-	needed = list(filter(None, (date or lines.get(name) for name, date in header.items())))
+	needed = list(filter(None, (header[name] or lines.get(name) for name in to_quote)))
 	running = frappe.get_all("Purchase Order", filters=_running_orders(), pluck="name")
 	# by the lines still to deliver: ERPNext dates an order by its earliest line, delivered or not
 	due = list(_next_due(running).values())
@@ -1715,7 +1743,10 @@ def _portal_company() -> dict:
 	invited = None if company else _invited_rfqs()
 	if invited:
 		company = frappe.db.get_value(
-			"Request for Quotation", {"name": ["in", list(invited)]}, "company", order_by="creation desc"
+			"Request for Quotation",
+			{"name": ["in", [rfq for rfq, _supplier in invited]]},
+			"company",
+			order_by="creation desc",
 		)
 
 	company = company or frappe.defaults.get_global_default("company")

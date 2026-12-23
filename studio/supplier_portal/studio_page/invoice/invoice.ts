@@ -27,6 +27,7 @@ import {
 	statusTheme,
 	totalRow,
 	totalRows,
+	supplierLine,
 } from "@app/lib/documents"
 import { usePortalNotifications } from "@app/composables/useNotifications"
 import { usePortalDocument } from "@app/composables/usePortalDocument"
@@ -91,6 +92,7 @@ export default function setup(context) {
 
 	const invoiceInfo = computed(() => {
 		const rows: any[] = [
+			...supplierLine(doc.value),
 			line(__("Date"), formatDate(doc.value.posting_date)),
 			...(dueLine.value ? [dueLine.value] : []),
 		]
@@ -196,6 +198,8 @@ export default function setup(context) {
 
 	// ---------------------------------------------------------------- sidebar
 	const { companyName, companyLogo } = usePortalIdentity(() => doc.value.company)
+	// the buyer on this document: the portal's own brand can be another of their companies
+	const buyerName = computed(() => doc.value.company || "")
 	const { user } = useSession()
 
 	return {
@@ -205,6 +209,6 @@ export default function setup(context) {
 		docId, crumbs, statusLabel, statusTheme: theme, printDocument: () => printDocument("Purchase Invoice", docId.value), goTo,
 		invoiceInfo, addressDetails, itemsTitle, noteTitle, noteTheme, noteIcon,
 		items: numbered(items), itemImages, totals, balance, amountInWords, termsText, payments, comments, postComment, posting, clearing,
-		companyName, companyLogo, user,
+		companyName, companyLogo, buyerName, user,
 	}
 }

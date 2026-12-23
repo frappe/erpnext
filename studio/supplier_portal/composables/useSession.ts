@@ -6,7 +6,8 @@ import { __, loadTranslations } from "@app/lib/translate"
 
 const METHOD = "erpnext.portal.supplier_portal.get_portal_context"
 
-/** `supplier` is the company the person signs in for: what the sidebar's account block shows. */
+/** `supplier` is what the sidebar's account block shows: the company the person signs in for, or
+ *  their own name when they sign in for several. */
 export type PortalUser = {
 	fullName: string
 	email: string
@@ -35,8 +36,9 @@ function load(): void {
 	call(METHOD)
 		.then((data: any) => {
 			const fullName = data?.full_name || data?.user || ""
-			// a person linked to two suppliers signs in for both
-			const supplier = (data?.supplier_names ?? []).join(", ") || fullName
+			// a list of several suppliers gets cut off and reads as if the first one were chosen
+			const suppliers = data?.supplier_names ?? []
+			const supplier = suppliers.length === 1 ? suppliers[0] : fullName
 			user.value = {
 				fullName,
 				email: data?.email || "",

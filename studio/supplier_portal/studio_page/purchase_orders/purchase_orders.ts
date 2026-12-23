@@ -6,7 +6,7 @@ import { usePagedList } from "@app/composables/usePagedList"
 import { usePortalIdentity } from "@app/composables/usePortalIdentity"
 import { useSession } from "@app/composables/useSession"
 import { formatMoney } from "@app/utils"
-import { orderIsOverdue, orderNote, orderStatus, payableTotal, previewNames, statusText, statusTheme } from "@app/lib/documents"
+import { forSupplier, orderIsOverdue, orderNote, orderStatus, payableTotal, previewNames, statusText, statusTheme } from "@app/lib/documents"
 import { usePortalNotifications } from "@app/composables/useNotifications"
 
 export default function setup(context) {
@@ -24,7 +24,7 @@ export default function setup(context) {
 			name: o.name,
 			id: o.name,
 			route: "/purchase-orders/" + encodeURIComponent(o.name),
-			items: previewNames(o.items),
+			items: forSupplier(o, previewNames(o.items)),
 			note: orderNote(o),
 			urgent: orderIsOverdue(o),
 			status: statusText(orderStatus(o)),

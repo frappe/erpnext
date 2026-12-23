@@ -30,6 +30,7 @@ import {
 	rfqRoute,
 	statusTheme,
 	totalRows,
+	supplierLine,
 } from "@app/lib/documents"
 import { usePortalNotifications } from "@app/composables/useNotifications"
 import { usePortalDocument } from "@app/composables/usePortalDocument"
@@ -70,6 +71,7 @@ export default function setup(context) {
 	const salesInfo = computed(() => {
 		const till = doc.value.valid_till
 		const rows: any[] = [
+			...supplierLine(doc.value),
 			line(__("Sent on"), formatDate(doc.value.transaction_date)),
 			!till
 				? line(__("Valid till"), EMPTY, INK5)
@@ -132,6 +134,8 @@ export default function setup(context) {
 
 	// ---------------------------------------------------------------- sidebar
 	const { companyName, companyLogo } = usePortalIdentity(() => doc.value.company)
+	// the buyer on this document: the portal's own brand can be another of their companies
+	const buyerName = computed(() => doc.value.company || "")
 
 	return {
 		...usePortalNotifications(context),
@@ -142,6 +146,6 @@ export default function setup(context) {
 		salesInfo, addressDetails,
 		itemsTitle, items: numbered(items), itemImages, totals, amountInWords, termsText,
 		comments, postComment, posting, clearing,
-		companyName, companyLogo, user,
+		companyName, companyLogo, buyerName, user,
 	}
 }

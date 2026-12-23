@@ -22,7 +22,7 @@ import {
 	routeOpener,
 	numbered,
 } from "@app/utils"
-import { orderDueDate, orderIsOverdue, orderStatus, statusText, statusTheme, totalRows } from "@app/lib/documents"
+import { orderDueDate, orderIsOverdue, orderStatus, statusText, statusTheme, supplierLine, totalRows } from "@app/lib/documents"
 import { usePortalNotifications } from "@app/composables/useNotifications"
 import { usePortalDocument } from "@app/composables/usePortalDocument"
 import { usePortalComments } from "@app/composables/usePortalComments"
@@ -62,6 +62,7 @@ export default function setup(context) {
 
 	const salesInfo = computed(() => {
 		const rows: any[] = [
+			...supplierLine(doc.value),
 			line(__("Ordered on"), formatDate(doc.value.transaction_date)),
 			deliveryLine.value,
 		]
@@ -182,6 +183,8 @@ export default function setup(context) {
 
 	// ---------------------------------------------------------------- sidebar
 	const { companyName, companyLogo } = usePortalIdentity(() => doc.value.company)
+	// the buyer on this document: the portal's own brand can be another of their companies
+	const buyerName = computed(() => doc.value.company || "")
 	const { user } = useSession()
 
 	return {
@@ -191,6 +194,6 @@ export default function setup(context) {
 		docId, crumbs, statusLabel, statusTheme: theme, printDocument: () => printDocument("Purchase Order", docId.value), goTo,
 		salesInfo, addressDetails, itemsTitle, noteTitle, noteTheme, noteIcon,
 		items: numbered(items), itemImages, totals, amountInWords, termsText, comments, postComment, posting, clearing,
-		companyName, companyLogo, user,
+		companyName, companyLogo, buyerName, user,
 	}
 }

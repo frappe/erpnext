@@ -6,7 +6,7 @@ import { usePagedList } from "@app/composables/usePagedList"
 import { usePortalIdentity } from "@app/composables/usePortalIdentity"
 import { useSession } from "@app/composables/useSession"
 import { formatMoney } from "@app/utils"
-import { invoiceIsOverdue, invoiceNote, invoiceStatus, payableTotal, previewNames, statusText, statusTheme } from "@app/lib/documents"
+import { forSupplier, invoiceIsOverdue, invoiceNote, invoiceStatus, payableTotal, previewNames, statusText, statusTheme } from "@app/lib/documents"
 import { usePortalNotifications } from "@app/composables/useNotifications"
 
 export default function setup(context) {
@@ -25,7 +25,7 @@ export default function setup(context) {
 			id: v.name,
 			route: "/invoices/" + encodeURIComponent(v.name),
 			// the supplier knows a bill by their own number
-			items: [v.bill_no ? __("your no. {0}", [v.bill_no]) : "", previewNames(v.items)].filter(Boolean).join(" · "),
+			items: forSupplier(v, [v.bill_no ? __("your no. {0}", [v.bill_no]) : "", previewNames(v.items)].filter(Boolean).join(" · ")),
 			note: invoiceNote(v),
 			urgent: invoiceIsOverdue(v),
 			status: statusText(invoiceStatus(v)),

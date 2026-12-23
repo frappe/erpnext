@@ -6,7 +6,7 @@ import { usePagedList } from "@app/composables/usePagedList"
 import { usePortalIdentity } from "@app/composables/usePortalIdentity"
 import { useSession } from "@app/composables/useSession"
 import { formatMoney } from "@app/utils"
-import { payableTotal, previewNames, quoteIsUrgent, quoteListNote, statusText, statusTheme } from "@app/lib/documents"
+import { forSupplier, payableTotal, previewNames, quoteIsUrgent, quoteListNote, statusText, statusTheme } from "@app/lib/documents"
 import { usePortalNotifications } from "@app/composables/useNotifications"
 
 export default function setup(context) {
@@ -24,7 +24,7 @@ export default function setup(context) {
 			name: q.name,
 			id: q.name,
 			route: "/quotations/" + encodeURIComponent(q.name),
-			items: previewNames(q.items),
+			items: forSupplier(q, previewNames(q.items)),
 			// what the supplier searches by besides the id
 			relation: q.quotation_number ? __("Your no. {0}", [q.quotation_number]) : "",
 			note: quoteListNote(q),

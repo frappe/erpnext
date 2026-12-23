@@ -177,7 +177,7 @@ class TestSupplierPortal(ERPNextTestSuite):
 			page = supplier_portal.get_rfq(rfq.name, OTHER_SUPPLIER)
 			self.assertEqual(page["supplier"], OTHER_SUPPLIER)
 			self.assertEqual(page["quotation"]["name"], other_revision)
-			self.assertEqual({row["name"] for row in page["suppliers"]}, {SUPPLIER, OTHER_SUPPLIER})
+			self.assertEqual(page["supplier_name"], OTHER_SUPPLIER)
 
 		fields = ["supplier", "amended_from"]
 		self.assertEqual(frappe.db.get_value("Supplier Quotation", revision, fields), (SUPPLIER, first))
@@ -191,10 +191,47 @@ class TestSupplierPortal(ERPNextTestSuite):
 		with self.set_user(USER):
 			self.assertRaises(frappe.DoesNotExistError, send_quote, rfq, supplier=OTHER_SUPPLIER)
 			self.assertRaises(frappe.DoesNotExistError, supplier_portal.get_rfq, rfq.name, OTHER_SUPPLIER)
-			# the other invited suppliers are never named
-			self.assertEqual(
-				[row["name"] for row in supplier_portal.get_rfq(rfq.name)["suppliers"]], [SUPPLIER]
-			)
+			self.assertEqual(supplier_portal.get_rfq(rfq.name)["supplier"], SUPPLIER)
+
+	def test_rfq_sent_to_two_of_the_users_suppliers_is_listed_for_each(self):
+		add_portal_user(USER, OTHER_SUPPLIER)
+		rfq = make_request_for_quotation()
+
+		with self.set_user(USER):
+			before = supplier_portal.get_list_page("rfqs", "To quote")["counts"]
+			send_quote(rfq, supplier=SUPPLIER)
+			after = supplier_portal.get_list_page("rfqs", "To quote")["counts"]
+			listed = supplier_portal.get_list_page("rfqs", "All", search=rfq.name)
+			waiting = supplier_portal.get_list_page("rfqs", "To quote", search=rfq.name)
+			second_page = supplier_portal.get_list_page("rfqs", "All", search=rfq.name, start=1)
+
+		self.assertEqual(
+			{(row.supplier, row.supplier_name, row.quote_status) for row in listed["rows"]},
+			{(SUPPLIER, SUPPLIER, "Received"), (OTHER_SUPPLIER, OTHER_SUPPLIER, "Pending")},
+		)
+		self.assertEqual(listed["total"], 2)
+		self.assertEqual([row.supplier for row in waiting["rows"]], [OTHER_SUPPLIER])
+		self.assertEqual(second_page["rows"], listed["rows"][1:])
+		self.assertEqual((before["To quote"] - after["To quote"], after["Quoted"] - before["Quoted"]), (1, 1))
+
+	def test_documents_name_the_supplier_only_when_the_user_has_several(self):
+		quotation = make_quotation(make_request_for_quotation(), SUPPLIER)
+		order = create_purchase_order(supplier=SUPPLIER)
+
+		def names():
+			return {
+				supplier_portal.get_quotation(quotation.name)["supplier_name"],
+				supplier_portal.get_order(order.name)["supplier_name"],
+				*(row.supplier_name for row in supplier_portal.get_list_page("orders")["rows"]),
+			}
+
+		with self.set_user(USER):
+			self.assertEqual(names(), {None})
+
+		add_portal_user(USER, OTHER_SUPPLIER)
+		with self.set_user(USER):
+			self.assertIn(SUPPLIER, names())
+			self.assertNotIn(None, names())
 
 
 def make_portal_user(email: str, supplier: str) -> None:

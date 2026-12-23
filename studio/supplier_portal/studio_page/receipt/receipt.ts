@@ -21,7 +21,7 @@ import {
 	routeOpener,
 	numbered,
 } from "@app/utils"
-import { statusText, statusTheme } from "@app/lib/documents"
+import { statusText, statusTheme, supplierLine } from "@app/lib/documents"
 import { usePortalNotifications } from "@app/composables/useNotifications"
 import { usePortalDocument } from "@app/composables/usePortalDocument"
 import { usePortalComments } from "@app/composables/usePortalComments"
@@ -65,6 +65,7 @@ export default function setup(context) {
 
 	const dispatchInfo = computed(() => {
 		const rows: any[] = [
+			...supplierLine(doc.value),
 			line(labels.value.date, formatDate(doc.value.posting_date) || EMPTY, doc.value.posting_date ? INK8 : INK5),
 			...present(__("Delivery note"), doc.value.supplier_delivery_note),
 		]
@@ -219,6 +220,8 @@ export default function setup(context) {
 
 	// ---------------------------------------------------------------- sidebar
 	const { companyName, companyLogo } = usePortalIdentity(() => doc.value.company)
+	// the buyer on this document: the portal's own brand can be another of their companies
+	const buyerName = computed(() => doc.value.company || "")
 	const { user } = useSession()
 
 	return {
@@ -228,6 +231,6 @@ export default function setup(context) {
 		docId, crumbs, status, statusTheme: theme, printDocument: () => window.print(), goTo,
 		labels, isReturn, dispatchInfo, tracking, addressDetails, itemsTitle,
 		items: numbered(items), itemColumns, noteTitle, noteTheme, noteIcon, termsText, comments, postComment, posting, clearing,
-		companyName, companyLogo, user,
+		companyName, companyLogo, buyerName, user,
 	}
 }

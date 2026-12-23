@@ -5,6 +5,7 @@ import { usePortalIdentity } from "@app/composables/usePortalIdentity"
 import { useSession } from "@app/composables/useSession"
 import { formatDate, formatMoney } from "@app/utils"
 import {
+	forSupplier,
 	invoiceIsOverdue,
 	invoiceNote,
 	invoiceStatus,
@@ -15,6 +16,7 @@ import {
 	previewNames,
 	rfqIsUrgent,
 	rfqNote,
+	rfqRoute,
 	rfqStatus,
 	statusText,
 	statusTheme,
@@ -105,7 +107,7 @@ export default function setup(context) {
 				name: doc.name,
 				id: doc.name,
 				route: route + "/" + encodeURIComponent(doc.name),
-				items: previewNames(doc.items),
+				items: forSupplier(doc, previewNames(doc.items)),
 				...row(doc),
 			})),
 		}
@@ -117,6 +119,9 @@ export default function setup(context) {
 			title: __("No requests for quotation yet"),
 			caption: __("Requests for quotation sent to you will appear here."),
 		}, (r) => ({
+			// an RFQ sent to two of the user's suppliers is a row for each
+			name: r.name + "|" + r.supplier,
+			route: rfqRoute(r.name, r.supplier),
 			note: rfqNote(r),
 			urgent: rfqIsUrgent(r),
 			status: statusText(rfqStatus(r)),

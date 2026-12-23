@@ -32,10 +32,10 @@ import {
 	type OrderedElsewhere,
 	quoteStatus,
 	rfqIsUrgent,
-	rfqRoute,
 	rfqStatus,
 	statusText,
 	statusTheme,
+	supplierLine,
 	totalRow,
 	payableTotal,
 	totalRows,
@@ -89,25 +89,9 @@ export default function setup(context) {
 		return dates.size === 1 ? [...dates][0] : null
 	})
 
-	/** For a user who acts for several invited suppliers: whom this page is for, and links to the others. */
-	const suppliers = computed<any[]>(() => doc.value.suppliers ?? [])
-	const quotingFor = computed(() => {
-		if (suppliers.value.length < 2) return []
-		const others = suppliers.value.filter((s) => s.name !== doc.value.supplier)
-		const current = suppliers.value.find((s) => s.name === doc.value.supplier)
-		return [
-			line(__("Quoting for"), current?.supplier_name ?? doc.value.supplier, INK8, "500"),
-			...others.map((s, i) => ({
-				...line(i ? "" : __("Switch to"), s.supplier_name),
-				key: "supplier:" + s.name,
-				route: rfqRoute(docId.value, s.name),
-			})),
-		]
-	})
-
 	const salesInfo = computed(() => {
 		const rows: any[] = [
-			...quotingFor.value,
+			...supplierLine(doc.value, __("Quoting as")),
 			line(__("Requested on"), formatDate(doc.value.transaction_date)),
 		]
 		// when the buyer needs the goods: the RFQ's own date, or the one date all its lines share
@@ -195,7 +179,7 @@ export default function setup(context) {
 			if (!loaded.value) return
 			const query = { ...context.route?.query }
 			// the server picked one of several: keep to it, so a reload after sending cannot pick another
-			if (!query.supplier && suppliers.value.length > 1) query.supplier = doc.value.supplier
+			if (!query.supplier && doc.value.supplier_name) query.supplier = doc.value.supplier
 			if (query.revise && canRevise.value && !revising.value) {
 				startRevising()
 				// once only: a reload after sending or cancelling shows the quote, not the form again
@@ -396,7 +380,12 @@ export default function setup(context) {
 		dialogOpen.value = true
 	}
 
+	/** What is about to be sent, and as which supplier when the user acts for several. */
 	const dialogMessage = computed(() => {
+		const supplier = doc.value.supplier_name
+		return [supplier ? __("Quoting as {0}.", [supplier]) : "", quoteSummary.value].filter(Boolean).join(" ")
+	})
+	const quoteSummary = computed(() => {
 		const priced = pricedKeys.value.length
 		const all = (doc.value.items ?? []).length
 		// taxes included, when the buyer has set them up for this supplier
@@ -457,6 +446,8 @@ export default function setup(context) {
 
 	// ---------------------------------------------------------------- sidebar
 	const { companyName, companyLogo } = usePortalIdentity(() => doc.value.company)
+	// the buyer on this document: the portal's own brand can be another of their companies
+	const buyerName = computed(() => doc.value.company || "")
 
 	return {
 		...usePortalNotifications(context),
@@ -470,6 +461,6 @@ export default function setup(context) {
 		itemsHeading, sendLabel, validTill, reference, notes, startRevising, stopRevising,
 		noteTitle, noteTheme, noteIcon,
 		dialogOpen, dialogActions, dialogMessage, sendError, openConfirm, confirming,
-		companyName, companyLogo, user,
+		companyName, companyLogo, buyerName, user,
 	}
 }

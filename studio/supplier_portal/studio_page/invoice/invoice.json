@@ -817,7 +817,7 @@
                "componentProps": {
                 "fontSize": "text-lg-semibold",
                 "tag": "span",
-                "text": "{{ companyName }}"
+                "text": "{{ buyerName }}"
                }
               },
               {

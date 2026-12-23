@@ -4,7 +4,7 @@
  *  Colours, as in Frappe's own lists: blue is the supplier's move, gray is waiting on the buyer or
  *  over, amber is a request, green is done or won, red is a refusal. */
 
-import { daysUntil, formatDate, formatMoneyExact, formatQty, INK6, INK9 } from "@app/utils"
+import { daysUntil, formatDate, formatMoneyExact, formatQty, INK6, INK8, INK9, line } from "@app/utils"
 import { __ } from "@app/lib/translate"
 
 // ---------------------------------------------------------------- status
@@ -320,6 +320,18 @@ export function previewNames(names: string[] | undefined, limit = 3): string {
 	if (!list.length) return ""
 	if (list.length <= limit) return list.join(", ")
 	return __("{0} +{1} more", [list.slice(0, limit).join(", "), list.length - limit])
+}
+
+// ---------------------------------------------------------------- whose document it is
+// the server names the supplier only to a user who acts for several; everyone else sees nothing extra
+/** A list row's second line, opening with whose document it is. */
+export function forSupplier(doc: any, text: string): string {
+	return [doc.supplier_name, text].filter(Boolean).join(" · ")
+}
+
+/** The side panel's first row: whose document this is. */
+export function supplierLine(doc: any, label = __("Supplier")) {
+	return doc.supplier_name ? [line(label, doc.supplier_name, INK8, "500")] : []
 }
 
 /** An RFQ's page as one of the invited suppliers: a user can act for several of them. */
