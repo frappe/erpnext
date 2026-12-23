@@ -3268,10 +3268,13 @@ def get_reserved_serial_nos_in_stock(filters, fields, order_by, kwargs, reserved
 def set_batch_filter(filters, kwargs):
 	batches = kwargs.get("batches")
 	if not batches:
+		if kwargs.get("exclude_expired_batches"):
+			if expired := get_expired_batches(kwargs.item_code, get_expiry_from(kwargs)):
+				filters["batch_no"] = ("not in", expired)
 		return True
 
 	if not kwargs.get("include_expired_batches"):
-		batches = get_non_expired_batches(batches)
+		batches = get_non_expired_batches(batches, get_expiry_from(kwargs))
 		if not batches:
 			return False
 
@@ -3354,7 +3357,15 @@ def get_serial_nos_from_sre(kwargs):
 	return query.run(as_dict=True)
 
 
-def get_non_expired_batches(batches):
+def get_expired_batches(item_code, expiry_from):
+	return frappe.get_all(
+		"Batch",
+		filters=[["item", "=", item_code], ["expiry_date", "is", "set"], ["expiry_date", "<", expiry_from]],
+		pluck="name",
+	)
+
+
+def get_non_expired_batches(batches, expiry_from):
 	filters = {}
 	if isinstance(batches, list):
 		filters["name"] = ("in", batches)
@@ -3364,7 +3375,7 @@ def get_non_expired_batches(batches):
 	data = frappe.get_all(
 		"Batch",
 		filters=filters,
-		or_filters=[["expiry_date", ">=", today()], ["expiry_date", "is", "not set"]],
+		or_filters=[["expiry_date", ">=", expiry_from], ["expiry_date", "is", "not set"]],
 		fields=["name"],
 	)
 
@@ -3877,7 +3888,13 @@ def get_auto_batch_nos(kwargs):
 	if kwargs.based_on == "Expiry":
 		available_batches = sorted(available_batches, key=lambda x: x.expiry_date or getdate("9999-12-31"))
 
-	if not kwargs.get("do_not_check_future_batches") and available_batches and kwargs.get("posting_datetime"):
+	# stock levels read the ledger as of the posting date, without the later entries
+	if (
+		not kwargs.get("do_not_check_future_batches")
+		and not kwargs.for_stock_levels
+		and available_batches
+		and kwargs.get("posting_datetime")
+	):
 		filter_zero_near_batches(available_batches, kwargs)
 
 	if not kwargs.consider_negative_batches:
@@ -3942,21 +3959,25 @@ def get_batches_to_be_considered(sales_order_name):
 def filter_zero_near_batches(available_batches, kwargs):
 	kwargs.batch_no = [d.batch_no for d in available_batches]
 
+	expiry_from = get_expiry_from(kwargs)
 	del kwargs["posting_datetime"]
 
 	kwargs.do_not_check_future_batches = 1
-	available_batches_in_future = get_auto_batch_nos(kwargs)
+	# all batches, also those used up later, with their expiry as of the posting date
+	future_qty = {
+		(d.batch_no, d.warehouse): d.qty
+		for d in get_auto_batch_nos(
+			# without posting_date too, or the lookup rebuilds the posting timestamp from it
+			frappe._dict(
+				kwargs, expiry_from=expiry_from, consider_negative_batches=1, qty=0, posting_date=None
+			)
+		)
+	}
 	for batch in available_batches:
-		if batch.qty <= 0:
-			continue
-
-		for future_batch in available_batches_in_future:
-			if (
-				batch.batch_no == future_batch.batch_no
-				and batch.warehouse == future_batch.warehouse
-				and future_batch.qty <= 0
-			):
-				batch.qty = 0
+		key = (batch.batch_no, batch.warehouse)
+		if batch.qty > 0 and key in future_qty:
+			# a batch can give only what is left in it after the later entries
+			batch.qty = max(min(batch.qty, future_qty[key]), 0)
 
 
 def get_qty_based_available_batches(available_batches, qty):
@@ -4036,7 +4057,8 @@ def get_available_batches(kwargs):
 
 	if not kwargs.get("for_stock_levels"):
 		query = query.where(batch_table.disabled == 0)
-		query = query.where((batch_table.expiry_date >= today()) | (batch_table.expiry_date.isnull()))
+		expiry_from = get_expiry_from(kwargs)
+		query = query.where((batch_table.expiry_date >= expiry_from) | (batch_table.expiry_date.isnull()))
 
 	if kwargs.get("posting_datetime"):
 		timestamp_condition = stock_ledger_entry.posting_datetime <= kwargs.posting_datetime
@@ -4391,7 +4413,8 @@ def get_stock_ledgers_batches(kwargs):
 			query = query.where(stock_ledger_entry[field] == kwargs.get(field))
 
 	if not kwargs.get("for_stock_levels"):
-		query = query.where((batch_table.expiry_date >= today()) | (batch_table.expiry_date.isnull()))
+		expiry_from = get_expiry_from(kwargs)
+		query = query.where((batch_table.expiry_date >= expiry_from) | (batch_table.expiry_date.isnull()))
 
 	if kwargs.get("posting_datetime"):
 		timestamp_condition = stock_ledger_entry.posting_datetime <= kwargs.posting_datetime
@@ -4550,3 +4573,8 @@ def get_average_rate(entries):
 
 def on_doctype_update():
 	frappe.db.add_index("Serial and Batch Bundle", ["voucher_no", "voucher_type"])
+
+
+def get_expiry_from(kwargs):
+	"""A batch can be picked until its expiry date, as of the posting date (today without one)."""
+	return getdate(kwargs.get("expiry_from") or kwargs.get("posting_datetime"))
