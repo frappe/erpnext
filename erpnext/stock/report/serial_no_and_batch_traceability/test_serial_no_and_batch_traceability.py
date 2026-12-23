@@ -2,7 +2,7 @@
 # See license.txt
 
 import frappe
-from frappe.utils import add_days, nowtime, today
+from frappe.utils import add_days, today
 
 from erpnext.controllers.tests.test_subcontracting_controller import (
 	get_rm_items,
@@ -1994,14 +1994,16 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=8, rate=100), 0
 		)
 		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=4)
-		fg_batch = self.get_fg_batch(self.make_work_order_entry(work_order, "Manufacture", 4))
+		production = self.make_work_order_entry(work_order, "Manufacture", 4)
+		fg_batch = self.get_fg_batch(production)
 		# The issue bundle predates recovery, but its ledger entry follows recovery at the same time.
 		issue = make_stock_entry(
 			item_code=raw,
 			from_warehouse="Stores - _TC",
 			qty=1,
 			batch_no=raw_batch,
-			posting_time=nowtime(),
+			posting_date=production.posting_date,
+			posting_time=production.posting_time,
 			do_not_submit=True,
 		)
 		disassembly = self.make_work_order_entry(
@@ -2009,6 +2011,11 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 		issue.submit()
 
+		# The later recovery cannot be a source for this Manufacture.
+		sources = self.get_trace(finished_good, fg_batch, "Backward")
+		self.assertEqual(
+			[(batch, qty) for depth, batch, _ref, qty in sources if depth == 1], [(raw_batch, 4)]
+		)
 		backward = self.get_trace(raw, raw_batch, "Backward")
 		self.assertIn((0, raw_batch, disassembly.name, 2), backward)
 		self.assertIn((2, raw_batch, issue.name, -1), self.get_trace(raw, raw_batch, "Forward"))
