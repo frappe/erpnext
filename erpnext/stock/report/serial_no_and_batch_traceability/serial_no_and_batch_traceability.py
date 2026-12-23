@@ -547,7 +547,10 @@ class ReportData:
 
 	def add_direct_outward_entry(self, row, batch_details):
 		key = (row.item_code, row.reference_name, row.warehouse, row.serial_no, row.batch_no)
-		if key not in batch_details:
+		if key in batch_details:
+			existing = batch_details[key]
+			existing.qty = flt(existing.qty + row.qty, frappe.get_precision("Serial and Batch Entry", "qty"))
+		else:
 			row["indent"] = 0
 			batch_details[key] = row
 
