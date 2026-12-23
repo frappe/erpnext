@@ -582,10 +582,14 @@ def create_reverse_depreciation_entry(asset_name, journal_entry):
 			}
 		)
 
-	frappe.flags.is_reverse_depr_entry = True
 	if not reverse_journal_entry.meta.get_workflow():
 		reverse_journal_entry.flags.ignore_permissions = True
-		reverse_journal_entry.submit()
+		frappe.flags.is_reverse_depr_entry = True
+		try:
+			reverse_journal_entry.submit()
+		finally:
+			# the flag skips outstanding updates, so it must not outlive this entry
+			frappe.flags.is_reverse_depr_entry = False
 		return reverse_journal_entry
 	else:
 		frappe.throw(
