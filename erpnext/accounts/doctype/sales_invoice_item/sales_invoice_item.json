@@ -89,6 +89,7 @@
   "weight_uom",
   "warehouse_and_reference",
   "warehouse",
+  "quarantined_from_warehouse",
   "target_warehouse",
   "quality_inspection",
   "pick_serial_and_batch",
@@ -627,6 +628,17 @@
    "print_hide": 1
   },
   {
+   "depends_on": "quarantined_from_warehouse",
+   "description": "The warehouse entered on this row. A Quarantine trigger moved the stock from it into its Quality Control Warehouse.",
+   "fieldname": "quarantined_from_warehouse",
+   "fieldtype": "Link",
+   "label": "Quarantined From Warehouse",
+   "no_copy": 1,
+   "options": "Warehouse",
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
    "depends_on": "eval: parent.is_internal_customer",
    "fieldname": "target_warehouse",
    "fieldtype": "Link",
@@ -643,7 +655,8 @@
    "fieldtype": "Link",
    "label": "Quality Inspection",
    "no_copy": 1,
-   "options": "Quality Inspection"
+   "options": "Quality Inspection",
+   "read_only": 1
   },
   {
    "fieldname": "batch_no",
@@ -1108,7 +1121,7 @@
  "idx": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-11 09:47:07.635121",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Sales Invoice Item",

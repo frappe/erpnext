@@ -9,7 +9,7 @@ def get_data():
 			"Purchase Order": "bom",
 		},
 		"transactions": [
-			{"label": _("Stock"), "items": ["Item", "Stock Entry", "Quality Inspection"]},
+			{"label": _("Stock"), "items": ["Item", "Stock Entry"]},
 			{"label": _("Manufacture"), "items": ["BOM", "Work Order", "Job Card"]},
 			{
 				"label": _("Subcontract"),

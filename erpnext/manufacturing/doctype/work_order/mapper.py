@@ -387,10 +387,6 @@ def _set_stock_entry_warehouses(stock_entry, work_order, purpose, target_warehou
 			wip_warehouse if work_order.uses_wip_warehouse else work_order.source_warehouse
 		)
 		stock_entry.to_warehouse = work_order.fg_warehouse
-		if work_order.bom_no:
-			stock_entry.inspection_required = frappe.db.get_value(
-				"BOM", work_order.bom_no, "inspection_required"
-			)
 
 	if purpose == "Disassemble":
 		stock_entry.from_warehouse = work_order.fg_warehouse

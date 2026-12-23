@@ -6,9 +6,6 @@ from frappe.utils import flt, get_datetime, now_datetime
 from erpnext.manufacturing.doctype.work_order.services.plant_run.actions import get_operator
 from erpnext.manufacturing.doctype.work_order.services.plant_run.flow import takes_from_source
 from erpnext.manufacturing.doctype.workstation_type.workstation_type import get_workstation_details
-from erpnext.stock.doctype.quality_inspection_template.quality_inspection_template import (
-	get_template_details,
-)
 
 
 class PlantRunState:
@@ -139,7 +136,6 @@ class PlantRunState:
 			waits_for=self.get_earlier_stage_names(idx),
 			items=self.get_stage_items(idx, card),
 			output=self.get_output(stage, cards, card),
-			quality=get_quality(card),
 		)
 
 	def get_earlier_stage_names(self, idx):
@@ -301,25 +297,6 @@ class PlantRunState:
 	def get_weight(self, item_code, qty):
 		factor = flt(self.plan.weight_factors.get(item_code))
 		return qty / factor if factor else 0
-
-
-def get_quality(card):
-	if not card or not card.quality_inspection_template:
-		return None
-
-	return frappe._dict(
-		template=card.quality_inspection_template,
-		inspection=card.quality_inspection,
-		parameters=[
-			frappe._dict(
-				specification=row.specification,
-				numeric=row.numeric,
-				min_value=row.min_value,
-				max_value=row.max_value,
-			)
-			for row in get_template_details(card.quality_inspection_template)
-		],
-	)
 
 
 def group_entries(rows):

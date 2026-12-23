@@ -90,7 +90,7 @@ def get_moved_rows(doc) -> dict:
 	receipt_rows = frappe.get_all(
 		f"{doc.doctype} Item",
 		filters={"parent": doc.return_against},
-		fields=["name", "item_code", "warehouse", "rejected_warehouse"],
+		fields=["name", "item_code", "warehouse", "rejected_warehouse", "quarantined_from_warehouse"],
 		limit_page_length=0,
 	)
 	moved_rows = {}
@@ -132,7 +132,12 @@ def get_receipt_warehouses_if_moved(doc, row, receipt_rows) -> list:
 		warehouse
 		for receipt_row in receipt_rows
 		if receipt_row.name == reference or (not reference and receipt_row.item_code == row.item_code)
-		for warehouse in (receipt_row.warehouse, receipt_row.rejected_warehouse)
+		# a row routed into quarantine was received into the warehouse it was quarantined from
+		for warehouse in (
+			receipt_row.warehouse,
+			receipt_row.rejected_warehouse,
+			receipt_row.quarantined_from_warehouse,
+		)
 		if warehouse
 	]
 	if not receipt_warehouses or row.warehouse in receipt_warehouses:
@@ -683,6 +688,15 @@ def get_returned_packed_items(delivery_note: str) -> list[dict]:
 	)
 
 
+def get_returned_qty_of_row_warehouses(returned_qty_map, source_row):
+	"""Returned qty of a receipt row's warehouse and of the warehouse it was quarantined from."""
+	returned = frappe._dict(qty=0, stock_qty=0, qty_in_stock_uom=0)
+	for warehouse in {source_row.warehouse, source_row.get("quarantined_from_warehouse")}:
+		for fieldname, qty in (returned_qty_map.get(warehouse) or {}).items():
+			returned[fieldname] += qty
+	return returned
+
+
 def get_returned_qty_map_for_purchase_flow(return_against, supplier, row_name, doctype):
 	# return map of warehouses with qty and stock qty
 	# Example: {'_Test Rejected Warehouse - _TC': {'qty': 5.0, 'stock_qty': 5.0}, '_Test Warehouse - _TC': {'qty': 8.0, 'stock_qty': 8.0}}
@@ -966,7 +980,7 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 				source_parent.name, source_parent.supplier, source_doc.name, doctype
 			)
 
-			wh_map = returned_qty_map.get(source_doc.warehouse) or frappe._dict()
+			wh_map = get_returned_qty_of_row_warehouses(returned_qty_map, source_doc)
 			rejected_wh_map = returned_qty_map.get(source_doc.rejected_warehouse) or frappe._dict()
 
 			stock_qty_left = {"qty": get_stock_qty_left_to_return(source_doc, wh_map.qty_in_stock_uom)}
@@ -1210,6 +1224,13 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 		set_missing_values,
 	)
 
+	if (
+		doctype in ("Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt")
+		and not return_against_rejected_qty
+	):
+		from erpnext.stock.services.quality_returns import trim_return_to_rejected_outstanding
+
+		trim_return_to_rejected_outstanding(doclist)
 	if return_against_rejected_qty:
 		# rows whose rejected qty is all returned already
 		for row in [row for row in doclist.items if not flt(row.qty, row.precision("qty"))]:

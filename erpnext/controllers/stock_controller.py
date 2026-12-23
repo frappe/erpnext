@@ -42,7 +42,6 @@ from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 )
 from erpnext.stock.doctype.item.item import get_item_defaults
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import is_billed_by_qty
-from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.services.internal_transfer import StockInternalTransferService
 from erpnext.stock.stock_ledger import get_items_to_be_repost, get_next_stock_reco
 
@@ -79,8 +78,9 @@ class StockController(AccountsController):
 			for table_name in ["items", "packed_items", "supplied_items"]:
 				validation.validate_duplicate_serial_and_batch_bundle(table_name)
 
-		if not self.get("is_return"):
-			self.validate_inspection()
+		# returns are inspectable too: a sales return brings stock back in and can
+		# carry its own (Inbound) quality triggers
+		self.validate_inspection()
 
 		validation.validate_warehouse_of_sabb()
 		validation.validate_serialized_batch()
@@ -662,10 +662,83 @@ class StockController(AccountsController):
 
 		return qty_map
 
-	def validate_inspection(self):
-		from erpnext.stock.services.quality_inspection_service import QualityInspectionService
+	def before_submit(self):
+		from erpnext.stock.services.inspection_plan import make_inspection_plan
+		from erpnext.stock.services.quality_quarantine import apply_quarantine_routing
 
-		return QualityInspectionService(self).validate_inspection()
+		# routing a release would quarantine the released stock again
+		if not self.is_quality_control_release():
+			apply_quarantine_routing(self, make_inspection_plan(self))
+
+	def is_quality_control_release(self):
+		return self.doctype == "Stock Entry" and self.get("purpose") == "Quality Control Release"
+
+	def validate_inspection(self):
+		from erpnext.stock.services.inspection_plan import make_inspection_plan
+		from erpnext.stock.services.quality_enforcement import (
+			enforce_inspection_points,
+			validate_inspection_references,
+		)
+		from erpnext.stock.services.quality_quarantine import (
+			announce_quarantine,
+			validate_quality_warehouse_usage,
+		)
+		from erpnext.stock.services.quality_tracking import validate_inspected_serial_consistency
+
+		validate_inspection_references(self)
+
+		# a Quality Control Release is the outcome of an inspection: gating it
+		# would contradict the recorded decision
+		if self.is_quality_control_release():
+			return
+
+		# an amended draft gets its store back first, so the plan sees it
+		validate_quality_warehouse_usage(self)
+		plan = make_inspection_plan(self)
+		announce_quarantine(self, plan)
+		enforce_inspection_points(self, plan)
+		validate_inspected_serial_consistency(self)
+
+	def process_quality_control(self):
+		"""On submit: inspected serials must agree with the rows, then inbound
+		movements into Quality warehouses mint their Quality Control Lots."""
+		from erpnext.stock.services.inspection_plan import make_inspection_plan
+		from erpnext.stock.services.quality_quarantine import create_quality_control_lots
+		from erpnext.stock.services.quality_tracking import validate_inspected_serial_consistency
+
+		validate_inspected_serial_consistency(self)
+		create_quality_control_lots(self, make_inspection_plan(self))
+
+	def validate_quality_control_cancel(self):
+		"""Before cancel: a lot that already released or rejected stock refuses
+		the cancellation before the stock ledger reversal can go negative."""
+		from erpnext.stock.services.quality_quarantine import block_cancel_when_lot_decided
+
+		block_cancel_when_lot_decided(self)
+
+	def cancel_quality_control(self):
+		"""On cancel: untouched lots leave with the reversed stock."""
+		from erpnext.stock.services.quality_quarantine import handle_source_document_cancel
+
+		handle_source_document_cancel(self)
+
+	def validate_quality_receipt_flows(self):
+		"""Before a receiving document submits: check it against outstanding
+		Goods Inward Note custody and validate the quality side-ledger moves."""
+		from erpnext.stock.services.goods_inward import validate_custody_claims
+
+		validate_custody_claims(self)
+		self.update_quality_receipt_flows("before_submit")
+
+	def update_quality_receipt_flows(self, event="on_submit"):
+		"""Purchase-return allocations against Quality Control Lots and custody
+		claims on Goods Inward Notes follow the receiving document: validated
+		before submit, booked on submit, reversed on cancel."""
+		from erpnext.stock.services.goods_inward import update_goods_inward_note_on_receipt
+		from erpnext.stock.services.quality_returns import update_lots_for_purchase_return
+
+		update_lots_for_purchase_return(self, event)
+		update_goods_inward_note_on_receipt(self, event)
 
 	def update_blanket_order(self, extra_blanket_orders=()):
 		"""Refresh ordered qty of the blanket orders on the items and of `extra_blanket_orders`."""
@@ -1231,46 +1304,84 @@ def repost_required_for_queue(doc: StockController) -> bool:
 
 
 @frappe.whitelist()
-def check_item_quality_inspection(doctype: str, docstatus: str | int, items: str | list[dict]):
-	from erpnext.stock.services.quality_inspection_service import INSPECTION_FIELDNAME_MAP
+def check_item_quality_inspection(
+	doctype: str, docstatus: str | int, items: str | list[dict], docname: str | None = None
+):
+	"""Annotate a document's items for the inspection dialog.
+
+	Every item is offered — inspection can be created ad hoc for items without a
+	trigger. inspection_required marks the rows a Block or Warn point demands on
+	the saved document. A Quarantine row is inspected on its lot after submit.
+	"""
+	from erpnext.stock.services.inspection_plan import get_reference_point
+	from erpnext.stock.services.quality_tracking import get_row_doctypes
 
 	items = frappe.parse_json(items)
-
-	inspection_fieldname = INSPECTION_FIELDNAME_MAP.get(doctype)
-	if inspection_fieldname is None:
-		return items if doctype == "Stock Entry" else []
-
-	allow_after_transaction = cint(docstatus) == 1 and frappe.get_single_value(
-		"Stock Settings", "allow_to_make_quality_inspection_after_purchase_or_delivery"
+	reference = _saved_reference(
+		doctype, docname or next((i.get("parent") for i in items if i.get("parent")), None)
 	)
+	row_doctypes = get_row_doctypes(doctype)
+	custody = {}
+	if doctype == "Goods Inward Note" and reference:
+		from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_split
 
-	if allow_after_transaction:
-		return items
+		custody = get_custody_split([row.name for row in reference.items])
+	for item in items:
+		# returns carry negative quantities; inspection thinks in physical units
+		item["qty"] = abs(flt(item.get("qty")))
+		if doctype == "Goods Inward Note":
+			# only stock units still undecided in custody can be inspected; an
+			# unsaved row holds all it arrived with
+			split = custody.get(item.get("name"))
+			conversion = flt(item.get("conversion_factor")) or 1
+			item["qty"] = (
+				split.undecided_in_custody
+				if split
+				else abs(flt(item.get("stock_qty"))) or item["qty"] * conversion
+			)
+		point = get_reference_point(reference, item.get("name")) if reference else None
+		item["inspection_required"] = bool(point and point.action in ("Block", "Warn"))
+		item["inspected_on_lot"] = bool(point and point.action == "Quarantine")
+		item["inspection_basis"] = point.inspection_basis if point else "Sample"
+		# the trigger's sample size (fixed or percentage of the quantity) pre-fills
+		# the dialog; without one the core sample_quantity default stands
+		computed_sample = point.sample_size(item.get("qty")) if point else None
+		if computed_sample is not None:
+			item["sample_quantity"] = computed_sample
+		# the browser may hold a stale row (e.g. its inspection was cancelled since
+		# the form was loaded) — the database decides whether a link still exists
+		if item.get("name") and doctype != "Goods Inward Note":
+			# an item row or a bundle component, never another table
+			row_doctype = item.get("doctype") if item.get("doctype") in row_doctypes else row_doctypes[0]
+			item["quality_inspection"] = frappe.db.get_value(
+				row_doctype, item.get("name"), "quality_inspection"
+			)
+		if doctype == "Goods Inward Note":
+			# a custody row carries no inspection link — it may be inspected in
+			# batches, so it stays offered while undecided units remain; the
+			# sentinel only tells the dialog to skip fully decided rows
+			item["quality_inspection"] = None if item["qty"] > 0 else "fully decided"
 
-	item_codes = list({item.get("item_code") for item in items})
-
-	Item = frappe.qb.DocType("Item")
-	results = (
-		frappe.qb.from_(Item)
-		.select(Item.name)
-		.where((Item.name.isin(item_codes)) & (Item[inspection_fieldname] == 1))
-		.run(as_dict=True)
-	)
-
-	inspection_required_items = {row.name for row in results}
-
-	return [item for item in items if item.get("item_code") in inspection_required_items]
+	return items
 
 
 @frappe.whitelist(methods=["POST"])
-def make_quality_inspections(
-	company: str, doctype: str, docname: str, items: str | list, inspection_type: str
-):
+def make_quality_inspections(company: str, doctype: str, docname: str, items: str | list):
+	from erpnext.stock.services.inspection_plan import get_reference_point
+	from erpnext.stock.services.quality_scope import rule_fields
+
 	items = frappe.parse_json(items)
+	reference = _saved_reference(doctype, docname)
 
 	inspections = []
 	for item in items:
-		if flt(item.get("sample_size")) > flt(item.get("qty")):
+		row_name = item.get("child_row_reference") or item.get("name")
+		point = get_reference_point(reference, row_name) if reference else None
+		# Each Quantity inspections record per-unit readings in a bundle; a sample
+		# size does not apply to them (resolved server-side, not trusted from the dialog)
+		each_quantity = bool(point and point.inspection_basis == "Each Quantity")
+
+		if not each_quantity and flt(item.get("sample_size")) > abs(flt(item.get("qty"))):
 			frappe.throw(
 				_(
 					"{item_name}'s Sample Size ({sample_size}) cannot be greater than the Accepted Quantity ({accepted_quantity})"
@@ -1281,20 +1392,29 @@ def make_quality_inspections(
 				)
 			)
 
+		tranche = {}
+		if doctype == "Goods Inward Note" and flt(item.get("qty")):
+			# custody rows are decided in tranches: the dialog's quantity is
+			# how much this inspection decides (bounded by the inspection's
+			# own undecided-remainder validation)
+			field = "unit_quantity" if each_quantity else "decided_quantity"
+			tranche[field] = flt(item.get("qty"))
+
 		quality_inspection = frappe.get_doc(
 			{
 				"company": company,
 				"doctype": "Quality Inspection",
-				"inspection_type": inspection_type,
 				"inspected_by": frappe.session.user,
 				"reference_type": doctype,
 				"reference_name": docname,
 				"item_code": item.get("item_code"),
 				"description": item.get("description"),
-				"sample_size": flt(item.get("sample_size")),
-				"item_serial_no": get_first_serial_id(item),
+				"sample_size": 0 if each_quantity else flt(item.get("sample_size")),
+				"serial_no": item.get("serial_no"),
 				"batch_no": item.get("batch_no"),
 				"child_row_reference": item.get("child_row_reference"),
+				**rule_fields(point.rule if point else None),
+				**tranche,
 			}
 		)
 		quality_inspection.save()
@@ -1303,16 +1423,12 @@ def make_quality_inspections(
 	return inspections
 
 
-def get_first_serial_id(item):
-	from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
-
-	serial_numbers = get_serial_nos(item.get("serial_no"))
-	if not serial_numbers:
+def _saved_reference(doctype, docname):
+	if not docname or not frappe.db.exists(doctype, docname):
 		return None
-	records = SerialBatchIdentity("Serial No").get_records(
-		item.get("item_code"), serial_numbers[:1], ["name"]
-	)
-	return records[0].name if records else None
+	reference = frappe.get_doc(doctype, docname)
+	reference.check_permission("read")
+	return reference
 
 
 def is_reposting_pending():

@@ -9,11 +9,17 @@ def execute():
 	frappe.reload_doc("stock", "doctype", "quality_inspection_template")
 	frappe.reload_doc("stock", "doctype", "item")
 
+	# Item.quality_inspection_template was removed in the Quality module refactor
+	# (replaced by the Quality Triggers table). This legacy patch only populated that field,
+	# so it is now a no-op when the field is absent.
+	if not frappe.get_meta("Item").has_field("quality_inspection_template"):
+		return
+
 	for data in frappe.get_all(
 		"Item Quality Inspection Parameter", fields=["parent"], filters={"parenttype": "Item"}, distinct=True
 	):
 		qc_doc = frappe.new_doc("Quality Inspection Template")
-		qc_doc.quality_inspection_template_name = "QIT/%s" % data.parent
+		qc_doc.quality_inspection_template_name = f"QIT/{data.parent}"
 		qc_doc.flags.ignore_mandatory = True
 		qc_doc.save(ignore_permissions=True)
 

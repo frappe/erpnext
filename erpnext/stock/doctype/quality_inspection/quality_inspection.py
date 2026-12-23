@@ -11,19 +11,25 @@ from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
 from frappe.query_builder import Order
 from frappe.query_builder.functions import IfNull
-from frappe.utils import cint, flt, get_link_to_form
+from frappe.utils import cint, flt, formatdate, get_link_to_form, get_number_format_info, getdate
 from frappe.utils.number_format import NUMBER_FORMAT_MAP, NumberFormat
 
+from erpnext.stock.doctype.quality_inspection.unit_readings import UnitReadingsMixin
 from erpnext.stock.doctype.quality_inspection_template.quality_inspection_template import (
 	get_template_details,
 )
-from erpnext.stock.services.quality_inspection_service import (
-	QI_INCOMING_PURPOSES,
-	QI_OUTGOING_PURPOSES,
+from erpnext.stock.services.quality_events import INBOUND, OUTBOUND
+from erpnext.stock.services.quality_scope import RULE_FIELDS
+from erpnext.stock.services.quality_tracking import (
+	get_reference_row_tracking,
+	get_row_doctype,
+	get_row_doctypes,
 )
 
+INSPECTION_TYPES = {INBOUND: "Incoming", OUTBOUND: "Outgoing"}
 
-class QualityInspection(Document):
+
+class QualityInspection(UnitReadingsMixin, Document):
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
 
@@ -35,18 +41,22 @@ class QualityInspection(Document):
 		from erpnext.stock.doctype.quality_inspection_reading.quality_inspection_reading import (
 			QualityInspectionReading,
 		)
+		from erpnext.stock.doctype.quality_inspection_reading_entry.quality_inspection_reading_entry import (
+			QualityInspectionReadingEntry,
+		)
 
 		amended_from: DF.Link | None
 		batch_no: DF.Link | None
-		bom_no: DF.Link | None
 		child_row_reference: DF.Data | None
 		company: DF.Link | None
 		description: DF.SmallText | None
 		inspected_by: DF.Link
-		inspection_type: DF.Literal["", "Incoming", "Outgoing", "In Process"]
+		inspection_basis: DF.Literal["", "Sample", "Each Quantity"]
+		inspection_type: DF.Literal["", "Incoming", "Outgoing"]
 		item_code: DF.Link
 		item_name: DF.Data | None
-		item_serial_no: DF.Link | None
+		serial_no: DF.SmallText | None
+		stock_uom: DF.Link | None
 		letter_head: DF.Link | None
 		manual_inspection: DF.Check
 		naming_series: DF.Literal["MAT-QA-.YYYY.-"]
@@ -56,41 +66,135 @@ class QualityInspection(Document):
 		reference_type: DF.Literal[
 			"",
 			"Purchase Receipt",
+			"Goods Inward Note",
 			"Purchase Invoice",
 			"Subcontracting Receipt",
 			"Delivery Note",
 			"Sales Invoice",
 			"Stock Entry",
-			"Job Card",
+			"Quality Control Lot",
 		]
 		remarks: DF.Text | None
 		report_date: DF.Date
 		sample_size: DF.Float
-		status: DF.Literal["", "Accepted", "Rejected", "Cancelled"]
+		decided_quantity: DF.Float
+		accepted_unit_quantity: DF.Int
+		quality_rule: DF.SmallText | None
+		quality_rule_source: DF.DynamicLink | None
+		quality_rule_source_type: DF.Literal["", "Item", "Item Group"]
+		rejected_unit_quantity: DF.Int
+		unit_quantity: DF.Int
+		unit_readings: DF.Table[QualityInspectionReadingEntry]
+		status: DF.Literal["Accepted", "Partially Accepted", "Rejected"]
 		verified_by: DF.Data | None
 
 	# end: auto-generated types
 	def on_discard(self):
 		self.update_qc_reference()
-		self.db_set("status", "Cancelled")
+
+	def before_validate(self):
+		self.clear_unborn_identity()
+
+	def clear_unborn_identity(self):
+		"""A transaction row still without identity gets it at submission.
+
+		Whatever the inspection names now cannot be that future identity — a
+		typed batch or serial would only contradict the materialised row later.
+		Lots hold their identity and custody records the supplier's, so both
+		keep what is recorded.
+		"""
+		if not self.reference_type or self.reference_type in ("Quality Control Lot", "Goods Inward Note"):
+			return
+		if not self.batch_no and not (self.serial_no or "").strip():
+			return
+
+		self.set_child_row_reference()
+		if not self.child_row_reference:
+			return
+
+		from erpnext.stock.services.quality_tracking import get_row_batch_nos, get_row_serial_numbers
+
+		row = self.get_reference_row()
+		if not get_row_batch_nos(row):
+			self.batch_no = None
+		if not get_row_serial_numbers(row):
+			self.serial_no = None
+
+	@frappe.whitelist()
+	def get_reference_row_identity(self):
+		"""What the referenced transaction row carries — drives the form's field toggles."""
+		if self.reference_type in ("Quality Control Lot", "Goods Inward Note"):
+			return None
+		self.set_child_row_reference()
+		if not self.child_row_reference:
+			return None
+
+		from erpnext.stock.services.quality_tracking import get_row_batch_nos, get_row_serial_numbers
+
+		row = self.get_reference_row()
+		return {
+			"has_batch": bool(get_row_batch_nos(row)),
+			"has_serials": bool(get_row_serial_numbers(row)),
+		}
 
 	def validate(self):
 		self.validate_reference_permission()
+		self.set_batch_from_lot()
+		# the reference must be resolved before the unit machinery runs: the
+		# quantity under inspection comes off the referenced row or lot
+		self.validate_item_belongs_to_reference()
+		self.set_child_row_reference()
+		self.set_inspection_source()
 
-		if not self.readings and self.item_code:
-			self.get_item_specification_details()
-
-		if self.inspection_type == "In Process" and self.reference_type == "Job Card":
-			self.set_acceptance_criteria_from_template()
+		if self.inspection_basis == "Each Quantity":
+			# per-unit readings live in the unit readings table; rows lurking in
+			# the hidden readings table would invisibly block submission
+			self.set("readings", [])
+			self.validate_unit_serials_exist()
+			self.assign_unit_numbers_from_serials()
+			if not cint(self.unit_quantity):
+				self.unit_quantity = self._whole_quantity_under_inspection()
+			self.validate_units()
+			self.evaluate_unit_entry_statuses()
+			self.roll_up_unit_results()
+		else:
+			# symmetric shed: a basis flipped back to Sample drops per-unit rows
+			self.set("unit_readings", [])
+			self.unit_quantity = 0
+			self.roll_up_unit_results()
+			if not self.readings and self.item_code:
+				self.get_item_specification_details()
 
 		if self.readings:
 			self.validate_reading_number_format()
 			self.inspect_and_set_status()
+		elif self.unit_readings and not self.manual_inspection:
+			self.set_status_from_unit_readings()
 
-		self.validate_inspection_required()
-		self.validate_status()
-		self.set_child_row_reference()
+		self.set_decided_quantity_default()
+		self.validate_serial_nos()
+		# named identity must describe the reference from the first save, not
+		# only when the verdict lands
+		self.validate_inspected_serials_against_reference()
+		self.validate_inspected_batch_against_reference()
+		# a sample larger than the stock it describes is wrong on a draft too
+		self.validate_sample_within_quantity()
+		self.validate_decision_follows_quarantine()
+		self.validate_manual_status()
 		self.set_company()
+
+		# creation lands the draft even when its prefills disagree or its
+		# readings are still empty (the dialog and the lot button create drafts
+		# to be filled in); every save after that enforces what submission will
+		if not self.is_new():
+			self.validate_readings_status_mandatory()
+			self.validate_readings_recorded()
+			self.validate_serials_recorded()
+			self.validate_sample_size()
+			self.validate_unit_readings_complete()
+			self.validate_unit_readings_coverage()
+			self.validate_decided_quantity()
+			self.validate_units_not_already_decided()
 
 	def validate_reference_permission(self):
 		"""Only users who can read the reference document may inspect it."""
@@ -100,24 +204,98 @@ class QualityInspection(Document):
 		if self.has_value_changed("reference_type") or self.has_value_changed("reference_name"):
 			frappe.has_permission(self.reference_type, "read", self.reference_name, throw=True)
 
-	def set_acceptance_criteria_from_template(self):
-		template = self.quality_inspection_template or frappe.db.get_value(
-			"Item", self.item_code, "quality_inspection_template"
-		)
-		parameters = {d.specification: d for d in get_template_details(template)}
-		for reading in self.readings:
-			if criteria := parameters.get(reading.specification):
-				reading.update(criteria)
+	def validate_manual_status(self):
+		"""A hand-set verdict decides the whole quantity, so it is one or the other.
 
-	def validate_status(self):
-		if self.status == "Cancelled" and self.docstatus < 2:
-			frappe.throw(_("Status Cancelled can only be set by cancelling the Quality Inspection"))
+		Partially Accepted is the roll-up of a per-unit inspection and Cancelled is
+		stamped when the inspection is discarded; neither describes what a person
+		is deciding here. Both matter because the booking reads only "Rejected" and
+		treats everything else as a full acceptance — so either would quietly
+		release the lot entire.
+		"""
+		if not self.manual_inspection or self.status in ("Accepted", "Rejected"):
+			return
+
+		frappe.throw(
+			_("A manual inspection is Accepted or Rejected — {0} is not a verdict to set by hand.").format(
+				frappe.bold(_(self.status))
+			),
+			title=_("Invalid Manual Verdict"),
+		)
+
+	def validate_decision_follows_quarantine(self):
+		"""A verdict cannot be dated before the stock it decides was quarantined."""
+		if self.reference_type != "Quality Control Lot" or not self.reference_name:
+			return
+
+		quarantined_on = frappe.db.get_value(
+			"Quality Control Lot", self.reference_name, "source_posting_datetime"
+		)
+		if not quarantined_on or not self.report_date:
+			return
+
+		if getdate(self.report_date) < getdate(quarantined_on):
+			frappe.throw(
+				_("Report Date {0} precedes the day Quality Control Lot {1} was quarantined ({2}).").format(
+					frappe.bold(formatdate(self.report_date)),
+					get_link_to_form("Quality Control Lot", self.reference_name),
+					frappe.bold(formatdate(quarantined_on)),
+				),
+				title=_("Verdict Precedes Quarantine"),
+			)
 
 	def set_company(self):
 		if self.reference_type and self.reference_name:
 			company = frappe.get_cached_value(self.reference_type, self.reference_name, "company")
 			if company != self.company:
 				self.company = company
+
+	def validate_item_belongs_to_reference(self):
+		"""The inspected item must be on the referenced document.
+
+		The form's item picker only offers the reference's items; this is the
+		server-side authority behind it — an inspection of an unrelated item
+		would still decide the reference (a wrong-item verdict could book a
+		lot's quantities or gate a document row it never looked at).
+		"""
+		if not (self.reference_type and self.reference_name and self.item_code):
+			return
+
+		# a caller that skips link validation has no real reference to check against
+		if self.flags.ignore_links:
+			return
+
+		if self.reference_type == "Quality Control Lot":
+			lot_item = frappe.db.get_value("Quality Control Lot", self.reference_name, "item_code")
+			if lot_item and lot_item != self.item_code:
+				frappe.throw(
+					_("Quality Control Lot {0} holds item {1}, not {2}.").format(
+						get_link_to_form("Quality Control Lot", self.reference_name),
+						get_link_to_form("Item", lot_item),
+						get_link_to_form("Item", self.item_code),
+					),
+					title=_("Item Not On Reference"),
+				)
+			return
+
+		filters = {"parent": self.reference_name, "item_code": self.item_code, "docstatus": ("<", 2)}
+		if not any(frappe.db.exists(doctype, filters) for doctype in get_row_doctypes(self.reference_type)):
+			frappe.throw(
+				_("Item {0} is not on {1} {2}.").format(
+					get_link_to_form("Item", self.item_code),
+					_(self.reference_type),
+					get_link_to_form(self.reference_type, self.reference_name),
+				),
+				title=_("Item Not On Reference"),
+			)
+
+	def get_child_row_doctype(self):
+		"""The child doctype holding the referenced row: an item row, or a bundle component."""
+		return get_row_doctype(self.reference_type, self.reference_name, self.child_row_reference)
+
+	def get_reference_row(self):
+		"""Serial and batch tracking of the referenced row."""
+		return get_reference_row_tracking(self.get_child_row_doctype(), self.child_row_reference)
 
 	def set_child_row_reference(self):
 		if self.child_row_reference:
@@ -126,10 +304,45 @@ class QualityInspection(Document):
 		if not (self.reference_type and self.reference_name):
 			return
 
-		doctype = self.reference_type + " Item"
-		if self.reference_type == "Stock Entry":
-			doctype = "Stock Entry Detail"
+		# a Quality Control Lot has no item child table to reference
+		if self.reference_type == "Quality Control Lot":
+			return
 
+		if self.reference_type == "Goods Inward Note":
+			self.child_row_reference = self.get_custody_row_reference()
+			return
+
+		# an item row first, then a bundle component of the same item
+		for doctype in get_row_doctypes(self.reference_type):
+			if row := self.get_uninspected_row_reference(doctype) or self.get_first_row_reference(doctype):
+				self.child_row_reference = row
+				return
+
+	def get_custody_row_reference(self):
+		"""A custody row may be inspected in batches: the first row of this item
+		that still has undecided units in custody, past inspections notwithstanding."""
+		from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_split
+
+		rows = frappe.get_all(
+			"Goods Inward Note Item",
+			filters={
+				"parent": self.reference_name,
+				"item_code": self.item_code,
+				"docstatus": ("<", 2),
+			},
+			order_by="idx",
+			pluck="name",
+		)
+		custody = get_custody_split(rows, exclude_inspection=self.name)
+		for row in rows:
+			if custody[row].undecided_in_custody > 0:
+				return row
+		# nothing left to inspect: bind anyway so the quantity resolves
+		# to zero and submission is refused, instead of slipping the cap
+		return rows[0] if rows else None
+
+	def get_uninspected_row_reference(self, doctype):
+		"""The first row of this item that no other inspection is bound to."""
 		child_doc = frappe.qb.DocType(doctype)
 		qi_doc = frappe.qb.DocType("Quality Inspection")
 
@@ -153,14 +366,20 @@ class QualityInspection(Document):
 			has_batch, has_no_batch = self.get_row_batch_conditions(doctype)
 			query = query.where(has_batch | has_no_batch).orderby(has_batch, order=Order.desc)
 
-		if child_row_references := query.orderby(child_doc.idx).run(pluck=True):
-			self.child_row_reference = child_row_references[0]
-		elif frappe.get_meta(doctype).has_field("quality_inspection") and self.has_inspected_rows(doctype):
-			frappe.throw(
-				_("Every row of Item {0} in {1} {2} already has a Quality Inspection").format(
-					frappe.bold(self.item_code), _(self.reference_type), frappe.bold(self.reference_name)
-				)
-			)
+		rows = query.orderby(child_doc.idx).run(pluck=True)
+		return rows[0] if rows else None
+
+	def get_first_row_reference(self, doctype):
+		"""Every row of this item already carries a verdict — a further one (say,
+		for another batch on the same row) binds the first row all the same."""
+		rows = frappe.get_all(
+			doctype,
+			filters={"parent": self.reference_name, "item_code": self.item_code, "docstatus": ("<", 2)},
+			order_by="idx",
+			limit=1,
+			pluck="name",
+		)
+		return rows[0] if rows else None
 
 	def get_row_batch_conditions(self, doctype):
 		"""Rows holding this batch (on the row or in its bundle), and rows holding no batch."""
@@ -184,55 +403,373 @@ class QualityInspection(Document):
 
 		return has_batch, has_no_batch
 
-	def has_inspected_rows(self, doctype):
-		return frappe.db.exists(
-			doctype,
-			{
-				"parent": self.reference_name,
-				"item_code": self.item_code,
-				"quality_inspection": ("not in", ["", self.name]),
-			},
-		)
+	def set_inspection_source(self):
+		"""Record which rule asked for the inspection, propose its basis and set its type.
 
-	def validate_inspection_required(self):
-		if frappe.db.get_single_value(
-			"Stock Settings", "allow_to_make_quality_inspection_after_purchase_or_delivery"
-		):
+		The rule's source and its text are the lasting record of why an
+		inspection was required: the rule may change later. A lot keeps
+		them for its inspections. A document row asks its inspection point. A basis already on the
+		document is the inspector's choice and is left alone. Without a row there
+		is no point to answer, so the basis is Sample and no rule is recorded.
+
+		The type follows the inspected stock: Incoming for a lot, else the way the
+		row moves. Without a direction a given type stays, a blank one is Outgoing.
+		"""
+		from erpnext.stock.services.inspection_plan import get_row_inspection_source
+
+		if self.reference_type == "Quality Control Lot" and self.reference_name:
+			lot = frappe.db.get_value(
+				"Quality Control Lot",
+				self.reference_name,
+				["inspection_basis", *RULE_FIELDS],
+				as_dict=True,
+			)
+			source = frappe._dict(lot or {}, direction=INBOUND)
+		elif self.reference_type and self.reference_name and self.child_row_reference:
+			if not (
+				self.is_new()
+				or self.has_value_changed("child_row_reference")
+				or self.has_value_changed("inspection_type")
+			):
+				return
+			reference = frappe.get_doc(self.reference_type, self.reference_name)
+			source = get_row_inspection_source(reference, self.child_row_reference)
+		else:
+			source = None
+
+		source = source or frappe._dict()
+		for fieldname in RULE_FIELDS:
+			self.set(fieldname, source.get(fieldname))
+		self.inspection_basis = self.inspection_basis or source.inspection_basis or "Sample"
+		self.inspection_type = INSPECTION_TYPES.get(source.direction) or self.inspection_type or "Outgoing"
+
+	def set_batch_from_lot(self):
+		"""The lot holds the batch; a lot-referenced inspection mirrors it."""
+		if self.reference_type == "Quality Control Lot" and self.reference_name:
+			self.batch_no = frappe.db.get_value("Quality Control Lot", self.reference_name, "batch_no")
+
+	def validate_serials_recorded(self):
+		"""A serialized sample names the units it took — proof one was taken.
+
+		Each Quantity is exempt: its identity lives per unit, where the unit
+		machinery makes its own demands and a manual override stands on the
+		inspector. Custody precedes stock identity and stays exempt, and a
+		transaction row whose serials are born at submission has nothing to
+		name yet (its field is cleared).
+		"""
+		if self.inspection_basis == "Each Quantity":
+			return
+		if not self.item_code or self.reference_type == "Goods Inward Note":
+			return
+		if not frappe.get_cached_value("Item", self.item_code, "has_serial_no"):
 			return
 
-		if self.reference_type in ["Purchase Receipt", "Purchase Invoice"] and not frappe.get_cached_value(
-			"Item", self.item_code, "inspection_required_before_purchase"
-		):
+		if self.reference_type != "Quality Control Lot":
+			from erpnext.stock.services.quality_tracking import get_row_serial_numbers
+
+			if not self.child_row_reference:
+				return
+			if not get_row_serial_numbers(self.get_reference_row()):
+				return
+
+		named = (self.serial_no or "").strip() or any(entry.serial_no for entry in self.get("unit_readings"))
+		if not named:
 			frappe.throw(
 				_(
-					"'Inspection Required before Purchase' is disabled for the item {0}, no need to create the QI"
-				).format(get_link_to_form("Item", self.item_code))
+					"Record the sampled Serial Nos — {0} is serialized, and the verdict must "
+					"show which units were actually taken."
+				).format(get_link_to_form("Item", self.item_code)),
+				title=_("Serial Nos Missing"),
 			)
 
-		if self.reference_type in ["Delivery Note", "Sales Invoice"] and not frappe.get_cached_value(
-			"Item", self.item_code, "inspection_required_before_delivery"
-		):
-			frappe.throw(
-				_(
-					"'Inspection Required before Delivery' is disabled for the item {0}, no need to create the QI"
-				).format(get_link_to_form("Item", self.item_code))
-			)
+	@frappe.whitelist()
+	def validate_serial_nos(self):
+		"""The recorded physical serial numbers must be the item's; they set the sample size.
 
-	def before_submit(self):
-		self.validate_sample_size()
-		self.validate_readings_status_mandatory()
+		Each Quantity inspections record serials per unit in the unit readings,
+		so the document-level field is cleared there.
+		"""
+		from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+		from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+
+		if self.inspection_basis == "Each Quantity":
+			self.serial_no = None
+			return
+
+		if not self.serial_no or not self.item_code:
+			return
+
+		serial_nos = get_serial_nos(self.serial_no)
+		records = {
+			record.serial_no.lower(): record
+			for record in SerialBatchIdentity("Serial No").get_records(
+				self.item_code, serial_nos, ["serial_no", "batch_no"]
+			)
+		}
+		incoming = self.get_referenced_row_serials()
+		for serial in serial_nos:
+			info = records.get(serial.lower())
+			if not info:
+				if serial in incoming:
+					# inward documents create their serials at submission; a serial
+					# typed on the row under inspection is legitimate before then
+					continue
+				if self.reference_type == "Goods Inward Note":
+					# custody precedes stock identity: the supplier's printed
+					# serials exist on paper only until a receipt creates them
+					continue
+				frappe.throw(
+					_("Serial No {0} does not exist for Item {1}.").format(
+						frappe.bold(serial), get_link_to_form("Item", self.item_code)
+					)
+				)
+			# both-tracked items: the serial's own batch is the truth the named
+			# batch must agree with
+			if self.batch_no and info.batch_no and info.batch_no != self.batch_no:
+				frappe.throw(
+					_("Serial No {0} belongs to batch {1}, not {2}.").format(
+						frappe.bold(serial),
+						get_link_to_form("Batch", info.batch_no),
+						get_link_to_form("Batch", self.batch_no),
+					),
+					title=_("Serial and Batch Disagree"),
+				)
+
+		if serial_nos:
+			# recorded as stored, so later checks compare like with like
+			self.serial_no = "\n".join(
+				records[serial.lower()].serial_no if serial.lower() in records else serial
+				for serial in serial_nos
+			)
+			self.sample_size = len(serial_nos)
 
 	def validate_sample_size(self):
+		"""A Sample inspection of zero units is a verdict about nothing.
+
+		Creation-exempt: a fresh draft may carry no sample yet (the dialog and
+		the lot button create drafts to be filled in). A manual verdict needs no
+		counted sample. The sample-vs-quantity ceiling is a current-state check and runs
+		on every save in validate_sample_within_quantity.
+		"""
+		if self.inspection_basis == "Each Quantity" or self.manual_inspection:
+			return
 		if flt(self.sample_size) <= 0:
-			frappe.throw(_("Sample Size must be greater than zero"), title=_("Invalid Sample Size"))
+			frappe.throw(
+				_("A Sample inspection must inspect at least one unit — set the Sample Size."),
+				title=_("Sample Size Missing"),
+			)
+
+	def validate_sample_within_quantity(self):
+		"""A sample cannot be larger than the stock it claims to describe."""
+		if self.inspection_basis == "Each Quantity" or flt(self.sample_size) <= 0:
+			return
+
+		qty_under_inspection = self.get_qty_under_inspection()
+		if qty_under_inspection is None:
+			return
+		# custody rows resolve to zero once fully decided or departed — a sample
+		# against nothing must be refused, not waved past the cap
+		strict = self.reference_type == "Goods Inward Note"
+		if (strict or flt(qty_under_inspection) > 0) and flt(self.sample_size) > flt(qty_under_inspection):
+			frappe.throw(
+				_("The sample of {0} unit(s) exceeds the {1} unit(s) under inspection.").format(
+					self.sample_size, flt(qty_under_inspection)
+				),
+				title=_("Sample Larger Than Quantity"),
+			)
+
+	def validate_inspected_batch_against_reference(self):
+		"""The inspected batch must be the batch of the stock under inspection."""
+		from erpnext.stock.services.quality_tracking import get_row_batch_nos
+
+		if not self.batch_no:
+			return
+
+		if self.reference_type == "Quality Control Lot" and self.reference_name:
+			lot_batch = frappe.db.get_value("Quality Control Lot", self.reference_name, "batch_no")
+			if lot_batch and self.batch_no != lot_batch:
+				frappe.throw(
+					_("Quality Control Lot {0} holds batch {1}, not {2}.").format(
+						get_link_to_form("Quality Control Lot", self.reference_name),
+						get_link_to_form("Batch", lot_batch),
+						get_link_to_form("Batch", self.batch_no),
+					),
+					title=_("Inspected Batch Mismatch"),
+				)
+			return
+
+		if not self.child_row_reference:
+			return
+
+		row_batches = get_row_batch_nos(self.get_reference_row())
+		if row_batches and self.batch_no not in row_batches:
+			frappe.throw(
+				_(
+					"Batch {0} is not on the document row under inspection — only the stock "
+					"actually moving can be inspected."
+				).format(get_link_to_form("Batch", self.batch_no)),
+				title=_("Inspected Batch Mismatch"),
+			)
+
+	def validate_inspected_serials_against_reference(self):
+		"""The inspected serials must belong to the stock under inspection.
+
+		Lot-referenced inspections check against the serials that arrived through
+		the lot's source document (falling back to "currently held in the lot's
+		Quality Control warehouse"); transaction-referenced ones check against the
+		referenced row when it already carries serials — the document-side gate at
+		its submission is the authority there either way. Covers the sampled
+		Serial Nos and the per-unit serials alike.
+		"""
+		from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+		from erpnext.stock.services.quality_tracking import get_row_serial_numbers, get_serial_names
+
+		inspected = set(get_serial_nos(self.serial_no)) if (self.serial_no or "").strip() else set()
+		inspected.update(entry.serial_no for entry in self.get("unit_readings") if entry.serial_no)
+		if not inspected:
+			return
+
+		if self.reference_type == "Quality Control Lot" and self.reference_name:
+			from erpnext.stock.services.quality_quarantine import get_lot_serial_members
+
+			lot = frappe.db.get_value(
+				"Quality Control Lot",
+				self.reference_name,
+				[
+					"item_code",
+					"quality_warehouse",
+					"source_document_type",
+					"source_document",
+					"source_document_row",
+				],
+				as_dict=True,
+			)
+
+			members = get_lot_serial_members(lot)
+			names = get_serial_names(lot.item_code, list(inspected))
+
+			if members:
+				missing = {serial for serial in inspected if names.get(serial) not in members}
+				if missing:
+					frappe.throw(
+						_(
+							"Serial number(s) {0} did not arrive through {1}, the source of "
+							"Quality Control Lot {2} — only the lot's own units can be inspected."
+						).format(
+							frappe.bold(", ".join(sorted(missing))),
+							get_link_to_form(lot.source_document_type, lot.source_document),
+							self.reference_name,
+						),
+						title=_("Inspected Serials Mismatch"),
+					)
+			else:
+				held = set(
+					frappe.get_all(
+						"Serial No",
+						filters={"name": ("in", list(names.values())), "warehouse": lot.quality_warehouse},
+						pluck="name",
+					)
+				)
+				strangers = [serial for serial in sorted(inspected) if names.get(serial) not in held]
+				if strangers:
+					frappe.throw(
+						_(
+							"Serial number(s) {0} are not held in {1}, where Quality Control Lot "
+							"{2} is quarantined."
+						).format(
+							frappe.bold(", ".join(strangers)),
+							get_link_to_form("Warehouse", lot.quality_warehouse),
+							self.reference_name,
+						),
+						title=_("Inspected Serials Mismatch"),
+					)
+			return
+
+		if not self.child_row_reference:
+			return
+
+		row_serials = get_row_serial_numbers(self.get_reference_row())
+		if not row_serials:
+			return
+
+		# serial numbers match without regard to case, as Serial No lookups do
+		row_keys = {serial.casefold() for serial in row_serials}
+		missing = {serial for serial in inspected if serial.casefold() not in row_keys}
+		if missing:
+			frappe.throw(
+				_(
+					"Sampled serial number(s) {0} are not on the document row under inspection — "
+					"only the stock actually moving can be sampled."
+				).format(frappe.bold(", ".join(sorted(missing)))),
+				title=_("Sampled Serials Mismatch"),
+			)
+
+	def validate_readings_recorded(self):
+		"""The decision must rest on recorded readings.
+
+		Draft saves leave unrecorded rows untouched, so without this gate an
+		untouched row would pass on its default status. Manual inspections and
+		manual rows are the inspector's explicit call and exempt; Each Quantity
+		inspections and bundle-decided ones carry their readings in the bundle.
+		"""
+		if self.manual_inspection or self.inspection_basis == "Each Quantity":
+			return
+
+		if not self.readings:
+			frappe.throw(
+				_(
+					"Add readings before submission, or check Manual Inspection to record a "
+					"verdict-style decision."
+				),
+				title=_("Readings Missing"),
+			)
+
+		for reading in self.readings:
+			if reading.manual_inspection:
+				continue
+			# formula rows included: a formula with no readings has nothing to evaluate
+			if not self.has_recorded_reading(reading):
+				frappe.throw(
+					_("Row #{0}: Record a reading for {1} before submission.").format(
+						reading.idx, get_link_to_form("Quality Inspection Parameter", reading.specification)
+					),
+					title=_("Reading Missing"),
+				)
+
+	@frappe.whitelist()
+	def get_qty_under_inspection(self):
+		# an unsaved form has no child row reference yet — resolve it the same
+		# way saving would, so the quantity answers for the right row
+		if not self.child_row_reference:
+			self.set_child_row_reference()
+
+		if self.reference_type == "Quality Control Lot" and self.reference_name:
+			# inspections may decide the lot in parts: what remains to inspect
+			# is what no submitted inspection has decided yet
+			lot = frappe.db.get_value(
+				"Quality Control Lot", self.reference_name, ["received_qty", "decided_qty"], as_dict=True
+			)
+			return flt(lot.received_qty) - flt(lot.decided_qty)
+
+		if self.child_row_reference:
+			if self.reference_type == "Goods Inward Note":
+				# only what still sits in custody, undecided, can be inspected —
+				# received units became stock, and earlier batch inspections
+				# keep their verdicts
+				from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_split
+
+				custody = get_custody_split([self.child_row_reference], exclude_inspection=self.name)
+				row = custody.get(self.child_row_reference)
+				return row.undecided_in_custody if row else None
+			# returns carry negative quantities; inspection thinks in physical units
+			return abs(
+				flt(frappe.db.get_value(self.get_child_row_doctype(), self.child_row_reference, "qty"))
+			)
+
+		return None
 
 	@frappe.whitelist()
 	def get_item_specification_details(self):
-		if not self.quality_inspection_template:
-			self.quality_inspection_template = frappe.db.get_value(
-				"Item", self.item_code, "quality_inspection_template"
-			)
-
 		if not self.quality_inspection_template:
 			return
 
@@ -246,68 +783,47 @@ class QualityInspection(Document):
 				"Quality Inspection Parameter", d.specification, "parameter_group"
 			)
 
-	@frappe.whitelist()
-	def get_quality_inspection_template(self):
-		template = ""
-		if self.bom_no:
-			template = frappe.db.get_value("BOM", self.bom_no, "quality_inspection_template")
-
-		if not template:
-			template = frappe.db.get_value("BOM", self.item_code, "quality_inspection_template")
-
-		self.quality_inspection_template = template
-		self.get_item_specification_details()
-
 	def on_update(self):
-		action_if_qi_in_draft = frappe.db.get_single_value(
-			"Stock Settings", "action_if_quality_inspection_is_not_submitted"
-		)
-
-		if not action_if_qi_in_draft or action_if_qi_in_draft == "Warn":
-			self.update_qc_reference()
+		self.update_qc_reference()
 
 	def on_submit(self):
-		if (
-			frappe.db.get_single_value("Stock Settings", "action_if_quality_inspection_is_not_submitted")
-			== "Stop"
-		):
-			self.update_qc_reference()
+		# on_update, which runs right before on_submit, already linked the reference
+		from erpnext.stock.services.quality_release import process_inspection_result
+
+		process_inspection_result(self)
 
 	def before_cancel(self):
-		self.validate_not_used_by_submitted_document()
+		self.protect_received_custody_verdict()
 
-	def validate_not_used_by_submitted_document(self):
-		if not (self.reference_type and self.reference_name) or frappe.db.get_single_value(
-			"Stock Settings", "allow_to_make_quality_inspection_after_purchase_or_delivery"
-		):
+	def protect_received_custody_verdict(self):
+		"""Units released into stock keep the verdict that released them.
+
+		A receipt drawn from a Goods Inward Note stands on the custody
+		verdicts; cancelling one from under it would leave received stock with
+		no verdict behind it. Cancel the receipt first.
+		"""
+		if self.reference_type != "Goods Inward Note" or not self.child_row_reference:
 			return
 
-		if frappe.db.get_value(self.reference_type, self.reference_name, "docstatus") != 1:
-			return
+		from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_split
 
-		if self.is_linked_on_reference():
+		custody = get_custody_split([self.child_row_reference], exclude_inspection=self.name)
+		row = custody.get(self.child_row_reference)
+		if row and row.received > row.decided:
 			frappe.throw(
-				_("Quality Inspection {0} is used by {1} {2}. Cancel {2} first.").format(
-					frappe.bold(self.name),
-					_(self.reference_type),
-					get_link_to_form(self.reference_type, self.reference_name),
-				)
+				_(
+					"{0} unit(s) of this custody row were already received on this verdict's "
+					"strength. Cancel the receipt before cancelling the inspection."
+				).format(row.received),
+				title=_("Verdict Already Acted On"),
 			)
 
-	def is_linked_on_reference(self):
-		if self.reference_type == "Job Card":
-			return frappe.db.get_value("Job Card", self.reference_name, "quality_inspection") == self.name
-
-		doctype = (
-			"Stock Entry Detail" if self.reference_type == "Stock Entry" else self.reference_type + " Item"
-		)
-		return frappe.db.exists(doctype, {"parent": self.reference_name, "quality_inspection": self.name})
-
 	def on_cancel(self):
-		self.ignore_linked_doctypes = "Serial and Batch Bundle"
+		from erpnext.stock.services.quality_release import reverse_inspection_result
 
+		self.ignore_linked_doctypes = ("Serial and Batch Bundle",)
 		self.update_qc_reference()
-		self.db_set("status", "Cancelled")
+		reverse_inspection_result(self)
 
 	def on_trash(self):
 		self.update_qc_reference(remove_reference=True)
@@ -317,65 +833,50 @@ class QualityInspection(Document):
 			if not reading.status:
 				frappe.throw(_("Row #{0}: Status is mandatory").format(reading.idx))
 
-	def get_job_card_produced_item(self):
-		finished_good, production_item = frappe.db.get_value(
-			"Job Card", self.reference_name, ["finished_good", "production_item"]
-		) or (None, None)
-		return finished_good or production_item
-
 	def update_qc_reference(self, remove_reference=False):
 		quality_inspection = self.name if self.docstatus < 2 and not remove_reference else ""
 
-		if self.reference_type == "Job Card":
-			if self.reference_name and self.item_code == self.get_job_card_produced_item():
-				ref = frappe.qb.DocType(self.reference_type)
-				(
-					frappe.qb.update(ref)
-					.set(ref.quality_inspection, quality_inspection)
-					.set(ref.modified, self.modified)
-					.where(ref.name == self.reference_name)
-				).run()
+		# lots and custody rows take several inspections each; theirs are found
+		# by reference query, never through a single link field
+		if self.reference_type in ("Quality Control Lot", "Goods Inward Note"):
+			return
 
-		else:
-			doctype = self.reference_type + " Item"
+		doctype = self.get_child_row_doctype()
+		if self.reference_name:
+			child_doc = frappe.qb.DocType(doctype)
 
-			if self.reference_type == "Stock Entry":
-				doctype = "Stock Entry Detail"
+			query = (
+				frappe.qb.update(child_doc)
+				.set(child_doc.quality_inspection, quality_inspection)
+				.where((child_doc.parent == self.reference_name) & (child_doc.item_code == self.item_code))
+			)
 
-			if doctype and self.reference_name:
-				child_doc = frappe.qb.DocType(doctype)
+			# an unbound inspection falls back to the typed batch to find its
+			# row — a bound one is already pinned, and bundle rows type none
+			if (
+				not self.child_row_reference
+				and self.batch_no
+				and self.docstatus < 2
+				and frappe.get_meta(doctype).has_field("batch_no")
+			):
+				query = query.where(child_doc.batch_no == self.batch_no)
 
-				query = (
-					frappe.qb.update(child_doc)
-					.set(child_doc.quality_inspection, quality_inspection)
-					.where(
-						(child_doc.parent == self.reference_name) & (child_doc.item_code == self.item_code)
-					)
-				)
+			if self.docstatus == 2 or remove_reference:
+				query = query.where(child_doc.quality_inspection == self.name)
+			else:
+				query = query.where(IfNull(child_doc.quality_inspection, "").isin(["", self.name]))
 
-				if self.batch_no and self.docstatus < 2:
-					if self.child_row_reference:
-						has_batch, has_no_batch = self.get_row_batch_conditions(doctype)
-						query = query.where(has_batch | has_no_batch)
-					else:
-						query = query.where(child_doc.batch_no == self.batch_no)
+			if self.child_row_reference:
+				query = query.where(child_doc.name == self.child_row_reference)
 
-				if self.docstatus == 2 or remove_reference:
-					query = query.where(child_doc.quality_inspection == self.name)
-				else:
-					query = query.where(IfNull(child_doc.quality_inspection, "").isin(["", self.name]))
+			query.run()
 
-				if self.child_row_reference:
-					query = query.where(child_doc.name == self.child_row_reference)
-
-				query.run()
-
-				frappe.db.set_value(
-					self.reference_type,
-					self.reference_name,
-					"modified",
-					self.modified,
-				)
+			frappe.db.set_value(
+				self.reference_type,
+				self.reference_name,
+				"modified",
+				self.modified,
+			)
 
 		if (
 			self.reference_type
@@ -445,15 +946,28 @@ class QualityInspection(Document):
 					)
 
 	def set_status_based_on_acceptance_values(self, reading):
+		# an unrecorded reading is a draft in progress, not a failure: leave its
+		# status alone — submission separately demands that readings be recorded
+		if not self.has_recorded_reading(reading):
+			return
+
 		if not cint(reading.numeric):
-			reading_value = reading.get("reading_value") or ""
-			value = reading.get("value") or ""
+			# compare case-insensitively and ignore surrounding whitespace, so a
+			# reading of "yes" passes an acceptance criteria of "Yes"
+			reading_value = (reading.get("reading_value") or "").strip().casefold()
+			value = (reading.get("value") or "").strip().casefold()
 			result = reading_value == value
 		else:
 			# numeric readings
 			result = self.min_max_criteria_passed(reading)
 
 		reading.status = "Accepted" if result else "Rejected"
+
+	@staticmethod
+	def has_recorded_reading(reading):
+		if not cint(reading.numeric):
+			return bool((reading.get("reading_value") or "").strip())
+		return any((reading.get(f"reading_{i}") or "").strip() for i in range(1, 11))
 
 	def min_max_criteria_passed(self, reading):
 		"""Determine whether all readings fall in the acceptable range."""
@@ -538,83 +1052,23 @@ def item_query(doctype: Any, txt: str | None, searchfield: Any, start: int, page
 
 	if not reference_doctype or not reference_name or not isinstance(reference_name, str):
 		return []
-	elif reference_doctype == "Job Card":
-		job_cards = frappe.get_list(
-			"Job Card", filters={"name": reference_name}, fields=["finished_good", "production_item"]
-		)
-		if not job_cards:
+	elif reference_doctype == "Quality Control Lot":
+		# a lot quarantines exactly one item; it has no items child table
+		item_code = frappe.get_value("Quality Control Lot", filters.get("reference_name"), "item_code")
+		if not item_code:
 			return []
-
-		item_code = job_cards[0].finished_good or job_cards[0].production_item
-		return [[item_code, frappe.get_cached_value("Item", item_code, "item_name")]]
+		return ((item_code, frappe.get_cached_value("Item", item_code, "item_name")),)
 	else:
+		# every item on the reference document is inspectable — already-linked
+		# rows can carry further ad-hoc inspections, and the row link plus the
+		# consistency gates do the bookkeeping
 		my_filters = [
 			["items.parent", "=", reference_name],
 			"and",
 			["items.item_code", "like", f"%{txt}%"],
 			"and",
 			["docstatus", "<", 2],
-			"and",
-			["items.quality_inspection", "is", "not set"],
 		]
-
-		require_distinct_warehouse = False
-
-		if reference_doctype == "Stock Entry":
-			purposes = frappe.get_list("Stock Entry", filters={"name": reference_name}, pluck="purpose")
-			purpose = purposes[0] if purposes else None
-			my_filters.extend(
-				[
-					"and",
-					["items.secondary_item_type", "is", "not set"],
-					"and",
-					["items.valuation_type", "is", "not set"],
-				]
-			)
-			if purpose == "Manufacture":
-				my_filters.extend(
-					[
-						"and",
-						["items.is_finished_item", "=", 1],
-					]
-				)
-			elif purpose in QI_INCOMING_PURPOSES:
-				my_filters.extend(
-					[
-						"and",
-						["items.t_warehouse", "is", "set"],
-					]
-				)
-			elif purpose in QI_OUTGOING_PURPOSES:
-				my_filters.extend(
-					[
-						"and",
-						["items.s_warehouse", "is", "set"],
-					]
-				)
-				require_distinct_warehouse = True
-			else:
-				# purpose requires no quality inspection
-				return []
-		elif filters.get("inspection_type") != "In Process":
-			my_filters.extend(
-				[
-					"and",
-					[
-						"items.item_code",
-						"in",
-						frappe.get_list(
-							"Item",
-							filters={
-								"inspection_required_before_purchase"
-								if filters.get("inspection_type") == "Incoming"
-								else "inspection_required_before_delivery": 1
-							},
-							pluck="name",
-						),
-					],
-				]
-			)
 
 		query = frappe.get_query(
 			reference_doctype,
@@ -631,53 +1085,8 @@ def item_query(doctype: Any, txt: str | None, searchfield: Any, start: int, page
 		items_field = frappe.get_meta(reference_doctype).get_field("items")
 		if items_field:
 			child = frappe.qb.DocType(items_field.options)
-			if require_distinct_warehouse:
-				query = query.where(child.t_warehouse.isnull() | (child.s_warehouse != child.t_warehouse))
 			query = query.orderby(child.item_code)
 		return query.run()
-
-
-@frappe.whitelist()
-@frappe.validate_and_sanitize_search_inputs
-def quality_inspection_query(
-	doctype: Any, txt: str | None, searchfield: Any, start: int, page_len: int, filters: dict
-):
-	return frappe.get_list(
-		"Quality Inspection",
-		limit_start=start,
-		limit_page_length=page_len,
-		filters={
-			"docstatus": ("<", 2),
-			"name": ("like", "%%%s%%" % txt),
-			"item_code": filters.get("item_code"),
-			"reference_name": ("in", [filters.get("reference_name", ""), ""]),
-			"child_row_reference": ("in", [filters.get("child_row_reference", ""), ""]),
-		},
-		as_list=1,
-	)
-
-
-@frappe.whitelist()
-def make_quality_inspection(source_name: str, target_doc: str | dict | Document | None = None):
-	def postprocess(source, doc):
-		doc.inspected_by = frappe.session.user
-		doc.get_quality_inspection_template()
-
-	doc = get_mapped_doc(
-		"BOM",
-		source_name,
-		{
-			"BOM": {
-				"doctype": "Quality Inspection",
-				"validation": {"docstatus": ["=", 1]},
-				"field_map": {"name": "bom_no", "item": "item_code", "stock_uom": "uom", "stock_qty": "qty"},
-			}
-		},
-		target_doc,
-		postprocess,
-	)
-
-	return doc
 
 
 def get_reading_number_format() -> NumberFormat:
@@ -728,6 +1137,107 @@ def parse_reading(value: str, decimal_str: str, comma_str: str) -> float | None:
 		return None
 
 	return number if isfinite(number) else None
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def readings_source_query(
+	doctype: str, txt: str, searchfield: str, start: int, page_len: int, filters: dict | None = None
+):
+	"""Inspections of stock that arrived on the same document as this one.
+
+	Copying readings answers the several inspections one receipt produces, so
+	the picker offers those siblings rather than every inspection of the item
+	ever made.
+	"""
+	inspection = (filters or {}).get("inspection")
+	if not inspection:
+		return []
+
+	current = frappe.db.get_value(
+		"Quality Inspection", inspection, ["reference_type", "reference_name"], as_dict=True
+	)
+	if not current:
+		return []
+
+	source_type, source_name = _source_document_of(current.reference_type, current.reference_name)
+	if not source_name:
+		return []
+
+	siblings = frappe.get_all(
+		"Quality Control Lot",
+		filters={"source_document_type": source_type, "source_document": source_name},
+		pluck="name",
+	)
+
+	conditions = [
+		["name", "!=", inspection],
+		["inspection_basis", "!=", "Each Quantity"],
+		["docstatus", "<", 2],
+		["reference_name", "in", [*siblings, source_name]],
+	]
+	if txt:
+		conditions.append(["name", "like", f"%{txt}%"])
+
+	return frappe.get_all(
+		"Quality Inspection",
+		filters=conditions,
+		fields=["name", "item_code", "reference_name"],
+		order_by="creation desc",
+		limit_start=start,
+		limit_page_length=page_len,
+		as_list=True,
+	)
+
+
+def _source_document_of(reference_type: str, reference_name: str) -> tuple[str | None, str | None]:
+	"""The transaction an inspection's stock arrived on, through its lot or directly."""
+	if reference_type == "Quality Control Lot" and reference_name:
+		lot = frappe.db.get_value(
+			"Quality Control Lot",
+			reference_name,
+			["source_document_type", "source_document"],
+			as_dict=True,
+		)
+		if lot:
+			return lot.source_document_type, lot.source_document
+
+	return reference_type, reference_name
+
+
+@frappe.whitelist()
+def get_readings_to_copy(source: str) -> list[dict]:
+	"""The recorded readings of another inspection, to copy onto one being filled in.
+
+	A document quarantining several lots is inspected once per lot, and where the
+	same measurements answer for all of them the inspector would otherwise type
+	them again per document. Carries the acceptance criteria alongside the values
+	so an inspection with no template of its own has something to be judged
+	against; the caller keeps its own criteria where it already has them. Status
+	and the manual override never travel, so the copy reaches its own verdict
+	when it saves.
+	"""
+	inspection = frappe.get_doc("Quality Inspection", source)
+	inspection.check_permission("read")
+
+	criteria = (
+		"numeric",
+		"value",
+		"min_value",
+		"max_value",
+		"formula_based_criteria",
+		"acceptance_formula",
+	)
+
+	return [
+		{
+			"specification": reading.specification,
+			"reading_value": reading.reading_value,
+			**{field: reading.get(field) for field in criteria},
+			**{f"reading_{index}": reading.get(f"reading_{index}") for index in range(1, 11)},
+		}
+		for reading in inspection.readings
+	]
 
 
 def parse_float(num: str) -> float:

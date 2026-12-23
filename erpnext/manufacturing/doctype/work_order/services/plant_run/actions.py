@@ -13,7 +13,6 @@ from erpnext.manufacturing.doctype.work_order.services.plant_run.flow import (
 	PlantFlow,
 	takes_from_source,
 )
-from erpnext.manufacturing.doctype.work_order.services.plant_run.inspection import submit_quality_inspection
 from erpnext.manufacturing.doctype.work_order.services.plant_run.lot import Lot
 from erpnext.manufacturing.doctype.work_order.services.plant_run.picks import (
 	PickedSerialBatch,
@@ -176,9 +175,7 @@ class PlantRun:
 			frappe.throw(_("This operation does not consume that material"))
 		return get_pick_options(row.item_code, row.source_warehouse)
 
-	def produce(
-		self, job_card, output_qty, rejected_qty=0, readings=None, pending_qty=0, process_loss_qty=None
-	):
+	def produce(self, job_card, output_qty, rejected_qty=0, pending_qty=0, process_loss_qty=None):
 		job_card = self.get_job_card(job_card)
 		if job_card.is_paused:
 			frappe.throw(_("Resume the Work Order before you record the output"))
@@ -186,11 +183,6 @@ class PlantRun:
 			frappe.throw(_("Consume the materials of this operation first"))
 		if not job_card.items:
 			job_card.db_set("for_quantity", Lot(self.get_flow(), job_card, {}).for_quantity)
-
-		if readings and job_card.quality_inspection_template:
-			readings = [{**row, "reading_value": str(row.get("reading_value") or "")} for row in readings]
-			submit_quality_inspection(job_card.name, readings)
-			job_card.reload()
 
 		output_qty, pending_qty = flt(output_qty), flt(pending_qty)
 		for_quantity = flt(job_card.for_quantity)

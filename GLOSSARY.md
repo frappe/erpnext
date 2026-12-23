@@ -233,6 +233,32 @@ The raw materials sent to a subcontractor for a **Subcontracting Order**.
 **Subcontracting Inward Order**:
 An order where we are the subcontractor: a **Customer** sends raw materials and we make items for them.
 
+## Quality
+
+**Quality Trigger**:
+A row of the Quality Triggers table on an **Item** or an Item Group. It says which movements of the item, or of every item in the group, need a quality inspection, and what happens to the stock until it is decided: block, warn or quarantine. The item's rows are checked first, then the rows of each Item Group from the nearest to the root.
+_Avoid_: Inspection rule
+
+**Periodic Re-test**:
+A row of the Periodic Re-tests table on an **Item** or an Item Group. It says how many days a stored **Batch** waits before it moves into a **Quality Control Warehouse** for a new inspection. The item's row wins over any Item Group row.
+_Avoid_: Periodic Quality Check, re-inspection rule
+
+**Quality Control Warehouse**:
+A **Warehouse** that holds quarantined stock until an inspection releases it or returns it. Its stock cannot be used.
+_Avoid_: QC warehouse (in user-facing text), Quarantine warehouse
+
+**Quality Control Lot**:
+The quantity of one **Item**, and of one **Batch** if it has one, that one **Voucher** moved into a **Quality Control Warehouse**. It waits for one inspection decision.
+_Avoid_: Lot (alone; it clashes with **Batch**), QC Lot
+
+**Inspection Point**:
+One movement of one **Voucher** row, inbound or outbound, that a **Quality Trigger** says must be inspected, with the action that applies to it.
+_Avoid_: Required trigger, resolved trigger
+
+**Inspection Plan**:
+All the **Inspection Points** of one **Voucher**, worked out from the warehouses the user entered, before any quarantine routing. Not related to **Production Plan**.
+_Avoid_: Quality plan
+
 ## Projects
 
 **Project**:

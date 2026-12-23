@@ -108,6 +108,15 @@ class PurchaseReceipt(BuyingController):
 		plc_conversion_rate: DF.Float
 		posting_date: DF.Date
 		posting_time: DF.Time
+		quality_status: DF.Literal[
+			"",
+			"Under Inspection",
+			"Awaiting Release",
+			"Partially Released",
+			"Released",
+			"Rejected",
+			"Inspection Completed",
+		]
 		price_list_currency: DF.Link | None
 		pricing_rules: DF.Table[PricingRuleDetail]
 		project: DF.Link | None
@@ -287,7 +296,6 @@ class PurchaseReceipt(BuyingController):
 			self.set_status()
 
 		self.po_required()
-		self.validate_items_quality_inspection()
 		self.validate_with_previous_doc()
 		self.validate_uom_is_integer()
 		self.validate_cwip_accounts()
@@ -354,12 +362,6 @@ class PurchaseReceipt(BuyingController):
 				if not d.purchase_order:
 					frappe.throw(_("Purchase Order number required for Item {0}").format(d.item_code))
 
-	def validate_items_quality_inspection(self):
-		from erpnext.stock.services.quality_inspection_service import validate_qi_reference
-
-		for item in self.get("items"):
-			validate_qi_reference(self, item)
-
 	def get_already_received_qty(self, po, po_detail):
 		qty = frappe.get_all(
 			"Purchase Receipt Item",
@@ -378,6 +380,10 @@ class PurchaseReceipt(BuyingController):
 		return po_qty, po_warehouse
 
 	# on submit
+	def before_submit(self):
+		super().before_submit()
+		self.validate_quality_receipt_flows()
+
 	def on_submit(self):
 		super().on_submit()
 
@@ -402,6 +408,8 @@ class PurchaseReceipt(BuyingController):
 		self.repost_future_sle_and_gle()
 		self.set_consumed_qty_in_subcontract_order()
 		PurchaseReceiptStockReservation(self).reserve_stock()
+		self.process_quality_control()
+		self.update_quality_receipt_flows()
 
 	def on_cancel(self):
 		super().on_cancel()
@@ -425,6 +433,8 @@ class PurchaseReceipt(BuyingController):
 		)
 		self.delete_auto_created_batches()
 		self.set_consumed_qty_in_subcontract_order()
+		self.cancel_quality_control()
+		self.update_quality_receipt_flows("on_cancel")
 		self.revalue_subcontracting_receipt_on_cancel()
 
 	def revalue_subcontracting_receipt_on_cancel(self):
@@ -439,6 +449,7 @@ class PurchaseReceipt(BuyingController):
 	def before_cancel(self):
 		super().before_cancel()
 		self.remove_amount_difference_with_purchase_invoice()
+		self.validate_quality_control_cancel()
 		self.cancel_stock_reservations_made_by_receipt()
 
 	def cancel_stock_reservations_made_by_receipt(self):

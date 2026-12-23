@@ -90,6 +90,12 @@ def get_preset_records(country=None):
 		},
 		{
 			"doctype": "Stock Entry Type",
+			"name": _("Quality Control Release"),
+			"purpose": "Quality Control Release",
+			"is_standard": 1,
+		},
+		{
+			"doctype": "Stock Entry Type",
 			"name": _("Manufacture"),
 			"purpose": "Manufacture",
 			"is_standard": 1,
@@ -321,6 +327,8 @@ def get_preset_records(country=None):
 		{"doctype": "Market Segment", "market_segment": _("Upper Income")},
 		# Warehouse Type
 		{"doctype": "Warehouse Type", "name": "Transit"},
+		{"doctype": "Warehouse Type", "name": "Quality"},
+		{"doctype": "Warehouse Type", "name": "Rejected"},
 		{"doctype": "Workstation Operating Component", "component_name": _("Electricity")},
 		{"doctype": "Workstation Operating Component", "component_name": _("Consumables")},
 		{"doctype": "Workstation Operating Component", "component_name": _("Rent")},

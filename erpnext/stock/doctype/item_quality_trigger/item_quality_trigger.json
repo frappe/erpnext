@@ -1,0 +1,173 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-12-17 17:46:08.096352",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "document_type",
+  "stock_entry_type",
+  "column_break_event",
+  "direction",
+  "action",
+  "only_when_section",
+  "warehouse",
+  "transfer_type",
+  "column_break_only_when",
+  "supplier",
+  "customer",
+  "inspection_section",
+  "inspection_template",
+  "inspection_basis",
+  "column_break_inspection",
+  "sample_size",
+  "sample_size_is_percentage",
+  "advanced_section",
+  "condition"
+ ],
+ "fields": [
+  {
+   "columns": 2,
+   "fieldname": "document_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Document",
+   "options": "\nPurchase Receipt\nPurchase Invoice\nSubcontracting Receipt\nGoods Inward Note\nDelivery Note\nSales Invoice\nStock Entry",
+   "reqd": 1
+  },
+  {
+   "columns": 2,
+   "depends_on": "eval:doc.document_type == \"Stock Entry\"",
+   "fieldname": "stock_entry_type",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Stock Entry Type",
+   "options": "Stock Entry Type"
+  },
+  {
+   "fieldname": "column_break_event",
+   "fieldtype": "Column Break"
+  },
+  {
+   "columns": 1,
+   "fieldname": "direction",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Direction",
+   "options": "\nInbound\nOutbound"
+  },
+  {
+   "columns": 1,
+   "fieldname": "action",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Action",
+   "options": "\nQuarantine\nBlock\nWarn"
+  },
+  {
+   "fieldname": "only_when_section",
+   "fieldtype": "Section Break",
+   "label": "Only When"
+  },
+  {
+   "columns": 2,
+   "description": "Target on Inbound, source on Outbound.",
+   "fieldname": "warehouse",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Warehouse",
+   "options": "Warehouse"
+  },
+  {
+   "depends_on": "eval:[\"Purchase Receipt\", \"Purchase Invoice\", \"Delivery Note\", \"Sales Invoice\"].includes(doc.document_type)",
+   "fieldname": "transfer_type",
+   "fieldtype": "Select",
+   "label": "Transfer Type",
+   "options": "\nExternal\nInternal Transfer"
+  },
+  {
+   "fieldname": "column_break_only_when",
+   "fieldtype": "Column Break"
+  },
+  {
+   "depends_on": "eval:[\"Purchase Receipt\", \"Purchase Invoice\", \"Subcontracting Receipt\", \"Goods Inward Note\"].includes(doc.document_type)",
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier",
+   "options": "Supplier"
+  },
+  {
+   "depends_on": "eval:[\"Delivery Note\", \"Sales Invoice\"].includes(doc.document_type)",
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "options": "Customer"
+  },
+  {
+   "fieldname": "inspection_section",
+   "fieldtype": "Section Break",
+   "label": "Inspection"
+  },
+  {
+   "columns": 2,
+   "fieldname": "inspection_template",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Inspection Template",
+   "options": "Quality Inspection Template"
+  },
+  {
+   "default": "Sample",
+   "fieldname": "inspection_basis",
+   "fieldtype": "Select",
+   "label": "Inspection Basis",
+   "options": "Sample\nEach Quantity",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_inspection",
+   "fieldtype": "Column Break"
+  },
+  {
+   "depends_on": "eval:doc.inspection_basis == \"Sample\"",
+   "fieldname": "sample_size",
+   "fieldtype": "Float",
+   "label": "Sample Size",
+   "non_negative": 1
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.inspection_basis == \"Sample\"",
+   "fieldname": "sample_size_is_percentage",
+   "fieldtype": "Check",
+   "label": "Sample Size is Percentage"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "advanced_section",
+   "fieldtype": "Section Break",
+   "label": "Advanced"
+  },
+  {
+   "description": "Python expression on the transaction: doc and row are in scope.",
+   "fieldname": "condition",
+   "fieldtype": "Code",
+   "label": "Condition",
+   "options": "Python"
+  }
+ ],
+ "grid_page_length": 50,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-17 21:49:17.446165",
+ "modified_by": "Administrator",
+ "module": "Stock",
+ "name": "Item Quality Trigger",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -28,8 +28,6 @@ class StockSettings(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
-		action_if_quality_inspection_is_not_submitted: DF.Literal["Stop", "Warn"]
-		action_if_quality_inspection_is_rejected: DF.Literal["Stop", "Warn"]
 		allow_existing_serial_no: DF.Check
 		allow_internal_transfer_at_arms_length_price: DF.Check
 		allow_negative_stock: DF.Check
@@ -38,7 +36,6 @@ class StockSettings(Document):
 		allow_to_edit_stock_uom_qty_for_purchase: DF.Check
 		allow_to_edit_stock_uom_qty_for_sales: DF.Check
 		allow_to_edit_stock_uom_qty_for_stock_entry: DF.Check
-		allow_to_make_quality_inspection_after_purchase_or_delivery: DF.Check
 		allow_uom_with_conversion_rate_defined_in_item: DF.Check
 		auto_create_serial_and_batch_bundle_for_outward: DF.Check
 		auto_indent: DF.Check
@@ -48,6 +45,7 @@ class StockSettings(Document):
 		auto_reserve_stock: DF.Check
 		auto_reserve_stock_for_sales_order_on_purchase: DF.Check
 		clean_description_html: DF.Check
+		disable_automatic_quality_control_release: DF.Check
 		disable_serial_no_and_batch_selector: DF.Check
 		do_not_update_serial_batch_on_creation_of_auto_bundle: DF.Check
 		do_not_use_batchwise_valuation: DF.Check
@@ -59,6 +57,7 @@ class StockSettings(Document):
 		naming_series_prefix: DF.Data | None
 		over_delivery_receipt_allowance: DF.Float
 		over_picking_allowance: DF.Percent
+		pending_quality_inspection_reminder_days: DF.Int
 		pick_serial_and_batch_based_on: DF.Literal["FIFO", "LIFO", "Expiry"]
 		reorder_email_notify: DF.Check
 		role_allowed_to_create_edit_back_dated_transactions: DF.Link | None

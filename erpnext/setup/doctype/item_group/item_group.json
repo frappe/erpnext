@@ -21,6 +21,9 @@
   "item_group_defaults",
   "sec_break_taxes",
   "taxes",
+  "sec_break_quality",
+  "quality_triggers",
+  "quality_retests",
   "lft",
   "old_parent",
   "rgt"
@@ -98,6 +101,25 @@
    "options": "Item Tax"
   },
   {
+   "fieldname": "sec_break_quality",
+   "fieldtype": "Section Break",
+   "label": "Quality"
+  },
+  {
+   "description": "Apply to every item in this group and its sub-groups. An item's own rows and a nearer group's rows are checked first.",
+   "fieldname": "quality_triggers",
+   "fieldtype": "Table",
+   "label": "Quality Triggers",
+   "options": "Item Quality Trigger"
+  },
+  {
+   "description": "Re-test stored batches of this group's batch items on an interval, unless the item or a nearer group has its own row.",
+   "fieldname": "quality_retests",
+   "fieldtype": "Table",
+   "label": "Periodic Re-tests",
+   "options": "Item Quality Retest"
+  },
+  {
    "fieldname": "lft",
    "fieldtype": "Int",
    "hidden": 1,
@@ -139,7 +161,7 @@
  "is_tree": 1,
  "links": [],
  "max_attachments": 3,
- "modified": "2025-12-02 13:58:30.018021",
+ "modified": "2026-12-17 17:58:46.094461",
  "modified_by": "Administrator",
  "module": "Setup",
  "name": "Item Group",

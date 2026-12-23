@@ -289,19 +289,6 @@
    "default_workspace": 0,
    "indent": 0,
    "keep_closed": 0,
-   "label": "Quality Inspection Summary",
-   "link_to": "Quality Inspection Summary",
-   "link_type": "Report",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "default_workspace": 0,
-   "indent": 0,
-   "keep_closed": 0,
    "label": "Downtime Analysis",
    "link_to": "Downtime Analysis",
    "link_type": "Report",
@@ -496,7 +483,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-22 07:01:21.000000",
+ "modified": "2026-12-23 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "module_onboarding": "Manufacturing Onboarding",

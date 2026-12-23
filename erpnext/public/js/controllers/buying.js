@@ -8,6 +8,7 @@ erpnext.buying = {
 		erpnext.buying.BuyingController = class BuyingController extends erpnext.TransactionController {
 			setup() {
 				super.setup();
+
 				this.toggle_enable_for_stock_uom("allow_to_edit_stock_uom_qty_for_purchase");
 				this.frm.email_field = "contact_email";
 				this.frm.add_fetch("project", "cost_center", "cost_center");
@@ -137,6 +138,10 @@ erpnext.buying = {
 					(this.frm.doctype === "Purchase Order" || this.frm.doctype === "Material Request")
 				) {
 					this.set_from_product_bundle();
+				}
+
+				if (["Purchase Receipt", "Purchase Invoice"].includes(this.frm.doc.doctype)) {
+					erpnext.utils.add_apply_inspection_outcome_button(this.frm);
 				}
 
 				this.toggle_subcontracting_fields();

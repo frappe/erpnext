@@ -14,7 +14,7 @@
   "warehouse_name",
   "column_break_3",
   "company",
-  "is_rejected_warehouse",
+  "warehouse_type",
   "column_break_4",
   "account",
   "section_break_ujhu",
@@ -37,9 +37,10 @@
   "state",
   "pin",
   "transit_section",
-  "warehouse_type",
   "column_break_qajx",
   "default_in_transit_warehouse",
+  "quality_control_section",
+  "quality_warehouse",
   "tree_details",
   "lft",
   "rgt",
@@ -233,6 +234,7 @@
   },
   {
    "depends_on": "eval:(!doc.is_group);",
+   "description": "Blank for a normal warehouse. Quality holds quarantined stock, Rejected holds rejected stock, Transit is a pass-through.",
    "fieldname": "warehouse_type",
    "fieldtype": "Link",
    "in_import_template": 1,
@@ -244,11 +246,26 @@
    "fieldtype": "Section Break"
   },
   {
-   "depends_on": "eval: doc.warehouse_type !== 'Transit';",
+   "depends_on": "eval:![\"Transit\", \"Quality\"].includes(doc.warehouse_type)",
    "fieldname": "default_in_transit_warehouse",
    "fieldtype": "Link",
    "ignore_user_permissions": 1,
    "label": "Default In-Transit Warehouse",
+   "options": "Warehouse"
+  },
+  {
+   "collapsible": 1,
+   "depends_on": "eval:!doc.is_group && ![\"Quality\", \"Rejected\", \"Transit\"].includes(doc.warehouse_type)",
+   "fieldname": "quality_control_section",
+   "fieldtype": "Section Break",
+   "label": "Quality Control"
+  },
+  {
+   "depends_on": "eval:!doc.is_group && ![\"Quality\", \"Rejected\", \"Transit\"].includes(doc.warehouse_type)",
+   "description": "Receipts requiring inspection are quarantined into this warehouse until released.",
+   "fieldname": "quality_warehouse",
+   "fieldtype": "Link",
+   "label": "Quality Control Warehouse",
    "options": "Warehouse"
   },
   {
@@ -260,13 +277,6 @@
   {
    "fieldname": "column_break_qajx",
    "fieldtype": "Column Break"
-  },
-  {
-   "default": "0",
-   "description": "If yes, then this warehouse will be used to store rejected materials",
-   "fieldname": "is_rejected_warehouse",
-   "fieldtype": "Check",
-   "label": "Is Rejected Warehouse"
   },
   {
    "allow_in_quick_entry": 1,
