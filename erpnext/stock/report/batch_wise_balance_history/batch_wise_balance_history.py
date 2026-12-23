@@ -12,13 +12,7 @@ from pypika.analytics import RowNumber
 from erpnext.accounts.report.utils import validate_mandatory_date_range
 from erpnext.deprecation_dumpster import deprecated
 from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import StockClosing
-<<<<<<< HEAD
-from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
-=======
 from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter, get_child_warehouses
-from erpnext.stock.report.utils import prepare_serial_batch_report
-from erpnext.stock.serial_batch_identity import SerialBatchIdentity
->>>>>>> 1660d28 (fix(stock): include child warehouses in batch-wise balance history closing balances (#72498))
 from erpnext.stock.utils import get_valuation_method
 
 SLE_COUNT_LIMIT = 100_000

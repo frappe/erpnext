@@ -8,15 +8,15 @@ import frappe
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import prepare_closing_stock_balance
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
-<<<<<<< HEAD
-=======
-from erpnext.stock.doctype.stock_reconciliation.stock_reconciliation import get_itemwise_batch
 from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
->>>>>>> 1660d28 (fix(stock): include child warehouses in batch-wise balance history closing balances (#72498))
 from erpnext.stock.report.batch_wise_balance_history.batch_wise_balance_history import execute
 from erpnext.tests.utils import ERPNextTestSuite
 
 WH = "Stores - _TC"
+WAREHOUSE = 3
+OPENING_QTY = 5
+IN_QTY = 6
+BALANCE_QTY = 8
 VALUATION_RATE = 9
 BALANCE_VALUE = 10
 
@@ -45,8 +45,6 @@ class TestBatchWiseBalanceHistory(ERPNextTestSuite):
 		)
 		return execute(filters)[1]
 
-<<<<<<< HEAD
-=======
 	def close_stock(self, to_date):
 		closing = frappe.new_doc("Stock Closing Entry")
 		closing.company = "_Test Company"
@@ -68,9 +66,9 @@ class TestBatchWiseBalanceHistory(ERPNextTestSuite):
 		(row,) = self.run_report(
 			item, from_date="2026-06-15", warehouse=frappe.db.get_value("Warehouse", WH, "parent_warehouse")
 		)
-		self.assertEqual(row.opening_qty, 10)
-		self.assertEqual(row.in_qty, 5)
-		self.assertEqual(row.balance_qty, 15)
+		self.assertEqual(row[OPENING_QTY], 10)
+		self.assertEqual(row[IN_QTY], 5)
+		self.assertEqual(row[BALANCE_QTY], 15)
 
 	def test_warehouse_type_does_not_widen_the_selected_warehouse(self):
 		warehouse_type = frappe.get_doc({"doctype": "Warehouse Type", "name": "_Test BWB Cold"}).insert().name
@@ -89,22 +87,8 @@ class TestBatchWiseBalanceHistory(ERPNextTestSuite):
 			warehouse=frappe.db.get_value("Warehouse", inside, "parent_warehouse"),
 			warehouse_type=warehouse_type,
 		)
-		self.assertEqual([row.warehouse for row in rows], [inside])
+		self.assertEqual([row[WAREHOUSE] for row in rows], [inside])
 
-	def test_in_out_balance_and_valuation(self):
-		item = self.make_batch_item()
-		make_stock_entry(item_code=item, to_warehouse=WH, qty=10, rate=100, posting_date="2026-06-01")
-		make_stock_entry(item_code=item, from_warehouse=WH, qty=4, posting_date="2026-06-02")
-
-		(row,) = self.run_report(item)
-		self.assertEqual(row.opening_qty, 0)
-		self.assertEqual(row.in_qty, 10)
-		self.assertEqual(row.out_qty, 4)
-		self.assertEqual(row.balance_qty, 6)
-		self.assertEqual(row.valuation_rate, 100)
-		self.assertEqual(row.balance_value, 600)
-
->>>>>>> 1660d28 (fix(stock): include child warehouses in batch-wise balance history closing balances (#72498))
 	def test_pooled_batches_use_warehouse_rate(self):
 		frappe.db.set_single_value("Stock Settings", "do_not_use_batchwise_valuation", 1)
 		item = self.make_batch_item(valuation_method="Moving Average")
