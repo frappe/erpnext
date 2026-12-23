@@ -398,6 +398,60 @@ class TestInventoryDimension(ERPNextTestSuite):
 			dimension.reqd = 0
 			dimension.save()
 
+	def test_mandatory_dimension_skipped_on_stock_reconciliation_with_existing_stock(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		dimension = create_inventory_dimension(
+			reference_document="Pallet",
+			dimension_name="Pallet Reco Mandatory",
+			apply_to_all_doctypes=1,
+		)
+		item_code = make_item(properties={"is_stock_item": 1}).name
+		warehouse = "_Test Warehouse - _TC"
+
+		dimension.db_set("reqd", 1)
+		try:
+			# Opening entry (current_qty == 0) still enforces the mandatory dimension.
+			opening = create_stock_reconciliation(
+				item_code=item_code,
+				warehouse=warehouse,
+				purpose="Opening Stock",
+				expense_account="Temporary Opening - _TC",
+				qty=5,
+				rate=100,
+				do_not_save=True,
+			)
+			self.assertRaisesRegex(
+				frappe.ValidationError, "is mandatory for the Inventory Dimension", opening.save
+			)
+
+			# Receive stock with the mandatory dimension, then reconcile existing non-batch stock without it.
+			if not frappe.db.exists("Pallet", "Pallet Reco Value"):
+				frappe.get_doc({"doctype": "Pallet", "pallet_name": "Pallet Reco Value"}).insert(
+					ignore_permissions=True
+				)
+			pr = make_purchase_receipt(
+				item_code=item_code, warehouse=warehouse, qty=5, rate=100, do_not_save=True
+			)
+			pr.items[0].pallet_reco_mandatory = "Pallet Reco Value"
+			pr.submit()
+
+			reco = create_stock_reconciliation(
+				item_code=item_code,
+				warehouse=warehouse,
+				purpose="Stock Reconciliation",
+				qty=8,
+				rate=100,
+				do_not_save=True,
+			)
+			reco.save()
+			reco.submit()
+			self.assertEqual(reco.docstatus, 1)
+		finally:
+			dimension.db_set("reqd", 0)
+
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
 		module = "erpnext.stock.doctype.inventory_dimension.inventory_dimension"

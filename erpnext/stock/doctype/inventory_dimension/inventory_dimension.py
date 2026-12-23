@@ -440,6 +440,8 @@ def get_document_wise_inventory_dimensions(doctype) -> dict:
 # rows of these doctypes need the source field only when this holds
 MANDATORY_SOURCE_CONDITIONS = {
 	"Stock Entry Detail": "doc.s_warehouse",
+	# Stock Reconciliation forbids dimensions on non-batch rows with existing stock (validate_inventory_dimension)
+	"Stock Reconciliation Item": "doc.batch_no or not doc.current_qty",
 	"Subcontracting Receipt Supplied Item": "doc.reference_name",
 	"Packed Item": "doc.parent_detail_docname and parent.doctype in ('Delivery Note', 'Sales Invoice', 'POS Invoice')",
 }
