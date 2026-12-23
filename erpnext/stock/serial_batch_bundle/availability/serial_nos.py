@@ -196,7 +196,7 @@ def get_serial_nos_based_on_filters(filters, fields, order_by, kwargs, start=0):
 	else:
 		query = query.orderby(order_by_column).orderby(doctype.name)
 
-	if kwargs.get("exclude_expired_batches") and not kwargs.get("batches"):
+	if kwargs.get("exclude_expired_batches"):
 		expiry_date = Coalesce(get_batch_expiry_date_column(doctype), "9999-12-31")
 		query = query.where(expiry_date >= get_expiry_from(kwargs))
 
