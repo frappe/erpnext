@@ -896,9 +896,13 @@ class TestGetItemDetail(ERPNextTestSuite):
 		ctx = frappe._dict(
 			doctype="Delivery Note", is_return=1, dn_detail=dn.items[0].name, conversion_factor=1
 		)
+		return_doc = {"doctype": "Delivery Note", "is_return": 1, "return_against": dn.name}
 
 		with as_user(user):
-			self.assertEqual(get_rate_locked_source_row(ctx, {"doctype": "Delivery Note"}).rate, 200)
+			self.assertEqual(get_rate_locked_source_row(ctx, return_doc).rate, 200)
+
+			return_doc["return_against"] = None
+			self.assertIsNone(get_rate_locked_source_row(ctx, return_doc))
 
 	def test_receipt_in_another_uom_converts_the_invoice_rate(self):
 		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
@@ -937,13 +941,14 @@ class TestGetItemDetail(ERPNextTestSuite):
 			currency="INR",
 			conversion_rate=1,
 		)
+		order = {"doctype": "Sales Order", "customer": quotation.party_name}
 
 		with as_user(user):
-			self.assertEqual(get_rate_locked_source_row(ctx, {"doctype": "Sales Order"}).rate, 1600)
+			self.assertEqual(get_rate_locked_source_row(ctx, order).rate, 1600)
 
 			ctx.update({"currency": "EUR", "conversion_rate": 0})
 			with self.assertRaises(frappe.ValidationError):
-				get_rate_locked_source_row(ctx, {"doctype": "Sales Order"})
+				get_rate_locked_source_row(ctx, order)
 
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 0})
 	def test_only_the_submitted_quotation_of_the_row_sets_the_rate(self):
@@ -957,16 +962,19 @@ class TestGetItemDetail(ERPNextTestSuite):
 			quotation_item=quotation.items[0].name,
 			prevdoc_docname=quotation.name,
 		)
+		order = {"doctype": "Sales Order", "customer": quotation.party_name}
 
 		with as_user(user):
-			self.assertIsNone(get_rate_locked_source_row(ctx, {"doctype": "Sales Order"}))
+			self.assertIsNone(get_rate_locked_source_row(ctx, order))
 
 		quotation.submit()
 		with as_user(user):
-			self.assertEqual(get_rate_locked_source_row(ctx, {"doctype": "Sales Order"}).rate, 20)
+			self.assertEqual(get_rate_locked_source_row(ctx, order).rate, 20)
+
+			self.assertIsNone(get_rate_locked_source_row(ctx, {**order, "customer": "_Test Customer 1"}))
 
 			ctx.prevdoc_docname = None
-			self.assertIsNone(get_rate_locked_source_row(ctx, {"doctype": "Sales Order"}))
+			self.assertIsNone(get_rate_locked_source_row(ctx, order))
 
 	def make_user_without_rate_access(self, item_doctype):
 		from frappe.custom.doctype.property_setter.property_setter import make_property_setter
