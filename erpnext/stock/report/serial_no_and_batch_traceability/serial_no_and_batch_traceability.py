@@ -1553,12 +1553,14 @@ def get_mapped_disassembled_goods(sabb_data, goods, parts, value_parts):
 
 	total_qty = sum(value_qty.values())
 	part_qty = sum(abs(flt(part.qty)) for part in parts)
+	unmapped = any(not is_mapped(part) for part in parts)
 	fg_qty = sum(abs(flt(good.quantity)) for good in goods)
 	goods = [good for good in goods if (good.serial_no or good.batch_no) in value_qty]
 	for good in goods:
 		fg_value = good.serial_no or good.batch_no
-		# its share of every part of the item, unless more were mapped to it
-		good.fg_completed_qty = max(item_qty[fg_value], part_qty * abs(flt(good.quantity)) / fg_qty)
+		good.fg_completed_qty = item_qty[fg_value]
+		if unmapped:
+			good.fg_completed_qty = max(good.fg_completed_qty, part_qty * abs(flt(good.quantity)) / fg_qty)
 		good.qty = get_material_qty(good, flt(sabb_data.qty) * value_qty[fg_value] / total_qty)
 		good.is_estimated = sabb_data.get("is_estimated")
 
