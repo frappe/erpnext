@@ -4147,6 +4147,34 @@ class TestStockEntry(ERPNextTestSuite):
 
 		self.assertRaises(BatchExpiredError, se.save)
 
+	def test_auto_picked_batch_of_blank_serial_batch_fields_is_checked(self):
+		"""The batch of a row using the serial / batch fields is picked only while posting."""
+		item_code = make_item(
+			"Test Auto Picked Disabled Batch Item",
+			{
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TAPDB-.#####",
+				"has_serial_no": 1,
+				"serial_no_series": "TAPDS-.#####",
+			},
+		).name
+		receipt = make_stock_entry(
+			item_code=item_code, qty=1, basic_rate=100, to_warehouse="_Test Warehouse - _TC"
+		)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		frappe.db.set_value("Batch", batch_no, "disabled", 1)
+
+		issue = make_stock_entry(
+			item_code=item_code,
+			qty=1,
+			from_warehouse="_Test Warehouse - _TC",
+			use_serial_batch_fields=1,
+			do_not_submit=True,
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "is disabled", issue.submit)
+
 	def test_negative_stock_reco(self):
 		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 0)
 
