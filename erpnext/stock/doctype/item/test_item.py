@@ -1038,8 +1038,7 @@ class TestItem(FrappeTestCase):
 	def test_maintain_stock_cannot_be_turned_off_after_a_sales_invoice_with_stock_update(self):
 		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 
-		item = make_item(properties={"is_stock_item": 1})
-		make_stock_entry(item_code=item.name, target="_Test Warehouse - _TC", qty=5, basic_rate=100)
+		item = make_item(properties={"is_stock_item": 1, "allow_negative_stock": 1, "valuation_rate": 100})
 		create_sales_invoice(item_code=item.name, qty=2, rate=150, update_stock=1)
 
 		item.reload()
