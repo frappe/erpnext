@@ -2123,6 +2123,24 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			[(row["batch_no"], row["qty"]) for row in rows if row.get("indent") == 1], [(fg_batches[0], 0.5)]
 		)
 
+	def test_backward_trace_respects_unequal_mapped_parts(self):
+		part = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRDUQ-.#####"}
+		).name
+		_part, _batch, goods, disassembly = self.make_bom_disassembly(part)
+		entries = get_raw_material_entries(disassembly.name, is_disassembly=True)
+		set_voucher_fg_mapping(
+			"Stock Entry",
+			disassembly.name,
+			{entry.name: goods[0] if i == 0 else goods[1] for i, entry in enumerate(entries)},
+		)
+		rows = self.run_report(
+			item_code=part, serial_nos=[entries[0].serial_no], traceability_direction="Backward"
+		)
+		self.assertEqual(
+			[(row["batch_no"], row["qty"]) for row in rows if row.get("indent") == 1], [(goods[0], 1)]
+		)
+
 	def test_forward_trace_marks_the_unmapped_part_of_a_partly_mapped_disassembly(self):
 		part = make_item(
 			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRDU-.#####"}
