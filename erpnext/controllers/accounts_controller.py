@@ -2463,7 +2463,10 @@ class AccountsController(TransactionBase):
 							else item.deferred_expense_account
 						)
 					else:
-						income_or_expense_account = self.get_item_income_account(item, deferred_return_items)
+						# Deferred revenue recognises only the net amount; the discount is offset in income
+						income_or_expense_account = item.income_account
+						if self.reverses_discount_in_deferred_revenue(item, deferred_return_items):
+							income_or_expense_account = item.deferred_revenue_account
 
 					account_currency = get_account_currency(item.discount_account)
 					gl_entries.append(

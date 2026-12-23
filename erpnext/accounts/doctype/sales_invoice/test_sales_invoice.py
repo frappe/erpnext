@@ -29,7 +29,10 @@ from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import Warehouse
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
 	unlink_payment_on_cancel_of_invoice,
 )
-from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_inter_company_transaction
+from erpnext.accounts.doctype.sales_invoice.sales_invoice import (
+	SalesInvoice,
+	make_inter_company_transaction,
+)
 from erpnext.accounts.utils import PaymentEntryUnlinkError
 from erpnext.assets.doctype.asset.depreciation import post_depreciation_entries
 from erpnext.assets.doctype.asset.test_asset import create_asset, create_asset_data
@@ -3520,60 +3523,8 @@ class TestSalesInvoice(FrappeTestCase):
 
 		check_gl_entries(self, si.name, expected_gle, "2019-01-30")
 
-<<<<<<< HEAD
-=======
-	@ERPNextTestSuite.change_settings(
-		"Accounts Settings",
-		{"book_deferred_entries_based_on": "Months", "book_deferred_entries_via_journal_entry": 0},
-	)
-	def test_fixed_deferred_revenue_does_not_depend_on_run_dates(self):
-		"""Two runs in one month book the same amount as one run for the month"""
-		deferred_account = create_account(
-			account_name="Deferred Revenue",
-			parent_account="Current Liabilities - _TC",
-			company="_Test Company",
-		)
-
-		item = create_item("_Test Item for Deferred Accounting")
-		item.enable_deferred_revenue = 1
-		item.no_of_months = 12
-		item.save()
-
-		si = create_sales_invoice(item=item.name, posting_date="2027-01-01", rate=12000, do_not_submit=True)
-		si.items[0].enable_deferred_revenue = 1
-		si.items[0].service_start_date = "2027-01-01"
-		si.items[0].service_end_date = "2027-12-31"
-		si.items[0].deferred_revenue_account = deferred_account
-		si.save()
-		si.submit()
-
-		for start_date, end_date in (
-			("2027-01-01", "2027-01-20"),
-			("2027-01-21", "2027-01-31"),
-			("2027-02-01", "2027-02-28"),
-		):
-			frappe.get_doc(
-				doctype="Process Deferred Accounting",
-				posting_date=end_date,
-				start_date=start_date,
-				end_date=end_date,
-				type="Income",
-				company="_Test Company",
-			).submit()
-
-		# 20 and 11 of 31 days of the 1,000 a month
-		expected_gle = [
-			[deferred_account, 645.16, 0.0, "2027-01-20"],
-			["Sales - _TC", 0.0, 645.16, "2027-01-20"],
-			[deferred_account, 354.84, 0.0, "2027-01-31"],
-			["Sales - _TC", 0.0, 354.84, "2027-01-31"],
-			[deferred_account, 1000.0, 0.0, "2027-02-28"],
-			["Sales - _TC", 0.0, 1000.0, "2027-02-28"],
-		]
-		check_gl_entries(self, si.name, expected_gle, "2027-01-02")
-
-	@ERPNextTestSuite.change_settings("Selling Settings", {"enable_discount_accounting": 1})
-	@ERPNextTestSuite.change_settings(
+	@change_settings("Selling Settings", {"enable_discount_accounting": 1})
+	@change_settings(
 		"Accounts Settings",
 		{"book_deferred_entries_based_on": "Days", "book_deferred_entries_via_journal_entry": 0},
 	)
@@ -3630,7 +3581,7 @@ class TestSalesInvoice(FrappeTestCase):
 		self.assertEqual(balances[discount_account], 300)
 		self.assertEqual(balances[si.items[0].income_account], -1200)
 
-	@ERPNextTestSuite.change_settings("Selling Settings", {"enable_discount_accounting": 1})
+	@change_settings("Selling Settings", {"enable_discount_accounting": 1})
 	def test_return_reverses_discount_where_original_invoice_booked_it(self):
 		deferred_account = create_account(
 			account_name="Deferred Revenue",
@@ -3661,7 +3612,7 @@ class TestSalesInvoice(FrappeTestCase):
 		si.additional_discount_account = discount_account
 		si.insert()
 		# an invoice submitted before the discount moved to the income account
-		with patch.object(SalesInvoiceGLComposer, "reverses_discount_in_deferred_revenue", return_value=True):
+		with patch.object(SalesInvoice, "reverses_discount_in_deferred_revenue", return_value=True):
 			si.submit()
 
 		credit_note = make_return_doc("Sales Invoice", si.name)
@@ -3682,7 +3633,6 @@ class TestSalesInvoice(FrappeTestCase):
 		self.assertEqual(balances[discount_account], 0)
 		self.assertEqual(balances.get(si.items[0].income_account, 0), 0)
 
->>>>>>> f68399a (test(accounts): add test for deferred revenue with discount accounting)
 	def test_validate_inter_company_transaction_address_links(self):
 		def _validate_address_link(address, link_doctype, link_name):
 			return frappe.db.get_value(

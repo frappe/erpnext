@@ -1805,29 +1805,49 @@ class SalesInvoice(SellingController):
 
 					amount, base_amount = self.get_amount_and_base_amount(item, enable_discount_accounting)
 
-					account_currency = get_account_currency(income_account)
-					gl_entries.append(
-						self.get_gl_dict(
-							{
-								"account": income_account,
-								"voucher_detail_no": item.name
-								if self.is_return and item.enable_deferred_revenue
-								else None,
-								"against": self.customer,
-								"credit": flt(base_amount, item.precision("base_net_amount")),
-								"credit_in_account_currency": (
-									flt(base_amount, item.precision("base_net_amount"))
-									if account_currency == self.company_currency
-									else flt(amount, item.precision("net_amount"))
-								),
-								"credit_in_transaction_currency": flt(amount, item.precision("net_amount")),
-								"cost_center": item.cost_center,
-								"project": item.project or self.project,
-							},
-							account_currency,
-							item=item,
+					entries = [(income_account, amount, base_amount)]
+					if (
+						item.enable_deferred_revenue
+						and income_account == item.deferred_revenue_account
+						and flt(base_amount) != flt(item.base_net_amount)
+						and not self.reverses_discount_in_deferred_revenue(item, deferred_return_items)
+					):
+						# Deferred revenue recognises only the net amount; the discount added back is income
+						entries = [
+							(income_account, item.net_amount, item.base_net_amount),
+							(
+								item.income_account,
+								amount - item.net_amount,
+								base_amount - item.base_net_amount,
+							),
+						]
+
+					for account, amount, base_amount in entries:
+						account_currency = get_account_currency(account)
+						gl_entries.append(
+							self.get_gl_dict(
+								{
+									"account": account,
+									"voucher_detail_no": item.name
+									if self.is_return and item.enable_deferred_revenue
+									else None,
+									"against": self.customer,
+									"credit": flt(base_amount, item.precision("base_net_amount")),
+									"credit_in_account_currency": (
+										flt(base_amount, item.precision("base_net_amount"))
+										if account_currency == self.company_currency
+										else flt(amount, item.precision("net_amount"))
+									),
+									"credit_in_transaction_currency": flt(
+										amount, item.precision("net_amount")
+									),
+									"cost_center": item.cost_center,
+									"project": item.project or self.project,
+								},
+								account_currency,
+								item=item,
+							)
 						)
-					)
 
 		# expense account gl entries
 		if cint(self.update_stock) and erpnext.is_perpetual_inventory_enabled(self.company):
@@ -1846,6 +1866,51 @@ class SalesInvoice(SellingController):
 		if item.name in deferred_return_items:
 			return item.deferred_revenue_account
 		return item.income_account
+
+	def reverses_discount_in_deferred_revenue(self, item, deferred_return_items=None) -> bool:
+		"""A return reverses the discount on the deferred revenue account when its original invoice
+		booked the discount there, as invoices did before the discount went to the income account."""
+		return bool(
+			self.is_return
+			and self.get_item_income_account(item, deferred_return_items) == item.deferred_revenue_account
+			and item.deferred_revenue_account in self.get_deferred_accounts_with_discount()
+		)
+
+	def get_deferred_accounts_with_discount(self):
+		"""Deferred revenue accounts the original invoice credited with more than its net amounts."""
+		if hasattr(self, "_deferred_accounts_with_discount"):
+			return self._deferred_accounts_with_discount
+
+		self._deferred_accounts_with_discount = set()
+		invoice = frappe.get_cached_doc("Sales Invoice", self.return_against)
+		net_amounts = {}
+		for item in invoice.items:
+			if item.enable_deferred_revenue:
+				account = item.deferred_revenue_account
+				net_amounts[account] = net_amounts.get(account, 0) + flt(item.base_net_amount)
+		if not net_amounts:
+			return self._deferred_accounts_with_discount
+
+		from frappe.query_builder.functions import Sum
+
+		gle = frappe.qb.DocType("GL Entry")
+		credits = (
+			frappe.qb.from_(gle)
+			.select(gle.account, Sum(gle.credit - gle.debit))
+			.where(
+				(gle.voucher_type == "Sales Invoice")
+				& (gle.voucher_no == invoice.name)
+				& (gle.is_cancelled == 0)
+				& (gle.account.isin(list(net_amounts)))
+			)
+			.groupby(gle.account)
+			.run()
+		)
+		precision = invoice.items[0].precision("base_net_amount")
+		self._deferred_accounts_with_discount = {
+			account for account, credit in credits if flt(credit - net_amounts[account], precision) > 0
+		}
+		return self._deferred_accounts_with_discount
 
 	def get_deferred_return_items(self):
 		if not self.is_return or not self.return_against:
