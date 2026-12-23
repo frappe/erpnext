@@ -390,6 +390,8 @@ class SerialandBatchBundle(Document):
 				"posting_datetime": self.posting_datetime,
 				"serial_nos": serial_nos,
 				"check_serial_nos": True,
+				"for_stock_levels": True,
+				"ignore_reserved_stock": True,
 			}
 		)
 
@@ -3185,8 +3187,8 @@ def get_available_serial_nos(kwargs):
 		):
 			ignore_serial_nos.extend(ignore_reserved_serial_nos)
 
-	if reserved_for_pos := get_reserved_serial_nos_for_pos(kwargs):
-		ignore_serial_nos.extend(reserved_for_pos)
+	if not kwargs.get("for_stock_levels"):
+		ignore_serial_nos.extend(get_reserved_serial_nos_for_pos(kwargs))
 
 	# To ignore serial nos in the same record for the draft state
 	if kwargs.get("ignore_serial_nos"):
