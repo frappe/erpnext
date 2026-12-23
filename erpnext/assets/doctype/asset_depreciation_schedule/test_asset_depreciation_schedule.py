@@ -1556,6 +1556,63 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 		rate = frappe.db.get_value(finance_book.doctype, finance_book.name, "rate_of_depreciation")
 		self.assertNotEqual(flt(rate, 2), flt(initial_rate, 2))
 
+	def test_wdv_reschedule_mid_year_keeps_fiscal_year_opening_value(self):
+		asset = create_monthly_asset(
+			net_purchase_amount=120000,
+			depreciation_method="Written Down Value",
+			rate_of_depreciation=40,
+			depreciation_start_date="2023-03-31",
+			frequency_of_depreciation=3,
+			total_number_of_depreciations=20,
+		)
+		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2023-03-31")
+
+		def get_rows_of_2023():
+			return [
+				d.depreciation_amount
+				for d in get_depr_schedule(asset.name, "Active")
+				if getdate(d.schedule_date).year == 2023
+			]
+
+		self.assertEqual(get_rows_of_2023(), [12000, 12000, 12000, 12000])
+
+		adjustment = make_asset_value_adjustment(
+			asset=asset.name, date="2023-04-01", current_asset_value=108000, new_asset_value=107000
+		)
+		adjustment.submit()
+		self.assertEqual(get_rows_of_2023(), [12000, 11900, 11900, 11900])
+
+		adjustment.cancel()
+		self.assertEqual(get_rows_of_2023(), [12000, 12000, 12000, 12000])
+
+	def test_wdv_reschedule_mid_year_derives_rate_from_fiscal_year_opening_value(self):
+		asset = create_monthly_asset(
+			net_purchase_amount=120000,
+			depreciation_method="Written Down Value",
+			expected_value_after_useful_life=20000,
+			depreciation_start_date="2023-03-31",
+			frequency_of_depreciation=3,
+			total_number_of_depreciations=20,
+		)
+		finance_book = asset.finance_books[0]
+		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2023-03-31")
+		rows_before = [d.depreciation_amount for d in get_depr_schedule(asset.name, "Active")]
+
+		adjustment = make_asset_value_adjustment(
+			asset=asset.name,
+			date="2023-04-01",
+			current_asset_value=flt(120000 - rows_before[0], 2),
+			new_asset_value=flt(119000 - rows_before[0], 2),
+		)
+		adjustment.submit()
+		adjustment.cancel()
+
+		rate = frappe.db.get_value(finance_book.doctype, finance_book.name, "rate_of_depreciation")
+		self.assertEqual(rate, finance_book.rate_of_depreciation)
+		self.assertEqual(
+			[d.depreciation_amount for d in get_depr_schedule(asset.name, "Active")], rows_before
+		)
+
 
 def create_monthly_asset(**args):
 	defaults = {
