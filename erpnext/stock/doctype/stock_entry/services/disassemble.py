@@ -43,6 +43,49 @@ def _manufacture_line_order(line):
 	return (line.parent_creation, line.parent_name.casefold(), line.parent_name, line.idx)
 
 
+def get_source_balances(source, work_order, exclude=None):
+	"""Cap each source identity by what the entire Work Order still has after all disassemblies."""
+	if not work_order:
+		return {}
+
+	se = frappe.qb.DocType("Stock Entry")
+	detail = frappe.qb.DocType("Stock Entry Detail")
+	entry = frappe.qb.DocType("Serial and Batch Entry")
+	rows = (
+		frappe.qb.from_(se)
+		.join(detail)
+		.on(detail.parent == se.name)
+		.join(entry)
+		.on(entry.parent == detail.serial_and_batch_bundle)
+		.select(
+			se.name,
+			se.source_stock_entry,
+			detail.is_finished_item,
+			entry.serial_no,
+			entry.batch_no,
+			entry.qty,
+		)
+		.where(
+			(se.docstatus == 1)
+			& (se.name != (exclude or ""))
+			& (se.purpose.isin(["Manufacture", "Disassemble"]))
+			& ((se.work_order == work_order) | (se.source_stock_entry == source))
+			& (entry.docstatus == 1)
+		)
+	).run(as_dict=True)
+
+	order_qty, source_qty = defaultdict(float), defaultdict(float)
+	for row in rows:
+		key = (row.is_finished_item, row.serial_no, row.batch_no)
+		qty = flt(row.qty) if row.is_finished_item else -flt(row.qty)
+		order_qty[key] += qty
+		if row.name == source or row.source_stock_entry == source:
+			source_qty[key] += qty
+
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	return {key: max(flt(min(qty, order_qty[key]), precision), 0) for key, qty in source_qty.items()}
+
+
 class DisassembleStockEntry(BaseStockEntry):
 	def validate(self):
 		self.validate_warehouse()
@@ -613,6 +656,14 @@ class DisassembleStockEntry(BaseStockEntry):
 				used.serial_nos.add(row.serial_no)
 			if row.batch_no:
 				used.batch_qty[row.warehouse][row.batch_no] += abs(flt(row.qty))
+		work_order = frappe.db.get_value("Stock Entry", self.doc.source_stock_entry, "work_order")
+		balances = get_source_balances(self.doc.source_stock_entry, work_order, self.doc.name)
+		used.batch_limits = defaultdict(float)
+		for (finished, serial, batch), qty in balances.items():
+			if serial and not qty:
+				used.serial_nos.add(serial)
+			if batch:
+				used.batch_limits[finished, batch] += qty
 		return used
 
 	def _apply_bundle_to_disassembly_row(self, row, source_row, bundle_data, used):
@@ -620,6 +671,10 @@ class DisassembleStockEntry(BaseStockEntry):
 		key = (source_row.item_code, source_warehouse, self.doc.source_stock_entry)
 		source_bundle = bundle_data.get(key, {})
 		used_batch_qty = used.batch_qty[source_warehouse]
+		for batch, qty in source_bundle.get("batch_nos", {}).items():
+			key = (row.is_finished_item, batch)
+			if key in used.batch_limits:
+				used_batch_qty[batch] = max(used_batch_qty[batch], abs(qty) - used.batch_limits[key])
 		serial_nos, batches = self.pick_serial_batch(
 			row,
 			self._get_source_batches(source_row, source_bundle, row, used_batch_qty),
@@ -631,6 +686,9 @@ class DisassembleStockEntry(BaseStockEntry):
 		used.serial_nos.update(serial_nos)
 		for batch_no, qty in batches.items():
 			used_batch_qty[batch_no] += qty
+			key = (row.is_finished_item, batch_no)
+			if key in used.batch_limits:
+				used.batch_limits[key] -= qty
 
 	def _get_source_batches(self, source_row, source_bundle, row, used_batch_qty):
 		"""Source batches in order, without the qty earlier disassemblies moved."""
