@@ -116,6 +116,13 @@ frappe.ui.form.on("Purchase Order", {
 			return erpnext.queries.warehouse(frm.doc);
 		});
 
+		// an order row can be taken on a group warehouse, the leaf is chosen at receipt
+		const target_warehouse_query = () => ({
+			filters: [["Warehouse", "company", "in", ["", cstr(frm.doc.company)]]],
+		});
+		frm.set_query("set_warehouse", target_warehouse_query);
+		frm.set_query("warehouse", "items", target_warehouse_query);
+
 		// On cancel and amending a purchase order with advance payment, reset advance paid amount
 		if (frm.is_new()) {
 			frm.set_value("advance_paid", 0);

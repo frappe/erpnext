@@ -207,6 +207,11 @@ class PurchaseOrder(BuyingController):
 		self.flags.allow_zero_qty = self.has_unit_price_items
 		clear_unticked_blanket_orders(self)
 
+	def allows_group_warehouse(self, row, fieldname: str) -> bool:
+		"""A row can be taken on a group warehouse; the receipt still needs a leaf."""
+		# a subcontracting order copies the warehouse and does not check it
+		return fieldname == "warehouse" and row.doctype == "Purchase Order Item" and not self.is_subcontracted
+
 	def validate(self):
 		super().validate()
 

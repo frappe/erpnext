@@ -115,6 +115,10 @@ class SupplierQuotation(BuyingController):
 		self.set_has_unit_price_items()
 		self.flags.allow_zero_qty = self.has_unit_price_items
 
+	def allows_group_warehouse(self, row, fieldname: str) -> bool:
+		"""A quotation moves no stock and keeps the group warehouse of its request row."""
+		return fieldname == "warehouse" and row.doctype == "Supplier Quotation Item"
+
 	def validate(self):
 		super().validate()
 		self.set_status()
