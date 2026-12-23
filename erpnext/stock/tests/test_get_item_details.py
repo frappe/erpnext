@@ -913,6 +913,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 			doctype="Sales Order",
 			company=quotation.company,
 			quotation_item=quotation.items[0].name,
+			prevdoc_docname=quotation.name,
 			currency="INR",
 			conversion_rate=1,
 		)
@@ -925,15 +926,26 @@ class TestGetItemDetail(ERPNextTestSuite):
 				get_rate_locked_source_row(ctx, {"doctype": "Sales Order"})
 
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 0})
-	def test_draft_quotation_does_not_set_the_rate(self):
+	def test_only_the_submitted_quotation_of_the_row_sets_the_rate(self):
 		from erpnext.selling.doctype.quotation.test_quotation import make_quotation
 		from erpnext.stock.get_item_details import get_rate_locked_source_row
 
 		user = self.make_user_without_rate_access("Sales Order Item")
 		quotation = make_quotation(rate=20, do_not_submit=True)
-		ctx = frappe._dict(doctype="Sales Order", quotation_item=quotation.items[0].name)
+		ctx = frappe._dict(
+			doctype="Sales Order",
+			quotation_item=quotation.items[0].name,
+			prevdoc_docname=quotation.name,
+		)
 
 		with as_user(user):
+			self.assertIsNone(get_rate_locked_source_row(ctx, {"doctype": "Sales Order"}))
+
+		quotation.submit()
+		with as_user(user):
+			self.assertEqual(get_rate_locked_source_row(ctx, {"doctype": "Sales Order"}).rate, 20)
+
+			ctx.prevdoc_docname = None
 			self.assertIsNone(get_rate_locked_source_row(ctx, {"doctype": "Sales Order"}))
 
 	def make_user_without_rate_access(self, item_doctype):
