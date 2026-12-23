@@ -727,7 +727,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 				"doctype": "Purchase Receipt",
 				"items": [{"name": "r1", "item_code": "_Test Item", "purchase_order_item": po.items[0].name}],
 			}
-			ctx = frappe._dict(doctype="Purchase Receipt", item_code="_Test Item", child_docname="r1")
+			ctx = frappe._dict(doctype="Purchase Receipt", child_docname="r1")
 
 			# an authorized caller receives the source row
 			self.assertIsNotNone(get_rate_locked_source_row(ctx.copy(), dict(pr_doc)))
@@ -779,9 +779,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 
 		with patch("frappe.has_permission", wraps=frappe.has_permission) as has_permission:
 			for row in po.items:
-				ctx = frappe._dict(
-					doctype="Purchase Receipt", item_code=row.item_code, purchase_order_item=row.name
-				)
+				ctx = frappe._dict(doctype="Purchase Receipt", purchase_order_item=row.name)
 				self.assertIsNotNone(get_rate_locked_source_row(ctx, {"doctype": "Purchase Receipt"}))
 
 		has_permission.assert_called_once()
@@ -806,7 +804,6 @@ class TestGetItemDetail(ERPNextTestSuite):
 			}
 			ctx = frappe._dict(
 				doctype="Purchase Receipt",
-				item_code=second_po.items[0].item_code,
 				child_docname=None,
 				purchase_order_item=second_po.items[0].name,
 			)
@@ -826,10 +823,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 		supplier = create_internal_supplier("_Test Sister Supplier", "_Test Company 1", "_Test Company")
 		po = create_purchase_order(supplier=supplier, rate=90)
 		ctx = frappe._dict(
-			doctype="Purchase Receipt",
-			item_code=po.items[0].item_code,
-			is_internal_supplier=1,
-			purchase_order_item=po.items[0].name,
+			doctype="Purchase Receipt", is_internal_supplier=1, purchase_order_item=po.items[0].name
 		)
 		pr_doc = {
 			"doctype": "Purchase Receipt",
