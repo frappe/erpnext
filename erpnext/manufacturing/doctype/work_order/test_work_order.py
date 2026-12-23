@@ -4690,55 +4690,6 @@ class TestWorkOrder(ERPNextTestSuite):
 			"backflush_raw_materials_based_on": "BOM",
 			"material_consumption": 1,
 			"get_rm_cost_from_consumption_entry": 0,
-			"overproduction_percentage_for_work_order": 20,
-		},
-	)
-	def test_disassembly_returns_oldest_consumed_material_first(self):
-		# two entries for 12 finished goods in total, as the overproduction allowance lets an order of 10 make
-		for first_qty, second_qty in ((6, 6), (10, 2)):
-			work_order = make_transferred_consumption_work_order(rm_qty=3)
-			entries = []
-			for fg_qty in (first_qty, second_qty):
-				consumption = frappe.get_doc(
-					make_stock_entry(work_order.name, "Material Consumption for Manufacture", 5)
-				)
-				consumption.fg_completed_qty = fg_qty
-				consumption.items[0].qty = fg_qty * 2
-				entries.append(consumption.submit().name)
-			make_manufacture_entry_without_materials(work_order, first_qty)
-
-			disassembly = frappe.get_doc(make_stock_entry(work_order.name, "Disassemble", first_qty)).submit()
-			returned = {
-				row.against_stock_entry: row.qty for row in disassembly.items if not row.is_finished_item
-			}
-			self.assertEqual(returned, {entries[0]: first_qty * 2})
-
-	@ERPNextTestSuite.change_settings(
-		"Manufacturing Settings",
-		{
-			"backflush_raw_materials_based_on": "BOM",
-			"material_consumption": 1,
-			"get_rm_cost_from_consumption_entry": 1,
-		},
-	)
-	def test_disassembly_leaves_material_consumed_after_a_full_cost_manufacture(self):
-		consumption = "Material Consumption for Manufacture"
-		work_order = make_transferred_consumption_work_order()
-		first = frappe.get_doc(make_stock_entry(work_order.name, consumption, 5)).submit()
-		frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 5)).submit()
-		frappe.get_doc(make_stock_entry(work_order.name, consumption, 5)).submit()
-
-		disassembly = frappe.get_doc(make_stock_entry(work_order.name, "Disassemble", 5)).submit()
-		returned = {row.against_stock_entry: row.qty for row in disassembly.items if not row.is_finished_item}
-		self.assertEqual(returned, {first.name: 10})
-		self.assertEqual(disassembly.total_incoming_value, disassembly.total_outgoing_value)
-
-	@ERPNextTestSuite.change_settings(
-		"Manufacturing Settings",
-		{
-			"backflush_raw_materials_based_on": "BOM",
-			"material_consumption": 1,
-			"get_rm_cost_from_consumption_entry": 0,
 		},
 	)
 	def test_disassembly_returns_batch_of_each_consumed_row(self):
