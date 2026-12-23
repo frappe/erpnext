@@ -188,6 +188,7 @@ class BaseManufactureStockEntry(BaseStockEntry):
 	def get_finished_good_warehouse(self, item_code):
 		return (
 			self.doc.to_warehouse
+			or (self.wo_doc and self.wo_doc.fg_warehouse)
 			or frappe.get_cached_value("BOM", self.doc.bom_no, "default_target_warehouse")
 			or get_accessible_warehouse(get_default_warehouse(item_code, self.doc.company))
 		)
