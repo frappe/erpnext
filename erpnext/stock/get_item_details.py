@@ -1355,7 +1355,8 @@ def get_price_list_rate(ctx: frappe._dict, item_doc, out: frappe._dict = None):
 	meta = frappe.get_meta(ctx.parenttype or ctx.doctype)
 
 	if meta.get_field("currency") or ctx.get("currency"):
-		if not ctx.price_list_currency:
+		is_exchange_rate_looked_up = not ctx.price_list_currency
+		if is_exchange_rate_looked_up:
 			ctx.update(get_price_list_currency_and_exchange_rate(ctx))
 
 		if meta.get_field("currency"):
@@ -1383,11 +1384,7 @@ def get_price_list_rate(ctx: frappe._dict, item_doc, out: frappe._dict = None):
 			return out
 
 		# the price list exchange rate is needed only once a price comes from the list
-		if not ctx.plc_conversion_rate:
-			if ctx.price_list == ctx.price_list_without_exchange_rate:
-				out.price_list_rate = 0
-				return out
-
+		if not ctx.plc_conversion_rate and not is_exchange_rate_looked_up:
 			ctx.update(get_price_list_currency_and_exchange_rate(ctx))
 
 		if meta.get_field("currency"):
@@ -2052,13 +2049,11 @@ def _apply_price_list(ctx: ItemDetailsCtx, as_doc: bool = False, doc: Document |
 	_preprocess_ctx(ctx)
 	parent = get_price_list_currency_and_exchange_rate(ctx)
 	ctx.update(parent)
-	if not ctx.plc_conversion_rate:
-		# price the rows at 0 so that the form can ask for the rate. Saving still requires it.
-		ctx.price_list_without_exchange_rate = ctx.price_list
 
 	children = []
 
-	if "items" in ctx:
+	# without an exchange rate the rows stay as they are, so that the form can ask for it
+	if "items" in ctx and (ctx.plc_conversion_rate or not ctx.price_list):
 		item_list = ctx.get("items")
 		ctx.update(parent)
 
@@ -2074,7 +2069,7 @@ def _apply_price_list(ctx: ItemDetailsCtx, as_doc: bool = False, doc: Document |
 	if as_doc:
 		ctx.price_list_currency = (parent.price_list_currency,)
 		ctx.plc_conversion_rate = parent.plc_conversion_rate
-		if ctx.get("items"):
+		if children:
 			for i, item in enumerate(ctx.get("items")):
 				for fieldname in children[i]:
 					# if the field exists in the original doc
