@@ -2025,7 +2025,6 @@ class TestStockReservationEntry(FrappeTestCase):
 		self.assertRaises(SerialNoDuplicateError, receipt.submit)
 
 
-
 def get_bundle_serial_nos(row) -> list:
 	return sorted(
 		frappe.get_all("Serial and Batch Entry", {"parent": row.serial_and_batch_bundle}, pluck="serial_no")
