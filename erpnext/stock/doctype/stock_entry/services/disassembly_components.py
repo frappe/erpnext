@@ -22,10 +22,8 @@ def get_remaining_components(doc, sources):
 	manufacture = se.name.isin(entries)
 	recovery = se.source_stock_entry.isin(entries)
 	if doc.work_order:
-		recovery |= (se.work_order == doc.work_order) & (IfNull(se.source_stock_entry, "") == "")
-		if not doc.source_stock_entry:
-			manufacture = se.work_order == doc.work_order
-			recovery = se.work_order == doc.work_order
+		manufacture |= se.work_order == doc.work_order
+		recovery |= se.work_order == doc.work_order
 
 	rows = (
 		frappe.qb.from_(se)
@@ -66,10 +64,10 @@ def get_remaining_components(doc, sources):
 		.orderby(part.idx)
 	).run(as_dict=True)
 
-	return remaining_by_item(rows)
+	return remaining_by_item(rows, doc.source_stock_entry)
 
 
-def remaining_by_item(rows):
+def remaining_by_item(rows, selected_source):
 	consumed = defaultdict(list)
 	returned = defaultdict(float)
 	for row in rows:
@@ -82,7 +80,12 @@ def remaining_by_item(rows):
 			returned[key] += row.qty
 
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
-	for parts in consumed.values():
+	for item_code, parts in consumed.items():
+		if selected_source:
+			# A recovery without a source may have used an identical part from a different run.
+			# Reserve the selected run until the other runs' matching parts are exhausted.
+			parts.sort(key=lambda part: part.name == selected_source)
+			consumed[item_code] = [part for part in parts if part.name == selected_source]
 		for part in parts:
 			for source in (part.name, None):
 				key = (source, part.serial_no, part.batch_no, part.target)
@@ -91,7 +94,7 @@ def remaining_by_item(rows):
 					part.qty = flt(part.qty - recovered, precision)
 					returned[key] = flt(returned[key] - recovered, precision)
 
-	return consumed
+	return {item: parts for item, parts in consumed.items() if parts}
 
 
 def allocate_components(row, parts, sources, made, available, warehouse, unit):
