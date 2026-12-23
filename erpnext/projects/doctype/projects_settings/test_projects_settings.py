@@ -8,6 +8,8 @@ from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sal
 from erpnext.projects.doctype.timesheet.test_timesheet import make_timesheet
 from erpnext.setup.doctype.employee.test_employee import make_employee
 
+test_dependencies = ["Activity Type"]
+
 
 class TestProjectsSettings(FrappeTestCase):
 	@change_settings("Projects Settings", {"fetch_timesheet_in_sales_invoice": 1})
