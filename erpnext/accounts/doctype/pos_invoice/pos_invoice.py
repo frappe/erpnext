@@ -232,7 +232,7 @@ class POSInvoice(SalesInvoice):
 		self.validate_debit_to_acc()
 		self.validate_write_off_account()
 		self.validate_loyalty_transaction()
-		self.set_paid_amount()
+		POSService(self).update_paid_amount()
 		self.validate_change_amount()
 		self.validate_change_adjustment()
 		self.validate_change_account()
@@ -578,15 +578,6 @@ class POSInvoice(SalesInvoice):
 					self.account_for_change_amount, self.company
 				)
 			)
-
-	def set_paid_amount(self):
-		POSService(self).update_paid_amount()
-		if self.redeem_loyalty_points and self.loyalty_amount:
-			self.base_paid_amount += flt(self.loyalty_amount)
-			self.paid_amount += flt(self.loyalty_amount) / flt(self.conversion_rate)
-
-		self.paid_amount = flt(self.paid_amount, self.precision("paid_amount"))
-		self.base_paid_amount = flt(self.base_paid_amount, self.precision("base_paid_amount"))
 
 	def get_change_before_adjustment(self) -> float:
 		# a POS Invoice gives change out of the write-off as well
