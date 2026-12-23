@@ -308,10 +308,15 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 			# a direct read would bypass permissions; only return source pricing to a
 			# caller allowed to read the source document
 			source = frappe.db.get_value(
-				source_doctype, source_name, [*LOCKED_RATE_FIELDS, "parent", "parenttype"], as_dict=True
+				source_doctype,
+				source_name,
+				[*LOCKED_RATE_FIELDS, "conversion_factor", "parent", "parenttype"],
+				as_dict=True,
 			)
 			if source and has_source_doc_permission(source.parenttype, source.parent, frappe.session.user):
 				source.skip_pricing_rules = same_rate
+				if is_return:
+					set_rates_in_return_uom(source, source_doctype, ctx)
 				return source
 	return None
 
@@ -334,6 +339,22 @@ def has_rate_write_access(parenttype: str) -> bool:
 	item_meta = frappe.get_meta(f"{parenttype} Item")
 	permlevel = item_meta.get_field("rate").permlevel
 	return not permlevel or permlevel in item_meta.get_permlevel_access("write", parenttype)
+
+
+def set_rates_in_return_uom(source_row, source_doctype: str, ctx: ItemDetailsCtx) -> None:
+	"""A row can be returned in another UOM than its source row, so convert the per unit prices."""
+	source_factor = flt(source_row.conversion_factor) or 1
+	target_factor = flt(ctx.conversion_factor) or source_factor
+	if target_factor == source_factor:
+		return
+
+	fieldnames = ["rate", "price_list_rate", "discount_amount"]
+	if source_row.margin_type == "Amount":
+		fieldnames.append("margin_rate_or_amount")
+
+	for fieldname in fieldnames:
+		precision = frappe.get_precision(source_doctype, fieldname, currency=ctx.currency)
+		source_row[fieldname] = flt(flt(source_row[fieldname]) * target_factor / source_factor, precision)
 
 
 def lock_source_rate(out: frappe._dict, source_row) -> None:
