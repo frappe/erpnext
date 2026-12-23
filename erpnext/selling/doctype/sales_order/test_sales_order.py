@@ -1214,7 +1214,7 @@ class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
 
 		self.assertRaisesRegex(
 			frappe.ValidationError,
-			"Group node warehouse",
+			"_Test Warehouse Group - _TC.* of item .*_Test Item 2.* is a group warehouse",
 			update_child_qty_rate,
 			"Sales Order",
 			get_trans_item("_Test Warehouse Group - _TC"),
