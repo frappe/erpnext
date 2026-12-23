@@ -894,6 +894,13 @@ frappe.ui.form.on("Stock Entry", {
 					args: args,
 				},
 				callback: function (r) {
+					if (
+						item.item_code !== args.item_code ||
+						(cstr(item.s_warehouse) || cstr(item.t_warehouse)) !== args.warehouse
+					)
+						return;
+
+					item.__fetched_basic_rate = flt(r.message);
 					frappe.model.set_value(cdt, cdn, "basic_rate", r.message || 0.0);
 					frm.events.calculate_basic_amount(frm, item);
 				},
@@ -904,13 +911,15 @@ frappe.ui.form.on("Stock Entry", {
 	get_warehouse_details: function (frm, cdt, cdn) {
 		var child = locals[cdt][cdn];
 		if (!child.bom_no) {
+			const item_code = child.item_code;
+			const warehouse = cstr(child.s_warehouse) || cstr(child.t_warehouse);
 			frappe.call({
 				method: "erpnext.stock.doctype.stock_entry.stock_entry.get_warehouse_details",
 				type: "QUERY",
 				args: {
 					args: {
-						item_code: child.item_code,
-						warehouse: cstr(child.s_warehouse) || cstr(child.t_warehouse),
+						item_code: item_code,
+						warehouse: warehouse,
 						transfer_qty: child.transfer_qty,
 						serial_and_batch_bundle: child.serial_and_batch_bundle,
 						qty: child.s_warehouse ? -1 * child.transfer_qty : child.transfer_qty,
@@ -923,10 +932,19 @@ frappe.ui.form.on("Stock Entry", {
 					},
 				},
 				callback: function (r) {
+					if (
+						child.item_code !== item_code ||
+						(cstr(child.s_warehouse) || cstr(child.t_warehouse)) !== warehouse
+					)
+						return;
+
 					if (!r.exc) {
 						let fields = ["actual_qty", "basic_rate"];
-						if (frm.doc.purpose == "Material Receipt") {
+						// keep a receipt rate the user typed, refresh one the form fetched
+						if (frm.doc.purpose == "Material Receipt" && !is_fetched_basic_rate(child)) {
 							fields = ["actual_qty"];
+						} else {
+							child.__fetched_basic_rate = flt(r.message.basic_rate);
 						}
 
 						fields.forEach((field) => {
@@ -1245,6 +1263,10 @@ frappe.ui.form.on("Stock Entry Detail", {
 
 	basic_rate(frm, cdt, cdn) {
 		var item = locals[cdt][cdn];
+		// a rate the user types stays typed, even if it matches the fetched one later
+		if (flt(item.basic_rate) !== flt(item.__fetched_basic_rate)) {
+			item.__fetched_basic_rate = 0;
+		}
 		frm.events.calculate_basic_amount(frm, item);
 	},
 
@@ -1300,6 +1322,7 @@ frappe.ui.form.on("Stock Entry Detail", {
 				callback: function (r) {
 					if (r.message) {
 						var d = locals[cdt][cdn];
+						d.__fetched_basic_rate = flt(r.message.basic_rate);
 						$.each(r.message, function (k, v) {
 							if (v) {
 								// set_value trigger barcode function and barcode set qty to 1 in stock_controller.js, to avoid this set value manually instead of set value.
@@ -1362,6 +1385,10 @@ frappe.ui.form.on("Stock Entry Detail", {
 		erpnext.stock.select_batch_and_serial_no(frm, child);
 	},
 });
+
+var is_fetched_basic_rate = function (item) {
+	return !flt(item.basic_rate) || flt(item.basic_rate) === flt(item.__fetched_basic_rate);
+};
 
 var validate_sample_quantity = function (frm, cdt, cdn) {
 	var d = locals[cdt][cdn];
