@@ -4655,7 +4655,7 @@ def get_new_child_item_warehouse(p_doc, item, trans_item: dict, child_doctype: s
 
 	validate_warehouse_company(warehouse, p_doc.company)
 	validate_disabled_warehouse(warehouse)
-	is_group_warehouse(warehouse)
+	is_group_warehouse(warehouse, item.item_code)
 	return warehouse
 
 
