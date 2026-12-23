@@ -5672,6 +5672,33 @@ class TestStockEntry(ERPNextTestSuite):
 				[-value, value],
 			)
 
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{"auto_create_serial_and_batch_bundle_for_outward": 1, "auto_map_raw_materials_to_finished_goods": 1},
+	)
+	def test_shared_batch_can_be_reversed_by_work_order_then_by_source(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+
+		batch = {"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DRSH-.#####"}
+		wo, raw = self.make_component_return_order(batch, 1, 100, units=2)
+		first = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 1)).insert().submit()
+		finished_batch = self.get_row_bundle(first.reload(), wo.production_item, get_batch_from_bundle)
+		second = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 1))
+		output = next(row for row in second.items if row.is_finished_item)
+		output.update({"use_serial_batch_fields": 1, "batch_no": finished_batch})
+		second.insert().submit()
+
+		for source in (None, first.name):
+			recovery = (
+				frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 1, source_stock_entry=source))
+				.insert()
+				.submit()
+			)
+			self.assertEqual(
+				self.get_row_bundle(recovery, raw, get_batch_from_bundle),
+				self.get_row_bundle(first, raw, get_batch_from_bundle),
+			)
+
 	def make_mapped_disassembly(self, quantities, rates):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
