@@ -1831,9 +1831,15 @@ class SerialandBatchBundle(Document):
 		if not original:
 			return {}
 
-		delivered = get_batches_from_bundle(original.serial_and_batch_bundle) or {
-			original.batch_no: original.stock_qty
-		}
+		# a bundle can hold a batch in more than one entry
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+		delivered = dict(
+			frappe.qb.from_(entry)
+			.select(entry.batch_no, Sum(entry.qty))
+			.where((entry.parent == original.serial_and_batch_bundle) & (entry.batch_no != ""))
+			.groupby(entry.batch_no)
+			.run()
+		) or {original.batch_no: original.stock_qty}
 		available = {batch_no: abs(flt(qty)) for batch_no, qty in delivered.items() if batch_no}
 		if not available:
 			return available
