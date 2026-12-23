@@ -376,6 +376,7 @@ class TestPOSInvoice(unittest.TestCase):
 			SerialNoDuplicateError,
 		)
 
+		frappe.set_user("Administrator")
 		item_code = make_item(properties={"is_stock_item": 1, "has_serial_no": 1}).name
 		serial_nos = [f"{item_code}-SN1", f"{item_code}-SN2"]
 		make_stock_entry(
