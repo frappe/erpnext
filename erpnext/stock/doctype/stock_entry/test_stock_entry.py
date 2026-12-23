@@ -5441,6 +5441,33 @@ class TestStockEntry(ERPNextTestSuite):
 			self.get_row_bundle(entries[1], rm_item, get_batch_from_bundle),
 		)
 
+	def test_source_availability_counts_work_order_disassembly(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.manufacturing.doctype.work_order.work_order import get_disassembly_available_qty
+
+		wo, _, fg, entries = self.make_disassembly_work_order(
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DFMX-.#####"}
+		)
+		batch = self.get_row_bundle(entries[0], fg, get_batch_from_bundle)
+		first = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 1)).insert()
+		self.pick_in_draft(first, fg, batches=frappe._dict({batch: 1}))
+		first.submit()
+		make_stock_entry(
+			item_code=fg,
+			target=wo.fg_warehouse,
+			qty=1,
+			basic_rate=100,
+			batch_no=batch,
+			use_serial_batch_fields=1,
+		)
+
+		self.assertEqual(get_disassembly_available_qty(entries[0].name), 1)
+		self.assertEqual(get_disassembly_available_qty(entries[1].name), 2)
+		with self.assertRaisesRegex(frappe.ValidationError, "available to disassemble"):
+			frappe.get_doc(
+				make_wo_stock_entry(wo.name, "Disassemble", 2, source_stock_entry=entries[0].name)
+			).insert().submit()
+
 	def test_disassembly_refuses_a_finished_good_the_work_order_did_not_make(self):
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
 
