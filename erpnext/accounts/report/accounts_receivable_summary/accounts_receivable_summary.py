@@ -70,7 +70,9 @@ class AccountsReceivableSummary(ReceivablePayableReport):
 				row.diff = flt(row.outstanding) - flt(row.gl_balance)
 
 			if self.filters.show_future_payments:
-				row.remaining_balance = flt(row.outstanding) - flt(row.future_amount)
+				row.remaining_balance = (
+					flt(row.outstanding) - flt(row.future_amount) - flt(row.draft_payment_amount)
+				)
 
 			self.data.append(row)
 
@@ -109,6 +111,7 @@ class AccountsReceivableSummary(ReceivablePayableReport):
 			"outstanding": 0.0,
 			"total_due": 0.0,
 			"future_amount": 0.0,
+			"draft_payment_amount": 0.0,
 			"sales_person": [],
 			"party_type": row.party_type,
 		}
@@ -174,6 +177,7 @@ class AccountsReceivableSummary(ReceivablePayableReport):
 
 		if self.filters.show_future_payments:
 			self.add_column(label=_("Future Payment Amount"), fieldname="future_amount")
+			self.add_column(label=_("PDC (Draft)"), fieldname="draft_payment_amount")
 			self.add_column(label=_("Remaining Balance"), fieldname="remaining_balance")
 
 		if self.account_type == "Receivable":
