@@ -1312,6 +1312,86 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		self.assertEqual(si.status, "Paid")
 		self.assertEqual(si.outstanding_amount, 0)
 
+	def reconcile_as_user(self, pr, user):
+		frappe.set_user(user)
+		try:
+			pr.get_unreconciled_entries()
+			invoices = [x.as_dict() for x in pr.get("invoices")]
+			payments = [x.as_dict() for x in pr.get("payments")]
+			pr.allocate_entries(frappe._dict({"invoices": invoices, "payments": payments}))
+			pr.reconcile()
+		finally:
+			frappe.set_user("Administrator")
+
+	def make_accounts_user_without(self, user, doctype, permission):
+		user = make_user_restricted_to_company(user, self.company)
+		frappe.permissions.update_permission_property(doctype, "Accounts User", 0, permission, 0)
+		self.addCleanup(frappe.clear_cache, doctype=doctype)
+		self.assertFalse(frappe.has_permission(doctype, permission, user=user))
+		return user
+
+	def test_cr_note_reconciliation_without_journal_submit_permission(self):
+		si = self.create_sales_invoice(qty=1, rate=100)
+		cr_note = self.create_sales_invoice(qty=-1, rate=40, do_not_save=True, do_not_submit=True)
+		cr_note.is_return = 1
+		cr_note.save().submit()
+		user = self.make_accounts_user_without("pr-no-je-submit@example.com", "Journal Entry", "submit")
+
+		self.reconcile_as_user(self.create_payment_reconciliation(), user)
+
+		si.reload()
+		self.assertEqual(si.outstanding_amount, 60)
+
+		journal = self.create_journal_entry(self.bank, self.cash, 100)
+		frappe.set_user(user)
+		try:
+			journal.insert()
+			self.assertRaises(frappe.PermissionError, journal.submit)
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_foreign_currency_cr_note_reconciliation_without_journal_submit_permission(self):
+		invoices = []
+		for qty, conversion_rate in ((1, 80), (-1, 85)):
+			si = self.create_sales_invoice(qty=qty, rate=100, do_not_save=True, do_not_submit=True)
+			si.customer, si.currency, si.conversion_rate = self.customer_usd, "USD", conversion_rate
+			si.debit_to = self.debtors_usd
+			si.is_return = qty < 0
+			invoices.append(si.save().submit())
+		user = self.make_accounts_user_without("pr-no-je-submit@example.com", "Journal Entry", "submit")
+
+		pr = self.create_payment_reconciliation()
+		pr.party, pr.receivable_payable_account = self.customer_usd, self.debtors_usd
+		self.reconcile_as_user(pr, user)
+
+		invoices[0].reload()
+		self.assertEqual(invoices[0].outstanding_amount, 0)
+		self.assertTrue(
+			frappe.db.exists(
+				"Journal Entry Account",
+				{"reference_name": invoices[1].name, "docstatus": 1, "parenttype": "Journal Entry"},
+			)
+		)
+		self.assertTrue(
+			frappe.db.exists(
+				"Journal Entry",
+				{"voucher_type": "Exchange Gain Or Loss", "docstatus": 1, "owner": user},
+			)
+		)
+
+	def test_reconcile_needs_write_permission(self):
+		si = self.create_sales_invoice(qty=1, rate=100)
+		cr_note = self.create_sales_invoice(qty=-1, rate=40, do_not_save=True, do_not_submit=True)
+		cr_note.is_return = 1
+		cr_note.save().submit()
+		user = self.make_accounts_user_without("pr-read-only@example.com", "Payment Reconciliation", "write")
+
+		with self.assertRaises(frappe.PermissionError):
+			self.reconcile_as_user(self.create_payment_reconciliation(), user)
+
+		si.reload()
+		self.assertEqual(si.outstanding_amount, 100)
+
 	def test_invoice_status_after_cr_note_cancellation(self):
 		# This test case is made after the 'always standalone Credit/Debit notes' feature is introduced
 		transaction_date = nowdate()
