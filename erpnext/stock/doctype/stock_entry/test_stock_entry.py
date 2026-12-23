@@ -5792,6 +5792,57 @@ class TestStockEntry(FrappeTestCase):
 			)
 			self.assertEqual(get_datetime(bundle_time), lock_time)
 
+	def test_get_items_sets_default_warehouse_on_finished_good(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+
+		company = "_Test Company"
+		group_warehouse, item_warehouse = "_Test Warehouse - _TC", "_Test Warehouse 1 - _TC"
+		item_group = frappe.get_doc(
+			{
+				"doctype": "Item Group",
+				"item_group_name": "Default Warehouse FG Group",
+				"parent_item_group": "All Item Groups",
+				"item_group_defaults": [{"company": company, "default_warehouse": group_warehouse}],
+			}
+		).insert()
+		fg_item = make_item(
+			"Default Warehouse FG",
+			properties={"is_stock_item": 1, "item_group": item_group.name},
+		)
+		rm_item = make_item("Default Warehouse RM", properties={"is_stock_item": 1}).name
+		bom = make_bom(item=fg_item.name, quantity=1, raw_materials=[rm_item])
+		fg_item.reload()  # the BOM sets itself as the item's default
+
+		for item_default, expected_warehouse in (
+			("", group_warehouse),  # None would be replaced by the Stock Settings default
+			(item_warehouse, item_warehouse),
+		):
+			fg_item.set("item_defaults", [{"company": company, "default_warehouse": item_default}])
+			fg_item.save()
+			for purpose in ("Manufacture", "Repack"):
+				se = make_stock_entry(
+					item_code=fg_item.name, qty=1, purpose=purpose, company=company, do_not_save=True
+				)
+				se.update({"from_bom": 1, "bom_no": bom.name, "fg_completed_qty": 1})
+				se.get_items()
+				self.assertEqual(self.get_finished_good_warehouse(se), expected_warehouse, purpose)
+
+	def test_get_items_receives_finished_good_in_work_order_warehouse(self):
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+		from erpnext.manufacturing.doctype.work_order.work_order import (
+			make_stock_entry as make_wo_stock_entry,
+		)
+
+		work_order = make_wo_order_test_record(qty=1, skip_transfer=1)
+		se = frappe.get_doc(make_wo_stock_entry(work_order.name, "Manufacture", 1))
+		se.to_warehouse = None
+		se.get_items()
+
+		self.assertEqual(self.get_finished_good_warehouse(se), work_order.fg_warehouse)
+
+	def get_finished_good_warehouse(self, entry):
+		return next(d.t_warehouse for d in entry.items if d.is_finished_item)
+
 
 def make_serialized_item(**args):
 	args = frappe._dict(args)

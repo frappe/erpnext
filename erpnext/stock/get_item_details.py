@@ -4,6 +4,7 @@
 
 import datetime
 import json
+from collections.abc import Iterator
 
 import frappe
 from frappe import _, throw
@@ -2002,10 +2003,14 @@ def get_valuation_rate(item_code, company, warehouse=None):
 
 
 def get_default_warehouse(item_code: str, company: str) -> str | None:
+	return next(filter(None, get_default_warehouses(item_code, company)), None)
+
+
+def get_default_warehouses(item_code: str, company: str) -> Iterator[str | None]:
+	"""Default warehouses of the Item, its Item Group and its Brand, in that order."""
 	return (
-		get_item_defaults(item_code, company).get("default_warehouse")
-		or get_item_group_defaults(item_code, company).get("default_warehouse")
-		or get_brand_defaults(item_code, company).get("default_warehouse")
+		defaults(item_code, company).get("default_warehouse")
+		for defaults in (get_item_defaults, get_item_group_defaults, get_brand_defaults)
 	)
 
 
