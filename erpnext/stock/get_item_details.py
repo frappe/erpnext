@@ -194,6 +194,8 @@ def _get_item_details(
 			fallback_args = ctx.copy()
 			fallback_args.price_list = frappe.get_single_value("Selling Settings", "selling_price_list")
 			fallback_args.price_list_uom_dependant = None
+			# the default price list can have another currency
+			fallback_args.plc_conversion_rate_checked = False
 			out.update(get_price_list_rate(fallback_args, item))
 
 	ctx.customer = current_customer
@@ -1355,7 +1357,9 @@ def get_price_list_rate(ctx: frappe._dict, item_doc, out: frappe._dict = None):
 	meta = frappe.get_meta(ctx.parenttype or ctx.doctype)
 
 	if meta.get_field("currency") or ctx.get("currency"):
-		if not ctx.price_list_currency or not ctx.plc_conversion_rate:
+		if not ctx.price_list_currency or (
+			not ctx.plc_conversion_rate and not ctx.plc_conversion_rate_checked
+		):
 			# if currency and plc_conversion_rate exist then
 			# `get_price_list_currency_and_exchange_rate` has already been called
 			pl_details = get_price_list_currency_and_exchange_rate(ctx)

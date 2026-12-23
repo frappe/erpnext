@@ -993,6 +993,9 @@ class AccountsController(TransactionBase):
 			):
 				parent_dict.update({"customer": parent_dict.get("party_name")})
 
+			# set_price_list_currency has already looked for the rate, so rows must not repeat it
+			parent_dict["plc_conversion_rate_checked"] = True
+
 			self.pricing_rules = []
 			removed_pricing_rules = set()
 
