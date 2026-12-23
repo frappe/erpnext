@@ -5699,6 +5699,30 @@ class TestStockEntry(ERPNextTestSuite):
 				self.get_row_bundle(first, raw, get_batch_from_bundle),
 			)
 
+	def test_recovery_cannot_use_a_later_manufacture_of_the_same_batch(self):
+		from erpnext.stock.doctype.stock_entry.services.disassembly_components import remaining_by_item
+
+		def movement(entry, batch, time, purpose="Manufacture"):
+			return frappe._dict(
+				name=entry,
+				purpose=purpose,
+				item_code="Component",
+				qty=1,
+				batch_no=batch,
+				fg_batch_no="F",
+				creation=time,
+				posting_datetime=time,
+			)
+
+		rows = [
+			movement("A", "X", 1),
+			movement("A", "Y", 1),
+			movement("Return", "X", 2, "Disassemble"),
+			movement("B", "X", 3),
+		]
+		parts = remaining_by_item(rows, selected_source="A")["Component"]
+		self.assertEqual([part.batch_no for part in parts if part.qty], ["Y"])
+
 	def make_mapped_disassembly(self, quantities, rates):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
