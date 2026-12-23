@@ -20,6 +20,8 @@ from erpnext.tests.permission_test_utils import (
 	make_fenced_user,
 )
 
+test_dependencies = ["Activity Type"]
+
 
 class TestTask(FrappeTestCase):
 	def test_circular_reference(self):
