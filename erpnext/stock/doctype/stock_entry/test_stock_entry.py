@@ -7352,6 +7352,17 @@ class TestStockEntryCoverage(ERPNextTestSuite):
 				se.get_items()
 				self.assertEqual(self.get_finished_good_row(se).t_warehouse, expected_warehouse, purpose)
 
+	def test_get_items_receives_finished_good_in_work_order_warehouse(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+
+		work_order = make_wo_order_test_record(qty=1, skip_transfer=1)
+		se = frappe.get_doc(make_wo_stock_entry(work_order.name, "Manufacture", 1))
+		se.to_warehouse = None
+		se.get_items()
+
+		self.assertEqual(self.get_finished_good_row(se).t_warehouse, work_order.fg_warehouse)
+
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings",
 		{"backflush_raw_materials_based_on": "Material Transferred for Manufacture"},
