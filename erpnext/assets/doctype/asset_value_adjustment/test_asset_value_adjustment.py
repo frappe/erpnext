@@ -561,7 +561,17 @@ class TestAssetValueAdjustment(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, adjustment.insert)
 
 	def test_adjustment_without_finance_book_is_refused_for_named_finance_books(self):
-		asset = create_asset_for_value_adjustment(finance_book="Test Finance Book 1")
+		other_book = {
+			"finance_book": "Test Finance Book 2",
+			"depreciation_method": "Straight Line",
+			"total_number_of_depreciations": 6,
+			"frequency_of_depreciation": 1,
+			"depreciation_start_date": "2023-01-31",
+		}
+		asset = create_asset_for_value_adjustment(
+			extra_finance_books=[other_book], finance_book="Test Finance Book 1"
+		)
+		other_book_schedule = get_asset_depr_schedule_doc(asset.name, "Active", "Test Finance Book 2").name
 		self.assertRaises(
 			frappe.ValidationError,
 			make_asset_value_adjustment,
@@ -570,12 +580,24 @@ class TestAssetValueAdjustment(ERPNextTestSuite):
 			date="2023-01-15",
 		)
 
+		adjusted_book_schedule = get_asset_depr_schedule_doc(asset.name, "Active", "Test Finance Book 1").name
 		adjustment = make_asset_value_adjustment(
 			asset=asset.name, finance_book="Test Finance Book 1", new_asset_value=100000, date="2023-01-15"
 		)
 		adjustment.submit()
 		asset.reload()
 		self.assertEqual(asset.finance_books[0].value_after_depreciation, 100000)
+		self.assertNotEqual(
+			get_asset_depr_schedule_doc(asset.name, "Active", "Test Finance Book 1").name,
+			adjusted_book_schedule,
+		)
+		self.assertEqual(
+			get_asset_depr_schedule_doc(asset.name, "Active", "Test Finance Book 2").name, other_book_schedule
+		)
+		adjustment.cancel()
+		self.assertEqual(
+			get_asset_depr_schedule_doc(asset.name, "Active", "Test Finance Book 2").name, other_book_schedule
+		)
 
 
 def make_asset_value_adjustment(**args):
