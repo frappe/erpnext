@@ -492,6 +492,11 @@ frappe.ui.form.on("Job Card", {
 						qty_precision
 					);
 
+					if (remaining < 0 && can_overproduce(frm) && !flt(dialog.get_value("process_loss_qty"))) {
+						dialog.set_value("pending_qty", 0);
+						return;
+					}
+
 					if (remaining < 0) {
 						const max_completed_qty = flt(
 							dialog.get_value("for_quantity") - dialog.get_value("process_loss_qty"),
@@ -524,6 +529,10 @@ frappe.ui.form.on("Job Card", {
 							dialog.get_value("pending_qty"),
 						qty_precision
 					);
+
+					if (process_loss_qty < 0 && can_overproduce(frm) && !dialog.get_value("pending_qty")) {
+						return;
+					}
 
 					if (process_loss_qty < 0) {
 						dialog.set_value("pending_qty", 0);
@@ -565,7 +574,11 @@ frappe.ui.form.on("Job Card", {
 							__("Process Loss Quantity cannot be greater than {0}", [
 								get_qty_with_uom(
 									flt(
-										dialog.get_value("for_quantity") - dialog.get_value("completed_qty"),
+										Math.max(
+											dialog.get_value("for_quantity") -
+												dialog.get_value("completed_qty"),
+											0
+										),
 										qty_precision
 									),
 									frm.doc.stock_uom
@@ -1168,6 +1181,10 @@ function get_last_completed_row(time_logs) {
 
 function get_last_row(time_logs) {
 	return time_logs[time_logs.length - 1] || {};
+}
+
+function can_overproduce(frm) {
+	return flt(frm.doc.__onload?.overproduction_percentage) > 0;
 }
 
 function get_completable_qty(frm, qty) {
