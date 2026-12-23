@@ -18,6 +18,7 @@ def get_remaining_components(doc, sources):
 	item = frappe.qb.DocType("Stock Entry Detail")
 	part = frappe.qb.DocType("Serial and Batch Entry")
 	product = frappe.qb.DocType("Item")
+	ledger = frappe.qb.DocType("Stock Ledger Entry")
 	entries = list({entry for entry, _target in sources})
 	manufacture = se.name.isin(entries)
 	recovery = se.source_stock_entry.isin(entries)
@@ -31,11 +32,15 @@ def get_remaining_components(doc, sources):
 		.on(item.parent == se.name)
 		.join(product)
 		.on(product.name == item.item_code)
+		.join(ledger)
+		.on((ledger.serial_and_batch_bundle == item.serial_and_batch_bundle) & (ledger.is_cancelled == 0))
 		.join(part)
 		.on(part.parent == item.serial_and_batch_bundle)
 		.select(
 			se.name,
 			se.purpose,
+			ledger.posting_datetime,
+			ledger.creation,
 			se.source_stock_entry,
 			item.item_code,
 			item.s_warehouse,
@@ -59,7 +64,8 @@ def get_remaining_components(doc, sources):
 				| ((se.purpose == "Disassemble") & recovery & (IfNull(item.t_warehouse, "") != ""))
 			)
 		)
-		.orderby(se.creation)
+		.orderby(ledger.posting_datetime)
+		.orderby(ledger.creation)
 		.orderby(item.idx)
 		.orderby(part.idx)
 	).run(as_dict=True)
@@ -69,7 +75,7 @@ def get_remaining_components(doc, sources):
 
 def remaining_by_item(rows, selected_source):
 	consumed = defaultdict(list)
-	returned = defaultdict(float)
+	returned = defaultdict(list)
 	for row in rows:
 		row.target = get_entry_target(row) if row.fg_serial_no or row.fg_batch_no else None
 		row.qty = abs(flt(row.qty))
@@ -77,7 +83,7 @@ def remaining_by_item(rows, selected_source):
 			consumed[row.item_code].append(row)
 		else:
 			key = (row.source_stock_entry or None, row.serial_no, row.batch_no, row.target)
-			returned[key] += row.qty
+			returned[key].append(row)
 
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
 	for item_code, parts in consumed.items():
@@ -89,10 +95,15 @@ def remaining_by_item(rows, selected_source):
 		for part in parts:
 			for source in (part.name, None):
 				key = (source, part.serial_no, part.batch_no, part.target)
-				recovered = min(returned.get(key, 0), part.qty)
-				if recovered:
+				for recovery in returned.get(key, ()):
+					if not part.qty:
+						break
+					# A Work Order reversal cannot have returned a part consumed by a later run.
+					if recovery.creation < part.creation or recovery.posting_datetime < part.posting_datetime:
+						continue
+					recovered = min(recovery.qty, part.qty)
 					part.qty = flt(part.qty - recovered, precision)
-					returned[key] = flt(returned[key] - recovered, precision)
+					recovery.qty = flt(recovery.qty - recovered, precision)
 
 	return {item: parts for item, parts in consumed.items() if parts}
 
