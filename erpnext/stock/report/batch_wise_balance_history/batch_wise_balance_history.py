@@ -12,7 +12,7 @@ from pypika.analytics import RowNumber
 from erpnext.accounts.report.utils import validate_mandatory_date_range
 from erpnext.deprecation_dumpster import deprecated
 from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import StockClosing
-from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
+from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter, get_child_warehouses
 from erpnext.stock.utils import get_valuation_method
 
 SLE_COUNT_LIMIT = 100_000
@@ -109,11 +109,15 @@ def get_stock_ledger_entries(filters):
 
 def get_stock_closing_balance(stk_cl_obj, filters):
 	query_filters = {}
-	for field in ["item_code", "warehouse", "company", "batch_no"]:
+	for field in ["item_code", "company", "batch_no"]:
 		if filters.get(field):
 			query_filters[field] = filters.get(field)
 
-	if filters.warehouse_type:
+	if filters.warehouse:
+		# closing balances are kept per leaf warehouse
+		query_filters["warehouse"] = get_child_warehouses(filters.warehouse)
+
+	if filters.warehouse_type and not filters.warehouse:
 		warehouses = frappe.get_all(
 			"Warehouse",
 			filters={"warehouse_type": filters.warehouse_type, "is_group": 0},
