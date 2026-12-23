@@ -491,6 +491,7 @@ class ReportData:
 				item.secondary_item_type,
 				item.qty,
 				item.rejected_qty,
+				item.conversion_factor,
 				sabe.qty.as_("made_qty"),
 			)
 			.where(
@@ -513,7 +514,9 @@ class ReportData:
 			# a receipt row comes once for each of its accepted and rejected entries
 			if entry.name not in counted:
 				counted.add(entry.name)
-				row.received_qty += flt(entry.qty) + flt(entry.rejected_qty)
+				row.received_qty += (flt(entry.qty) + flt(entry.rejected_qty)) * (
+					flt(entry.conversion_factor) or 1
+				)
 
 		return rows
 
@@ -858,7 +861,9 @@ class ReportData:
 				Coalesce(sabe.warehouse, item.warehouse).as_("warehouse"),
 				sabe.serial_no,
 				sabe.batch_no,
-				Coalesce(sabe.qty, item.qty + item.rejected_qty).as_("qty"),
+				Coalesce(sabe.qty, (item.qty + item.rejected_qty) * Coalesce(item.conversion_factor, 1)).as_(
+					"qty"
+				),
 				Coalesce(sabe.name, item.name).as_("entry"),
 				sabe.posting_datetime,
 			)
