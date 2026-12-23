@@ -400,11 +400,18 @@ def is_approved_source(source_row, ctx: ItemDetailsCtx, doc, row) -> bool:
 	# a Purchase Order row can also link a Sales Order row it is only bought for
 	reference_field, counterpart = COUNTERPART_REFERENCE.get(ctx.parenttype or ctx.doctype, (None, None))
 	if source_row.parenttype == counterpart:
-		return source_row.parent == doc.get(reference_field) and doc.get("company") == frappe.db.get_value(
-			counterpart, source_row.parent, "represents_company", cache=True
-		)
+		if source_row.parent != doc.get(reference_field):
+			return False
+		return doc.get("company") == get_represented_company(counterpart, source_row.parent)
 
 	return True
+
+
+def get_represented_company(doctype: str, name: str) -> str | None:
+	"""Read from the party, like the validation of the inter-company reference."""
+	party_type = "Supplier" if doctype in purchase_doctypes else "Customer"
+	party = frappe.db.get_value(doctype, name, frappe.scrub(party_type), cache=True)
+	return frappe.get_cached_value(party_type, party, "represents_company")
 
 
 def is_quoted_customer(quotation: str, customer: str | None) -> bool:
