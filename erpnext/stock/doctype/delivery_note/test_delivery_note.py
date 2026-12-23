@@ -2638,13 +2638,7 @@ class TestDeliveryNote(FrappeTestCase):
 			-2,
 		)
 
-	@change_settings(
-		"Stock Settings",
-		{"use_serial_batch_fields": 0, "auto_create_serial_and_batch_bundle_for_outward": 1},
-	)
-	def test_packed_row_bundle_made_at_submit_rejects_an_expired_batch(self):
-		from erpnext.controllers.stock_controller import BatchExpiredError
-
+	def make_bundle_of_serial_batch_component(self):
 		component = make_item(
 			properties={
 				"is_stock_item": 1,
@@ -2659,10 +2653,29 @@ class TestDeliveryNote(FrappeTestCase):
 		make_product_bundle(bundle, [component])
 		se = make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=2, basic_rate=100)
 		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		return bundle, batch_no
+
+	@change_settings(
+		"Stock Settings",
+		{"use_serial_batch_fields": 0, "auto_create_serial_and_batch_bundle_for_outward": 1},
+	)
+	def test_packed_row_bundle_made_at_submit_leaves_out_an_expired_batch(self):
+		bundle, batch_no = self.make_bundle_of_serial_batch_component()
 		frappe.db.set_value("Batch", batch_no, "expiry_date", add_days(today(), -1))
 
 		dn = create_delivery_note(item_code=bundle, qty=1, do_not_submit=True)
-		self.assertRaises(BatchExpiredError, dn.submit)
+		self.assertRaisesRegex(frappe.ValidationError, "Serial No / Batch No are mandatory", dn.submit)
+
+	@change_settings(
+		"Stock Settings",
+		{"use_serial_batch_fields": 0, "auto_create_serial_and_batch_bundle_for_outward": 1},
+	)
+	def test_packed_row_bundle_made_at_submit_rejects_a_disabled_batch(self):
+		bundle, batch_no = self.make_bundle_of_serial_batch_component()
+		frappe.db.set_value("Batch", batch_no, "disabled", 1)
+
+		dn = create_delivery_note(item_code=bundle, qty=1, do_not_submit=True)
+		self.assertRaisesRegex(frappe.ValidationError, "is disabled", dn.submit)
 
 	@change_settings(
 		"Stock Settings",
