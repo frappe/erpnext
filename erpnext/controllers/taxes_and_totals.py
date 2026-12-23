@@ -92,10 +92,7 @@ class calculate_taxes_and_totals:
 		self.update_item_tax_map()
 		self.initialize_taxes()
 		self.determine_exclusive_rate()
-		# rate bands of item tax templates apply to the rate without tax
-		if self.validate_item_tax_template():
-			self.update_item_tax_map()
-			self.determine_exclusive_rate()
+		self.validate_item_tax_template()
 		self.apply_mapped_additional_discount()
 		self.calculate_net_total()
 		self.calculate_taxes()
@@ -111,54 +108,83 @@ class calculate_taxes_and_totals:
 		if self.doc.get("is_return") and self.doc.get("return_against"):
 			return False
 
-		changed = False
+		replaced = []
 		for item in self.doc.items:
-			if item.item_code and item.get("item_tax_template"):
-				item_doc = frappe.get_cached_doc("Item", item.item_code)
-				ctx = frappe._dict(
-					{
-						"net_rate": item.net_rate or item.rate,
-						"base_net_rate": item.base_net_rate or item.base_rate,
-						"tax_category": self.doc.get("tax_category"),
-						"posting_date": self.doc.get("posting_date"),
-						"bill_date": self.doc.get("bill_date"),
-						"transaction_date": self.doc.get("transaction_date"),
-						"company": self.doc.get("company"),
-					}
+			if not (item.item_code and item.get("item_tax_template")):
+				continue
+
+			valid_templates = self.get_valid_item_tax_templates(item)
+			if valid_templates and item.item_tax_template not in valid_templates:
+				replaced.append((item, item.item_tax_template))
+				item.item_tax_template = get_item_tax_template(
+					self.get_item_tax_template_ctx(item), frappe.get_cached_doc("Item", item.item_code)
 				)
 
-				item_group = item_doc.item_group
-				item_group_taxes = []
+		changed = False
+		if replaced:
+			# rate bands of item tax templates apply to the rate without tax
+			self.update_item_tax_map()
+			self.determine_exclusive_rate()
 
-				while item_group:
-					item_group_doc = frappe.get_cached_doc("Item Group", item_group)
-					item_group_taxes += item_group_doc.taxes or []
-					item_group = item_group_doc.parent_item_group
+			# With an inclusive tax the net rate changes with the template. When the new template's
+			# net rate is outside its own band too, keep the current one, or every save would switch.
+			kept = False
+			for item, current_template in replaced:
+				if item.item_tax_template in (self.get_valid_item_tax_templates(item) or []):
+					changed = True
+					frappe.msgprint(
+						_(
+							"Row {0}: Item Tax template for {1} updated as per validity and rate applied"
+						).format(item.idx, frappe.bold(item.item_code))
+					)
+				else:
+					item.item_tax_template = current_template
+					kept = True
 
-				item_taxes = item_doc.taxes or []
+			if kept:
+				self.update_item_tax_map()
+				self.determine_exclusive_rate()
 
-				if not item_group_taxes and (not item_taxes):
-					# No validation if no taxes in item or item group
-					continue
-
-				taxes = _get_item_tax_template(ctx, item_taxes + item_group_taxes, for_validate=True)
-
-				if taxes:
-					if item.item_tax_template not in taxes:
-						item.item_tax_template = get_item_tax_template(ctx, item_doc)
-						changed = True
-						frappe.msgprint(
-							_(
-								"Row {0}: Item Tax template for {1} updated as per validity and rate applied"
-							).format(item.idx, frappe.bold(item.item_code))
-						)
-
-						# For correct tax_amount calculation re-computation is required
-						if self.discount_amount_applied and self.doc.apply_discount_on == "Grand Total":
-							self.need_recomputation = True
+			# For correct tax_amount calculation re-computation is required
+			if changed and self.discount_amount_applied and self.doc.apply_discount_on == "Grand Total":
+				self.need_recomputation = True
 
 		self.validate_item_tax_templates_are_usable()
 		return changed
+
+	def get_item_tax_template_ctx(self, item):
+		return frappe._dict(
+			{
+				"net_rate": item.net_rate or item.rate,
+				"base_net_rate": item.base_net_rate or item.base_rate,
+				"tax_category": self.doc.get("tax_category"),
+				"posting_date": self.doc.get("posting_date"),
+				"bill_date": self.doc.get("bill_date"),
+				"transaction_date": self.doc.get("transaction_date"),
+				"company": self.doc.get("company"),
+			}
+		)
+
+	def get_valid_item_tax_templates(self, item) -> list | None:
+		"""Templates of the item and its groups valid for the row's net rate; None if it has none."""
+		item_doc = frappe.get_cached_doc("Item", item.item_code)
+		item_group = item_doc.item_group
+		item_group_taxes = []
+
+		while item_group:
+			item_group_doc = frappe.get_cached_doc("Item Group", item_group)
+			item_group_taxes += item_group_doc.taxes or []
+			item_group = item_group_doc.parent_item_group
+
+		item_taxes = item_doc.taxes or []
+
+		if not item_group_taxes and (not item_taxes):
+			# No validation if no taxes in item or item group
+			return None
+
+		return _get_item_tax_template(
+			self.get_item_tax_template_ctx(item), item_taxes + item_group_taxes, for_validate=True
+		)
 
 	def validate_item_tax_templates_are_usable(self):
 		if self.doc.get("_action") not in ("save", "submit") or self.doc.flags.is_consolidated:
