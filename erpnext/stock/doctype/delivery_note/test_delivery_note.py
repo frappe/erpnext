@@ -4024,7 +4024,7 @@ class TestDeliveryNote(FrappeTestCase):
 		)
 
 	def test_sales_return_of_a_batch_held_in_two_bundle_entries(self):
-		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+		from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_return
 
 		item = make_item(
 			properties={
