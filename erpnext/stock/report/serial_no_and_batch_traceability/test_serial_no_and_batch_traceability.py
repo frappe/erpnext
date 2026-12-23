@@ -1248,6 +1248,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		rows = self.get_traced_rows(raw, first, "Forward")
 		self.assertCountEqual([row["serial_no"] for row in rows if row["indent"] == 0], serials)
 		self.assertEqual(len(serials), 2)
+		self.assertTrue(all(row["is_estimated"] for row in rows if row["indent"] == 0))
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_consumption_is_traced_to_the_finished_goods_made_after_it(self):
