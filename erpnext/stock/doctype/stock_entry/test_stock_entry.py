@@ -7337,6 +7337,7 @@ class TestStockEntryCoverage(ERPNextTestSuite):
 		)
 		rm_item = make_item("Default Warehouse RM", properties={"is_stock_item": 1}).name
 		bom = make_bom(item=fg_item.name, quantity=1, raw_materials=[rm_item])
+		fg_item.reload()  # the BOM sets itself as the item's default
 
 		for item_default, expected_warehouse in (
 			(None, group_warehouse),
