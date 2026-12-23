@@ -1385,12 +1385,18 @@ class Item(Document):
 			)
 
 	def _get_linked_submitted_documents(self, changed_fields: list[str]) -> dict[str, str] | None:
+		if linked_doc := frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"item_code": self.name, "is_cancelled": 0},
+			["voucher_no as docname", "voucher_type as doctype"],
+			as_dict=True,
+		):
+			return linked_doc
+
 		linked_doctypes = [
 			"Delivery Note Item",
-			"Sales Invoice Item",
 			"POS Invoice Item",
 			"Purchase Receipt Item",
-			"Purchase Invoice Item",
 			"Stock Entry Detail",
 			"Stock Reconciliation Item",
 		]
@@ -1399,6 +1405,7 @@ class Item(Document):
 		# because reserved_qty, ordered_qty and requested_qty updated from these doctypes
 		if "is_stock_item" in changed_fields:
 			linked_doctypes += [
+				"Purchase Invoice Item",
 				"Sales Order Item",
 				"Purchase Order Item",
 				"Material Request Item",
@@ -1406,10 +1413,6 @@ class Item(Document):
 				"Product Bundle",
 				"BOM",
 			]
-
-		stock_impact_only_doctypes = {"Sales Invoice Item"}
-		if "is_stock_item" not in changed_fields:
-			stock_impact_only_doctypes.add("Purchase Invoice Item")
 
 		for doctype in linked_doctypes:
 			filters = {"item_code": self.name, "docstatus": 1}
@@ -1424,16 +1427,6 @@ class Item(Document):
 
 				if linked_doc := frappe.db.get_value(doctype, filters, fieldname, as_dict=True):
 					return linked_doc.update({"doctype": doctype})
-
-			elif doctype in stock_impact_only_doctypes:
-				# If Invoice has Stock impact, only then consider it.
-				if linked_doc := frappe.db.get_value(
-					"Stock Ledger Entry",
-					{"item_code": self.name, "is_cancelled": 0},
-					["voucher_no as docname", "voucher_type as doctype"],
-					as_dict=True,
-				):
-					return linked_doc
 
 			elif linked_doc := frappe.db.get_value(
 				doctype,
