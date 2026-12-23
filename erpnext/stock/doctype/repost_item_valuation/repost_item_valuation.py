@@ -1140,9 +1140,11 @@ def run_parallel_reposting():
 	if not in_configured_timeslot():
 		return
 
-	no_of_parallel_reposting = (
-		frappe.db.get_single_value("Stock Reposting Settings", "no_of_parallel_reposting") or 4
+	no_of_parallel_reposting = cint(
+		frappe.db.get_single_value("Stock Reposting Settings", "no_of_parallel_reposting")
 	)
+	if no_of_parallel_reposting < 1:
+		no_of_parallel_reposting = 4
 
 	riv_entries = get_repost_item_valuation_entries(limit=no_of_parallel_reposting * 100)
 	entries_in_progress = get_entries_with_active_jobs()
