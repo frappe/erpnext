@@ -424,11 +424,15 @@ def get_gl_entries(docname):
 	closing_account_gle = []
 
 	for dimensions, account_balances in pl_dimension_wise_acc_balance.items():
-		for acc, balances in account_balances.items():
-			balance_in_company_currency = flt(balances.debit) - flt(balances.credit)
-			if balance_in_company_currency:
-				pl_accounts_reverse_gle.append(get_gle_for_pl_account(pcv, acc, balances, dimensions))
+		pl_entries = [
+			get_gle_for_pl_account(pcv, acc, balances, dimensions)
+			for acc, balances in account_balances.items()
+			if acc != "balances" and has_balance(balances)
+		]
+		if not pl_entries:
+			continue
 
+		pl_accounts_reverse_gle.extend(pl_entries)
 		closing_account_gle.append(get_gle_for_closing_account(pcv, account_balances["balances"], dimensions))
 
 	return pl_accounts_reverse_gle, closing_account_gle
