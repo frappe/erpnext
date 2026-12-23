@@ -104,7 +104,8 @@ def auto_create_fiscal_year():
 
 	# Skipped auto-creating Short Year, as it has very rare use case.
 	# Reference: https://www.irs.gov/businesses/small-businesses-self-employed/tax-years (US)
-	follow_up_date = add_days(getdate(), days=3)
+	today = getdate()
+	follow_up_date = add_days(today, days=3)
 	fiscal_year = (
 		frappe.qb.from_(fy)
 		.select(fy.name, fy.year_end_date)
@@ -119,18 +120,26 @@ def auto_create_fiscal_year():
 	for d in fiscal_year:
 		year_start_date = add_days(d.year_end_date, 1)
 		year_end_date = add_days(add_years(year_start_date, 1), -1)
+		# Catch up on missed runs, but do not backfill years that are already over.
+		if year_end_date < today:
+			continue
+
 		start_year = cstr(year_start_date.year)
 		end_year = cstr(year_end_date.year)
 		year = start_year if start_year == end_year else (start_year + "-" + end_year)
 		if year in existing_years:
 			continue
 
+		current_fy = frappe.get_doc("Fiscal Year", d.name)
+		# `validate_overlap` allows a global year next to company-specific ones. Do not add a
+		# global year that no company needs, e.g. when the next year exists under another name.
+		if not current_fy.companies and all_companies_have_fiscal_year(year_start_date, year_end_date):
+			continue
+
 		# savepoint so a duplicate-year INSERT (Fiscal Year autoname=field:year) that aborts the
 		# statement doesn't poison the whole scheduler transaction on Postgres and kill the next iteration
 		frappe.db.savepoint("auto_create_fiscal_year")
 		try:
-			current_fy = frappe.get_doc("Fiscal Year", d.name)
-
 			new_fy = frappe.new_doc("Fiscal Year")
 			new_fy.disabled = cint(current_fy.disabled)
 
@@ -147,6 +156,29 @@ def auto_create_fiscal_year():
 			existing_years.add(year)
 		except frappe.NameError:
 			frappe.db.rollback(save_point="auto_create_fiscal_year")
+
+
+def all_companies_have_fiscal_year(year_start_date, year_end_date):
+	"""Check if each company has an enabled company-specific Fiscal Year that covers the given period."""
+	companies = set(frappe.get_all("Company", pluck="name"))
+	if not companies:
+		return False
+
+	fy = frappe.qb.DocType("Fiscal Year")
+	fy_company = frappe.qb.DocType("Fiscal Year Company")
+	covered_companies = (
+		frappe.qb.from_(fy)
+		.inner_join(fy_company)
+		.on(fy_company.parent == fy.name)
+		.select(fy_company.company)
+		.distinct()
+		.where(
+			(fy.disabled == 0) & (fy.year_start_date <= year_start_date) & (fy.year_end_date >= year_end_date)
+		)
+		.run(pluck=True)
+	)
+
+	return companies.issubset(covered_companies)
 
 
 def get_from_and_to_date(fiscal_year):
