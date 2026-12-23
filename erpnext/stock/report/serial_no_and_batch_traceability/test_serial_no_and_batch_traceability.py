@@ -1106,6 +1106,36 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		self.assertEqual(sorted(row["batch_no"] for row in rows if row["indent"] == 0), sorted(fg_batches))
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_later_consumption_is_not_shared_with_earlier_production(self):
+		raw, fg = self.make_batch_item("TRLCR"), self.make_batch_item("TLCFG")
+		for qty in (2, 1, 1):
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=qty, rate=100)
+		order = self.make_work_order(fg, [(raw, 1)], qty=4)
+		self.make_work_order_entry(order, "Material Consumption for Manufacture", 2)
+		self.make_work_order_entry(order, "Manufacture", 2)
+		late = self.make_work_order_entry(order, "Material Consumption for Manufacture", 1)
+		output = self.make_work_order_entry(order, "Manufacture", 2)
+
+		batch = self.get_batch(late, 0)
+		rows = self.get_traced_rows(fg, self.get_fg_batch(output), "Backward")
+		self.assertEqual([row["qty"] for row in rows if row["batch_no"] == batch], [1])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_consumed_batch_reaches_each_finished_serial(self):
+		raw, fg = self.make_batch_item("TLCSR"), self.make_fg_item()
+		first = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=1, rate=100), 0
+		)
+		make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=1, rate=100)
+		order = self.make_work_order(fg, [(raw, 1)], qty=2)
+		self.make_work_order_entry(order, "Material Consumption for Manufacture", 2)
+		output = self.make_work_order_entry(order, "Manufacture", 2)
+		serials = [row.value for row in get_fg_values(output.name)]
+		rows = self.get_traced_rows(raw, first, "Forward")
+		self.assertCountEqual([row["serial_no"] for row in rows if row["indent"] == 0], serials)
+		self.assertEqual(len(serials), 2)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_consumption_is_traced_to_the_finished_goods_made_after_it(self):
 		raw, finished_good = self.make_batch_item("TRCA"), self.make_batch_item("TRCB")
 		yesterday = add_days(today(), -1)
