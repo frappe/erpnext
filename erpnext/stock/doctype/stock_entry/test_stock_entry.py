@@ -4175,6 +4175,46 @@ class TestStockEntry(ERPNextTestSuite):
 		)
 		self.assertRaisesRegex(frappe.ValidationError, "is disabled", issue.submit)
 
+	def test_transfer_of_blank_serial_batch_fields_without_numbering_series(self):
+		from erpnext.stock.doctype.batch.batch import make_batch
+
+		batch_item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1}).name
+		serial_item = make_item(properties={"is_stock_item": 1, "has_serial_no": 1}).name
+		batch_no = make_batch(frappe._dict(item=batch_item, batch_id=frappe.generate_hash()))
+
+		for item_code, fields in (
+			(batch_item, {"batch_no": batch_no}),
+			(serial_item, {"serial_no": frappe.generate_hash()}),
+		):
+			with self.subTest(fields=list(fields)):
+				make_stock_entry(
+					item_code=item_code,
+					qty=1,
+					basic_rate=100,
+					to_warehouse="_Test Warehouse - _TC",
+					use_serial_batch_fields=1,
+					**fields,
+				)
+				transfer = make_stock_entry(
+					item_code=item_code,
+					qty=1,
+					from_warehouse="_Test Warehouse - _TC",
+					to_warehouse="_Test Warehouse 1 - _TC",
+					use_serial_batch_fields=1,
+				)
+				entries = frappe.get_all(
+					"Serial and Batch Entry",
+					filters={"voucher_no": transfer.name},
+					fields=["warehouse", "qty", "batch_no", "serial_no"],
+					order_by="qty",
+				)
+				self.assertEqual(
+					[(d.warehouse, d.qty) for d in entries],
+					[("_Test Warehouse - _TC", -1), ("_Test Warehouse 1 - _TC", 1)],
+				)
+				self.assertEqual(entries[0].batch_no, entries[1].batch_no)
+				self.assertEqual(entries[0].serial_no, entries[1].serial_no)
+
 	def test_negative_stock_reco(self):
 		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 0)
 
