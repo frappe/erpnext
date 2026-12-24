@@ -5,6 +5,7 @@ import frappe
 from frappe.core.doctype.user_permission.test_user_permission import create_user
 from frappe.core.doctype.user_permission.user_permission import add_user_permissions
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+from frappe.desk.search import search_widget
 from frappe.permissions import add_user_permission
 from frappe.share import add as add_share
 
@@ -246,19 +247,52 @@ class TestQueries(unittest.TestCase):
 		self.assertGreaterEqual(len(wh), 1)
 
 	def test_warehouse_query_shows_stock_only_with_bin_permission(self):
+		self.addCleanup(frappe.db.rollback)
 		query = add_default_params(queries.warehouse_query, "Warehouse")
 		stock_user = create_user("warehouse_query_stock_user@example.com", "Stock User")
 		website_manager = create_user("warehouse_query_website_manager@example.com", "Website Manager")
 
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=10)
+
 		with as_user(stock_user.name):
-			rows = query(txt="_Test Warehouse - _TC", filters=[])
-			self.assertTrue(rows)
-			self.assertTrue(all(row[1].startswith("Actual Qty : ") for row in rows))
+			rows = dict(query(txt="_Test Warehouse", filters=[["Bin", "item_code", "=", item]], page_len=500))
+			self.assertTrue(rows["_Test Warehouse - _TC"].startswith("Actual Qty : 5"))
+			self.assertIsNone(rows["_Test Warehouse 1 - _TC"])
 
 		with as_user(website_manager.name):
 			rows = query(txt="_Test Warehouse - _TC", filters=[])
 			self.assert_nested_in("_Test Warehouse - _TC", rows)
 			self.assertTrue(all(len(row) == 1 for row in rows))
+
+	def test_warehouse_query_hides_stock_of_restricted_warehouses(self):
+		self.addCleanup(frappe.db.rollback)
+		for allow, for_value, hidden_warehouse in (
+			("Warehouse", "_Test Warehouse - _TC", "_Test Warehouse 1 - _TC"),
+			("Company", "_Test Company", "_Test Warehouse 2 - _TC1"),
+		):
+			with self.subTest(allow=allow):
+				item = make_item(properties={"is_stock_item": 1}).name
+				make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=10)
+				make_stock_entry(item_code=item, target=hidden_warehouse, qty=10, basic_rate=10)
+				stock_user = create_user(f"warehouse_query_{allow.lower()}_user@example.com", "Stock User")
+				add_user_permission(allow, for_value, stock_user.name)
+
+				with as_user(stock_user.name):
+					rows = search_widget(
+						doctype="Warehouse",
+						txt="_Test Warehouse",
+						query="erpnext.controllers.queries.warehouse_query",
+						filters=[["Bin", "item_code", "=", item]],
+						page_length=500,
+						reference_doctype="Material Request",
+						link_fieldname="set_from_warehouse",
+						ignore_user_permissions=True,
+					)
+
+				self.assertEqual(rows[0][0], "_Test Warehouse - _TC")
+				self.assertTrue(rows[0][1].startswith("Actual Qty : 5"))
+				self.assertIsNone(dict(rows)[hidden_warehouse])
 
 	def test_get_delivery_notes_to_be_billed_skips_fully_returned(self):
 		from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_return
