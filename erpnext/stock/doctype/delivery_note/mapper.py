@@ -21,6 +21,7 @@ from erpnext.controllers.mapper import get_qty_already_mapped
 from erpnext.controllers.sales_and_purchase_return import get_returned_serial_nos
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import clear_inapplicable_terms
 from erpnext.stock.doctype.delivery_note.services.billing_status import get_creditable_qty
+from erpnext.stock.doctype.inventory_dimension.inventory_dimension import set_transit_dimensions
 from erpnext.stock.serial_batch_bundle import get_serial_batch_list_from_item
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 
@@ -634,6 +635,7 @@ def make_inter_company_transaction(doctype: str, source_name: str, target_doc=No
 		if (source.get("serial_no") or source.get("batch_no")) and not source.get("serial_and_batch_bundle"):
 			target.set("use_serial_batch_fields", 1)
 
+		set_transit_dimensions(source, target)
 		clear_item_tax_template_of_other_company(target, details.get("company"))
 
 	bundle_rows = {d.parent_detail_docname: d for d in source_doc.get("packed_items") or []}
@@ -749,6 +751,8 @@ def get_component_receipt_map(bundle_rows: dict, mapped_qty_map: dict | None = N
 		target.rate = flt(source.incoming_rate)
 		if source.get("use_serial_batch_fields") or source.get("serial_no") or source.get("batch_no"):
 			target.set("use_serial_batch_fields", 1)
+
+		set_transit_dimensions(source, target)
 
 	return {
 		"doctype": "Purchase Receipt Item",
