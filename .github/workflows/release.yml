@@ -11,7 +11,7 @@ jobs:
       contents: read
       id-token: write
     outputs:
-      published: ${{ steps.new-release.outputs.published }}
+      published: ${{ steps.release.outputs.published }}
     concurrency:
       group: release-${{ github.ref_name }}
     steps:
@@ -37,6 +37,7 @@ jobs:
           permission-issues: write
           permission-pull-requests: write
       - name: Create Release
+        id: release
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -44,7 +45,12 @@ jobs:
           GIT_AUTHOR_EMAIL: "373053313+erpnext-release-bot[bot]@users.noreply.github.com"
           GIT_COMMITTER_NAME: "erpnext-release-bot[bot]"
           GIT_COMMITTER_EMAIL: "373053313+erpnext-release-bot[bot]@users.noreply.github.com"
-        run: .github/release/node_modules/.bin/semantic-release
+        run: |
+          last_tag() { git describe --tags --abbrev=0 --match 'v*'; }
+          before=$(last_tag)
+          .github/release/node_modules/.bin/semantic-release
+          # The run started by the bump commit makes no new tag, so it does not start a second Docker build
+          if [ "$(last_tag)" != "$before" ]; then echo "published=true" >> "$GITHUB_OUTPUT"; fi
       - name: Comment on released pull requests
         continue-on-error: true
         env:
@@ -65,11 +71,6 @@ jobs:
                 gh api "repos/$GITHUB_REPOSITORY/issues/$pr/labels" -f "labels[]=released" > /dev/null
                 sleep 2
               done
-      # The bump commit starts this workflow again, so check that this run made the release
-      - name: Check for a new release
-        id: new-release
-        run: |
-          if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then echo "published=true" >> "$GITHUB_OUTPUT"; fi
 
   docker:
     name: Start Docker build
