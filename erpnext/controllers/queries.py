@@ -7,6 +7,7 @@ from collections import OrderedDict, defaultdict
 
 import frappe
 from frappe import _, qb
+from frappe.permissions import get_allowed_docs_for_doctype, get_user_permissions
 from frappe.query_builder import Case, Criterion, DocType
 from frappe.query_builder.functions import (
 	Cast_,
@@ -1161,12 +1162,19 @@ def warehouse_query(doctype: str, txt: str, searchfield: str, start: int, page_l
 	)
 
 	if frappe.has_permission("Bin", "read"):
+		actual_qty = Concat("Actual Qty", " : ", IfNull(Round(bin_dt.actual_qty, 2), 0))
+
+		# The link field may ignore user permissions, so hide the stock of warehouses the user can't see
+		warehouse_permissions = get_user_permissions(frappe.session.user).get("Warehouse", [])
+		if permitted_warehouses := get_allowed_docs_for_doctype(warehouse_permissions, "Bin"):
+			is_permitted = wh.name.isin(permitted_warehouses)
+			join_condition &= is_permitted
+			actual_qty = Case().when(is_permitted, actual_qty)
+
 		query = (
 			query.left_join(bin_dt)
 			.on(join_condition)
-			.select(
-				Concat("Actual Qty", " : ", IfNull(Round(bin_dt.actual_qty, 2), 0)).as_("actual_qty"),
-			)
+			.select(actual_qty.as_("actual_qty"))
 			.orderby(IfNull(bin_dt.actual_qty, 0), order=Order.desc)
 		)
 
