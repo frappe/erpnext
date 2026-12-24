@@ -11226,7 +11226,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		receipt.submit()
 		return receipt
 
-	def make_receipt_from_usd_invoice(self, receipt_conversion_rate):
+	def make_receipt_from_usd_invoice(self, receipt_conversion_rate, receipt_row=None):
 		"""Receipt at another exchange rate from a USD invoice of 3 @ 10.33 at 85.37."""
 		from erpnext.accounts.doctype.purchase_invoice.mapper import make_purchase_receipt as make_receipt
 		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
@@ -11241,7 +11241,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			warehouse="Stores - TCP1",
 			cost_center="Main - TCP1",
 			expense_account="Stock Received But Not Billed - TCP1",
-			item_code=make_item(properties={"is_stock_item": 1}).name,
+			item_code=make_item(
+				properties={"is_stock_item": 1, "uoms": [{"uom": "Box", "conversion_factor": 3}]}
+			).name,
 			do_not_save=True,
 		)
 		pi.credit_to = "_Test Payable USD - TCP1"
@@ -11249,6 +11251,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		pr = frappe.get_doc(make_receipt(pi.name))
 		pr.conversion_rate = receipt_conversion_rate
+		pr.items[0].update(receipt_row or {})
 		pr.submit()
 		return pr
 
@@ -11268,6 +11271,17 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		for entry in gl_entries:
 			self.assertEqual(entry.debit, entry.debit_in_account_currency)
 			self.assertEqual(entry.credit, entry.credit_in_account_currency)
+
+	def test_receipt_in_another_uom_than_its_invoice_books_exchange_difference(self):
+		pr = self.make_receipt_from_usd_invoice(
+			83.11, {"uom": "Box", "conversion_factor": 3, "qty": 1, "received_qty": 1, "rate": 30.99}
+		)
+
+		gain_loss_account = get_default_account(pr.company, EXCHANGE_GAIN_LOSS)
+		difference = frappe.db.get_value(
+			"GL Entry", {"voucher_no": pr.name, "account": gain_loss_account, "is_cancelled": 0}, "debit"
+		)
+		self.assertEqual(difference, 70.04)
 
 	def test_moving_average_purchase_return_leaves_no_negative_stock_value(self):
 		"""A purchase return at a rate above the moving average takes out at most what is in stock."""
@@ -11367,13 +11381,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		pr = self.make_receipt_from_usd_invoice(83.11)
 		pr_return = make_purchase_return(pr.name)
-		if return_row:
-			item = frappe.get_doc("Item", pr.items[0].item_code)
-			item.append(
-				"uoms", {"uom": return_row["uom"], "conversion_factor": return_row["conversion_factor"]}
-			)
-			item.save()
-			pr_return.items[0].update(return_row)
+		pr_return.items[0].update(return_row or {})
 		pr_return.submit()
 
 		gain_loss_account = get_default_account(pr.company, EXCHANGE_GAIN_LOSS)
