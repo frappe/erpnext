@@ -1736,6 +1736,20 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": 0}
 	)
+	def test_receipt_invoice_with_a_rounded_rate_bills_the_order_in_full(self):
+		for order_rate, receipt_rate in ((10, 0.83), (20, 1.67)):
+			with self.subTest(order_rate=order_rate):
+				po = make_order_in_boxes(qty=2, rate=order_rate)
+				for posting_time in ("08:00", "10:00"):
+					pr = make_receipt_in_stock_uom(po.name, 12, receipt_rate, posting_time)
+					make_purchase_invoice(pr.name).submit()
+
+				po.reload()
+				self.assertEqual((po.per_billed, po.items[0].billed_amt), (100, order_rate * 2))
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": 0}
+	)
 	def test_order_invoice_bills_part_of_a_receipt_with_a_low_rate(self):
 		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 
