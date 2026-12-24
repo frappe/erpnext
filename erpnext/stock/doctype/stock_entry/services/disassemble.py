@@ -358,20 +358,40 @@ class DisassembleStockEntry(BaseStockEntry):
 		progress = self.get_progress(
 			SE.work_order == self.doc.work_order, SED.ste_detail, flt(work_order.produced_qty)
 		)
-		materials = defaultdict(list)
-		for row in self.get_consumption_rows():
+		received = Case().when(SED.t_warehouse != "", SED.item_code)
+		returned_qty = self.get_progress(
+			SE.work_order == self.doc.work_order, received, flt(work_order.produced_qty)
+		).moved_qty
+		manufacture_return_qty = self.get_manufacture_return_qty()
+
+		materials = defaultdict(lambda: frappe._dict(rows=[], own_rows=[]))
+		for row in self.get_consumed_rows():
 			row.rest = max(flt(row.transfer_qty) - progress.moved_qty.get(row.name, 0), 0)
-			materials[row.item_code].append(row)
+			material = materials[row.item_code]
+			(material.rows if row.purpose == CONSUMPTION else material.own_rows).append(row)
 
 		return_qty = {}
-		for rows in materials.values():
-			used_qty = sum(flt(row.transfer_qty) for row in rows) * self.get_used_share(rows, work_order)
-			returned_qty = sum(flt(row.transfer_qty) - row.rest for row in rows)
-			due_qty = used_qty * progress.share_to_date - returned_qty
-			return_qty.update(self.share_over_rows(due_qty, rows))
+		for item_code, material in materials.items():
+			used_qty = sum(flt(row.transfer_qty) for row in material.rows)
+			used_qty *= self.get_used_share(material, work_order)
+			used_qty += sum(flt(row.transfer_qty) for row in material.own_rows)
+			due_qty = used_qty * progress.share_to_date - returned_qty.get(item_code, 0)
+			return_qty.update(
+				self.share_over_rows(due_qty - manufacture_return_qty[item_code], material.rows)
+			)
 		return return_qty
 
-	def get_consumption_rows(self) -> list[frappe._dict]:
+	def get_manufacture_return_qty(self) -> dict[str, float]:
+		"""Stock qty that this disassembly returns from the rows of Manufacture entries, by item."""
+		progress = self.get_disassembly_progress(self.get_source_fg_qty())
+		return_qty = defaultdict(float)
+		for row in self.get_items_from_manufacture_stock_entry():
+			if row.s_warehouse and row.parent not in self.consumption_entries:
+				return_qty[row.item_code] += self.get_component_stock_qty(row, progress)
+		return return_qty
+
+	def get_consumed_rows(self) -> list[frappe._dict]:
+		"""Raw material rows of the consumption and Manufacture entries of the Work Order."""
 		SE = frappe.qb.DocType("Stock Entry")
 		SED = frappe.qb.DocType("Stock Entry Detail")
 		return (
@@ -387,22 +407,38 @@ class DisassembleStockEntry(BaseStockEntry):
 				SED.stock_uom,
 				SED.conversion_factor,
 				SED.transfer_qty,
+				SE.purpose,
 				SE.fg_completed_qty,
 			)
-			.where(SE.name.isin(self.consumption_entries))
+			.where(
+				(SE.work_order == self.doc.work_order)
+				& (SE.docstatus == 1)
+				& SE.purpose.isin([CONSUMPTION, "Manufacture"])
+				& (SED.s_warehouse != "")
+			)
 			.orderby(SE.creation, SE.name, SED.idx)
 			.run(as_dict=True)
 		)
 
-	def get_used_share(self, rows, work_order) -> float:
-		"""Share of a consumed material that the finished goods made so far used. The rest was consumed
-		ahead, unless the finished goods take their cost from these entries and so carry all of it."""
-		if self.doc.is_rm_cost_from_consumption_entries():
+	def get_used_share(self, material, work_order) -> float:
+		"""Share of the material in the consumption entries that the finished goods made so far used. The
+		rest was consumed ahead, unless they take their cost from these entries and so carry all of it."""
+		if not material.own_rows and self.doc.is_rm_cost_from_consumption_entries():
 			return 1
 
+		covered_qty = min(sum(self.get_fg_qty_by_entry(material.rows)), flt(work_order.qty))
+		if not covered_qty:
+			return 1
+
+		# finished goods whose own entry held the material did not use these, if the order has room for both
+		room = max(flt(work_order.qty) - covered_qty, 0)
+		own_qty = min(sum(self.get_fg_qty_by_entry(material.own_rows)), room)
 		processed_qty = flt(work_order.produced_qty) + flt(work_order.process_loss_qty)
-		consumed_for_qty = sum({row.parent: flt(row.fg_completed_qty) for row in rows}.values())
-		return processed_qty / max(processed_qty, min(consumed_for_qty, flt(work_order.qty)))
+		return min(max((processed_qty - own_qty) / covered_qty, 0), 1)
+
+	@staticmethod
+	def get_fg_qty_by_entry(rows) -> list[float]:
+		return list({row.parent: flt(row.fg_completed_qty) for row in rows}.values())
 
 	def share_over_rows(self, due_qty, rows) -> dict[str, float]:
 		"""Share a qty over the rows by what each still holds. What a row cannot return because of
