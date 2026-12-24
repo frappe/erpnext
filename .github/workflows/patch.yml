@@ -47,7 +47,7 @@ jobs:
 
     steps:
       - name: Clone
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Check for valid Python & Merge Conflicts
         run: |
@@ -69,7 +69,7 @@ jobs:
       # it from the GitHub release every run.
       - name: Cache erpnext v14 backup
         id: cache-v14
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: /tmp/erpnext-v14.sql.gz
           key: erpnext-v14-sql-gz
