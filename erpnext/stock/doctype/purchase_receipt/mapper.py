@@ -16,7 +16,7 @@ from erpnext.controllers.mapper import get_qty_already_mapped
 from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_transaction
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 	get_item_wise_returned_qty,
-	get_qty_in_source_uom,
+	get_qty_in_source_uom_query,
 )
 from erpnext.stock.serial_batch_bundle import (
 	SerialBatchCreation,
@@ -37,7 +37,7 @@ def get_invoiced_qty_map(purchase_receipt: str) -> dict:
 		.on(pi.name == pi_item.parent)
 		.inner_join(pr_item)
 		.on(pr_item.name == pi_item.pr_detail)
-		.select(pi_item.pr_detail, Sum(get_qty_in_source_uom(pi_item, pr_item.conversion_factor)).as_("qty"))
+		.select(pi_item.pr_detail, Sum(get_qty_in_source_uom_query(pi_item, pr_item)).as_("qty"))
 		.where(
 			(pi_item.purchase_receipt == purchase_receipt)
 			& (pi_item.docstatus == 1)

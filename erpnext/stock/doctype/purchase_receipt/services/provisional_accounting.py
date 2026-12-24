@@ -10,7 +10,10 @@ from frappe.utils import cint, flt
 
 from erpnext.accounts.default_accounts import PROVISIONAL, get_default_account
 from erpnext.accounts.utils import get_account_currency
-from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_qty_in_source_uom
+from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+	get_qty_in_source_uom,
+	get_qty_in_source_uom_query,
+)
 
 
 class ProvisionalAccountingService:
@@ -99,7 +102,7 @@ def get_order_billing_provisional_reversals(invoice) -> dict:
 		if not rows:
 			continue
 
-		qty = get_qty_in_source_uom(item, rows[0].order_conversion_factor)
+		qty = get_qty_in_source_uom(item, rows[0].order_uom, rows[0].order_conversion_factor)
 		if qty < 0:
 			allocations = release_receipt_rows(rows, unreversed_qty, -qty)
 			factor = get_restore_factor(item, qty, allocations, posted, factors[item.po_detail])
@@ -186,7 +189,8 @@ def get_own_receipt_row_reversals(invoice, receipt_rows) -> dict:
 			continue
 
 		po_detail, row = rows[item.pr_detail]
-		amount = min(get_qty_in_source_uom(item, row.conversion_factor), flt(row.qty)) * get_unit_amount(row)
+		qty = min(get_qty_in_source_uom(item, row.uom, row.conversion_factor), flt(row.qty))
+		amount = qty * get_unit_amount(row)
 		reversals[po_detail] = flt(reversals.get(po_detail)) + amount
 
 	return reversals
@@ -255,10 +259,12 @@ def get_provisional_receipt_rows(company, po_details) -> dict:
 			pr_item.name,
 			pr_item.purchase_order_item,
 			pr_item.qty,
+			pr_item.uom,
 			pr_item.conversion_factor,
 			pr_item.rate,
 			pr_item.provisional_expense_account,
 			pr.conversion_rate,
+			order_item.uom.as_("order_uom"),
 			order_item.conversion_factor.as_("order_conversion_factor"),
 		)
 		.where((pr_item.purchase_order_item.isin(po_details)) & (pr.docstatus == 1) & (pr.is_return == 0))
@@ -327,9 +333,7 @@ def get_returned_receipt_qty(names) -> dict:
 		.on(pr.name == pr_item.parent)
 		.join(receipt_item)
 		.on(receipt_item.name == pr_item.purchase_receipt_item)
-		.select(
-			pr_item.purchase_receipt_item, Sum(get_qty_in_source_uom(pr_item, receipt_item.conversion_factor))
-		)
+		.select(pr_item.purchase_receipt_item, Sum(get_qty_in_source_uom_query(pr_item, receipt_item)))
 		.where((pr_item.purchase_receipt_item.isin(names)) & (pr.docstatus == 1) & (pr.is_return == 1))
 		.groupby(pr_item.purchase_receipt_item)
 		.run()
@@ -348,7 +352,7 @@ def get_invoiced_qty(fieldname, names, invoice=None) -> dict:
 		.on(pi.name == pi_item.parent)
 		.join(source_item)
 		.on(source_item.name == pi_item[fieldname])
-		.select(pi_item[fieldname], Sum(get_qty_in_source_uom(pi_item, source_item.conversion_factor)))
+		.select(pi_item[fieldname], Sum(get_qty_in_source_uom_query(pi_item, source_item)))
 		.where((pi_item[fieldname].isin(names)) & (pi.docstatus == 1))
 		.groupby(pi_item[fieldname])
 	)

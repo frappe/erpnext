@@ -164,9 +164,18 @@ def is_rejected_qty_billed() -> bool:
 	)
 
 
-def get_qty_in_source_uom(row, source_conversion_factor):
-	"""Qty of a document row or query table in the UOM of its source row; a return can be in another UOM."""
-	return row.qty * row.conversion_factor / source_conversion_factor
+def get_qty_in_source_uom(row, source_uom: str, source_conversion_factor: float) -> float:
+	"""Qty of a row in the UOM of its source row; a return can be in another UOM."""
+	if row.uom == source_uom:
+		return flt(row.qty)
+
+	return flt(row.qty) * flt(row.conversion_factor) / flt(source_conversion_factor)
+
+
+def get_qty_in_source_uom_query(table, source_table):
+	"""get_qty_in_source_uom for query tables."""
+	converted_qty = table.qty * table.conversion_factor / source_table.conversion_factor
+	return Case().when(table.uom == source_table.uom, table.qty).else_(converted_qty)
 
 
 def get_purchase_receipts_against_po_details(po_details: list) -> list[dict]:
@@ -244,9 +253,7 @@ def get_billed_amount_against_po(po_items: list) -> dict:
 		.on(purchase_order_item.name == purchase_invoice_item.po_detail)
 		.select(
 			fn.Sum(purchase_invoice_item.amount).as_("billed_amt"),
-			fn.Sum(get_qty_in_source_uom(purchase_invoice_item, purchase_order_item.conversion_factor)).as_(
-				"qty"
-			),
+			fn.Sum(get_qty_in_source_uom_query(purchase_invoice_item, purchase_order_item)).as_("qty"),
 			purchase_invoice_item.po_detail,
 		)
 		.where(
@@ -275,10 +282,7 @@ def update_billing_percentage(
 	Repair patches turn off `validate_over_billing`, so receipts billed over their allowance do not stop them."""
 	items = get_items_to_bill(pr_doc)
 	if billing_data is None and is_billed_by_qty():
-		billing_data = get_receipt_billing_data(
-			pr_doc.items,
-			is_rejected_qty_billed(),
-		)
+		billing_data = get_receipt_billing_data(pr_doc.items, is_rejected_qty_billed())
 
 	percent_billed = get_percent_billed(pr_doc, billing_data, validate_over_billing)
 	precision = pr_doc.precision("per_billed")
@@ -500,7 +504,7 @@ def get_po_invoices(po_details: list) -> dict:
 		.select(
 			purchase_invoice_item.name,
 			purchase_invoice_item.po_detail,
-			get_qty_in_source_uom(purchase_invoice_item, purchase_order_item.conversion_factor).as_("qty"),
+			get_qty_in_source_uom_query(purchase_invoice_item, purchase_order_item).as_("qty"),
 			purchase_invoice_item.base_net_amount,
 			purchase_invoice_item.purchase_invoice_item,
 			purchase_invoice.is_return,
@@ -624,7 +628,7 @@ def get_billed_qty_amount_against_purchase_receipt(pr_names: list) -> dict:
 	table = frappe.qb.DocType("Purchase Invoice Item")
 	receipt_item = frappe.qb.DocType("Purchase Receipt Item")
 	is_debit_note = is_invoice_debit_note(parent_table, table)
-	qty = get_qty_in_source_uom(table, receipt_item.conversion_factor)
+	qty = get_qty_in_source_uom_query(table, receipt_item)
 	query = (
 		frappe.qb.from_(parent_table)
 		.inner_join(table)
