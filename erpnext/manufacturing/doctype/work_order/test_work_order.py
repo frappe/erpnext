@@ -4639,6 +4639,32 @@ class TestWorkOrder(ERPNextTestSuite):
 			"get_rm_cost_from_consumption_entry": 0,
 		},
 	)
+	def test_disassembly_returns_own_material_of_the_manufacture_entry_first(self):
+		# 5 made from the material of their own Manufacture entry, the other 5 from a consumption entry
+		work_order = make_transferred_consumption_work_order()
+		manufacture = frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 5)).submit()
+		consumption = frappe.get_doc(
+			make_stock_entry(work_order.name, "Material Consumption for Manufacture", 5)
+		).submit()
+
+		for source in (manufacture, consumption):
+			disassembly = frappe.get_doc(make_stock_entry(work_order.name, "Disassemble", 5)).submit()
+			returned = {
+				row.against_stock_entry: row.qty for row in disassembly.items if not row.is_finished_item
+			}
+			self.assertEqual(returned, {source.name: 10})
+			self.assertEqual(disassembly.total_incoming_value, disassembly.total_outgoing_value)
+			if source == manufacture:
+				make_manufacture_entry_without_materials(work_order, 5)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{
+			"backflush_raw_materials_based_on": "BOM",
+			"material_consumption": 1,
+			"get_rm_cost_from_consumption_entry": 0,
+		},
+	)
 	def test_disassembly_returns_whole_units_of_several_consumption_entries(self):
 		work_order = make_transferred_consumption_work_order(rm_properties={"stock_uom": "Nos"})
 		for _ in range(5):
