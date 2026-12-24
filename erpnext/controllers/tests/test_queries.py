@@ -225,8 +225,29 @@ class TestQueries(ERPNextTestSuite):
 		with self.set_user(website_manager.name), self.assertRaises(frappe.PermissionError):
 			query(filters={"company": "_Test Company"})
 
-<<<<<<< HEAD
-=======
+	def test_warehouse_address_query_requires_warehouse_read_permission(self):
+		address = frappe.get_doc(
+			{
+				"doctype": "Address",
+				"address_title": "Riverside Depot",
+				"address_type": "Shipping",
+				"address_line1": "12 River Road",
+				"city": "Pune",
+				"country": "India",
+				"links": [{"link_doctype": "Warehouse", "link_name": "Stores - _TC"}],
+			}
+		).insert()
+
+		query = add_default_params(queries.get_warehouse_address, "Address")
+		stock_user = create_user("warehouse_address_stock_user@example.com", "Stock User")
+		website_manager = create_user("warehouse_address_website_manager@example.com", "Website Manager")
+
+		with self.set_user(stock_user.name):
+			self.assertEqual(query(filters={"warehouse": "Stores - _TC"}), [[address.name]])
+
+		with self.set_user(website_manager.name), self.assertRaises(frappe.PermissionError):
+			query(filters={"warehouse": "Stores - _TC"})
+
 	def test_warehouse_query(self):
 		query = add_default_params(queries.warehouse_query, "Account")
 
@@ -278,64 +299,6 @@ class TestQueries(ERPNextTestSuite):
 				self.assertEqual(rows[0][0], "_Test Warehouse - _TC")
 				self.assertTrue(rows[0][1].startswith("Actual Qty : 5"))
 				self.assertIsNone(dict(rows)[hidden_warehouse])
-
-	def test_get_batch_numbers_query(self):
-		# converted from raw SQL to query builder; assert it executes on both engines
-		query = add_default_params(queries.get_batch_numbers, "Batch")
-		self.assertIsInstance(query(txt="", filters={}), list | tuple)
-
-	def test_get_purchase_receipts_query(self):
-		query = add_default_params(queries.get_purchase_receipts, "Purchase Receipt")
-		self.assertIsInstance(query(txt="", filters={}), list | tuple)
-
-	def test_get_purchase_invoices_query(self):
-		query = add_default_params(queries.get_purchase_invoices, "Purchase Invoice")
-		self.assertIsInstance(query(txt="", filters={}), list | tuple)
-
->>>>>>> 85b8517 (fix(stock): hide the stock of restricted warehouses in the warehouse search (#72809))
-	def test_warehouse_address_query_requires_warehouse_read_permission(self):
-		address = frappe.get_doc(
-			{
-				"doctype": "Address",
-				"address_title": "Riverside Depot",
-				"address_type": "Shipping",
-				"address_line1": "12 River Road",
-				"city": "Pune",
-				"country": "India",
-				"links": [{"link_doctype": "Warehouse", "link_name": "Stores - _TC"}],
-			}
-		).insert()
-
-		query = add_default_params(queries.get_warehouse_address, "Address")
-		stock_user = create_user("warehouse_address_stock_user@example.com", "Stock User")
-		website_manager = create_user("warehouse_address_website_manager@example.com", "Website Manager")
-
-		with self.set_user(stock_user.name):
-			self.assertEqual(query(filters={"warehouse": "Stores - _TC"}), [[address.name]])
-
-		with self.set_user(website_manager.name), self.assertRaises(frappe.PermissionError):
-			query(filters={"warehouse": "Stores - _TC"})
-
-	def test_warehouse_query(self):
-		query = add_default_params(queries.warehouse_query, "Account")
-
-		wh = query(filters=[["Bin", "item_code", "=", "_Test Item"]])
-		self.assertGreaterEqual(len(wh), 1)
-
-	def test_warehouse_query_shows_stock_only_with_bin_permission(self):
-		query = add_default_params(queries.warehouse_query, "Warehouse")
-		stock_user = create_user("warehouse_query_stock_user@example.com", "Stock User")
-		website_manager = create_user("warehouse_query_website_manager@example.com", "Website Manager")
-
-		with self.set_user(stock_user.name):
-			rows = query(txt="_Test Warehouse - _TC", filters=[])
-			self.assertTrue(rows)
-			self.assertTrue(all(row[1].startswith("Actual Qty : ") for row in rows))
-
-		with self.set_user(website_manager.name):
-			rows = query(txt="_Test Warehouse - _TC", filters=[])
-			self.assert_nested_in("_Test Warehouse - _TC", rows)
-			self.assertTrue(all(len(row) == 1 for row in rows))
 
 	def test_get_delivery_notes_to_be_billed_skips_fully_returned(self):
 		from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_return
