@@ -5,7 +5,7 @@
 import frappe
 from frappe import _
 from frappe.query_builder import Case
-from frappe.query_builder.functions import IfNull, Sum
+from frappe.query_builder.functions import IfNull, Round, Sum
 from pypika import analytics
 
 from erpnext.accounts.report.trial_balance.trial_balance import validate_company_permission
@@ -31,12 +31,13 @@ def get_data(report_filters):
 	)
 	receipt_first = get_receipt_first_received_as_on(as_on_date)
 	received_qty = (
-		IfNull(received.qty, 0)
-		- IfNull(invoice_first_returns.qty, 0)
+		(IfNull(received.qty_in_stock_uom, 0) - IfNull(invoice_first_returns.qty_in_stock_uom, 0))
+		/ invoice_item.conversion_factor
 		+ IfNull(receipt_first.qty, 0)
 		- IfNull(returned.stock_qty, 0)
 	)
 	returned_qty = IfNull(returned.qty, 0)
+	precision = frappe.get_precision("Purchase Invoice Item", "received_qty")
 
 	query = (
 		frappe.qb.from_(invoice)
@@ -62,8 +63,8 @@ def get_data(report_filters):
 			invoice_item.item_name,
 			invoice_item.uom,
 			invoice_item.qty,
-			received_qty.as_("received_qty"),
-			returned_qty.as_("returned_qty"),
+			Round(received_qty, precision).as_("received_qty"),
+			Round(returned_qty, precision).as_("returned_qty"),
 			invoice_item.rate,
 			invoice_item.amount,
 		)
@@ -75,7 +76,7 @@ def get_data(report_filters):
 			& (invoice.is_opening != "Yes")
 			& (invoice.is_return == 0)
 			& ((item.is_stock_item == 1) | (item.is_fixed_asset == 1))
-			& (invoice_item.qty > received_qty + returned_qty)
+			& (invoice_item.qty > Round(received_qty + returned_qty, precision))
 		)
 		.orderby(invoice.posting_date)
 		.orderby(invoice_item.idx)
@@ -88,14 +89,17 @@ def get_data(report_filters):
 
 
 def get_received_as_on(as_on_date):
-	"""Qty received per invoice row by receipts posted on or before the date."""
+	"""Qty received per invoice row, in stock UOM, by receipts posted on or before the date."""
 	receipt = frappe.qb.DocType("Purchase Receipt")
 	receipt_item = frappe.qb.DocType("Purchase Receipt Item")
 	return (
 		frappe.qb.from_(receipt_item)
 		.join(receipt)
 		.on(receipt.name == receipt_item.parent)
-		.select(receipt_item.purchase_invoice_item.as_("detail"), Sum(receipt_item.received_qty).as_("qty"))
+		.select(
+			receipt_item.purchase_invoice_item.as_("detail"),
+			Sum(receipt_item.received_qty * receipt_item.conversion_factor).as_("qty_in_stock_uom"),
+		)
 		.where((receipt.docstatus == 1) & (receipt.posting_date <= as_on_date))
 		.where(receipt_item.purchase_invoice_item.isnotnull())
 		.groupby(receipt_item.purchase_invoice_item)
@@ -159,7 +163,8 @@ def get_receipt_first_received_as_on(as_on_date):
 	debit_notes = get_returned_as_on(as_on_date)
 	billed_qty = invoice_item.qty - IfNull(debit_notes.billing_only_qty, 0)
 	billed_before = get_billed_through(invoice, invoice_item, billed_qty) - billed_qty
-	unallocated = receipt_item.received_qty - IfNull(receipt_returns.qty, 0) - billed_before
+	returned_qty = IfNull(receipt_returns.qty_in_stock_uom, 0) / receipt_item.conversion_factor
+	unallocated = receipt_item.received_qty - returned_qty - billed_before
 	allocated = Case().when(unallocated >= billed_qty, billed_qty).when(unallocated > 0, unallocated).else_(0)
 	return (
 		frappe.qb.from_(invoice_item)
@@ -190,7 +195,7 @@ def get_billed_through(invoice, invoice_item, billed_qty):
 
 
 def get_receipt_returns_as_on(as_on_date, linked_by: str, alias: str):
-	"""Qty sent back by receipt returns posted on or before the date.
+	"""Qty sent back, in stock UOM, by receipt returns posted on or before the date.
 
 	Return receipts link only to the original receipt row, so `linked_by` picks the invoice row
 	(`purchase_invoice_item`) for receipts made from an invoice, or the receipt row itself (`name`)
@@ -206,7 +211,10 @@ def get_receipt_returns_as_on(as_on_date, linked_by: str, alias: str):
 		.on(return_receipt.name == return_item.parent)
 		.join(original_item)
 		.on(original_item.name == return_item.purchase_receipt_item)
-		.select(link_field.as_("detail"), Sum(-return_item.received_qty).as_("qty"))
+		.select(
+			link_field.as_("detail"),
+			Sum(-return_item.received_qty * return_item.conversion_factor).as_("qty_in_stock_uom"),
+		)
 		.where(
 			(return_receipt.docstatus == 1)
 			& (return_receipt.is_return == 1)
