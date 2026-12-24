@@ -11,6 +11,7 @@ from frappe.permissions import add_user_permission
 from erpnext.controllers import queries
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
 from erpnext.subcontracting.doctype.subcontracting_order.test_subcontracting_order import (
 	make_subcontracted_variant,
 )
@@ -299,6 +300,23 @@ class TestQueries(ERPNextTestSuite):
 				self.assertEqual(rows[0][0], "_Test Warehouse - _TC")
 				self.assertTrue(rows[0][1].startswith("Actual Qty : 5"))
 				self.assertIsNone(dict(rows)[hidden_warehouse])
+
+	def test_warehouse_query_with_percent_in_user_permission(self):
+		item = make_item("_Test Juice 20%", {"is_stock_item": 1}).name
+		warehouse = create_warehouse("_Test Cold 5%", company="_Test Company")
+		make_stock_entry(item_code=item, target=warehouse, qty=5, basic_rate=10)
+		query = add_default_params(queries.warehouse_query, "Warehouse")
+
+		for allow, for_value in (("Item", item), ("Warehouse", warehouse)):
+			with self.subTest(allow=allow):
+				stock_user = create_user(f"warehouse_query_percent_{allow.lower()}@example.com", "Stock User")
+				add_user_permission(allow, for_value, stock_user.name)
+
+				with self.set_user(stock_user.name):
+					rows = query(txt="", filters=[["Bin", "item_code", "=", item]])
+
+				self.assertEqual(rows[0][0], warehouse)
+				self.assertTrue(rows[0][1].startswith("Actual Qty : 5"))
 
 	def test_get_delivery_notes_to_be_billed_skips_fully_returned(self):
 		from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_return
