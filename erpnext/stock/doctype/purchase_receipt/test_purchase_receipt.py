@@ -3786,6 +3786,18 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			pi.reload()
 			self.assertEqual((pi.items[0].received_qty, pi.per_received), (received_qty, per_received))
 
+	def test_fully_rejected_receipt_row_is_kept_when_its_invoice_is_mapped_again(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import (
+			make_purchase_receipt as make_purchase_receipt_from_invoice,
+		)
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+
+		pi = make_purchase_invoice(item_code=make_item(properties={"is_stock_item": 1}).name, qty=10)
+		draft = make_purchase_receipt_from_invoice(pi.name)
+		draft.items[0].update({"qty": 0, "rejected_qty": 4, "received_qty": 4})
+		draft = make_purchase_receipt_from_invoice(pi.name, draft)
+		self.assertEqual([(row.qty, row.rejected_qty) for row in draft.items], [(0, 4), (6, 0)])
+
 	def test_invoice_in_a_small_uom_is_mapped_once_into_a_saved_receipt(self):
 		from erpnext.accounts.doctype.purchase_invoice.mapper import (
 			make_purchase_receipt as make_purchase_receipt_from_invoice,
