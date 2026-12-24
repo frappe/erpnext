@@ -487,6 +487,27 @@ class TestInventoryDimension(ERPNextTestSuite):
 				purchase_receipt.validate_inventory_dimension_mandatory,
 			)
 
+	def test_mandatory_dimension_of_stock_reconciliation_row(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		new_item, stocked_item = make_item().name, make_item().name
+		make_stock_entry(item_code=stocked_item, target="_Test Warehouse - _TC", qty=5, rate=100)
+		reconcile = partial(create_stock_reconciliation, qty=8, rate=100, do_not_submit=True)
+
+		with patch_mandatory_store_dimension():
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"is mandatory for the Inventory Dimension",
+				reconcile,
+				item_code=new_item,
+			)
+			self.assertEqual(reconcile(item_code=stocked_item).items[0].current_qty, 5)
+
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
 		module = "erpnext.stock.doctype.inventory_dimension.inventory_dimension"
