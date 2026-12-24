@@ -377,6 +377,56 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 		self.assertEqual(get_voucher_sl_entries(entry.name, ["project"])[0].project, project)
 
+	def test_fetched_dimension_of_packed_item_in_internal_transfer(self):
+		from erpnext.stock.doctype.packed_item.test_packed_item import create_product_bundle
+
+		if not frappe.db.exists("Custom Field", {"dt": "Delivery Note", "fieldname": "dimension_store"}):
+			create_custom_field(
+				"Delivery Note",
+				{
+					"fieldname": "dimension_store",
+					"label": "Dimension Store",
+					"fieldtype": "Link",
+					"options": "Store",
+				},
+			)
+
+		dimension = create_inventory_dimension(
+			reference_document="Store",
+			dimension_name="Packed Store",
+			apply_to_all_doctypes=0,
+			document_type="Packed Item",
+			istable=1,
+			type_of_transaction="Inward",
+			fetch_from_parent="dimension_store",
+		)
+		data = prepare_data_for_internal_transfer()
+		bundle, components = create_product_bundle(quantities=[2])
+		make_purchase_receipt(
+			company=data.company, item_code=components[0], warehouse=data.from_warehouse, qty=10, rate=100
+		)
+
+		delivery = create_delivery_note(
+			customer=data.customer,
+			company=data.company,
+			warehouse=data.from_warehouse,
+			target_warehouse=data.to_warehouse,
+			item_code=bundle,
+			qty=1,
+			cost_center=data.cost_center,
+			expense_account=data.expene_account,
+			do_not_save=True,
+		)
+		delivery.dimension_store = "Inter Transfer Store 2"
+		delivery.submit()
+
+		entries = get_voucher_sl_entries(delivery.name, [dimension.target_fieldname, "actual_qty"])
+		self.assertEqual(
+			{(d.actual_qty > 0, d.get(dimension.target_fieldname)) for d in entries},
+			{(False, None), (True, "Inter Transfer Store 2")},
+		)
+		self.assertEqual(delivery.packed_items[0].get(dimension.source_fieldname), "Inter Transfer Store 2")
+
 	def test_fetch_from_parent_on_stock_entry_target_row(self):
 		dimension = create_store_dimension_fetched_from_stock_entry()
 		warehouse = create_warehouse("Fetched Store Warehouse")
