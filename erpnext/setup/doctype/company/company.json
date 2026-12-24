@@ -249,6 +249,7 @@
   {
    "fieldname": "default_warehouse_for_sales_return",
    "fieldtype": "Link",
+   "ignore_user_permissions": 1,
    "label": "Default Warehouse for Sales Return",
    "options": "Warehouse"
   },
@@ -699,6 +700,7 @@
   {
    "fieldname": "default_in_transit_warehouse",
    "fieldtype": "Link",
+   "ignore_user_permissions": 1,
    "label": "Default In-Transit Warehouse",
    "options": "Warehouse"
   },
@@ -908,7 +910,7 @@
  "image_field": "company_logo",
  "is_tree": 1,
  "links": [],
- "modified": "2026-09-22 12:00:00.000000",
+ "modified": "2026-12-23 20:15:00.000000",
  "modified_by": "Administrator",
  "module": "Setup",
  "name": "Company",
