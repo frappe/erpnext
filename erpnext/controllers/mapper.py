@@ -50,11 +50,13 @@ def get_uom_factor(row, reference) -> float:
 	return flt(row.get("conversion_factor")) / flt(reference.get("conversion_factor"))
 
 
-def add_mapped_qty(qty: float, source_row, mapped_rows: list | None) -> float:
+def add_mapped_qty(qty: float, source_row, mapped_rows: list | None, qty_fields: tuple = ("qty",)) -> float:
 	"""Add the qty of the already mapped rows, in the source row's UOM, to its fulfilled qty."""
 	if not mapped_rows:
 		return flt(qty)
 
-	mapped_qty = sum(flt(row.get("qty")) * get_uom_factor(row, source_row) for row in mapped_rows)
+	mapped_qty = sum(
+		flt(row.get(field)) * get_uom_factor(row, source_row) for row in mapped_rows for field in qty_fields
+	)
 	# the stored qty is rounded, so a sum of qtys from different UOMs can miss the full qty by a hair
 	return flt(flt(qty) + mapped_qty, 8)

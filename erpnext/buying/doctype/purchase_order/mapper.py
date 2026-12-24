@@ -56,7 +56,8 @@ def make_purchase_receipt(
 	mapped_rows = get_rows_already_mapped(target_doc, "purchase_order_item")
 
 	def get_received_and_mapped_qty(obj):
-		return add_mapped_qty(obj.received_qty, obj, mapped_rows.get(obj.name))
+		# a row that is not saved yet has no received_qty
+		return add_mapped_qty(obj.received_qty, obj, mapped_rows.get(obj.name), ("qty", "rejected_qty"))
 
 	def update_item(obj, target, source_parent):
 		received_qty = get_received_and_mapped_qty(obj)
