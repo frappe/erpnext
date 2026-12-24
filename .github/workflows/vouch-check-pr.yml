@@ -20,7 +20,7 @@ jobs:
        contains(github.event.comment.body, '/recheck'))
     steps:
       # The action reads the template from the workspace, not from the GitHub API.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: mitchellh/vouch/action/check-pr@d66fa29a64600490892131ad87597c30c91fcac4 # v1.5.0
         with:
