@@ -219,6 +219,9 @@ class TestReceivedItemsToBeBilled(ERPNextTestSuite):
 		data = self.run_report(posting_date="2026-06-10")
 		self.assertEqual([self.get_row(data, pr.name).billed_amount for pr in (first_pr, second_pr)], [0, 0])
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"bill_for_rejected_quantity_in_purchase_invoice": 0}
+	)
 	def test_order_billing_for_a_past_date_is_spread_net_of_returns(self):
 		po = create_purchase_order(qty=20, rate=100, transaction_date="2026-05-25")
 		first_pr = make_receipt_from_order(po.name, qty=10, posting_date="2026-06-01")
