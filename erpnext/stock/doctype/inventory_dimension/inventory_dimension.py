@@ -391,6 +391,21 @@ def get_inventory_documents(
 	)
 
 
+def get_parent_dimension_value(parent_doc, fetch_from_parent):
+	"""Value of `fetch_from_parent` on the parent: a field name, or a DocType that a parent field links to."""
+	if not fetch_from_parent:
+		return None
+
+	if value := parent_doc.get(fetch_from_parent):
+		return value
+
+	fieldname = next(
+		(df.fieldname for df in parent_doc.meta.fields if df.options == fetch_from_parent),
+		None,
+	)
+	return parent_doc.get(fieldname) if fieldname else None
+
+
 def get_evaluated_inventory_dimension(doc, sl_dict, parent_doc=None):
 	dimensions = get_document_wise_inventory_dimensions(doc.doctype)
 	filter_dimensions = []
