@@ -4293,6 +4293,46 @@ class TestJobCard(ERPNextTestSuite):
 		picked = get_previous_operation_output_sn_batch(work_order.name, sfg, warehouse).serial_nos
 		self.assertCountEqual(picked, pool.serial_nos)
 
+	def test_return_of_stock_received_elsewhere_keeps_the_in_house_batch_for_the_next_operation(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.stock_entry.services.manufacturing import (
+			get_previous_operation_output_sn_batch,
+		)
+
+		received_in, made_in = "Stores - _TC", "Finished Goods - _TC"
+		sfg = "Subcontracted Elsewhere Op SFG"
+		work_order, second, _sterilization, _packaging = self.receive_first_subcontracted_job_card(
+			"Subcontracted Elsewhere Op",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "SEO-SFG-.#####"},
+		)
+		batch_no = frappe.db.get_value("Batch", {"item": sfg})
+
+		in_house = frappe.get_doc("Job Card", second)
+		in_house.is_subcontracted = 0
+		in_house.target_warehouse = made_in
+		in_house.append(
+			"time_logs",
+			{"from_time": "2024-02-01 06:00:00", "to_time": "2024-02-01 07:00:00", "completed_qty": 4},
+		)
+		in_house.submit()
+		output = frappe.get_doc(in_house.make_stock_entry_for_semi_fg_item())
+		finished_row = next(row for row in output.items if row.is_finished_item)
+		finished_row.use_serial_batch_fields = 1
+		finished_row.batch_no = batch_no
+		output.submit()
+
+		make_stock_entry(item_code=sfg, source=received_in, target=made_in, qty=6, batch_no=batch_no)
+		receipt = frappe.db.get_value("Subcontracting Receipt Item", {"item_code": sfg}, "parent")
+		return_doc = make_return_doc("Subcontracting Receipt", receipt)
+		return_doc.items[0].warehouse = made_in
+		return_doc.items[0].serial_and_batch_bundle = None
+		return_doc.items[0].use_serial_batch_fields = 1
+		return_doc.items[0].batch_no = batch_no
+		return_doc.submit()
+
+		pool = get_previous_operation_output_sn_batch(work_order.name, sfg, made_in)
+		self.assertEqual(pool.batches, {batch_no: 4})
+
 	def test_only_the_final_stage_makes_the_secondary_items_of_the_work_order_bom(self):
 		work_order, skins = self.make_stages_without_their_own_bom("Rows")
 
