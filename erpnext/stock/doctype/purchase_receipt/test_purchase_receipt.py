@@ -1733,6 +1733,21 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 				for pr in receipts:
 					self.assertEqual(frappe.db.get_value("Purchase Receipt", pr.name, "per_billed"), 100)
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": 0}
+	)
+	def test_order_invoice_bills_part_of_a_receipt_with_a_low_rate(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		item = make_item(uoms=[{"uom": "Box", "conversion_factor": 12000}])
+		po = create_purchase_order(item_code=item.name, qty=2, rate=120, do_not_save=True)
+		po.items[0].update({"uom": "Box", "conversion_factor": 12000})
+		po.submit()
+		pr = make_receipt_in_stock_uom(po.name, 24000, 0.01)
+		make_invoice_against_order(po.name, qty=1, rate=120)
+
+		self.assertEqual(frappe.db.get_value("Purchase Receipt", pr.name, "per_billed"), 50)
+
 	def test_over_receipt_allowance_left_after_a_receipt_in_another_uom(self):
 		from erpnext.buying.doctype.purchase_order.mapper import (
 			make_purchase_receipt as make_receipt_from_order,
