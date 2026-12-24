@@ -14,15 +14,25 @@ def get_qty_already_mapped(target_doc, ref_field: str, qty_field: str = "qty") -
 	again. Rows are keyed by `ref_field` (dn_detail, so_detail, ...), and a row is present in
 	the map even when its qty is 0, so mappers without qty tracking can dedupe on presence.
 	"""
+	return frappe._dict(
+		{
+			ref: sum(flt(row.get(qty_field)) for row in rows)
+			for ref, rows in get_rows_already_mapped(target_doc, ref_field).items()
+		}
+	)
+
+
+def get_rows_already_mapped(target_doc, ref_field: str) -> dict:
+	"""Return a map: {source row name: rows already mapped into the target document}."""
 	if isinstance(target_doc, str):
 		target_doc = frappe.parse_json(target_doc)
 
-	qty_map = frappe._dict()
+	rows = {}
 	for row in (target_doc and target_doc.get("items")) or []:
 		if ref := row.get(ref_field):
-			qty_map[ref] = qty_map.get(ref, 0) + flt(row.get(qty_field))
+			rows.setdefault(ref, []).append(row)
 
-	return qty_map
+	return rows
 
 
 def get_uom_factor(row, reference) -> float:
@@ -31,3 +41,13 @@ def get_uom_factor(row, reference) -> float:
 		return 1.0
 
 	return flt(row.get("conversion_factor")) / flt(reference.get("conversion_factor"))
+
+
+def add_mapped_qty(qty: float, source_row, mapped_rows: list | None) -> float:
+	"""Add the qty of the already mapped rows, in the source row's UOM, to its fulfilled qty."""
+	if not mapped_rows:
+		return flt(qty)
+
+	mapped_qty = sum(flt(row.get("qty")) * get_uom_factor(row, source_row) for row in mapped_rows)
+	# the stored qty is rounded, so a sum of qtys from different UOMs can miss the full qty by a hair
+	return flt(flt(qty) + mapped_qty, 8)
