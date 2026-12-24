@@ -69,11 +69,17 @@ class InventoryDimension(Document):
 
 	def validate_conditions(self):
 		"""Conditions run through `frappe.safe_eval`, so each must compile as one complete expression."""
-		for fieldname in ("condition", "mandatory_depends_on_backend"):
+		conditions_in_use = (
+			("condition", not self.apply_to_all_doctypes),
+			("mandatory_depends_on_backend", not self.reqd),
+		)
+		for fieldname, is_used in conditions_in_use:
 			condition = (self.get(fieldname) or "").strip()
-			if not condition:
+			if not is_used or not condition:
 				continue
 
+			# safe_eval reads the stored value, and a leading space fails there
+			self.set(fieldname, condition)
 			try:
 				compile(condition, fieldname, "eval")
 			except SyntaxError as error:
