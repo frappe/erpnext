@@ -1455,31 +1455,33 @@ class TestGetItemDetail(FrappeTestCase):
 
 		self.assertEqual(lookups, ["EUR"])
 
-	@change_settings(
-		"Selling Settings", {"fallback_to_default_price_list": 1, "selling_price_list": "Standard Selling"}
-	)
 	def test_missing_exchange_rate_does_not_block_the_fallback_price_list(self):
 		from erpnext.stock.doctype.item.test_item import make_item
 
 		price_list = self.make_eur_selling_price_list()
+		default_list = self.make_selling_price_list("_Test UOM Default Price List")
 		item_code = make_item(properties={"is_stock_item": 0}).name
-		self.make_item_price(item_code, "Standard Selling", 70)
+		self.make_item_price(item_code, default_list.name, 70)
 
-		details = get_item_details(
-			frappe._dict(
-				item_code=item_code,
-				doctype="Sales Order",
-				company="_Test Company",
-				customer="_Test Customer",
-				currency="INR",
-				conversion_rate=1,
-				price_list=price_list.name,
-				price_list_currency="EUR",
-				plc_conversion_rate=0,
-				transaction_date=today(),
-				qty=1,
+		with change_settings(
+			"Selling Settings",
+			{"fallback_to_default_price_list": 1, "selling_price_list": default_list.name},
+		):
+			details = get_item_details(
+				frappe._dict(
+					item_code=item_code,
+					doctype="Sales Order",
+					company="_Test Company",
+					customer="_Test Customer",
+					currency="INR",
+					conversion_rate=1,
+					price_list=price_list.name,
+					price_list_currency="EUR",
+					plc_conversion_rate=0,
+					transaction_date=today(),
+					qty=1,
+				)
 			)
-		)
 		self.assertEqual(details.price_list_rate, 70)
 
 	def assert_exchange_rate_can_be_entered(self, **row) -> None:
