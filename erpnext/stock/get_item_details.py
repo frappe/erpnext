@@ -34,6 +34,7 @@ from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
 	get_pricing_rule_for_item,
 	set_transaction_type,
 	validate_pricing_context,
+	validate_pricing_item,
 )
 from erpnext.selling.doctype.quotation.mapper import get_existing_customer_name
 from erpnext.setup.doctype.brand.brand import get_brand_defaults
@@ -1609,6 +1610,7 @@ def apply_item_price_order(query, ip):
 @erpnext.normalize_ctx_input(ItemDetailsCtx)
 def get_batch_based_item_price(ctx: ItemDetailsCtx, item_code: str):
 	validate_pricing_context(ctx)
+	validate_pricing_item(ctx.doctype, item_code)
 	return _get_batch_based_item_price(ctx, item_code)
 
 
@@ -2067,6 +2069,7 @@ def _apply_price_list(ctx: ItemDetailsCtx, as_doc: bool = False, doc: Document |
 			# a row must not replace the transaction type the context was normalised to,
 			# the Pricing Rule query uses it as a column name
 			ctx_copy.transaction_type = ctx.transaction_type
+			validate_pricing_item(ctx.doctype, ctx_copy.item_code)
 			item_details = apply_price_list_on_item(ctx_copy, doc=doc)
 			children.append(item_details)
 
@@ -2236,6 +2239,7 @@ def update_party_blanket_order(ctx: frappe._dict, out: frappe._dict):
 @erpnext.normalize_ctx_input(ItemDetailsCtx)
 def get_blanket_order_details(ctx: ItemDetailsCtx):
 	validate_pricing_context(ctx)
+	validate_pricing_item(ctx.doctype, ctx.item_code)
 	return _get_blanket_order_details(ctx)
 
 

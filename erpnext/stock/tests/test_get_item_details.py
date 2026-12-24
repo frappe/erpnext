@@ -1709,6 +1709,47 @@ class TestGetItemDetail(ERPNextTestSuite):
 			{call.args[1].transaction_type for call in get_pricing_rules.call_args_list}, {"selling"}
 		)
 
+	def test_pricing_methods_need_item_permission(self):
+		from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.get_item_details import (
+			apply_price_list,
+			get_batch_based_item_price,
+			get_blanket_order_details,
+		)
+
+		item_code = make_item(properties={"is_stock_item": 0}).name
+		frappe.get_doc(
+			doctype="Item Price", item_code=item_code, price_list="Standard Buying", price_list_rate=999.9
+		).insert()
+
+		def context(doctype):
+			return frappe._dict(
+				doctype=doctype,
+				company="_Test Company",
+				currency="INR",
+				conversion_rate=1,
+				price_list="Standard Buying",
+				price_list_currency="INR",
+				plc_conversion_rate=1,
+				transaction_date=today(),
+				items=[{"doctype": f"{doctype} Item", "item_code": item_code, "qty": 1, "uom": "Nos"}],
+			)
+
+		# an Auditor can read a Purchase Invoice but not an Item
+		with as_user(make_fenced_user("_test_pricing_auditor@example.com", ["Auditor"])):
+			invoice = context("Purchase Invoice")
+			assert_refused(self, apply_price_list, invoice.copy())
+			assert_refused(self, apply_pricing_rule, invoice.copy())
+			assert_refused(self, get_batch_based_item_price, invoice.copy(), item_code)
+			assert_refused(self, get_blanket_order_details, frappe._dict(invoice, item_code=item_code))
+
+		# a Manufacturing Manager can only select Items, which is enough to price a BOM
+		for role, doctype in (("Purchase User", "Purchase Order"), ("Manufacturing Manager", "BOM")):
+			with as_user(make_fenced_user("_test_pricing_user@example.com", [role])):
+				children = apply_price_list(context(doctype))["children"]
+				self.assertEqual(children[0].price_list_rate, 999.9)
+
 	def test_item_tax_info_needs_template_permission(self):
 		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.get_item_details import get_item_tax_info
