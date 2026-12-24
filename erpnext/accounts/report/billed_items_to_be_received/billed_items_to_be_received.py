@@ -75,8 +75,14 @@ def get_data(report_filters):
 			& (invoice.is_opening != "Yes")
 			& (invoice.is_return == 0)
 			& ((item.is_stock_item == 1) | (item.is_fixed_asset == 1))
-			# drops the division residue, but keeps one stock unit of a large UOM
-			& (Round(invoice_item.qty - received_qty - returned_qty, 6) > 0)
+			# in stock UOM: drops the division residue, but keeps one stock unit of a large UOM
+			& (
+				Round(
+					(invoice_item.qty - received_qty - returned_qty) * invoice_item.conversion_factor,
+					6,
+				)
+				> 0
+			)
 		)
 		.orderby(invoice.posting_date)
 		.orderby(invoice_item.idx)
