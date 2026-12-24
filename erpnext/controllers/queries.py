@@ -1157,7 +1157,10 @@ def warehouse_query(doctype: str, txt: str, searchfield: str, start: int, page_l
 
 	if frappe.has_permission("Bin", "read"):
 		# The Warehouse link field may ignore user permissions, so join only the stock the user can read
-		bin_query = frappe.qb.get_query("Bin", fields=["warehouse", "actual_qty"], ignore_permissions=False)
+		bin_dt = frappe.qb.DocType("Bin")
+		bin_query = frappe.qb.get_query("Bin", fields=["name"], ignore_permissions=False).select(
+			bin_dt.warehouse, bin_dt.actual_qty
+		)
 		for condition in get_filter_conditions_qb("Bin", filter_dict.get("Bin")):
 			bin_query = bin_query.where(condition)
 		stock = bin_query.as_("stock")
