@@ -1279,8 +1279,12 @@ def make_new_active_asset_depr_schedules_and_cancel_current_ones(
 	value_after_depreciation=None,
 	ignore_booked_entry=False,
 	difference_amount=None,
+	finance_book_rows=None,
 ):
-	for row in asset_doc.get("finance_books"):
+	if finance_book_rows is None:
+		finance_book_rows = asset_doc.get("finance_books")
+
+	for row in finance_book_rows:
 		current_asset_depr_schedule_doc = get_asset_depr_schedule_doc(
 			asset_doc.name, "Active", row.finance_book
 		)
