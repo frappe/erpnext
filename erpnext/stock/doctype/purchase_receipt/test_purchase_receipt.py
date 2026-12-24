@@ -3772,7 +3772,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		for qty, received_qty, per_received in ((6, 0.5, 25), (18, 2, 100)):
 			pr = make_purchase_receipt_from_invoice(pi.name)
-			pr.items[0].update({"uom": item.stock_uom, "conversion_factor": 1, "qty": qty, "received_qty": qty})
+			pr.items[0].update(
+				{"uom": item.stock_uom, "conversion_factor": 1, "qty": qty, "received_qty": qty}
+			)
 			pr.submit()
 
 			pi.reload()
