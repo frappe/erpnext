@@ -350,7 +350,7 @@ class PurchaseReceipt(BuyingController):
 					},
 					"Purchase Invoice Item": {
 						"ref_dn_field": "purchase_invoice_item",
-						"compare_fields": [["uom", "="], ["item_code", "="]],
+						"compare_fields": [["item_code", "="]],
 						"is_child_table": True,
 						"allow_duplicate_prev_row_id": True,
 					},
