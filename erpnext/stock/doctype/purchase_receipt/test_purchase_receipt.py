@@ -10816,6 +10816,24 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		"Buying Settings",
 		{
 			"set_landed_cost_based_on_purchase_invoice_rate": 0,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_order_invoice_bills_in_full_a_receipt_with_half_a_cent_left_by_a_return(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"})
+		purchase_order = create_purchase_order(item_code=item.name, qty=2, rate=33.33)
+		receipts = make_receipts_against_order(purchase_order.name, ((1, "08:00"), (1, "10:00")))
+		make_receipt_return(receipts[0].name, qty=0.5)  # 16.665 is left to bill
+		make_invoice_against_order(purchase_order.name, qty=1, rate=33.33)
+
+		self.assertEqual(frappe.db.get_value("Purchase Receipt", receipts[0].name, "per_billed"), 100)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"set_landed_cost_based_on_purchase_invoice_rate": 0,
 			"bill_for_rejected_quantity_in_purchase_invoice": 1,
 		},
 	)
