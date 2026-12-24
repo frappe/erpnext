@@ -1092,11 +1092,7 @@
  "image_field": "company_logo",
  "is_tree": 1,
  "links": [],
-<<<<<<< HEAD
- "modified": "2026-11-27 10:00:00.000000",
-=======
  "modified": "2026-12-23 20:15:00.000000",
->>>>>>> d1cabcb (fix(company): ignore user permissions for link fields having link to `Warehouse` (#72794))
  "modified_by": "Administrator",
  "module": "Setup",
  "name": "Company",
