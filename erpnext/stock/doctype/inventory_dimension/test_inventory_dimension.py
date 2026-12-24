@@ -710,6 +710,207 @@ class TestInventoryDimension(ERPNextTestSuite):
 		self.assertEqual(sles[1].actual_qty, 2.0)
 		self.assertFalse(sles[1].get(dimension.target_fieldname))
 
+	def test_serialized_reconciliation_with_inward_only_parent_dimension(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		dimension = create_inventory_dimension(
+			reference_document="Cost Center",
+			dimension_name="Cost Center Inward Serial",
+			apply_to_all_doctypes=0,
+			istable=1,
+			document_type="Stock Reconciliation Item",
+			type_of_transaction="Inward",
+			fetch_from_parent="cost_center",
+		)
+		item_code = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "SERID-.####"}
+		).name
+		warehouse = "_Test Warehouse - _TC"
+
+		opening = create_stock_reconciliation(
+			item_code=item_code,
+			warehouse=warehouse,
+			purpose="Stock Reconciliation",
+			qty=1,
+			rate=100,
+			do_not_save=True,
+		)
+		opening.cost_center = "Main - _TC"
+		opening.save()
+		opening.submit()
+		opening.reload()
+
+		sn1 = frappe.db.get_value(
+			"Serial and Batch Entry", {"parent": opening.items[0].serial_and_batch_bundle}, "serial_no"
+		)
+		self.assertTrue(sn1)
+		sn2 = (
+			frappe.get_doc(
+				{"doctype": "Serial No", "serial_no": frappe.generate_hash(length=10), "item_code": item_code}
+			)
+			.insert(ignore_permissions=True)
+			.name
+		)
+
+		reco = create_stock_reconciliation(
+			item_code=item_code,
+			warehouse=warehouse,
+			purpose="Stock Reconciliation",
+			use_serial_batch_fields=1,
+			serial_no=f"{sn1}\n{sn2}",
+			qty=2,
+			rate=100,
+			do_not_save=True,
+		)
+		reco.cost_center = "Main - _TC"
+		reco.save()
+		reco.submit()
+
+		sles = frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"voucher_no": reco.name, "is_cancelled": 0},
+			fields=["actual_qty", dimension.target_fieldname],
+			order_by="actual_qty asc",
+		)
+		self.assertEqual(len(sles), 2)
+		self.assertEqual(sles[0].actual_qty, -1.0)
+		self.assertFalse(sles[0].get(dimension.target_fieldname))
+		self.assertEqual(sles[1].actual_qty, 2.0)
+		self.assertEqual(sles[1].get(dimension.target_fieldname), "Main - _TC")
+
+	def test_standard_cost_dimension_reconciliation_cancel_shifts_future_balance(self):
+		from frappe.utils import add_days
+
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Cost Center",
+			dimension_name="Cost Center Std Reco",
+			apply_to_all_doctypes=0,
+			istable=1,
+			document_type="Stock Reconciliation Item",
+			fetch_from_parent="cost_center",
+		)
+		warehouse = "_Test Warehouse - _TC"
+
+		def make_standard_cost_item():
+			item_code = make_item(properties={"is_stock_item": 1, "valuation_method": "Standard Cost"}).name
+			frappe.get_doc(
+				{
+					"doctype": "Item Standard Cost",
+					"item_code": item_code,
+					"company": "_Test Company",
+					"effective_date": add_days(nowdate(), -5),
+					"standard_rate": 100,
+				}
+			).insert(ignore_permissions=True).submit()
+			return item_code
+
+		# 1. Additive opening (+5) followed by PR (+4 => 12 after backdated +3 PR): cancel must shift by -5 to 7.
+		item_additive = make_standard_cost_item()
+		reco_add = create_stock_reconciliation(
+			item_code=item_additive,
+			warehouse=warehouse,
+			purpose="Stock Reconciliation",
+			posting_date=nowdate(),
+			posting_time="10:00:00",
+			qty=5,
+			rate=100,
+			do_not_save=True,
+		)
+		reco_add.cost_center = "Main - _TC"
+		reco_add.save()
+		reco_add.submit()
+
+		later_add = make_purchase_receipt(
+			item_code=item_additive,
+			warehouse=warehouse,
+			qty=4,
+			rate=100,
+			posting_date=nowdate(),
+			posting_time="12:00:00",
+		)
+		make_purchase_receipt(
+			item_code=item_additive,
+			warehouse=warehouse,
+			qty=3,
+			rate=100,
+			posting_date=nowdate(),
+			posting_time="08:00:00",
+		)
+		reco_add.reload()
+		self.assertEqual(reco_add.items[0].current_qty, 3.0)
+		reco_add.cancel()
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry",
+				{"voucher_no": later_add.name, "is_cancelled": 0},
+				"qty_after_transaction",
+			),
+			7.0,
+		)
+		self.assertEqual(
+			frappe.db.get_value("Bin", {"item_code": item_additive, "warehouse": warehouse}, "actual_qty"),
+			7.0,
+		)
+
+		# 2. Legacy balance-setting row (actual_qty=0, qty_after_transaction=5) preceded by +3 PR: cancel shifts by -2 (7 -> 5).
+		item_legacy = make_standard_cost_item()
+		reco_leg = create_stock_reconciliation(
+			item_code=item_legacy,
+			warehouse=warehouse,
+			purpose="Stock Reconciliation",
+			posting_date=nowdate(),
+			posting_time="10:00:00",
+			qty=5,
+			rate=100,
+			do_not_save=True,
+		)
+		reco_leg.cost_center = "Main - _TC"
+		reco_leg.save()
+		reco_leg.submit()
+		frappe.db.set_value(
+			"Stock Ledger Entry",
+			{"voucher_no": reco_leg.name, "is_cancelled": 0},
+			{"actual_qty": 0.0, "qty_after_transaction": 5.0},
+		)
+
+		later_leg = make_purchase_receipt(
+			item_code=item_legacy,
+			warehouse=warehouse,
+			qty=2,
+			rate=100,
+			posting_date=nowdate(),
+			posting_time="12:00:00",
+		)
+		make_purchase_receipt(
+			item_code=item_legacy,
+			warehouse=warehouse,
+			qty=3,
+			rate=100,
+			posting_date=nowdate(),
+			posting_time="08:00:00",
+		)
+		reco_leg.reload()
+		self.assertEqual(reco_leg.items[0].current_qty, 3.0)
+		reco_leg.cancel()
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry",
+				{"voucher_no": later_leg.name, "is_cancelled": 0},
+				"qty_after_transaction",
+			),
+			5.0,
+		)
+		self.assertEqual(
+			frappe.db.get_value("Bin", {"item_code": item_legacy, "warehouse": warehouse}, "actual_qty"),
+			5.0,
+		)
+
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
 		module = "erpnext.stock.doctype.inventory_dimension.inventory_dimension"

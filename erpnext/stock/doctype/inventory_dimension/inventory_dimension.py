@@ -500,6 +500,7 @@ def get_inventory_dimensions():
 			"reference_document as doctype",
 			"validate_negative_stock",
 			"name as dimension_name",
+			"type_of_transaction",
 		],
 		order_by="creation",  # pg-ok: dropped under distinct on PG — config-list iteration order only, not data
 		distinct=True,

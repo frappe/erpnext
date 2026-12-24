@@ -1261,6 +1261,17 @@ class StockReconciliation(StockController):
 				data.valuation_rate = flt(row.current_valuation_rate)
 				data.stock_value = flt(row.current_amount)
 				data.stock_value_difference = -1 * flt(row.amount_difference)
+			elif (
+				not row.serial_and_batch_bundle
+				and not row.current_serial_and_batch_bundle
+				and (additive_qty := self.get_submitted_additive_qty(row))
+			):
+				# Additive dimension-tagged rows must reverse their posted movement even if a backdated
+				# receipt later refreshed row.current_qty; legacy actual_qty=0 rows stay balance-based.
+				data.actual_qty = additive_qty
+				data.qty_after_transaction = 0.0
+				data.valuation_rate = flt(row.valuation_rate)
+				data.stock_value_difference = -1 * flt(row.amount_difference)
 			elif row.current_qty and current_bundle:
 				data.actual_qty = -1 * row.current_qty
 				data.qty_after_transaction = flt(row.current_qty)
@@ -1505,6 +1516,24 @@ class StockReconciliation(StockController):
 			},
 			update_modified=False,
 		)
+
+	def get_submitted_additive_qty(self, row: StockReconciliationItem) -> float:
+		"""Return the non-bundle actual_qty posted when this row was submitted, or 0.0 if balance-based."""
+		if self.flags.submitted_additive_qty is None:
+			sles = frappe.get_all(
+				"Stock Ledger Entry",
+				filters={
+					"voucher_type": self.doctype,
+					"voucher_no": self.name,
+					"is_cancelled": 0,
+					"serial_and_batch_bundle": ("in", ("", None)),
+					"actual_qty": ("!=", 0),
+				},
+				fields=["voucher_detail_no", "actual_qty"],
+			)
+			self.flags.submitted_additive_qty = {d.voucher_detail_no: flt(d.actual_qty) for d in sles}
+
+		return self.flags.submitted_additive_qty.get(row.name, 0.0)
 
 	def is_adjustment_row(self, row: StockReconciliationItem) -> bool:
 		# Read once for the whole voucher: both callers run per row, and a reconciliation

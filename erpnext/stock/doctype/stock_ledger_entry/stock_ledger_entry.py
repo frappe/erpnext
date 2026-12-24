@@ -225,7 +225,10 @@ class StockLedgerEntry(Document):
 		if self.is_cancelled or self.actual_qty >= 0 or not self.has_serial_no:
 			return
 
-		dimensions = get_inventory_dimensions()
+		# Single-direction dimensions only populate one side (inward or outward), so only validate bidirectional ones
+		dimensions = [
+			d for d in get_inventory_dimensions() if d.type_of_transaction not in ("Inward", "Outward")
+		]
 		if not dimensions:
 			return
 

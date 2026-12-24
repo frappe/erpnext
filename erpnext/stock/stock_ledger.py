@@ -3391,10 +3391,11 @@ def get_stock_value_difference_of_cancelled_entry(args):
 def get_stock_reco_qty_shift(kwargs):
 	stock_reco_qty_shift = 0
 	if kwargs.get("serial_and_batch_bundle") or (
-		flt(kwargs.get("actual_qty"))
+		not kwargs.get("is_cancelled")
+		and flt(kwargs.get("actual_qty"))
 		and any(kwargs.get(d.get("fieldname")) for d in get_inventory_dimensions())
 	):
-		# a bundle or dimension-tagged entry moves stock in and out, on submit and on cancel
+		# a bundle entry (submit/cancel) or non-cancelled dimension-tagged entry moves stock by actual_qty
 		return flt(kwargs.actual_qty)
 
 	if kwargs.get("is_adjustment_entry") and not kwargs.get("is_cancelled"):
