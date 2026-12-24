@@ -1299,6 +1299,16 @@ class TestGetItemDetail(FrappeTestCase):
 		price_list.price_not_uom_dependent = not_uom_dependent
 		return price_list.save()
 
+	def make_eur_selling_price_list(self):
+		name = "_Test EUR Selling"
+		if not frappe.db.exists("Price List", name):
+			return frappe.get_doc(
+				{"doctype": "Price List", "price_list_name": name, "currency": "EUR", "selling": 1}
+			).insert()
+
+		frappe.db.delete("Item Price", {"price_list": name})
+		return frappe.get_doc("Price List", name)
+
 	def make_item_price(self, item_code: str, price_list: str, rate: float, **fields) -> None:
 		frappe.get_doc(
 			{
@@ -1333,9 +1343,7 @@ class TestGetItemDetail(FrappeTestCase):
 	def test_missing_price_list_exchange_rate_is_not_taken_as_1(self):
 		frappe.db.delete("Currency Exchange", {"from_currency": "EUR", "to_currency": "INR"})
 		frappe.db.delete("Currency Exchange", {"from_currency": "INR", "to_currency": "EUR"})
-		price_list = frappe.get_doc(
-			{"doctype": "Price List", "price_list_name": "_Test EUR Selling", "currency": "EUR", "selling": 1}
-		).insert()
+		price_list = self.make_eur_selling_price_list()
 		self.make_item_price("_Test Item", price_list.name, 100)
 		ctx = frappe._dict(
 			item_code="_Test Item",
@@ -1368,6 +1376,7 @@ class TestGetItemDetail(FrappeTestCase):
 		from erpnext.accounts.doctype.pricing_rule.test_pricing_rule import make_pricing_rule
 
 		rule = make_pricing_rule(selling=1, rate_or_discount="Rate", rate=5)
+		self.addCleanup(frappe.delete_doc_if_exists, "Pricing Rule", rule.name)
 		rule.for_price_list = "_Test Price List"
 		rule.save()
 
@@ -1380,11 +1389,10 @@ class TestGetItemDetail(FrappeTestCase):
 		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.get_item_details import apply_price_list
 
-		price_list = frappe.get_doc(
-			{"doctype": "Price List", "price_list_name": "_Test EUR Selling", "currency": "EUR", "selling": 1}
-		).insert()
+		price_list = self.make_eur_selling_price_list()
 		item_code = make_item(properties={"is_stock_item": 0}).name
 		rule = make_pricing_rule(selling=1, item_code=item_code, discount_percentage=10)
+		self.addCleanup(frappe.delete_doc_if_exists, "Pricing Rule", rule.name)
 		rule.for_price_list = "_Test Price List"
 		rule.save()
 
@@ -1422,9 +1430,7 @@ class TestGetItemDetail(FrappeTestCase):
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 		from erpnext.stock.doctype.item.test_item import make_item
 
-		price_list = frappe.get_doc(
-			{"doctype": "Price List", "price_list_name": "_Test EUR Selling", "currency": "EUR", "selling": 1}
-		).insert()
+		price_list = self.make_eur_selling_price_list()
 		item_code = make_item(properties={"is_stock_item": 0}).name
 		so = make_sales_order(
 			item_list=[{"item_code": item_code, "qty": 1, "rate": 5} for _ in range(3)], do_not_save=True
@@ -1455,9 +1461,7 @@ class TestGetItemDetail(FrappeTestCase):
 	def test_missing_exchange_rate_does_not_block_the_fallback_price_list(self):
 		from erpnext.stock.doctype.item.test_item import make_item
 
-		price_list = frappe.get_doc(
-			{"doctype": "Price List", "price_list_name": "_Test EUR Selling", "currency": "EUR", "selling": 1}
-		).insert()
+		price_list = self.make_eur_selling_price_list()
 		item_code = make_item(properties={"is_stock_item": 0}).name
 		self.make_item_price(item_code, "Standard Selling", 70)
 
@@ -1483,9 +1487,7 @@ class TestGetItemDetail(FrappeTestCase):
 
 		frappe.db.delete("Currency Exchange", {"from_currency": "EUR", "to_currency": "INR"})
 		frappe.db.delete("Currency Exchange", {"from_currency": "INR", "to_currency": "EUR"})
-		price_list = frappe.get_doc(
-			{"doctype": "Price List", "price_list_name": "_Test EUR Selling", "currency": "EUR", "selling": 1}
-		).insert()
+		price_list = self.make_eur_selling_price_list()
 		self.make_item_price("_Test Item", price_list.name, 100)
 
 		def apply(price_list_currency, plc_conversion_rate):
