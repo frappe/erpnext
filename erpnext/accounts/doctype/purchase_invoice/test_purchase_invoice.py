@@ -1281,6 +1281,11 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			self.assertEqual(sum(frappe.get_all("Stock Ledger Entry", sle, pluck="actual_qty")), qty_moved)
 			self.assertEqual(sum(frappe.get_all("GL Entry", stock_gle, pluck="debit")), qty_moved * 100)
 
+			pi.reload()
+			pi.update_stock = update_stock
+			pi.cancel()
+			self.assertFalse(frappe.get_all("Stock Ledger Entry", sle))
+
 	def test_return_with_lcv(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
 		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
