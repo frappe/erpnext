@@ -10,6 +10,7 @@ from frappe.utils import cint, flt
 
 from erpnext.accounts.default_accounts import PROVISIONAL, get_default_account
 from erpnext.accounts.utils import get_account_currency
+from erpnext.stock.doctype.purchase_receipt.services.billing_status import set_order_uom_factor
 
 
 class ProvisionalAccountingService:
@@ -143,7 +144,8 @@ def get_ratio(posted_amount, replayed_amount) -> float:
 
 
 def get_unit_amount(row) -> float:
-	return flt(row.rate) * flt(row.conversion_rate)
+	"""Amount of one unit of the order's UOM."""
+	return flt(row.rate) / row.order_uom_factor * flt(row.conversion_rate)
 
 
 def get_reversal_amount(allocations) -> float:
@@ -184,7 +186,7 @@ def get_own_receipt_row_reversals(invoice, receipt_rows) -> dict:
 			continue
 
 		po_detail, row = rows[item.pr_detail]
-		amount = min(flt(item.qty), flt(row.qty)) * get_unit_amount(row)
+		amount = min(flt(item.qty), flt(row.qty)) * row.order_uom_factor * get_unit_amount(row)
 		reversals[po_detail] = flt(reversals.get(po_detail)) + amount
 
 	return reversals
@@ -250,6 +252,8 @@ def get_provisional_receipt_rows(company, po_details) -> dict:
 			pr_item.name,
 			pr_item.purchase_order_item,
 			pr_item.qty,
+			pr_item.uom,
+			pr_item.conversion_factor,
 			pr_item.rate,
 			pr_item.provisional_expense_account,
 			pr.conversion_rate,
@@ -260,6 +264,7 @@ def get_provisional_receipt_rows(company, po_details) -> dict:
 		.orderby(pr.creation)
 	).run(as_dict=True)
 
+	set_order_uom_factor(rows)
 	default_account = get_default_account(company, PROVISIONAL)
 	for row in rows:
 		row.provisional_expense_account = row.provisional_expense_account or default_account
@@ -300,7 +305,9 @@ def get_unreversed_receipt_qty(receipt_rows, invoice) -> dict:
 	billed_qty = get_invoiced_qty("pr_detail", names)
 	returned_qty = get_returned_receipt_qty(names)
 	for d in rows:
-		d.kept_qty = flt(d.qty) + flt(returned_qty.get(d.name)) - flt(billed_qty.get(d.name))
+		kept_qty = flt(d.qty) + flt(returned_qty.get(d.name)) - flt(billed_qty.get(d.name))
+		# the order is billed in its own UOM
+		d.kept_qty = kept_qty * d.order_uom_factor
 
 	unreversed_qty = {d.name: d.kept_qty for d in rows}
 	order_billed_qty = get_invoiced_qty("po_detail", list(receipt_rows), invoice)
