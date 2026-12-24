@@ -2479,7 +2479,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 			// if pricing rule set as blank from an existing value, apply price_list
 			if (!this.frm.doc.ignore_pricing_rule && existing_pricing_rule && !child.pricing_rules) {
-				this.apply_price_list(frappe.get_doc(child.doctype, child.name));
+				this.apply_price_list(frappe.get_doc(child.doctype, child.name), true);
 			} else if (!child.pricing_rules) {
 				this.remove_pricing_rule(frappe.get_doc(child.doctype, child.name));
 			}
