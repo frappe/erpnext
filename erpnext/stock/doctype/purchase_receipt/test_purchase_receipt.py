@@ -10630,6 +10630,56 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Purchase Receipt", receipt.name, "per_billed"), 75)
 
 	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_order_invoice_debited_in_parts_of_a_box_leaves_no_qty(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		item = make_item(uoms=[{"uom": "Box", "conversion_factor": 3}])
+		purchase_order = create_purchase_order(item_code=item.name, qty=3, rate=120, do_not_save=True)
+		purchase_order.items[0].update({"uom": "Box", "conversion_factor": 3})
+		purchase_order.submit()
+		receipts = make_receipts_against_order(purchase_order.name, ((1, "08:00"), (2, "10:00")))
+		invoice = make_invoice_against_order(purchase_order.name, qty=1, rate=120)
+		for _debit_note in range(3):
+			submit_return_in_stock_uom(invoice, qty=1, rate=30)
+		make_invoice_against_order(purchase_order.name, qty=2, rate=120)
+
+		self.assertEqual(get_amount_differences(receipts), [15, 30])
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"bill_for_rejected_quantity_in_purchase_invoice": 0}
+	)
+	def test_debit_note_in_stock_uom_keeps_the_qty_left_to_invoice(self):
+		item = make_item(uoms=[{"uom": "Box", "conversion_factor": 12}])
+		receipt = make_purchase_receipt(
+			item_code=item.name, qty=10, uom="Box", conversion_factor=12, rate=1200
+		)
+		invoice = make_purchase_invoice(receipt.name)
+		invoice.items[0].qty = 5
+		invoice.submit()
+		submit_return_in_stock_uom(receipt, qty=12, rate=100)
+		submit_return_in_stock_uom(invoice, qty=12, rate=100)
+
+		self.assertEqual(make_purchase_invoice(receipt.name).items[0].qty, 5)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": 0}
+	)
+	def test_order_invoice_split_is_rounded_to_the_receipt_amounts(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"})
+		purchase_order = create_purchase_order(item_code=item.name, qty=2, rate=0.83)
+		receipts = make_receipts_against_order(purchase_order.name, ((1.4, "08:00"), (0.6, "10:00")))
+		make_invoice_against_order(purchase_order.name, qty=2, rate=0.83)
+
+		self.assertEqual(
+			[frappe.db.get_value("Purchase Receipt Item", pr.items[0].name, "billed_amt") for pr in receipts],
+			[1.16, 0.5],
+		)
+
+	@ERPNextTestSuite.change_settings(
 		"Buying Settings",
 		{
 			"set_landed_cost_based_on_purchase_invoice_rate": 0,
