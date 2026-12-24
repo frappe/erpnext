@@ -1296,11 +1296,9 @@ def get_price_list_rate(ctx: ItemDetailsCtx, item_doc, out: ItemDetails = None):
 	meta = frappe.get_meta(ctx.parenttype or ctx.doctype)
 
 	if meta.get_field("currency") or ctx.get("currency"):
-		if not ctx.price_list_currency or not ctx.plc_conversion_rate:
-			# if currency and plc_conversion_rate exist then
-			# `get_price_list_currency_and_exchange_rate` has already been called
-			pl_details = get_price_list_currency_and_exchange_rate(ctx)
-			ctx.update(pl_details)
+		is_exchange_rate_looked_up = not ctx.price_list_currency
+		if is_exchange_rate_looked_up:
+			ctx.update(get_price_list_currency_and_exchange_rate(ctx))
 
 		if meta.get_field("currency"):
 			validate_conversion_rate(ctx, meta)
@@ -1311,11 +1309,7 @@ def get_price_list_rate(ctx: ItemDetailsCtx, item_doc, out: ItemDetails = None):
 				"Price List", ctx.price_list, "price_not_uom_dependent"
 			)
 
-		price_list_rate = get_price_list_rate_for(ctx, item_doc.name)
-
-		# variant
-		if price_list_rate is None and item_doc.variant_of:
-			price_list_rate = get_price_list_rate_for(ctx, item_doc.variant_of)
+		price_list_rate = get_item_or_template_rate(ctx, item_doc)
 
 		# insert in database
 		if price_list_rate is None or frappe.get_cached_value(
@@ -1327,6 +1321,9 @@ def get_price_list_rate(ctx: ItemDetailsCtx, item_doc, out: ItemDetails = None):
 			return out
 
 		# the price list exchange rate is needed only once a price comes from the list
+		if not ctx.plc_conversion_rate and not is_exchange_rate_looked_up:
+			ctx.update(get_price_list_currency_and_exchange_rate(ctx))
+
 		if meta.get_field("currency"):
 			validate_price_list_conversion_rate(ctx, meta)
 
@@ -1345,6 +1342,14 @@ def get_price_list_rate(ctx: ItemDetailsCtx, item_doc, out: ItemDetails = None):
 			ctx.has_last_purchase_discount = bool(out.get("discount_amount"))
 
 	return out
+
+
+def get_item_or_template_rate(ctx: frappe._dict, item_doc):
+	price_list_rate = get_price_list_rate_for(ctx, item_doc.name)
+	if price_list_rate is None and item_doc.variant_of:
+		price_list_rate = get_price_list_rate_for(ctx, item_doc.variant_of)
+
+	return price_list_rate
 
 
 def get_item_prices_to_auto_update(ctx):
@@ -2045,14 +2050,14 @@ def _apply_price_list(ctx, as_doc=False, doc=None):
 		ctx.plc_conversion_rate = parent.plc_conversion_rate
 		if ctx.get("items"):
 			for i, item in enumerate(ctx.get("items")):
-				for fieldname in children[i]:
+				for fieldname in children[i] or {}:
 					# if the field exists in the original doc
 					# update the value
 					if fieldname in item and fieldname not in ("name", "doctype"):
 						item[fieldname] = children[i][fieldname]
 		return ctx
 	else:
-		return {"parent": parent, "children": children}
+		return {"parent": parent, "children": [child for child in children if child]}
 
 
 def apply_price_list_on_item(ctx, doc=None):
@@ -2066,6 +2071,12 @@ def apply_price_list_on_item(ctx, doc=None):
 	if source_row:
 		item_details = frappe._dict()
 		lock_source_rate(item_details, source_row)
+	elif ctx.price_list and not ctx.plc_conversion_rate:
+		if get_item_or_template_rate(ctx, item_doc) is not None:
+			# leave the row as it is, so that the form can ask for the exchange rate
+			return None
+
+		item_details = frappe._dict()
 	else:
 		item_details = get_price_list_rate(ctx, item_doc)
 
