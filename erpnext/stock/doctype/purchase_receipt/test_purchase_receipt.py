@@ -3765,6 +3765,11 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pi.items[0].update({"uom": "Box", "conversion_factor": 12})
 		pi.submit()
 
+		draft = make_purchase_receipt_from_invoice(pi.name)
+		draft.items[0].update({"uom": item.stock_uom, "conversion_factor": 1, "qty": 6, "stock_qty": 6})
+		draft = make_purchase_receipt_from_invoice(pi.name, draft)
+		self.assertEqual([row.qty for row in draft.items], [6, 1.5])
+
 		for qty, received_qty, per_received in ((6, 0.5, 25), (18, 2, 100)):
 			pr = make_purchase_receipt_from_invoice(pi.name)
 			pr.items[0].update({"uom": item.stock_uom, "conversion_factor": 1, "qty": qty, "received_qty": qty})
