@@ -1592,13 +1592,13 @@ class update_entries_after:
 				).format(bold(sle.item_code), bold(self.company), bold(sle.posting_date))
 			)
 
-		# an adjustment entry, bundle leg, or dimension-tagged row moves stock rather than setting a balance
+		# an adjustment entry, bundle leg, or dimension-tagged movement moves stock rather than setting a balance
 		if (
 			sle.voucher_type == "Stock Reconciliation"
 			and sle.get("qty_after_transaction") is not None
 			and not sle.is_adjustment_entry
 			and not sle.serial_and_batch_bundle
-			and not self.has_inventory_dimensions(sle)
+			and not (self.has_inventory_dimensions(sle) and flt(sle.actual_qty))
 		):
 			self.wh_data.qty_after_transaction = flt(sle.qty_after_transaction)
 		else:
@@ -3390,8 +3390,11 @@ def get_stock_value_difference_of_cancelled_entry(args):
 
 def get_stock_reco_qty_shift(kwargs):
 	stock_reco_qty_shift = 0
-	if kwargs.get("serial_and_batch_bundle"):
-		# a bundle entry moves its serial and batch nos in and out, on submit and on cancel
+	if kwargs.get("serial_and_batch_bundle") or (
+		flt(kwargs.get("actual_qty"))
+		and any(kwargs.get(d.get("fieldname")) for d in get_inventory_dimensions())
+	):
+		# a bundle or dimension-tagged entry moves stock in and out, on submit and on cancel
 		return flt(kwargs.actual_qty)
 
 	if kwargs.get("is_adjustment_entry") and not kwargs.get("is_cancelled"):

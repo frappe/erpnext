@@ -545,6 +545,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
 		)
+		from erpnext.stock.stock_ledger import update_entries_after
 
 		dimension = create_inventory_dimension(
 			reference_document="Cost Center",
@@ -565,10 +566,23 @@ class TestInventoryDimension(ERPNextTestSuite):
 			}
 		).insert().submit()
 
+		# Existing later receipt of 3, followed by a backdated opening of 5 with parent-fetched dimension.
+		later_pr = make_purchase_receipt(
+			item_code=item_code,
+			warehouse=warehouse,
+			qty=3,
+			rate=100,
+			posting_date=nowdate(),
+			posting_time="12:00:00",
+		)
+		self.assertEqual(later_pr.docstatus, 1)
+
 		reco = create_stock_reconciliation(
 			item_code=item_code,
 			warehouse=warehouse,
 			purpose="Stock Reconciliation",
+			posting_date=nowdate(),
+			posting_time="10:00:00",
 			qty=5,
 			rate=100,
 			do_not_save=True,
@@ -580,12 +594,32 @@ class TestInventoryDimension(ERPNextTestSuite):
 		sle = frappe.db.get_value(
 			"Stock Ledger Entry",
 			{"voucher_no": reco.name, "is_cancelled": 0},
-			["qty_after_transaction", "stock_value", dimension.target_fieldname],
+			["name", "qty_after_transaction", "stock_value", dimension.target_fieldname],
 			as_dict=True,
 		)
 		self.assertEqual(sle.qty_after_transaction, 5.0)
 		self.assertEqual(sle.stock_value, 500.0)
 		self.assertEqual(sle.get(dimension.target_fieldname), "Main - _TC")
+		self.assertEqual(
+			frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"),
+			8.0,
+		)
+
+		# Legacy (pre-PR) rows stored actual_qty=0 with qty_after_transaction=5; replay must preserve 5.
+		frappe.db.set_value("Stock Ledger Entry", sle.name, {"actual_qty": 0.0, "qty_after_transaction": 5.0})
+		update_entries_after(
+			{
+				"item_code": item_code,
+				"warehouse": warehouse,
+				"posting_date": "1900-01-01",
+				"posting_time": "00:00:00",
+			},
+			allow_negative_stock=0,
+		)
+		self.assertEqual(
+			frappe.db.get_value("Stock Ledger Entry", sle.name, "qty_after_transaction"),
+			5.0,
+		)
 
 	def test_bundle_batch_reconciliation_keeps_fetch_from_parent_negative_stock_check(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
@@ -599,10 +633,10 @@ class TestInventoryDimension(ERPNextTestSuite):
 			istable=1,
 			document_type="Stock Reconciliation Item",
 			fetch_from_parent="cost_center",
-			validate_negative_stock=1,
+			validate_negative_stock=0,
 		)
-		dimension.db_set("validate_negative_stock", 1)
 		try:
+			dimension.db_set("validate_negative_stock", 1)
 			item_code = make_item(
 				properties={"is_stock_item": 1, "has_batch_no": 1, "create_new_batch": 1}
 			).name
@@ -628,6 +662,53 @@ class TestInventoryDimension(ERPNextTestSuite):
 			self.assertRaises(InventoryDimensionNegativeStockError, reco.submit)
 		finally:
 			dimension.db_set("validate_negative_stock", 0)
+
+	def test_bundle_batch_reconciliation_evaluates_outward_dimension_per_leg(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		dimension = create_inventory_dimension(
+			reference_document="Cost Center",
+			dimension_name="Cost Center Outward Bundle",
+			apply_to_all_doctypes=0,
+			istable=1,
+			document_type="Stock Reconciliation Item",
+			type_of_transaction="Outward",
+			fetch_from_parent="cost_center",
+		)
+		item_code = make_item(properties={"is_stock_item": 1, "has_batch_no": 1, "create_new_batch": 1}).name
+		warehouse = "_Test Warehouse - _TC"
+
+		pr = make_purchase_receipt(item_code=item_code, warehouse=warehouse, qty=5, rate=100)
+		batch_no = frappe.db.get_value(
+			"Serial and Batch Entry", {"parent": pr.items[0].serial_and_batch_bundle}, "batch_no"
+		)
+
+		reco = create_stock_reconciliation(
+			item_code=item_code,
+			warehouse=warehouse,
+			purpose="Stock Reconciliation",
+			batch_no=batch_no,
+			qty=2,
+			rate=100,
+			do_not_save=True,
+		)
+		reco.cost_center = "Main - _TC"
+		reco.save()
+		reco.submit()
+
+		sles = frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"voucher_no": reco.name, "is_cancelled": 0},
+			fields=["actual_qty", dimension.target_fieldname],
+			order_by="actual_qty asc",
+		)
+		self.assertEqual(len(sles), 2)
+		self.assertEqual(sles[0].actual_qty, -5.0)
+		self.assertEqual(sles[0].get(dimension.target_fieldname), "Main - _TC")
+		self.assertEqual(sles[1].actual_qty, 2.0)
+		self.assertFalse(sles[1].get(dimension.target_fieldname))
 
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")

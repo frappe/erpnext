@@ -1199,7 +1199,7 @@ class StockReconciliation(StockController):
 
 	def get_sle_for_serialized_items(self, row, sl_entries):
 		if row.current_serial_and_batch_bundle:
-			args = self.get_sle_for_items(row)
+			args = self.get_sle_for_items(row, actual_qty=-1 * row.current_qty)
 			args.update(
 				{
 					"actual_qty": -1 * row.current_qty,
@@ -1211,7 +1211,7 @@ class StockReconciliation(StockController):
 			sl_entries.append(args)
 
 		if row.qty != 0:
-			args = self.get_sle_for_items(row)
+			args = self.get_sle_for_items(row, actual_qty=row.qty)
 			args.update(
 				{
 					"actual_qty": row.qty,
@@ -1222,7 +1222,7 @@ class StockReconciliation(StockController):
 
 			sl_entries.append(args)
 
-	def get_sle_for_items(self, row, serial_nos=None, current_bundle=True):
+	def get_sle_for_items(self, row, serial_nos=None, current_bundle=True, actual_qty=None):
 		"""Insert Stock Ledger Entries"""
 
 		if not serial_nos and row.serial_no:
@@ -1276,15 +1276,21 @@ class StockReconciliation(StockController):
 				data.valuation_rate = flt(row.valuation_rate)
 				data.stock_value_difference = -1 * flt(row.amount_difference)
 
-		elif self.docstatus == 1 and (not row.batch_no or not row.serial_and_batch_bundle):
-			# Set intended movement before evaluating dimensions so Outward-only dimensions are filtered out.
-			data.actual_qty = row.qty
+		elif self.docstatus == 1 and (
+			actual_qty is not None or not row.batch_no or not row.serial_and_batch_bundle
+		):
+			# Set intended movement before evaluating dimensions so transaction-direction filters apply accurately.
+			data.actual_qty = row.qty if actual_qty is None else actual_qty
 
 		from erpnext.stock.services.stock_ledger_service import StockLedgerService
 
 		StockLedgerService(self).update_inventory_dimensions(row, data)
 
-		if self.docstatus == 1 and (not row.batch_no or not row.serial_and_batch_bundle):
+		if (
+			self.docstatus == 1
+			and actual_qty is None
+			and (not row.batch_no or not row.serial_and_batch_bundle)
+		):
 			if any(data.get(d.get("fieldname")) for d in dimensions):
 				data.qty_after_transaction = 0.0
 				data.incoming_rate = flt(row.valuation_rate)
