@@ -426,7 +426,7 @@ class DisassembleStockEntry(BaseStockEntry):
 		if not material.own_rows and self.doc.is_rm_cost_from_consumption_entries():
 			return 1
 
-		covered_qty = min(sum(self.get_fg_qty_by_entry(material.rows)), flt(work_order.qty))
+		covered_qty = self.get_covered_qty(material.rows, flt(work_order.qty))
 		if not covered_qty:
 			return 1
 
@@ -435,6 +435,19 @@ class DisassembleStockEntry(BaseStockEntry):
 		own_qty = min(sum(self.get_fg_qty_by_entry(material.own_rows)), room)
 		processed_qty = flt(work_order.produced_qty) + flt(work_order.process_loss_qty)
 		return min(max((processed_qty - own_qty) / covered_qty, 0), 1)
+
+	def get_covered_qty(self, rows, planned_qty) -> float:
+		"""Finished goods the consumption entries were made for, overproduction included. Entries made once
+		the planned qty is covered add material to it."""
+		covered_qty = 0.0
+		for fg_qty in self.get_fg_qty_by_entry(rows):
+			if covered_qty < planned_qty:
+				covered_qty += fg_qty
+
+		allowance = frappe.db.get_single_value(
+			"Manufacturing Settings", "overproduction_percentage_for_work_order"
+		)
+		return min(covered_qty, planned_qty * (1 + flt(allowance) / 100))
 
 	@staticmethod
 	def get_fg_qty_by_entry(rows) -> list[float]:
