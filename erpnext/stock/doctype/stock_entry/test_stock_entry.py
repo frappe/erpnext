@@ -704,6 +704,35 @@ class TestStockEntry(ERPNextTestSuite):
 
 		self.assertTrue(frappe.db.exists("GL Entry", {"voucher_type": "Stock Entry", "voucher_no": mr.name}))
 
+	def make_submitted_issue(self):
+		make_stock_entry(item_code="_Test Item", target="Stores - TCP1", qty=5, basic_rate=100)
+		return make_stock_entry(
+			item_code="_Test Item",
+			source="Stores - TCP1",
+			qty=5,
+			expense_account="Miscellaneous Expenses - TCP1",
+		).reload()
+
+	def test_change_of_difference_account_after_submit_reposts_ledger(self):
+		entry = self.make_submitted_issue()
+		entry.items[0].expense_account = "Stock Adjustment - TCP1"
+		entry.save()
+
+		active_entries = {"voucher_no": entry.name, "is_cancelled": 0}
+		debits = frappe.get_all("GL Entry", {**active_entries, "debit": (">", 0)}, ["account", "debit"])
+		self.assertEqual(debits, [{"account": "Stock Adjustment - TCP1", "debit": entry.items[0].amount}])
+
+		entry.reload()
+		entry.cancel()
+		self.assertFalse(frappe.db.exists("GL Entry", active_entries))
+
+	def test_invalid_difference_account_is_rejected_after_submit(self):
+		entry = self.make_submitted_issue()
+		for account in (None, "Stock Adjustment - _TC", "Debtors - TCP1"):
+			entry.reload()
+			entry.items[0].expense_account = account
+			self.assertRaises(frappe.ValidationError, entry.save)
+
 	def test_material_issue_gl_entry(self):
 		company = frappe.db.get_value("Warehouse", "Stores - TCP1", "company")
 		make_stock_entry(

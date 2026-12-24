@@ -678,6 +678,7 @@ repost_allowed_doctypes = [
 	"Journal Entry",
 	"Payment Entry",
 	"Purchase Receipt",
+	"Stock Entry",
 ]
 
 
