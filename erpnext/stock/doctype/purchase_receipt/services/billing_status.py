@@ -133,9 +133,13 @@ def get_billed_amounts(pr_details, po_billed_amt_details, pr_items_billed_amount
 					1 - consumed_amt_against_po / billed_amt_against_po
 				)
 
-		billed_amounts[pr_item.name] = billed_amt_against_pr
+		billed_amounts[pr_item.name] = round_billed_amount(billed_amt_against_pr, pr_item.currency)
 
 	return billed_amounts
+
+
+def round_billed_amount(amount: float, currency: str) -> float:
+	return flt(amount, frappe.get_precision("Purchase Receipt Item", "billed_amt", currency=currency))
 
 
 def set_qty_and_amount_net_of_returns(pr_details: list) -> None:
@@ -184,6 +188,7 @@ def get_purchase_receipts_against_po_details(po_details: list) -> list[dict]:
 			purchase_receipt_item.rate,
 			purchase_receipt_item.billed_amt,
 			purchase_receipt_item.purchase_order_item,
+			purchase_receipt.currency,
 		)
 		.where(
 			(purchase_receipt_item.purchase_order_item.isin(po_details))
