@@ -2,7 +2,7 @@ shared:
   pr_checks: &pr_checks
     - base~=^(develop|version-15-hotfix|version-16-hotfix)$
     - label!=dont-merge
-    - check-success=linters
+    - check-success=@github-actions/linters
     # Same types as commitlint.config.js; rechecked on every title edit
     - or:
         - 'title~=^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\(.+\))?!?: \S'
@@ -10,11 +10,11 @@ shared:
   suite_checks: &suite_checks
     - or:
         - and:
-            - check-success=Patch Test
-            - check-success=Python Unit Tests (1)
-            - check-success=Python Unit Tests (2)
-            - check-success=Python Unit Tests (3)
-            - check-success=Python Unit Tests (4)
+            - check-success=@github-actions/Patch Test
+            - check-success=@github-actions/Python Unit Tests (1)
+            - check-success=@github-actions/Python Unit Tests (2)
+            - check-success=@github-actions/Python Unit Tests (3)
+            - check-success=@github-actions/Python Unit Tests (4)
         # Only the translation template changed: the test workflows skip it via paths-ignore
         - -files~=^(?!erpnext/locale/main\.pot$)
 
