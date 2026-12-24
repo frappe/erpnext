@@ -6,6 +6,7 @@ from frappe.core.doctype.user_permission.test_user_permission import create_user
 from frappe.core.doctype.user_permission.user_permission import add_user_permissions
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 from frappe.desk.search import search_widget
+from frappe.permissions import add_user_permission
 
 from erpnext.controllers import queries
 from erpnext.stock.doctype.item.test_item import make_item
@@ -237,6 +238,26 @@ class TestQueries(ERPNextTestSuite):
 			rows = query(txt="_Test Warehouse - _TC", filters=[])
 			self.assert_nested_in("_Test Warehouse - _TC", rows)
 			self.assertTrue(all(len(row) == 1 for row in rows))
+
+	def test_warehouse_query_hides_stock_of_restricted_warehouses(self):
+		stock_user = create_user("warehouse_query_restricted_user@example.com", "Stock User")
+		add_user_permission("Warehouse", "_Test Warehouse - _TC", stock_user.name)
+
+		with self.set_user(stock_user.name):
+			rows = search_widget(
+				doctype="Warehouse",
+				txt="_Test Warehouse",
+				query="erpnext.controllers.queries.warehouse_query",
+				filters=[["Bin", "item_code", "=", "_Test Item"], ["Warehouse", "company", "=", "_Test Company"]],
+				page_length=50,
+				reference_doctype="Material Request",
+				link_fieldname="set_from_warehouse",
+				ignore_user_permissions=True,
+			)
+
+		stock = dict(rows)
+		self.assertTrue(stock["_Test Warehouse - _TC"].startswith("Actual Qty : "))
+		self.assertIsNone(stock["_Test Warehouse 1 - _TC"])
 
 	def test_get_batch_numbers_query(self):
 		# converted from raw SQL to query builder; assert it executes on both engines
