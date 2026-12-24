@@ -4663,6 +4663,30 @@ class TestWorkOrder(ERPNextTestSuite):
 			"backflush_raw_materials_based_on": "BOM",
 			"material_consumption": 1,
 			"get_rm_cost_from_consumption_entry": 0,
+			"overproduction_percentage_for_work_order": 20,
+		},
+	)
+	def test_disassembly_leaves_material_consumed_for_overproduction(self):
+		# material for 12 consumed at once, as the allowance lets an order of 10 make 12
+		work_order = make_transferred_consumption_work_order(rm_qty=3)
+		consumption = frappe.get_doc(
+			make_stock_entry(work_order.name, "Material Consumption for Manufacture", 10)
+		)
+		consumption.fg_completed_qty = 12
+		consumption.items[0].qty = 24
+		consumption.submit()
+
+		for _ in range(2):
+			make_manufacture_entry_without_materials(work_order, 6)
+			disassembly = frappe.get_doc(make_stock_entry(work_order.name, "Disassemble", 6)).submit()
+			self.assertEqual([row.qty for row in disassembly.items if not row.is_finished_item], [12])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{
+			"backflush_raw_materials_based_on": "BOM",
+			"material_consumption": 1,
+			"get_rm_cost_from_consumption_entry": 0,
 		},
 	)
 	def test_disassembly_returns_whole_units_of_several_consumption_entries(self):
