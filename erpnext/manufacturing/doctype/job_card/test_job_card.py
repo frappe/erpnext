@@ -4235,6 +4235,23 @@ class TestJobCard(ERPNextTestSuite):
 			set_previous_operation_serial_batch(stock_entry, row)
 			self.assertEqual(bool(row.serial_and_batch_bundle), is_picked)
 
+	def test_batches_that_left_the_warehouse_are_not_picked_for_the_next_operation(self):
+		from erpnext.stock.doctype.stock_entry.services.manufacturing import (
+			get_previous_operation_output_sn_batch,
+		)
+
+		warehouse = "Stores - _TC"
+		sfg = "Subcontracted Moved Op SFG"
+		work_order, _second, _sterilization, _packaging = self.receive_first_subcontracted_job_card(
+			"Subcontracted Moved Op",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "SMO-SFG-.#####"},
+		)
+		batch_no = frappe.db.get_value("Batch", {"item": sfg})
+		make_stock_entry(item_code=sfg, source=warehouse, qty=2, batch_no=batch_no)
+
+		pool = get_previous_operation_output_sn_batch(work_order.name, sfg, warehouse)
+		self.assertEqual(pool.batches, {batch_no: 4})
+
 	def test_only_the_final_stage_makes_the_secondary_items_of_the_work_order_bom(self):
 		work_order, skins = self.make_stages_without_their_own_bom("Rows")
 
