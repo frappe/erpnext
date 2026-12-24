@@ -1717,6 +1717,35 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 				]
 				self.assertEqual([flt(value, 2) for value in per_billed], [100, 33.33])
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": 0}
+	)
+	def test_order_invoice_bills_receipts_with_a_rounded_rate_in_full(self):
+		for order_rate, receipt_rate in ((10, 0.83), (20, 1.67)):
+			with self.subTest(order_rate=order_rate):
+				po = make_order_in_boxes(qty=2, rate=order_rate)
+				receipts = [
+					make_receipt_in_stock_uom(po.name, 12, receipt_rate, posting_time)
+					for posting_time in ("08:00", "10:00")
+				]
+				make_invoice_against_order(po.name, qty=2, rate=order_rate)
+
+				for pr in receipts:
+					self.assertEqual(frappe.db.get_value("Purchase Receipt", pr.name, "per_billed"), 100)
+
+	def test_over_receipt_allowance_left_after_a_receipt_in_another_uom(self):
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_receipt_from_order,
+		)
+
+		po = make_order_in_boxes(qty=2, rate=1200)
+		frappe.db.set_value("UOM", "Box", "must_be_whole_number", 1)
+		frappe.db.set_value("Item", po.items[0].item_code, "over_delivery_receipt_allowance", 50)
+		make_receipt_in_stock_uom(po.name, 25, 100)
+
+		pr = make_receipt_from_order(po.name)
+		self.assertEqual([(row.qty, row.uom) for row in pr.items], [(11, pr.items[0].stock_uom)])
+
 	def test_only_a_receipt_can_be_invoiced_in_another_uom_than_the_order(self):
 		from erpnext.buying.doctype.purchase_order.mapper import (
 			make_purchase_invoice as make_invoice_from_order,
