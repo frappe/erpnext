@@ -139,8 +139,10 @@ class StockLedgerService:
 			value = value or sl_dict.get(dimension.target_fieldname)
 			if not value:
 				value = get_parent_dimension_value(self.doc, dimension.fetch_from_parent)
-				if value and self.doc.docstatus == 1:
-					row.db_set(fieldnames[0], value)
+				# a packed item has no transfer fields, so it keeps the value in its own field
+				fieldname = next((field for field in fieldnames if row.meta.has_field(field)), None)
+				if value and fieldname and self.doc.docstatus == 1:
+					row.db_set(fieldname, value)
 
 			if value:
 				sl_dict[dimension.target_fieldname] = value
