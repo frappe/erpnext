@@ -459,10 +459,11 @@ class DisassembleStockEntry(BaseStockEntry):
 	def get_covered_qty(self, rows, planned_qty) -> float:
 		"""Finished goods the consumption entries were made for, overproduction included. Entries made once
 		the planned qty is covered add material to it."""
+		precision = frappe.get_precision("Work Order", "qty")
 		covered_qty = 0.0
 		for fg_qty in {row.parent: flt(row.fg_completed_qty) for row in rows}.values():
 			if covered_qty < planned_qty:
-				covered_qty += fg_qty
+				covered_qty = flt(covered_qty + fg_qty, precision)
 
 		allowance = frappe.db.get_single_value(
 			"Manufacturing Settings", "overproduction_percentage_for_work_order"
