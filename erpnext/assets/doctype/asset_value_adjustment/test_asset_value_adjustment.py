@@ -566,6 +566,36 @@ class TestAssetValueAdjustment(unittest.TestCase):
 			date="2023-01-15",
 		)
 
+	def test_adjustment_reschedules_only_adjusted_finance_book(self):
+		other_book = {
+			"finance_book": "Test Finance Book 2",
+			"depreciation_method": "Straight Line",
+			"total_number_of_depreciations": 6,
+			"frequency_of_depreciation": 1,
+			"depreciation_start_date": "2023-01-31",
+		}
+		asset = create_asset_for_value_adjustment(
+			extra_finance_books=[other_book], finance_book="Test Finance Book 1"
+		)
+		adjusted_book_schedule = get_asset_depr_schedule_doc(asset.name, "Active", "Test Finance Book 1").name
+		other_book_schedule = get_asset_depr_schedule_doc(asset.name, "Active", "Test Finance Book 2").name
+
+		adjustment = make_asset_value_adjustment(
+			asset=asset.name, finance_book="Test Finance Book 1", new_asset_value=100000, date="2023-01-15"
+		)
+		adjustment.submit()
+		self.assertNotEqual(
+			get_asset_depr_schedule_doc(asset.name, "Active", "Test Finance Book 1").name,
+			adjusted_book_schedule,
+		)
+		self.assertEqual(
+			get_asset_depr_schedule_doc(asset.name, "Active", "Test Finance Book 2").name, other_book_schedule
+		)
+		adjustment.cancel()
+		self.assertEqual(
+			get_asset_depr_schedule_doc(asset.name, "Active", "Test Finance Book 2").name, other_book_schedule
+		)
+
 
 def make_asset_value_adjustment(**args):
 	args = frappe._dict(args)

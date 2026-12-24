@@ -302,22 +302,25 @@ class AssetValueAdjustment(Document):
 			value_after_depreciation=asset_value,
 			ignore_booked_entry=True,
 			difference_amount=difference_amount,
+			finance_book_rows=self.get_adjusted_finance_book_rows(asset),
 		)
 		asset.flags.ignore_validate_update_after_submit = True
 		asset.save()
 		asset.set_status()
 
+	def get_adjusted_finance_book_rows(self, asset):
+		return [row for row in asset.finance_books if cstr(row.finance_book) == cstr(self.finance_book)]
+
 	def update_asset_value_after_depreciation(self, difference_amount):
 		asset = frappe.get_doc("Asset", self.asset)
 
 		if asset.calculate_depreciation:
-			for row in asset.finance_books:
-				if cstr(row.finance_book) == cstr(self.finance_book):
-					salvage_value_adjustment = self.get_adjusted_salvage_value_amount(row, difference_amount)
-					row.expected_value_after_useful_life += salvage_value_adjustment
-					row.value_after_depreciation = row.value_after_depreciation + flt(difference_amount)
-					row.value_adjustment_amount = flt(row.value_adjustment_amount) + flt(difference_amount)
-					row.db_update()
+			for row in self.get_adjusted_finance_book_rows(asset):
+				salvage_value_adjustment = self.get_adjusted_salvage_value_amount(row, difference_amount)
+				row.expected_value_after_useful_life += salvage_value_adjustment
+				row.value_after_depreciation = row.value_after_depreciation + flt(difference_amount)
+				row.value_adjustment_amount = flt(row.value_adjustment_amount) + flt(difference_amount)
+				row.db_update()
 		else:
 			asset.value_adjustment_amount = flt(asset.value_adjustment_amount) + flt(difference_amount)
 
