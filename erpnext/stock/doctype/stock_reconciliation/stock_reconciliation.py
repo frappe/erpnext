@@ -192,11 +192,16 @@ class StockReconciliation(StockController):
 			.run()
 		)
 
+	@staticmethod
+	def counts_existing_stock(row) -> bool:
+		"""Such a row sets the balance of the item and warehouse, so it takes no dimension."""
+		return bool(row.current_qty and not row.batch_no)
+
 	def validate_inventory_dimension(self):
 		dimensions = get_inventory_dimensions()
 		for dimension in dimensions:
 			for row in self.items:
-				if not row.batch_no and row.current_qty and row.get(dimension.get("source_fieldname")):
+				if self.counts_existing_stock(row) and row.get(dimension.get("source_fieldname")):
 					frappe.throw(
 						_(
 							"Row #{0}: You cannot use the inventory dimension '{1}' in Stock Reconciliation to modify the quantity or valuation rate. Stock reconciliation with inventory dimensions is intended solely for performing opening entries."
@@ -1274,7 +1279,6 @@ class StockReconciliation(StockController):
 
 	def get_sle_for_items(self, row, serial_nos=None, current_bundle=True):
 		"""Insert Stock Ledger Entries"""
-		from erpnext.stock.services.stock_ledger_service import StockLedgerService
 
 		if not serial_nos and row.serial_no:
 			serial_nos = get_serial_nos(row.serial_no)
@@ -1300,9 +1304,11 @@ class StockReconciliation(StockController):
 		if not row.batch_no:
 			data.qty_after_transaction = flt(row.qty, row.precision("qty"))
 
-		# the parent's dimension would make the ledger ignore the counted qty of existing stock
-		StockLedgerService(self).update_inventory_dimensions(row, data, fetch_from_parent=not row.current_qty)
-		has_dimensions = any(data.get(dimension.fieldname) for dimension in get_inventory_dimensions())
+		dimensions = get_inventory_dimensions()
+		has_dimensions = False
+		for dimension in dimensions:
+			if row.get(dimension.get("fieldname")):
+				has_dimensions = True
 
 		if self.docstatus == 2:
 			if self.is_adjustment_row(row):
@@ -1333,6 +1339,12 @@ class StockReconciliation(StockController):
 			data.actual_qty = row.qty
 			data.qty_after_transaction = 0.0
 			data.incoming_rate = flt(row.valuation_rate)
+
+		from erpnext.stock.services.stock_ledger_service import StockLedgerService
+
+		# the parent's dimension would make the ledger ignore the counted qty
+		if has_dimensions or not self.counts_existing_stock(row):
+			StockLedgerService(self).update_inventory_dimensions(row, data)
 
 		return data
 

@@ -114,7 +114,7 @@ class StockLedgerService:
 
 		return sl_dict
 
-	def update_inventory_dimensions(self, row, sl_dict, fetch_from_parent=True) -> None:
+	def update_inventory_dimensions(self, row, sl_dict) -> None:
 		# To handle delivery note and sales invoice
 		if row.get("item_row"):
 			row = row.get("item_row")
@@ -181,11 +181,7 @@ class StockLedgerService:
 			elif row.get(dimension.source_fieldname):
 				sl_dict[dimension.target_fieldname] = row.get(dimension.source_fieldname)
 
-			if (
-				fetch_from_parent
-				and not sl_dict.get(dimension.target_fieldname)
-				and dimension.fetch_from_parent
-			):
+			if not sl_dict.get(dimension.target_fieldname) and dimension.fetch_from_parent:
 				sl_dict[dimension.target_fieldname] = self.doc.get(dimension.fetch_from_parent)
 
 				# Get value based on doctype name
