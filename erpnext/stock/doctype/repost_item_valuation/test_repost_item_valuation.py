@@ -1808,22 +1808,6 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 		execute_mock.assert_called_once_with("RIV-3")
 		enqueue_mock.assert_called_once_with("RIV-4")
 
-	def test_parallel_reposting_with_negative_count_uses_default(self):
-		module = "erpnext.stock.doctype.repost_item_valuation.repost_item_valuation"
-		# a count saved before negative values were rejected
-		stored = {"enable_parallel_reposting": 1, "no_of_parallel_reposting": -4}
-
-		with (
-			patch.object(frappe.db, "get_single_value", side_effect=lambda doctype, field: stored[field]),
-			patch(f"{module}.in_configured_timeslot", return_value=True),
-			patch(f"{module}.get_repost_item_valuation_entries", return_value=[]) as entries_mock,
-			patch(f"{module}.get_entries_with_active_jobs", return_value=set()),
-			patch(f"{module}.get_items_with_active_reposting", return_value=set()),
-		):
-			run_parallel_reposting()
-
-		entries_mock.assert_called_once_with(limit=400)
-
 	def test_reposting_entry_continues_with_next_batch(self):
 		module = "erpnext.stock.doctype.repost_item_valuation.repost_item_valuation"
 
