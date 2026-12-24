@@ -464,8 +464,8 @@ MANDATORY_SOURCE_CONDITIONS = {
 	"Stock Entry Detail": "doc.s_warehouse",
 	"Purchase Receipt Item": "doc.qty",
 	"Purchase Invoice Item": "doc.qty",
-	# StockReconciliation.validate_inventory_dimension forbids a dimension on the other rows
-	"Stock Reconciliation Item": "doc.batch_no or not doc.current_qty",
+	# any other row sets the balance of existing stock, which StockReconciliation allows no dimension for
+	"Stock Reconciliation Item": "not doc.current_qty or doc.batch_no or doc.current_serial_and_batch_bundle",
 	"Subcontracting Receipt Supplied Item": "doc.reference_name",
 	"Packed Item": "doc.parent_detail_docname and parent.doctype in ('Delivery Note', 'Sales Invoice', 'POS Invoice')",
 }
