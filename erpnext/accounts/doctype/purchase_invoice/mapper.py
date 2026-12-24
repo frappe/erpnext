@@ -70,7 +70,10 @@ def make_purchase_receipt(
 		set_missing_values(source_parent, target_parent)
 
 	def remove_items_with_zero_qty(target_parent):
-		target_parent.items = [row for row in target_parent.get("items") if row.get("qty") != 0]
+		# a fully rejected row in the receipt has no qty
+		target_parent.items = [
+			row for row in target_parent.get("items") if row.get("qty") != 0 or row.get("rejected_qty")
+		]
 
 	def set_missing_values(source_parent, target_parent):
 		target_parent.run_method("set_missing_values")
