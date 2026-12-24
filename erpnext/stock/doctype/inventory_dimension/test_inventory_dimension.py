@@ -21,6 +21,7 @@ from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 )
 from erpnext.stock.doctype.item.test_item import create_item, make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import get_batch_from_bundle
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry import (
 	InventoryDimensionNegativeStockError,
@@ -556,16 +557,27 @@ class TestInventoryDimension(ERPNextTestSuite):
 		dimension = create_inventory_dimension(
 			reference_document="Cost Center", dimension_name="Reco Cost Center", apply_to_all_doctypes=1
 		)
-		item_code = make_item().name
-		make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=5, rate=100)
+		batch_item = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "RCC-.#####"}
+		).name
+		rows = [{"item_code": make_item().name}, {"item_code": batch_item, "use_serial_batch_fields": 1}]
+		for row in rows:
+			receipt = make_stock_entry(
+				item_code=row["item_code"], target="_Test Warehouse - _TC", qty=5, rate=100
+			)
+			if bundle := receipt.items[0].serial_and_batch_bundle:
+				row["batch_no"] = get_batch_from_bundle(bundle)
 
 		# set in the database only, so that the rollback keeps it out of other tests
 		dimension.db_set("fetch_from_parent", "Cost Center")
 		frappe.local.request_cache.clear()
-		reconciliation = create_stock_reconciliation(item_code=item_code, qty=8, rate=100)
-		entry = get_voucher_sl_entries(reconciliation.name, ["reco_cost_center", "qty_after_transaction"])[0]
-		self.assertFalse(entry.reco_cost_center)
-		self.assertEqual(entry.qty_after_transaction, 8)
+		for row in rows:
+			reconciliation = create_stock_reconciliation(qty=8, rate=100, **row)
+			entries = get_voucher_sl_entries(
+				reconciliation.name, ["reco_cost_center", "qty_after_transaction"]
+			)
+			self.assertFalse(any(entry.reco_cost_center for entry in entries))
+			self.assertEqual(entries[-1].qty_after_transaction, 8)
 
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
