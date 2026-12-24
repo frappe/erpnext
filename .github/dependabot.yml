@@ -1,0 +1,29 @@
+version: 2
+# A limit of 0 turns off routine version updates, security updates are still opened
+updates:
+  - package-ecosystem: npm
+    directories:
+      - "/"
+      - "/banking"
+      - "/islands"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    assignees:
+      - mihir-kandoi
+
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    assignees:
+      - mihir-kandoi
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    assignees:
+      - mihir-kandoi
