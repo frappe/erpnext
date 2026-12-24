@@ -14,7 +14,10 @@ from frappe.utils import flt
 from erpnext.controllers.accounts_controller import merge_taxes
 from erpnext.controllers.mapper import get_qty_already_mapped
 from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_transaction
-from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_item_wise_returned_qty
+from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+	get_item_wise_returned_qty,
+	get_qty_in_source_uom,
+)
 from erpnext.stock.serial_batch_bundle import (
 	SerialBatchCreation,
 	get_batches_from_bundle,
@@ -27,11 +30,14 @@ def get_invoiced_qty_map(purchase_receipt: str) -> dict:
 	"""returns a map: {pr_detail: invoiced_qty}, leaving out returns that do not touch the receipt"""
 	pi = frappe.qb.DocType("Purchase Invoice")
 	pi_item = frappe.qb.DocType("Purchase Invoice Item")
+	pr_item = frappe.qb.DocType("Purchase Receipt Item")
 	query = (
 		frappe.qb.from_(pi_item)
 		.inner_join(pi)
 		.on(pi.name == pi_item.parent)
-		.select(pi_item.pr_detail, Sum(pi_item.qty).as_("qty"))
+		.inner_join(pr_item)
+		.on(pr_item.name == pi_item.pr_detail)
+		.select(pi_item.pr_detail, Sum(get_qty_in_source_uom(pi_item, pr_item.conversion_factor)).as_("qty"))
 		.where(
 			(pi_item.purchase_receipt == purchase_receipt)
 			& (pi_item.docstatus == 1)
