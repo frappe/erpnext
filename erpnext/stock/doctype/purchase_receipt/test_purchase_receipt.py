@@ -10762,6 +10762,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Purchase Receipt", receipt.name, "per_billed"), 100)
 		self.assertEqual(get_amount_differences([receipt]), [0])
 
+		submit_return_in_stock_uom(invoice, qty=10, rate=120)
+		self.assertEqual(frappe.db.get_value("Purchase Receipt", receipt.name, "per_billed"), 50)
+
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
