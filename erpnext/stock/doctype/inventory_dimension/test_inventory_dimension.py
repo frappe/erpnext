@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_field
-from frappe.utils import nowdate, nowtime
+from frappe.utils import add_days, nowdate, nowtime
 
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
@@ -1107,6 +1107,148 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 			self.assertEqual(transfer.docstatus, 1)
 
+	def test_cancel_receipt_after_its_dimension_stock_was_issued(self):
+		item_code, warehouse = setup_site_dimension_with_negative_stock_check()
+		receipt = make_stock_entry(
+			item_code=item_code,
+			target=warehouse,
+			qty=10,
+			posting_date=add_days(nowdate(), -5),
+			do_not_submit=True,
+		)
+		receipt.items[0].to_inv_site = "Site 1"
+		receipt.submit()
+
+		other_receipt = make_stock_entry(
+			item_code=item_code,
+			target=warehouse,
+			qty=10,
+			posting_date=add_days(nowdate(), -5),
+			do_not_submit=True,
+		)
+		other_receipt.items[0].to_inv_site = "Site 2"
+		other_receipt.submit()
+
+		issue = make_stock_entry(
+			item_code=item_code,
+			source=warehouse,
+			qty=8,
+			posting_date=add_days(nowdate(), -1),
+			do_not_submit=True,
+		)
+		issue.items[0].inv_site = "Site 1"
+		issue.submit()
+
+		# the warehouse still holds 12, but Site 1 would go to -8
+		frappe.db.savepoint("cancel_receipt")
+		self.assertRaises(InventoryDimensionNegativeStockError, receipt.cancel)
+		frappe.db.rollback(save_point="cancel_receipt")
+
+		other_receipt.cancel()
+		self.assertEqual(other_receipt.docstatus, 2)
+
+	def test_landed_cost_on_receipt_after_its_dimension_stock_was_issued(self):
+		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
+			create_landed_cost_voucher,
+		)
+
+		item_code, warehouse = setup_site_dimension_with_negative_stock_check()
+		receipt = make_purchase_receipt(
+			item_code=item_code, warehouse=warehouse, qty=10, rate=100, do_not_submit=True
+		)
+		receipt.items[0].inv_site = "Site 1"
+		receipt.submit()
+
+		issue = make_stock_entry(item_code=item_code, source=warehouse, qty=10, do_not_submit=True)
+		issue.items[0].inv_site = "Site 1"
+		issue.submit()
+
+		create_landed_cost_voucher("Purchase Receipt", receipt.name, receipt.company)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry",
+				{"voucher_no": receipt.name, "is_cancelled": 0},
+				"inv_site",
+			),
+			"Site 1",
+		)
+
+	def test_cancel_opening_stock_after_its_dimension_stock_was_issued(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		item_code, warehouse = setup_site_dimension_with_negative_stock_check()
+		with self.change_settings("Stock Settings", {"allow_negative_stock": 1}):
+			opening = create_stock_reconciliation(
+				item_code=item_code,
+				warehouse=warehouse,
+				qty=10,
+				rate=100,
+				posting_date=add_days(nowdate(), -5),
+				do_not_submit=True,
+			)
+			opening.items[0].inv_site = "Site 1"
+			opening.submit()
+
+			receipt = make_stock_entry(
+				item_code=item_code,
+				target=warehouse,
+				qty=10,
+				posting_date=add_days(nowdate(), -4),
+				do_not_submit=True,
+			)
+			receipt.items[0].to_inv_site = "Site 2"
+			receipt.submit()
+
+			issue = make_stock_entry(
+				item_code=item_code,
+				source=warehouse,
+				qty=8,
+				posting_date=add_days(nowdate(), -1),
+				do_not_submit=True,
+			)
+			issue.items[0].inv_site = "Site 1"
+			issue.submit()
+
+			# the warehouse still holds 12, but Site 1 would go to -8
+			self.assertRaises(InventoryDimensionNegativeStockError, opening.cancel)
+
+	def test_recreate_stock_ledger_of_receipt_after_its_dimension_stock_was_issued(self):
+		item_code, warehouse = setup_site_dimension_with_negative_stock_check()
+		receipt = make_purchase_receipt(
+			item_code=item_code, warehouse=warehouse, qty=10, rate=100, do_not_submit=True
+		)
+		receipt.items[0].inv_site = "Site 1"
+		receipt.submit()
+
+		issue = make_stock_entry(item_code=item_code, source=warehouse, qty=10, do_not_submit=True)
+		issue.items[0].inv_site = "Site 1"
+		issue.submit()
+
+		frappe.get_doc(
+			{
+				"doctype": "Repost Item Valuation",
+				"based_on": "Transaction",
+				"voucher_type": receipt.doctype,
+				"voucher_no": receipt.name,
+				"posting_date": receipt.posting_date,
+				"posting_time": receipt.posting_time,
+				"company": receipt.company,
+				"recreate_stock_ledgers": 1,
+			}
+		).submit()
+
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry",
+				{"voucher_no": receipt.name, "is_cancelled": 0},
+				"inv_site",
+			),
+			"Site 1",
+		)
+		self.assertFalse(frappe.flags.recreating_stock_ledger)
+
 	def test_validate_negative_stock_with_multiple_dimension(self):
 		item_code = "Test Negative Multi Inventory Dimension Item"
 		create_item(item_code)
@@ -1188,6 +1330,21 @@ def get_voucher_sl_entries(voucher_no, fields):
 	return frappe.get_all(
 		"Stock Ledger Entry", filters={"voucher_no": voucher_no}, fields=fields, order_by="creation"
 	)
+
+
+def setup_site_dimension_with_negative_stock_check():
+	item_code = "Test Cancel Inventory Dimension Item"
+	create_item(item_code)
+	dimension = create_inventory_dimension(
+		apply_to_all_doctypes=1,
+		dimension_name="Inv Site",
+		reference_document="Inv Site",
+		document_type="Inv Site",
+	)
+	dimension.db_set("validate_negative_stock", 1)
+	frappe.clear_cache(doctype="Inventory Dimension")
+
+	return item_code, create_warehouse("Cancel Dimension Warehouse")
 
 
 def create_inventory_dimension(**args):

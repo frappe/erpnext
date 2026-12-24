@@ -130,7 +130,7 @@ class StockLedgerEntry(Document):
 			self.validate_future_inventory_dimension_balance(diff, dimensions, flt_precision)
 
 	def validate_future_dimension_balance_after_voucher(self):
-		if self.is_cancelled or self.actual_qty >= 0:
+		if self.actual_qty >= 0 or (self.is_cancelled and self.is_repost_entry):
 			return
 
 		dimensions = self._get_inventory_dimensions()
@@ -139,7 +139,16 @@ class StockLedgerEntry(Document):
 
 		flt_precision = cint(frappe.db.get_default("float_precision")) or 2
 		balance = flt(self.get_available_qty_after_prev_transaction(dimensions), flt_precision)
+		# the cancelled inward entry is out of the balance already, so the balance must cover what left
+		if self.is_cancelled and balance < 0:
+			self.throw_validation_error(balance, dimensions)
+
 		self.validate_future_inventory_dimension_balance(balance, dimensions, flt_precision)
+
+	@property
+	def is_repost_entry(self) -> bool:
+		"""A repost cancels the entries of a voucher and posts them again, so the balance comes back."""
+		return bool(self.get("via_landed_cost_voucher") or frappe.flags.recreating_stock_ledger)
 
 	def validate_future_inventory_dimension_balance(self, balance, dimensions, precision):
 		for actual_qty in self.get_future_dimension_qty(dimensions):
