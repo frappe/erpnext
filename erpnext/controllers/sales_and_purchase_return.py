@@ -830,7 +830,7 @@ def fits_in_uom(row, stock_qty) -> bool:
 
 
 def map_in_stock_uom(row):
-	"""Move the return row to its stock UOM, with its per unit prices."""
+	"""Move the row to its stock UOM, with its per unit prices."""
 	fieldnames = ["rate", "price_list_rate", "discount_amount", "rate_with_margin"]
 	if row.margin_type == "Amount":
 		fieldnames.append("margin_rate_or_amount")
