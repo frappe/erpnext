@@ -67,6 +67,11 @@ PARENT_WAREHOUSE_FIELDS = (
 
 
 class StockController(AccountsController):
+	def before_validate(self):
+		# the REST API can send it as a string, and "0" is truthy
+		if self.meta.has_field("update_stock"):
+			self.update_stock = cint(self.update_stock)
+
 	def validate(self):
 		from erpnext.stock.services.serial_batch_bundle_service import SerialBatchBundleService
 		from erpnext.stock.services.serial_batch_validation_service import SerialBatchValidationService
