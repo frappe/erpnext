@@ -487,6 +487,17 @@ def join_conditions(*conditions) -> str | None:
 	return " and ".join(f"({condition})" for condition in conditions if condition) or None
 
 
+def set_transit_dimensions(source_row, target_row):
+	"""Map the transit dimension of an internal transfer: the sender's target is the receiver's source."""
+	to_receiver = target_row.doctype in ("Purchase Receipt Item", "Purchase Invoice Item")
+	source_prefix, target_prefix = ("to_", "from_") if to_receiver else ("from_", "to_")
+	for dimension in get_inventory_dimensions():
+		fieldname = dimension.source_fieldname
+		value = source_row.get(source_prefix + fieldname) or source_row.get(fieldname)
+		if value and target_row.meta.has_field(target_prefix + fieldname):
+			target_row.set(target_prefix + fieldname, value)
+
+
 @frappe.whitelist()
 @request_cache
 def get_inventory_dimensions():
