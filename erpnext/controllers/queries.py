@@ -1148,35 +1148,32 @@ def warehouse_query(doctype: str, txt: str, searchfield: str, start: int, page_l
 		warehouse_field = meta.get("title_field")
 
 	wh = frappe.qb.DocType("Warehouse")
-	bin_dt = frappe.qb.DocType("Bin")
-
-	# Bin filters go on the LEFT JOIN so warehouses without a matching Bin row are still returned
-	join_condition = bin_dt.warehouse == wh.name
-	for condition in get_filter_conditions_qb("Bin", filter_dict.get("Bin")):
-		join_condition &= condition
 
 	# Base the query on Warehouse so get_query applies its user-permission match conditions;
-	# Bin is left-joined (its filters on the JOIN) so warehouses without a Bin row still match.
+	# Bin is left-joined (its filters inside the JOIN) so warehouses without a Bin row still match.
 	query = frappe.qb.get_query("Warehouse", fields=[warehouse_field], ignore_permissions=False).where(
 		wh[searchfield].like(f"%{txt}%")
 	)
 
 	if frappe.has_permission("Bin", "read"):
-		actual_qty = Concat("Actual Qty", " : ", IfNull(Round(bin_dt.actual_qty, 2), 0))
+		# The Warehouse link field may ignore user permissions, so join only the stock the user can read
+		bin_query = frappe.qb.get_query("Bin", fields=["warehouse", "actual_qty"], ignore_permissions=False)
+		for condition in get_filter_conditions_qb("Bin", filter_dict.get("Bin")):
+			bin_query = bin_query.where(condition)
+		stock = bin_query.as_("stock")
 
-		# The link field may ignore user permissions, so hide the stock of warehouses the user can't see
+		# Show no quantity, instead of 0, for warehouses the user can't see
+		actual_qty = Concat("Actual Qty", " : ", IfNull(Round(stock.actual_qty, 2), 0))
 		user_permissions = get_user_permissions(frappe.session.user)
 		for field, link_doctype in ((wh.name, "Warehouse"), (wh.company, "Company")):
 			if allowed := get_allowed_docs_for_doctype(user_permissions.get(link_doctype, []), "Bin"):
-				is_permitted = field.isin(allowed)
-				join_condition &= is_permitted
-				actual_qty = Case().when(is_permitted, actual_qty)
+				actual_qty = Case().when(stock.warehouse.isnotnull() | field.isin(allowed), actual_qty)
 
 		query = (
-			query.left_join(bin_dt)
-			.on(join_condition)
+			query.left_join(stock)
+			.on(stock.warehouse == wh.name)
 			.select(actual_qty.as_("actual_qty"))
-			.orderby(IfNull(bin_dt.actual_qty, 0), order=Order.desc)
+			.orderby(IfNull(stock.actual_qty, 0), order=Order.desc)
 		)
 
 	for condition in get_filter_conditions_qb("Warehouse", filter_dict.get("Warehouse")):
