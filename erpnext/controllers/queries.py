@@ -1147,27 +1147,33 @@ def warehouse_query(doctype: str, txt: str, searchfield: str, start: int, page_l
 		warehouse_field = meta.get("title_field")
 
 	wh = frappe.qb.DocType("Warehouse")
-	bin_dt = frappe.qb.DocType("Bin")
-
-	# Bin filters go on the LEFT JOIN so warehouses without a matching Bin row are still returned
-	join_condition = bin_dt.warehouse == wh.name
-	for condition in get_filter_conditions_qb("Bin", filter_dict.get("Bin")):
-		join_condition &= condition
 
 	# Base the query on Warehouse so get_query applies its user-permission match conditions;
-	# Bin is left-joined (its filters on the JOIN) so warehouses without a Bin row still match.
+	# Bin is left-joined (its filters inside the JOIN) so warehouses without a Bin row still match.
 	query = frappe.qb.get_query("Warehouse", fields=[warehouse_field], ignore_permissions=False).where(
 		wh[searchfield].like(f"%{txt}%")
 	)
 
 	if frappe.has_permission("Bin", "read"):
+		# The Warehouse link field may ignore user permissions, so join only the stock the user can read
+		bin_dt = frappe.qb.DocType("Bin")
+		bin_query = frappe.qb.get_query("Bin", fields=["name"], ignore_permissions=False).select(
+			bin_dt.warehouse, bin_dt.actual_qty
+		)
+		for condition in get_filter_conditions_qb("Bin", filter_dict.get("Bin")):
+			bin_query = bin_query.where(condition)
+		stock = bin_query.as_("stock")
+
+		# No quantity, instead of 0, for warehouses without a bin the user can read
+		actual_qty = Case().when(
+			stock.warehouse.isnotnull(), Concat("Actual Qty", " : ", Round(stock.actual_qty, 2))
+		)
+
 		query = (
-			query.left_join(bin_dt)
-			.on(join_condition)
-			.select(
-				Concat("Actual Qty", " : ", IfNull(Round(bin_dt.actual_qty, 2), 0)).as_("actual_qty"),
-			)
-			.orderby(IfNull(bin_dt.actual_qty, 0), order=Order.desc)
+			query.left_join(stock)
+			.on(stock.warehouse == wh.name)
+			.select(actual_qty.as_("actual_qty"))
+			.orderby(IfNull(stock.actual_qty, 0), order=Order.desc)
 		)
 
 	for condition in get_filter_conditions_qb("Warehouse", filter_dict.get("Warehouse")):
