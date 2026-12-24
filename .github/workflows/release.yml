@@ -11,13 +11,13 @@ jobs:
       group: release-${{ github.ref_name }}
     steps:
       - name: Checkout Entire Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v2
+        uses: actions/setup-node@7c12f8017d5436eb855f1ed4399f037a36fbd9e8 # v2.5.2
         with:
           node-version: 20
 
@@ -26,7 +26,7 @@ jobs:
           npm install @semantic-release/git @semantic-release/exec --no-save
       - name: Get Frappe Release Bot token
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.FRAPPE_BOT_CLIENT_ID }}
           private-key: ${{ secrets.FRAPPE_BOT_PRIVATE_KEY }}
