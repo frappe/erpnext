@@ -522,6 +522,51 @@ class TestInventoryDimension(ERPNextTestSuite):
 			get_voucher_sl_entries(reconciliation.name, ["qty_after_transaction"])[0].qty_after_transaction, 8
 		)
 
+	def test_reconciliation_of_stock_without_the_mandatory_dimension(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		new_item, stocked_item = make_item().name, make_item().name
+		make_stock_entry(item_code=stocked_item, target="_Test Warehouse - _TC", qty=5, rate=100)
+
+		with patch_mandatory_store_dimension():
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"is mandatory for the Inventory Dimension",
+				create_stock_reconciliation,
+				item_code=new_item,
+				qty=8,
+				rate=100,
+			)
+			reconciliation = create_stock_reconciliation(item_code=stocked_item, qty=8, rate=100)
+
+		self.assertEqual(
+			get_voucher_sl_entries(reconciliation.name, ["qty_after_transaction"])[0].qty_after_transaction, 8
+		)
+
+	def test_reconciliation_of_existing_stock_takes_no_dimension_from_parent(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		dimension = create_inventory_dimension(
+			reference_document="Cost Center", dimension_name="Reco Cost Center", apply_to_all_doctypes=1
+		)
+		item_code = make_item().name
+		make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=5, rate=100)
+
+		# set in the database only, so that the rollback keeps it out of other tests
+		dimension.db_set("fetch_from_parent", "Cost Center")
+		frappe.local.request_cache.clear()
+		reconciliation = create_stock_reconciliation(item_code=item_code, qty=8, rate=100)
+		entry = get_voucher_sl_entries(reconciliation.name, ["reco_cost_center", "qty_after_transaction"])[0]
+		self.assertFalse(entry.reco_cost_center)
+		self.assertEqual(entry.qty_after_transaction, 8)
+
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
 		module = "erpnext.stock.doctype.inventory_dimension.inventory_dimension"
