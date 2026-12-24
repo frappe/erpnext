@@ -220,27 +220,35 @@ class TestBilledItemsToBeReceived(ERPNextTestSuite):
 		self.assertEqual([(row.qty, row.received_qty, row.returned_qty) for row in rows], [(10, 6, 0)])
 
 	def test_receipt_in_another_uom_is_counted_in_invoice_uom(self):
+		invoice, receipt = self.receive_packs_in_nos(pack_size=12, packs=2, nos=24)
+		self.assertFalse(self.get_rows_for(self.run_report(), invoice))
+
+		self.return_to_supplier(receipt, qty=6)
+		rows = self.get_rows_for(self.run_report(), invoice)
+		self.assertEqual([(row.qty, row.received_qty) for row in rows], [(2, 1.5)])
+
+	def test_invoice_short_by_one_stock_unit_of_a_large_uom_is_listed(self):
+		invoice, _receipt = self.receive_packs_in_nos(pack_size=2500, packs=1, nos=2499)
+		self.assertEqual(len(self.get_rows_for(self.run_report(), invoice)), 1)
+
+	def receive_packs_in_nos(self, pack_size: int, packs: int, nos: int) -> tuple[str, str]:
 		item_code = make_item(
 			properties={
 				"is_stock_item": 1,
 				"stock_uom": "Nos",
-				"uoms": [{"uom": "_Test UOM 1", "conversion_factor": 12}],
+				"uoms": [{"uom": "_Test UOM 1", "conversion_factor": pack_size}],
 			}
 		).name
 		pi = make_purchase_invoice(
-			supplier="_Test Supplier", item_code=item_code, qty=2, update_stock=0, do_not_save=True
+			supplier="_Test Supplier", item_code=item_code, qty=packs, update_stock=0, do_not_save=True
 		)
-		pi.items[0].update({"uom": "_Test UOM 1", "conversion_factor": 12})
+		pi.items[0].update({"uom": "_Test UOM 1", "conversion_factor": pack_size})
 		pi.submit()
 
 		receipt = make_purchase_receipt(pi.name)
-		receipt.items[0].update({"uom": "Nos", "conversion_factor": 1, "qty": 24, "received_qty": 24})
+		receipt.items[0].update({"uom": "Nos", "conversion_factor": 1, "qty": nos, "received_qty": nos})
 		receipt.submit()
-		self.assertFalse(self.get_rows_for(self.run_report(), pi.name))
-
-		self.return_to_supplier(receipt.name, qty=6)
-		rows = self.get_rows_for(self.run_report(), pi.name)
-		self.assertEqual([(row.qty, row.received_qty) for row in rows], [(2, 1.5)])
+		return pi.name, receipt.name
 
 	def receive(self, invoice: str, posting_date: str, qty: float | None = None) -> str:
 		receipt = make_purchase_receipt(invoice)
