@@ -3735,7 +3735,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		)
 		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
 
-		item = make_item(properties={"is_stock_item": 1, "uoms": [{"uom": "Box", "conversion_factor": 12}]})
+		item = make_item(properties={"is_stock_item": 1})
 		other_item = make_item(properties={"is_stock_item": 1})
 		pi = make_purchase_invoice(item_code=item.name, qty=2)
 
@@ -3745,16 +3745,33 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			frappe.ValidationError, "Supplier must be equal to", pr.validate_with_previous_doc
 		)
 
-		for values, message in (
-			({"item_code": other_item.name}, "Item Code must be equal to"),
-			({"uom": "Box", "conversion_factor": 12}, "UOM must be equal to"),
-		):
-			pr = make_purchase_receipt_from_invoice(pi.name)
-			pr.items[0].update(values)
-			self.assertRaisesRegex(frappe.ValidationError, message, pr.validate_with_previous_doc)
+		pr = make_purchase_receipt_from_invoice(pi.name)
+		pr.items[0].item_code = other_item.name
+		self.assertRaisesRegex(
+			frappe.ValidationError, "Item Code must be equal to", pr.validate_with_previous_doc
+		)
 
 		make_purchase_receipt_from_invoice(pi.name).submit()
 		self.assertEqual(frappe.db.get_value("Purchase Invoice", pi.name, "per_received"), 100)
+
+	def test_receipt_in_another_uom_is_counted_in_the_invoice_uom(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import (
+			make_purchase_receipt as make_purchase_receipt_from_invoice,
+		)
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+
+		item = make_item(properties={"is_stock_item": 1, "uoms": [{"uom": "Box", "conversion_factor": 12}]})
+		pi = make_purchase_invoice(item_code=item.name, qty=2, do_not_save=True)
+		pi.items[0].update({"uom": "Box", "conversion_factor": 12})
+		pi.submit()
+
+		for qty, received_qty, per_received in ((6, 0.5, 25), (18, 2, 100)):
+			pr = make_purchase_receipt_from_invoice(pi.name)
+			pr.items[0].update({"uom": item.stock_uom, "conversion_factor": 1, "qty": qty, "received_qty": qty})
+			pr.submit()
+
+			pi.reload()
+			self.assertEqual((pi.items[0].received_qty, pi.per_received), (received_qty, per_received))
 
 	def test_duplicated_receipt_drops_its_purchase_invoice(self):
 		from erpnext.accounts.doctype.purchase_invoice.mapper import (
