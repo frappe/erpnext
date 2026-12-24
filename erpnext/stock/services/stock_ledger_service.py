@@ -210,6 +210,10 @@ class StockLedgerService:
 		if self.doc.doctype != "Stock Reconciliation" or not row.current_qty:
 			return False
 
+		# it may revalue stock that has the dimension
+		if self.doc.flags.via_item_standard_cost:
+			return False
+
 		# only a dimension of all documents is checked against the ledger, but a batch can move any other
 		return bool(
 			dimension.apply_to_all_doctypes
