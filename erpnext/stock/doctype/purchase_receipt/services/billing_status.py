@@ -334,7 +334,7 @@ def get_percent_billed_by_amount(
 	for item in items:
 		returned_qty = flt(item_wise_returned_qty.get(item.name))
 		amount = flt(item.amount)
-		pending_amount = flt(amount - returned_qty * flt(item.rate), item.precision("amount"))
+		pending_amount = amount - returned_qty * flt(item.rate)
 
 		# When rejected qty is billable, its value is part of the billable base too
 		if bill_for_rejected:
@@ -343,7 +343,7 @@ def get_percent_billed_by_amount(
 
 		total_billable_amount = abs(amount)
 		if pending_amount > 0:
-			total_billable_amount = pending_amount if item.billed_amt <= pending_amount else item.billed_amt
+			total_billable_amount = max(flt(pending_amount, item.precision("amount")), flt(item.billed_amt))
 
 		total_amount += total_billable_amount
 		total_billed_amount += abs(flt(item.billed_amt))
