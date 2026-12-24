@@ -4917,6 +4917,34 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 						)
 					)
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_return_with_co_product_at_service_invoice_rate_posts_no_stock_adjustment(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_invoice
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		company = "_Test Company with perpetual inventory"
+		scr = make_receipt_with_scrap(
+			co_product_allocation=10,
+			company=company,
+			warehouse="Stores - TCP1",
+			supplier_warehouse="Work In Progress - TCP1",
+		)
+		pr = make_purchase_receipt(scr.name)
+		pr.submit()
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].rate = 110
+		pi.submit()
+		scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-1, do_not_submit=True)
+		# tests skip adding secondary items on save
+		scr_return.get_secondary_items()
+		scr_return.submit()
+
+		self.assertTrue(frappe.db.exists("GL Entry", {"voucher_no": scr_return.name, "is_cancelled": 0}))
+		stock_adjustment = frappe.get_cached_value("Company", company, "stock_adjustment_account")
+		self.assertEqual(get_account_balance(stock_adjustment, [scr_return.name]), 0)
+
 	def test_purchase_receipt_leaves_out_returned_rejected_qty(self):
 		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
 
@@ -7094,7 +7122,11 @@ def get_account_balance(account, vouchers):
 
 
 def make_receipt_with_scrap(
-	valuation_type="Valuation Rate", scrap_rate=None, co_product_allocation=None, do_not_submit=False
+	valuation_type="Valuation Rate",
+	scrap_rate=None,
+	co_product_allocation=None,
+	do_not_submit=False,
+	**order_args,
 ):
 	"""Receipt of 2 finished goods, with 2 scrap valued at 10 unless given a rate, and an optional co-product."""
 	set_backflush_based_on("BOM")
@@ -7128,7 +7160,7 @@ def make_receipt_with_scrap(
 	bom.submit()
 	service_items = [
 		{
-			"warehouse": "_Test Warehouse - _TC",
+			"warehouse": order_args.get("warehouse", "_Test Warehouse - _TC"),
 			"item_code": "Subcontracted Service Item 1",
 			"qty": 2,
 			"rate": 100,
@@ -7136,7 +7168,7 @@ def make_receipt_with_scrap(
 			"fg_item_qty": 2,
 		}
 	]
-	sco = get_subcontracting_order(service_items=service_items)
+	sco = get_subcontracting_order(service_items=service_items, **order_args)
 	rm_items = get_rm_items(sco.supplied_items)
 	itemwise_details = make_stock_in_entry(rm_items=rm_items)
 	make_stock_transfer_entry(
