@@ -6,9 +6,11 @@ from frappe.core.doctype.user_permission.test_user_permission import create_user
 from frappe.core.doctype.user_permission.user_permission import add_user_permissions
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 from frappe.desk.search import search_widget
+from frappe.permissions import add_user_permission
 
 from erpnext.controllers import queries
 from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.subcontracting.doctype.subcontracting_order.test_subcontracting_order import (
 	make_subcontracted_variant,
 )
@@ -223,6 +225,74 @@ class TestQueries(ERPNextTestSuite):
 		with self.set_user(website_manager.name), self.assertRaises(frappe.PermissionError):
 			query(filters={"company": "_Test Company"})
 
+<<<<<<< HEAD
+=======
+	def test_warehouse_query(self):
+		query = add_default_params(queries.warehouse_query, "Account")
+
+		wh = query(filters=[["Bin", "item_code", "=", "_Test Item"]])
+		self.assertGreaterEqual(len(wh), 1)
+
+	def test_warehouse_query_shows_stock_only_with_bin_permission(self):
+		query = add_default_params(queries.warehouse_query, "Warehouse")
+		stock_user = create_user("warehouse_query_stock_user@example.com", "Stock User")
+		website_manager = create_user("warehouse_query_website_manager@example.com", "Website Manager")
+
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=10)
+
+		with self.set_user(stock_user.name):
+			rows = dict(query(txt="_Test Warehouse", filters=[["Bin", "item_code", "=", item]], page_len=500))
+			self.assertTrue(rows["_Test Warehouse - _TC"].startswith("Actual Qty : 5"))
+			self.assertIsNone(rows["_Test Warehouse 1 - _TC"])
+
+		with self.set_user(website_manager.name):
+			rows = query(txt="_Test Warehouse - _TC", filters=[])
+			self.assert_nested_in("_Test Warehouse - _TC", rows)
+			self.assertTrue(all(len(row) == 1 for row in rows))
+
+	def test_warehouse_query_hides_stock_of_restricted_warehouses(self):
+		for allow, for_value, hidden_warehouse in (
+			("Warehouse", "_Test Warehouse - _TC", "_Test Warehouse 1 - _TC"),
+			("Company", "_Test Company", "_Test Warehouse 2 - _TC1"),
+		):
+			with self.subTest(allow=allow):
+				item = make_item(properties={"is_stock_item": 1}).name
+				make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=10)
+				make_stock_entry(item_code=item, target=hidden_warehouse, qty=10, basic_rate=10)
+				stock_user = create_user(f"warehouse_query_{allow.lower()}_user@example.com", "Stock User")
+				add_user_permission(allow, for_value, stock_user.name)
+
+				with self.set_user(stock_user.name):
+					rows = search_widget(
+						doctype="Warehouse",
+						txt="_Test Warehouse",
+						query="erpnext.controllers.queries.warehouse_query",
+						filters=[["Bin", "item_code", "=", item]],
+						page_length=500,
+						reference_doctype="Material Request",
+						link_fieldname="set_from_warehouse",
+						ignore_user_permissions=True,
+					)
+
+				self.assertEqual(rows[0][0], "_Test Warehouse - _TC")
+				self.assertTrue(rows[0][1].startswith("Actual Qty : 5"))
+				self.assertIsNone(dict(rows)[hidden_warehouse])
+
+	def test_get_batch_numbers_query(self):
+		# converted from raw SQL to query builder; assert it executes on both engines
+		query = add_default_params(queries.get_batch_numbers, "Batch")
+		self.assertIsInstance(query(txt="", filters={}), list | tuple)
+
+	def test_get_purchase_receipts_query(self):
+		query = add_default_params(queries.get_purchase_receipts, "Purchase Receipt")
+		self.assertIsInstance(query(txt="", filters={}), list | tuple)
+
+	def test_get_purchase_invoices_query(self):
+		query = add_default_params(queries.get_purchase_invoices, "Purchase Invoice")
+		self.assertIsInstance(query(txt="", filters={}), list | tuple)
+
+>>>>>>> 85b8517 (fix(stock): hide the stock of restricted warehouses in the warehouse search (#72809))
 	def test_warehouse_address_query_requires_warehouse_read_permission(self):
 		address = frappe.get_doc(
 			{
