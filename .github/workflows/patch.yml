@@ -100,6 +100,11 @@ jobs:
       - name: Run Patch Tests
         run: |
           cd ~/frappe-bench/
+
+          # restore would install these apps before the v13 site is migrated
+          jq 'del(.install_apps)' sites/test_site/site_config.json > tmp.json
+          mv tmp.json sites/test_site/site_config.json
+
           wget https://github.com/frappe/erpnext/releases/download/v13-baseline/v13-erpnext.sql.gz
           bench --site test_site --force restore ~/frappe-bench/v13-erpnext.sql.gz
 
