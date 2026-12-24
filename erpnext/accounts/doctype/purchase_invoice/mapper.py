@@ -56,7 +56,7 @@ def make_purchase_receipt(
 		args = {}
 	args = frappe.parse_json(args)
 
-	mapped_stock_qty_by_item = get_qty_already_mapped(target_doc, "purchase_invoice_item", "stock_qty")
+	mapped_stock_qty_by_item = get_qty_already_mapped(target_doc, "purchase_invoice_item", in_stock_uom=True)
 
 	def received_and_mapped_qty(obj):
 		# a mapped row may be in another UOM
