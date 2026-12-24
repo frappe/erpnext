@@ -50,6 +50,8 @@ def make_inter_company_sales_invoice(source_name: str, target_doc: str | dict | 
 def make_purchase_receipt(
 	source_name: str, target_doc: str | dict | Document | None = None, args: str | dict | None = None
 ):
+	from erpnext.controllers.sales_and_purchase_return import fits_in_uom, map_in_stock_uom
+
 	if args is None:
 		args = {}
 	args = frappe.parse_json(args)
@@ -94,12 +96,17 @@ def make_purchase_receipt(
 
 	def update_item(obj, target, source_parent):
 		pending_qty = flt(obj.qty) - received_and_mapped_qty(obj) - get_returned_qty(obj, source_parent)
-		pending_qty = max(flt(pending_qty, target.precision("qty")), 0)
+		pending_stock_qty = pending_qty * flt(obj.conversion_factor)
+		# a receipt must keep the UOM of its Purchase Order
+		if not obj.po_detail and not fits_in_uom(target, pending_stock_qty):
+			map_in_stock_uom(target)
+			pending_qty = pending_stock_qty
 
+		pending_qty = max(flt(pending_qty, target.precision("qty")), 0)
 		target.qty = target.received_qty = pending_qty
-		target.stock_qty = pending_qty * flt(obj.conversion_factor)
-		target.amount = pending_qty * flt(obj.rate)
-		target.base_amount = pending_qty * flt(obj.rate) * flt(source_parent.conversion_rate)
+		target.stock_qty = pending_qty * flt(target.conversion_factor)
+		target.amount = pending_qty * flt(target.rate)
+		target.base_amount = pending_qty * flt(target.rate) * flt(source_parent.conversion_rate)
 
 	def select_item(d):
 		filtered_items = args.get("filtered_children", [])
