@@ -21,6 +21,7 @@ from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 )
 from erpnext.stock.doctype.item.test_item import create_item, make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import get_batch_from_bundle
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry import (
 	InventoryDimensionNegativeStockError,
@@ -496,16 +497,17 @@ class TestInventoryDimension(ERPNextTestSuite):
 			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
 		)
 		new_item, stocked_item = make_item().name, make_item().name
-		make_stock_entry(item_code=stocked_item, target="_Test Warehouse - _TC", qty=5, rate=100)
+		batch_item = make_item(properties={"has_batch_no": 1, "create_new_batch": 1}).name
+		receive = partial(make_stock_entry, target="_Test Warehouse - _TC", qty=5, rate=100)
+		receive(item_code=stocked_item)
+		batch_no = get_batch_from_bundle(receive(item_code=batch_item).items[0].serial_and_batch_bundle)
 		reconcile = partial(create_stock_reconciliation, qty=8, rate=100, do_not_submit=True)
 
 		with patch_mandatory_store_dimension():
-			self.assertRaisesRegex(
-				frappe.ValidationError,
-				"is mandatory for the Inventory Dimension",
-				reconcile,
-				item_code=new_item,
-			)
+			for row in ({"item_code": new_item}, {"item_code": batch_item, "batch_no": batch_no}):
+				self.assertRaisesRegex(
+					frappe.ValidationError, "is mandatory for the Inventory Dimension", reconcile, **row
+				)
 			self.assertEqual(reconcile(item_code=stocked_item).items[0].current_qty, 5)
 
 	def test_reconciliation_row_takes_no_dimension_from_parent(self):
