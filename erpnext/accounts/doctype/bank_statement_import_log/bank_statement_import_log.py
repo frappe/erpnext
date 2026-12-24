@@ -9,7 +9,7 @@ from datetime import datetime
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import getdate
+from frappe.utils import cstr, getdate
 from frappe.utils.csvutils import read_csv_content
 from frappe.utils.xlsxutils import (
 	read_xls_file_from_attached_file,
@@ -518,6 +518,8 @@ class BankStatementImportLog(Document):
 		total_transactions = len(final_transactions)
 
 		for transaction in final_transactions:
+			description = transaction.get("description")
+			reference = transaction.get("reference")
 			bank_tx = frappe.get_doc(
 				{
 					"doctype": "Bank Transaction",
@@ -526,8 +528,8 @@ class BankStatementImportLog(Document):
 					"bank_account": self.bank_account,
 					"withdrawal": transaction.get("withdrawal"),
 					"deposit": transaction.get("deposit"),
-					"description": transaction.get("description"),
-					"reference_number": transaction.get("reference"),
+					"description": cstr(description) if description is not None else None,
+					"reference_number": cstr(reference) if reference is not None else None,
 					"transaction_type": transaction.get("transaction_type"),
 					"currency": currency,
 					"company": company,
