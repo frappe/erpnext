@@ -37,7 +37,6 @@ def get_data(report_filters):
 		- IfNull(returned.stock_qty, 0)
 	)
 	returned_qty = IfNull(returned.qty, 0)
-	precision = frappe.get_precision("Purchase Invoice Item", "received_qty")
 
 	query = (
 		frappe.qb.from_(invoice)
@@ -63,8 +62,8 @@ def get_data(report_filters):
 			invoice_item.item_name,
 			invoice_item.uom,
 			invoice_item.qty,
-			Round(received_qty, precision).as_("received_qty"),
-			Round(returned_qty, precision).as_("returned_qty"),
+			received_qty.as_("received_qty"),
+			returned_qty.as_("returned_qty"),
 			invoice_item.rate,
 			invoice_item.amount,
 		)
@@ -76,7 +75,8 @@ def get_data(report_filters):
 			& (invoice.is_opening != "Yes")
 			& (invoice.is_return == 0)
 			& ((item.is_stock_item == 1) | (item.is_fixed_asset == 1))
-			& (invoice_item.qty > Round(received_qty + returned_qty, precision))
+			# drops the division residue, but keeps one stock unit of a large UOM
+			& (Round(invoice_item.qty - received_qty - returned_qty, 6) > 0)
 		)
 		.orderby(invoice.posting_date)
 		.orderby(invoice_item.idx)
