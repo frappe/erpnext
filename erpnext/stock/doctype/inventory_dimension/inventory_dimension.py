@@ -465,7 +465,7 @@ MANDATORY_SOURCE_CONDITIONS = {
 	"Purchase Receipt Item": "doc.qty",
 	"Purchase Invoice Item": "doc.qty",
 	# any other row sets the balance of existing stock, which StockReconciliation allows no dimension for
-	"Stock Reconciliation Item": "not doc.current_qty or doc.batch_no or doc.current_serial_and_batch_bundle",
+	"Stock Reconciliation Item": "not doc.current_qty or doc.batch_no or doc.current_serial_no or doc.current_serial_and_batch_bundle",
 	"Subcontracting Receipt Supplied Item": "doc.reference_name",
 	"Packed Item": "doc.parent_detail_docname and parent.doctype in ('Delivery Note', 'Sales Invoice', 'POS Invoice')",
 }
