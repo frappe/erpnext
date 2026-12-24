@@ -1891,8 +1891,9 @@ def apply_representative_secondary_lines(rows, work_order, jc_name=None):
 def get_previous_operation_output_sn_batch(work_order, item_code, warehouse):
 	"""Serial nos / batches that an earlier operation produced for ``item_code`` (a
 	semi-finished good) and are still available in ``warehouse`` -- i.e. produced by a
-	prior operation's Manufacture entry minus whatever later entries already pulled out
-	of that warehouse. Returns an empty result for ordinary raw materials."""
+	prior operation's Manufacture entry or received from its subcontractor, minus whatever
+	later entries already pulled out of that warehouse. Returns an empty result for ordinary
+	raw materials."""
 	result = frappe._dict(serial_nos=[], batches=defaultdict(float))
 	if not (work_order and item_code and warehouse):
 		return result
@@ -1921,7 +1922,9 @@ def get_previous_operation_output_sn_batch(work_order, item_code, warehouse):
 
 
 def _get_operation_sn_batch(work_order, item_code, warehouse, produced=True):
-	bundles = _get_operation_bundles(work_order, item_code, warehouse, produced)
+	bundles = _get_operation_bundles(
+		work_order, item_code, warehouse, produced
+	) + _get_subcontracted_operation_bundles(work_order, item_code, warehouse, produced)
 	result = frappe._dict(serial_nos=[], batches=defaultdict(float))
 	if not bundles:
 		return result
@@ -1968,6 +1971,32 @@ def _get_operation_bundles(work_order, item_code, warehouse, produced):
 	return [row[0] for row in query.run()]
 
 
+def _get_subcontracted_operation_bundles(work_order, item_code, warehouse, produced):
+	"""Bundles received from the subcontractor, or returned to them when not ``produced``."""
+	scr = frappe.qb.DocType("Subcontracting Receipt")
+	scr_item = frappe.qb.DocType("Subcontracting Receipt Item")
+	job_card = frappe.qb.DocType("Job Card")
+
+	query = (
+		frappe.qb.from_(scr)
+		.inner_join(scr_item)
+		.on(scr_item.parent == scr.name)
+		.inner_join(job_card)
+		.on(job_card.name == scr_item.job_card)
+		.select(scr_item.serial_and_batch_bundle)
+		.where(
+			(job_card.work_order == work_order)
+			& (scr.docstatus == 1)
+			& (scr.is_return == (0 if produced else 1))
+			& (scr_item.item_code == item_code)
+			& (scr_item.warehouse == warehouse)
+			& (scr_item.serial_and_batch_bundle.isnotnull())
+		)
+	)
+
+	return [row[0] for row in query.run()]
+
+
 def _cap_pool_to_qty(pool, qty):
 	"""Trim the available serial/batch pool to at most ``qty`` (fill what's available)."""
 	serial_nos, batches = [], frappe._dict()
@@ -1986,9 +2015,9 @@ def _cap_pool_to_qty(pool, qty):
 
 def set_previous_operation_serial_batch(parent_doc, row):
 	"""Auto-pull serial nos / batches produced by a previous operation onto a
-	consumption / transfer-out ``row`` of a Stock Entry, filling what is available and
-	leaving any shortfall blank for the user. No-op for ordinary raw materials or when
-	the row already carries serial/batch."""
+	consumption / transfer-out ``row`` of a Stock Entry. Left blank for the user when they
+	do not cover the full qty, as a bundle must match the qty of its row. No-op for ordinary
+	raw materials or when the row already carries serial/batch."""
 	warehouse = row.get("s_warehouse")
 	qty = flt(row.get("qty")) * flt(row.get("conversion_factor") or 1)
 
@@ -1999,7 +2028,8 @@ def set_previous_operation_serial_batch(parent_doc, row):
 
 	pool = get_previous_operation_output_sn_batch(parent_doc.work_order, row.item_code, warehouse)
 	serial_nos, batches = _cap_pool_to_qty(pool, qty)
-	if not serial_nos and not batches:
+	picked_qty = len(serial_nos) or sum(batches.values())
+	if flt(qty - picked_qty, frappe.get_precision("Serial and Batch Entry", "qty")) > 0:
 		return
 
 	bundle = SerialBatchCreation(
