@@ -4673,6 +4673,38 @@ class TestWorkOrder(ERPNextTestSuite):
 			"backflush_raw_materials_based_on": "BOM",
 			"material_consumption": 1,
 			"get_rm_cost_from_consumption_entry": 0,
+		},
+	)
+	def test_disassembly_returns_substitute_in_manufacture_and_consumption_entries(self):
+		work_order = make_transferred_consumption_work_order()
+		planned_item = work_order.required_items[0].item_code
+		substitute = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+		allow_alternative_item(work_order, planned_item, substitute)
+		test_stock_entry.make_stock_entry(
+			item_code=substitute, target=work_order.wip_warehouse, qty=10, basic_rate=100
+		)
+
+		consumed = {}
+		for purpose, fg_qty, qty in (("Material Consumption for Manufacture", 2, 4), ("Manufacture", 5, 6)):
+			entry = frappe.get_doc(make_stock_entry(work_order.name, purpose, fg_qty))
+			row = next(row for row in entry.items if not row.is_finished_item)
+			row.update({"item_code": substitute, "original_item": planned_item, "qty": qty})
+			consumed[(entry.submit().name, substitute)] = qty
+
+		disassembly = frappe.get_doc(make_stock_entry(work_order.name, "Disassemble", 5)).submit()
+		returned = {
+			(row.against_stock_entry, row.item_code): row.qty
+			for row in disassembly.items
+			if not row.is_finished_item
+		}
+		self.assertEqual(returned, consumed)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{
+			"backflush_raw_materials_based_on": "BOM",
+			"material_consumption": 1,
+			"get_rm_cost_from_consumption_entry": 0,
 			"overproduction_percentage_for_work_order": 20,
 		},
 	)
