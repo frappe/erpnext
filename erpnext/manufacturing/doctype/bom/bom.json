@@ -15,6 +15,7 @@
   "column_break_ztxc",
   "quantity",
   "uom",
+  "set_qty_based_on_percentage",
   "cost_allocation__process_loss_section",
   "cost_allocation_per",
   "cost_allocation",
@@ -25,6 +26,8 @@
   "with_operations",
   "track_semi_finished_goods",
   "column_break_23",
+  "skip_semi_finished_goods",
+  "formula_tolerance",
   "transfer_material_against",
   "routing",
   "fg_based_section_section",
@@ -147,6 +150,15 @@
    "label": "Unit Of Measure",
    "options": "UOM",
    "read_only": 1
+  },
+  {
+   "default": "0",
+   "depends_on": "item",
+   "description": "Component quantities are derived from their percentage of the Output Qty. One component row can be marked as Balance Item to absorb the remaining percentage.",
+   "fieldname": "set_qty_based_on_percentage",
+   "fieldtype": "Check",
+   "label": "Set Component Quantities Based On Percentage",
+   "show_description_on_click": 1
   },
   {
    "default": "1",
@@ -649,6 +661,15 @@
    "label": "Produce Item per Operation"
   },
   {
+   "default": "0",
+   "depends_on": "track_semi_finished_goods",
+   "description": "Only the last step makes an item. The other steps consume their raw materials, and their cost goes into the item of the last step.",
+   "fieldname": "skip_semi_finished_goods",
+   "fieldtype": "Check",
+   "label": "Skip Semi-Finished Goods",
+   "show_description_on_click": 1
+  },
+  {
    "fieldname": "default_source_warehouse",
    "fieldtype": "Link",
    "label": "Default Source Warehouse",
@@ -775,6 +796,15 @@
    "label": "Based On",
    "options": "\nBOM\nMaterial Transferred for Manufacture",
    "show_description_on_click": 1
+  },
+  {
+   "depends_on": "track_semi_finished_goods",
+   "description": "How far, in percent, the quantity used of each raw material can be from this BOM when a stage runs in the Plant Builder.",
+   "fieldname": "formula_tolerance",
+   "fieldtype": "Percent",
+   "label": "Formula Tolerance",
+   "non_negative": 1,
+   "show_description_on_click": 1
   }
  ],
  "icon": "list-tree",
@@ -782,7 +812,7 @@
  "image_field": "image",
  "is_submittable": 1,
  "links": [],
- "modified": "2026-10-29 12:00:00.000000",
+ "modified": "2026-12-06 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "BOM",

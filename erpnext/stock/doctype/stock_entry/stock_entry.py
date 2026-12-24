@@ -85,6 +85,8 @@ from erpnext.stock.utils import (
 	validate_warehouse_company,
 )
 
+from .services.carried_cost import CarriedCost, is_skipped_step_consumption, validate_consumption_cancel
+
 
 class FinishedGoodError(frappe.ValidationError):
 	pass
@@ -850,6 +852,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.validate_reserved_stock_not_moved_on()
 
 	def on_cancel(self):
+		if self.purpose == "Material Consumption for Manufacture":
+			validate_consumption_cancel(self)
+
 		self.validate_asset_repair_is_cancelled()
 		self.delink_asset_repair_sabb()
 		self.validate_closed_subcontracting_order()
@@ -1365,6 +1370,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 	def validate_material_consumption_enabled(self):
 		# with it off, Manufacture does not account for consumption entries
+		if is_skipped_step_consumption(self):
+			return
+
 		if self.purpose == "Material Consumption for Manufacture" and not frappe.db.get_single_value(
 			"Manufacturing Settings", "material_consumption"
 		):
@@ -2291,6 +2299,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 	def calculate_rate_and_amount(self, reset_outgoing_rate=True, raise_error_if_no_rate=True):
 		self.set_basic_rate(reset_outgoing_rate, raise_error_if_no_rate)
+		CarriedCost(self).set_rows()
 		init_landed_taxes_and_totals(self)
 		self.distribute_additional_costs()
 		self.update_valuation_rate()
@@ -2304,7 +2313,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 		# Set rate for outgoing items
 		outgoing_items_cost = self.set_rate_for_outgoing_items(reset_outgoing_rate, raise_error_if_no_rate)
 		has_consumption_basis = self.has_consumption_basis()
-		bom_cost_allocation_per = self.get_finished_good_cost_allocation_per() if self.bom_no else None
+		bom_cost_allocation_per = (
+			self.get_finished_good_cost_allocation_per() if self.bom_no or self.job_card else None
+		)
 
 		secondary_items_cost_basis = self.get_secondary_items_cost_basis(outgoing_items_cost)
 
@@ -2358,7 +2369,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 					# Repack rate comes from consumed source-warehouse rows, not consumption entries
 					has_derived_rate = any(item.s_warehouse for item in self.get("items"))
 
-				if self.bom_no:
+				if bom_cost_allocation_per is not None:
 					d.basic_rate *= bom_cost_allocation_per / 100
 			elif is_costed_out_of_finished_item(d):
 				# Recomputed every time: a rate fetched before the target warehouse was set
@@ -2437,7 +2448,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		if any(d.s_warehouse for d in self.get("items")):
 			return True
 
-		return self.is_rm_cost_from_consumption_entries()
+		return self.is_rm_cost_from_consumption_entries() or CarriedCost(self).has_carried_cost
 
 	def is_rm_cost_from_consumption_entries(self) -> bool:
 		settings = frappe.get_single("Manufacturing Settings")
@@ -2449,14 +2460,18 @@ class StockEntry(StockController, SubcontractingInwardController):
 	def get_consumption_entries(self) -> list[str]:
 		# Cached: queried in both has_consumption_basis() and get_basic_rate_for_manufactured_item()
 		if getattr(self, "_consumption_entries", None) is None:
-			self._consumption_entries = frappe.get_all(
-				"Stock Entry",
-				filters={
-					"docstatus": 1,
-					"work_order": self.work_order,
-					"purpose": "Material Consumption for Manufacture",
-				},
-				pluck="name",
+			self._consumption_entries = (
+				[]
+				if CarriedCost(self).has_carried_cost
+				else frappe.get_all(
+					"Stock Entry",
+					filters={
+						"docstatus": 1,
+						"work_order": self.work_order,
+						"purpose": "Material Consumption for Manufacture",
+					},
+					pluck="name",
+				)
 			)
 		return self._consumption_entries
 
@@ -2533,11 +2548,12 @@ class StockEntry(StockController, SubcontractingInwardController):
 		if not secondary_rows:
 			return 100.0
 
-		allocated_per = frappe.get_all(
-			"BOM Secondary Item",
-			filters={"name": ("in", list(secondary_rows)), "parent": self.bom_no},
-			pluck="cost_allocation_per",
-		)
+		# a stage without a BOM of its own makes the secondary items of the work order's BOM
+		filters = {"name": ("in", list(secondary_rows))}
+		if self.bom_no:
+			filters["parent"] = self.bom_no
+
+		allocated_per = frappe.get_all("BOM Secondary Item", filters=filters, pluck="cost_allocation_per")
 		return flt(100 - sum(flt(per) for per in allocated_per))
 
 	def get_basic_rate_for_repacked_items(self, finished_item_qty, outgoing_items_cost):
@@ -3857,7 +3873,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		if self.job_card:
 			job_doc = frappe.get_doc("Job Card", self.job_card)
-			if self.purpose != "Manufacture":
+			if self.purpose != "Manufacture" and not is_skipped_step_consumption(self):
 				job_doc.set_transferred_qty(update_status=True)
 				job_doc.set_transferred_qty_in_job_card_item(self)
 			else:
@@ -4792,13 +4808,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 			validate_job_card_submitted_for_manufacture(job_card)
 
 		precision = frappe.get_precision("Stock Entry Detail", "qty")
-		pending_qty = flt(
-			flt(job_card.for_quantity)
-			- flt(job_card.pending_qty)
-			- flt(job_card.manufactured_qty)
-			- flt(job_card.get_consumed_process_loss()),
-			precision,
-		)
+		pending_qty = flt(job_card.qty_left_to_manufacture, precision)
 		finished_qty = flt(sum(flt(d.transfer_qty) for d in self.items if d.is_finished_item), precision)
 		entry_qty = flt(finished_qty + flt(self.process_loss_qty), precision)
 
@@ -4824,7 +4834,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		if self.job_card:
 			job_card = frappe.get_doc("Job Card", self.job_card)
-			return max(flt(job_card.process_loss_qty) - flt(job_card.get_consumed_process_loss()), 0)
+			return job_card.unbooked_process_loss_qty
 
 		if self.work_order:
 			work_order = frappe.get_doc("Work Order", self.work_order)
