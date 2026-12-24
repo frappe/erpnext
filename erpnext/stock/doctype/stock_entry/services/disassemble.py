@@ -370,13 +370,12 @@ class DisassembleStockEntry(BaseStockEntry):
 			material = materials[row.item_code]
 			(material.rows if row.purpose == CONSUMPTION else material.own_rows).append(row)
 
+		self.validate_no_material_consumed_ahead(materials.values(), work_order)
 		return_qty = {}
 		for item_code, material in materials.items():
 			used_qty = sum(flt(row.transfer_qty) for row in material.rows)
 			used_qty *= self.get_used_share(material.rows, work_order)
-			if material.rows and material.own_rows:
-				used_qty += sum(flt(row.transfer_qty) for row in material.own_rows)
-				self.validate_no_material_consumed_ahead(item_code, used_qty, work_order)
+			used_qty += sum(flt(row.transfer_qty) for row in material.own_rows)
 			due_qty = used_qty * progress.share_to_date - returned_qty.get(item_code, 0)
 			return_qty.update(
 				self.share_over_rows(due_qty - manufacture_return_qty[item_code], material.rows)
@@ -404,6 +403,7 @@ class DisassembleStockEntry(BaseStockEntry):
 				SED.name,
 				SED.parent,
 				SED.item_code,
+				SED.original_item,
 				SED.uom,
 				SED.qty,
 				SED.stock_uom,
@@ -422,22 +422,34 @@ class DisassembleStockEntry(BaseStockEntry):
 			.run(as_dict=True)
 		)
 
-	def validate_no_material_consumed_ahead(self, item_code, used_qty, work_order):
-		"""With the material on both kinds of entry, nothing tells which of them the finished goods made so
+	def validate_no_material_consumed_ahead(self, materials, work_order):
+		"""With a planned item on both kinds of entry, nothing tells which of them the finished goods made so
 		far used. That only matters when more was consumed than they need."""
 		processed_qty = flt(work_order.produced_qty) + flt(work_order.process_loss_qty)
 		if processed_qty >= flt(work_order.qty):
 			return
 
-		required_qty = frappe.get_all(
-			"Work Order Item",
-			filters={"parent": self.doc.work_order, "item_code": item_code},
-			pluck="required_qty",
-		)
-		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
-		if flt(used_qty, precision) <= flt(sum(required_qty) * processed_qty / work_order.qty, precision):
-			return
+		required_qty = defaultdict(float)
+		for row in frappe.get_all(
+			"Work Order Item", filters={"parent": self.doc.work_order}, fields=["item_code", "required_qty"]
+		):
+			required_qty[row.item_code] += flt(row.required_qty) * processed_qty / work_order.qty
 
+		used_qty = defaultdict(lambda: defaultdict(float))
+		for material in materials:
+			used_share = self.get_used_share(material.rows, work_order)
+			for row in material.rows + material.own_rows:
+				share = used_share if row.purpose == CONSUMPTION else 1
+				used_qty[row.original_item or row.item_code][row.purpose] += flt(row.transfer_qty) * share
+
+		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+		for item_code, qty_by_purpose in used_qty.items():
+			if len(qty_by_purpose) < 2 or not required_qty.get(item_code):
+				continue
+			if flt(sum(qty_by_purpose.values()), precision) > flt(required_qty[item_code], precision):
+				self.throw_material_consumed_ahead(item_code)
+
+	def throw_material_consumed_ahead(self, item_code):
 		frappe.throw(
 			_(
 				"Item {0} was consumed in both Manufacture and Material Consumption entries of Work Order {1}, "
