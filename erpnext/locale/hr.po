@@ -3,7 +3,7 @@ msgstr ""
 "Project-Id-Version: frappe\n"
 "Report-Msgid-Bugs-To: hello@frappe.io\n"
 "POT-Creation-Date: 2026-12-20 09:34+0000\n"
-"PO-Revision-Date: 2026-12-21 04:06\n"
+"PO-Revision-Date: 2026-12-24 09:22\n"
 "Last-Translator: hello@frappe.io\n"
 "Language-Team: Croatian\n"
 "MIME-Version: 1.0\n"
@@ -8970,14 +8970,14 @@ msgstr "Sastavnica Stvorena"
 #: erpnext/manufacturing/sidebar/manufacturing/manufacturing.json:50
 #: erpnext/workspace_sidebar/manufacturing.json:213
 msgid "BOM Creator"
-msgstr "Konstruktor Sastavnice"
+msgstr "Izradi Sastavnicu"
 
 #. Label of the bom_creator_item (Data) field in DocType 'BOM'
 #. Name of a DocType
 #: erpnext/manufacturing/doctype/bom/bom.json:628
 #: erpnext/manufacturing/doctype/bom_creator_item/bom_creator_item.json:358
 msgid "BOM Creator Item"
-msgstr "Artikal Sastavnice Konstruktora"
+msgstr "Artikal Sastavnice"
 
 #. Name of a DocType
 #: erpnext/manufacturing/doctype/bom_creator_material/bom_creator_material.json:106
@@ -8992,7 +8992,7 @@ msgstr "Radnja Sastavnice"
 #. Name of a DocType
 #: erpnext/manufacturing/doctype/bom_creator_secondary_item/bom_creator_secondary_item.json:138
 msgid "BOM Creator Secondary Item"
-msgstr ""
+msgstr "Sekundarni Artikal Sastavnice"
 
 #. Label of the bom_detail_no (Data) field in DocType 'Purchase Receipt Item
 #. Supplied'
