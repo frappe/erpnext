@@ -204,6 +204,21 @@ class TestReceivedItemsToBeBilled(ERPNextTestSuite):
 		self.assertEqual(self.get_row(data, first_pr.name).pending_amount, 40)
 		self.assertEqual(self.get_row(data, second_pr.name).pending_amount, 60)
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"bill_for_rejected_quantity_in_purchase_invoice": 1}
+	)
+	def test_order_billing_stored_under_another_split_is_taken_out_for_a_past_date(self):
+		po = create_purchase_order(qty=4, rate=100, transaction_date="2026-05-25")
+		first_pr = make_receipt_from_order(po.name, 1, "2026-06-01", rejected_qty=1)
+		second_pr = make_receipt_from_order(po.name, 2, "2026-06-02")
+		make_invoice_from_order(po.name, qty=2, posting_date="2026-06-20")
+		# the split before rejected qty was counted
+		for pr in (first_pr, second_pr):
+			frappe.db.set_value("Purchase Receipt Item", pr.items[0].name, "billed_amt", 100)
+
+		data = self.run_report(posting_date="2026-06-10")
+		self.assertEqual([self.get_row(data, pr.name).billed_amount for pr in (first_pr, second_pr)], [0, 0])
+
 	def test_fractional_order_billing_later_is_converted_before_rounding(self):
 		order_billing = OrderBillingAsOn(
 			"Delivery Note", BILLING_LINKS["Delivery Note"], "2026-06-10", precision=2
@@ -215,12 +230,14 @@ class TestReceivedItemsToBeBilled(ERPNextTestSuite):
 		self.assertAlmostEqual(billed_later["delivery-row"], 0.4)
 
 
-def make_receipt_from_order(purchase_order, qty, posting_date):
+def make_receipt_from_order(purchase_order, qty, posting_date, rejected_qty=0):
 	pr = make_pr_from_po(purchase_order)
 	pr.set_posting_time = 1
 	pr.posting_date = posting_date
 	pr.items[0].qty = qty
-	pr.items[0].received_qty = qty
+	pr.items[0].received_qty = qty + rejected_qty
+	pr.items[0].rejected_qty = rejected_qty
+	pr.items[0].rejected_warehouse = "_Test Rejected Warehouse - _TC"
 	pr.submit()
 	return pr
 
