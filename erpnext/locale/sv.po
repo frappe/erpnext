@@ -3,7 +3,7 @@ msgstr ""
 "Project-Id-Version: frappe\n"
 "Report-Msgid-Bugs-To: hello@frappe.io\n"
 "POT-Creation-Date: 2026-12-13 09:37+0000\n"
-"PO-Revision-Date: 2026-12-21 04:06\n"
+"PO-Revision-Date: 2026-12-24 09:22\n"
 "Last-Translator: hello@frappe.io\n"
 "Language-Team: Swedish\n"
 "MIME-Version: 1.0\n"
@@ -1855,7 +1855,7 @@ msgstr "ACC-PINV-.YYYY.-"
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.js:90
 msgid "ALL records will be deleted (entire DocType cleared)"
-msgstr "ALLA poster kommer att raderas (hela DokumentTyp rensas)"
+msgstr "ALLA poster kommer att raderas (hela Dokument Typ rensas)"
 
 #: erpnext/stock/report/serial_no_and_batch_traceability/serial_no_and_batch_traceability.py:747
 msgid "AMC Expiry (Serial)"
@@ -4739,7 +4739,7 @@ msgstr "Mot Dokument Namn"
 #. Label of the prevdoc_doctype (Link) field in DocType 'Quotation Item'
 #: erpnext/selling/doctype/quotation_item/quotation_item.json:496
 msgid "Against Doctype"
-msgstr "Mot DokumentTyp"
+msgstr "Mot Dokument Typ"
 
 #. Label of the prevdoc_detail_docname (Data) field in DocType 'Installation
 #. Note Item'
@@ -5699,7 +5699,7 @@ msgstr "Tillåt skapande av Inköp Faktura utan Inköp Följesedel"
 #. Label of the dn_required (Check) field in DocType 'Customer'
 #: erpnext/selling/doctype/customer/customer.json:559
 msgid "Allow sales invoice creation without delivery note"
-msgstr "Tillåt skapande av försäljning fakturor utan försäljning följesedel"
+msgstr "Tillåt skapande av Försäljning Fakturor utan Försäljning Följesedel"
 
 #. Label of the so_required (Check) field in DocType 'Customer'
 #: erpnext/selling/doctype/customer/customer.json:553
@@ -5792,7 +5792,7 @@ msgstr "Tillåten Dimension"
 #. Settings'
 #: erpnext/accounts/doctype/accounts_settings/accounts_settings.json:760
 msgid "Allowed DocTypes"
-msgstr "Tillåtna DokumentTyper"
+msgstr "Tillåtna Dokument Typer"
 
 #. Group in Supplier's connections
 #. Group in Customer's connections
@@ -10782,7 +10782,7 @@ msgstr "Bokföring Stängd Genom"
 #. 'Accounts Settings'
 #: erpnext/accounts/doctype/accounts_settings/accounts_settings.json:784
 msgid "Books Purchase Expense and Expenses Added To Stock account pairs against stock value. On enabling this, the accounts become mandatory in Company or Item Defaults for Purchase Receipt, Purchase Invoice, Stock Entry, Stock Reconciliation and Landed Cost Voucher"
-msgstr "Kontopar Inköp Kostnad och Kostnader Lagda till Lager motställs lager värde. När detta aktiveras erfordras kontona i Bolag eller Artikel Standard för Inköp Följesedel, Inköp Faktura, Lager Post, Lager Avstämning och Anskaffning Kostnad Verifikat"
+msgstr "Konto Inköp Kostnad och Kostnader Lagda till Lager ställs mot lager värde. När detta aktiveras erfordras kontona i Bolag eller Artikel Standard för Inköp Följesedel, Inköp Faktura, Lager Post, Lager Avstämning och Anskaffning Kostnad Verifikat"
 
 #: erpnext/stock/report/stock_and_account_value_comparison/stock_and_account_value_comparison.py:417
 #, python-brace-format
@@ -11861,7 +11861,7 @@ msgstr "Kan inte lägga till en Öppen Uppgift under slutförd Överordnad Uppgi
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:210
 #, python-brace-format
 msgid "Cannot add child table {0} to deletion list. Child tables are automatically deleted with their parent DocTypes."
-msgstr "Kan inte att lägga till underordnad tabell {0} i borttagning lista. Underordnade tabeller raderas automatiskt med deras överordnade DokumentTyper."
+msgstr "Kan inte att lägga till underordnad tabell {0} i borttagning lista. Underordnade tabeller raderas automatiskt med deras överordnade Dokument Typer."
 
 #: erpnext/selling/doctype/proforma_invoice/proforma_invoice.py:113
 #: erpnext/stock/doctype/stock_reservation_entry/stock_reservation_entry.py:345
@@ -12149,12 +12149,12 @@ msgstr "Det går inte att ta bort artikel som finns på order"
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:930
 #, python-brace-format
 msgid "Cannot delete protected core DocType: {0}"
-msgstr "Kan inte ta bort skyddad system DokumentTyp: {0}"
+msgstr "Kan inte ta bort skyddad system Dokument Typ: {0}"
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:219
 #, python-brace-format
 msgid "Cannot delete virtual DocType: {0}. Virtual DocTypes do not have database tables."
-msgstr "Kan inte ta bort virtuell DokumentTyp: {0}. Virtuella DokumentTyper har inga databas tabeller."
+msgstr "Kan inte ta bort virtuell Dokument Typ: {0}. Virtuella Dokument Typer har inga databas tabeller."
 
 #: erpnext/setup/doctype/company/company.py:882
 #, python-brace-format
@@ -12893,7 +12893,7 @@ msgstr "Ändring av Kund Grupp för vald Kund är inte tillåtet."
 #. 'Accounts Settings'
 #: erpnext/accounts/doctype/accounts_settings/accounts_settings.json:773
 msgid "Changing the account in any transaction of the DocTypes listed below will trigger a repost. To prevent reposting, remove the relevant DocType from the list."
-msgstr "Att byta konto i någon transaktion av DokumentTyper som listas nedan kommer att utlösa ombokning. För att förhindra ombokning, ta bort relevant DokumentTyp från lista."
+msgstr "Att byta konto i någon transaktion av Dokument Typer som listas nedan kommer att utlösa ombokning. För att förhindra ombokning, ta bort relevant Dokument Typ från lista."
 
 #: erpnext/stock/doctype/item/item.js:22
 msgid "Changing the valuation method to Moving Average will affect new transactions. If backdated entries are added, earlier FIFO-based entries will be reposted, which may change closing balances."
@@ -13188,7 +13188,7 @@ msgstr "Teknik Ansvarig"
 #. Deletion Record To Delete'
 #: erpnext/setup/doctype/transaction_deletion_record_to_delete/transaction_deletion_record_to_delete.json:41
 msgid "Child DocTypes"
-msgstr "Underordnade DokumentTyper"
+msgstr "Underordnade Dokument Typer"
 
 #. Label of the child_docname (Data) field in DocType 'Pricing Rule Detail'
 #: erpnext/accounts/doctype/pricing_rule_detail/pricing_rule_detail.json:49
@@ -16536,7 +16536,7 @@ msgstr "Skapar Öppning Lager Post..."
 
 #: erpnext/stock/doctype/packing_slip/packing_slip.js:42
 msgid "Creating Packing Slip ..."
-msgstr "Skapar Förpackning Sedel ..."
+msgstr "Skapar Packsedel ..."
 
 #: erpnext/public/js/sales_order_proforma.js:238
 msgid "Creating Proforma Invoice..."
@@ -21227,38 +21227,38 @@ msgstr "Ska Material Begäran godkännas"
 #: erpnext/selling/report/sales_partner_commission_summary/test_sales_partner_commission_summary.py:31
 #, python-brace-format
 msgid "DocType can be one of them {0}"
-msgstr "DokumentTyp kan vara en av dem {0}"
+msgstr "Dokument Typ kan vara en av dem {0}"
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:181
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:486
 #, python-brace-format
 msgid "DocType {0} does not exist"
-msgstr "DokumentTyp {0} finns inte"
+msgstr "Dokument Typ {0} finns inte"
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.js:296
 #, python-brace-format
 msgid "DocType {0} with company field '{1}' is already in the list"
-msgstr "DokumentTyp {0} med bolag '{1}' finns redan i listan"
+msgstr "Dokument Typ {0} med bolag '{1}' finns redan i listan"
 
 #. Label of the doctypes_to_delete (Table) field in DocType 'Transaction
 #. Deletion Record'
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.json:52
 msgid "DocTypes To Delete"
-msgstr "DokumentTyper att ta bort"
+msgstr "Dokument Typer att ta bort"
 
 #. Description of the 'Excluded DocTypes' (Table) field in DocType 'Transaction
 #. Deletion Record'
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.json:56
 msgid "DocTypes that will NOT be deleted."
-msgstr "DokumentTyper som INTE kommer att tas bort."
+msgstr "Dokument Typer som INTE kommer att tas bort."
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.js:86
 msgid "DocTypes with a company field:"
-msgstr "DokumentTyper med bolag:"
+msgstr "Dokument Typer med bolag:"
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.js:90
 msgid "DocTypes without a company field:"
-msgstr "DokumentTyper utan bolag:"
+msgstr "Dokument Typer utan bolag:"
 
 #: erpnext/templates/pages/search_help.py:21
 msgid "Docs Search"
@@ -21277,7 +21277,7 @@ msgstr "Dokument Nr"
 #. Label of the document_type (Link) field in DocType 'Subscription Invoice'
 #: erpnext/accounts/doctype/subscription_invoice/subscription_invoice.json:15
 msgid "Document Type "
-msgstr "DokumentTyp"
+msgstr "Dokument Typ"
 
 #: erpnext/accounts/doctype/accounting_dimension/accounting_dimension.py:76
 msgid "Document Type already used as a dimension"
@@ -21642,7 +21642,7 @@ msgstr "Duplicera Kund Grupp"
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:189
 msgid "Duplicate DocType"
-msgstr "Duplicera DokumentTyp"
+msgstr "Duplicera Dokument Typ"
 
 #: erpnext/setup/doctype/authorization_rule/authorization_rule.py:75
 #, python-brace-format
@@ -23539,7 +23539,7 @@ msgstr "Utesluten Dokument Typ"
 #. Deletion Record'
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.json:59
 msgid "Excluded DocTypes"
-msgstr "Exkluderade DokumentTyper"
+msgstr "Exkluderade Dokument Typer"
 
 #. Option for the 'Maps To' (Select) field in DocType 'Bank Statement Import
 #. Log Column Map'
@@ -24296,7 +24296,7 @@ msgstr "Fält '{0}' är inte giltig Konto fält"
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:243
 #, python-brace-format
 msgid "Field '{0}' is not a valid Company link field for DocType {1}"
-msgstr "Fält '{0}' är inte giltigt bolag länk fält för DokumentTyp {1}"
+msgstr "Fält '{0}' är inte giltigt bolag länk fält för Dokument Typ {1}"
 
 #. Label of the field_mapping_section (Section Break) field in DocType
 #. 'Inventory Dimension'
@@ -24585,7 +24585,7 @@ msgstr "Finansiella översikter skickas endast till aktiverade systemanvändare 
 #. 'Accounts Settings'
 #: erpnext/accounts/doctype/accounts_settings/accounts_settings.json:444
 msgid "Financial reports will be generated using GL Entry doctypes (should be enabled if Period Closing Voucher is not posted for all years sequentially or missing) "
-msgstr "Bokslut Rapporter kommer att genereras med hjälp av Bokföring Register Post DokumentTyper (ska vara aktiverat om Period Stängning Verifikat inte publiceras för alla år i följd eller saknas) "
+msgstr "Bokslut Rapporter kommer att genereras med hjälp av Bokföring Register Post Dokument Typer (ska vara aktiverat om Period Stängning Verifikat inte publiceras för alla år i följd eller saknas) "
 
 #: islands/src/bom_browser/BomView.vue:231
 msgid "Find in tree"
@@ -25758,7 +25758,7 @@ msgstr "Från Försäljning Följesedel"
 #. Detail'
 #: erpnext/bulk_transaction/doctype/bulk_transaction_log_detail/bulk_transaction_log_detail.json:46
 msgid "From Doctype"
-msgstr "Från DokumentTyp"
+msgstr "Från Dokument Typ"
 
 #: erpnext/selling/report/payment_terms_status_for_sales_order/payment_terms_status_for_sales_order.js:78
 msgid "From Due Date"
@@ -28754,7 +28754,7 @@ msgstr "Importerad"
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.js:194
 #, python-brace-format
 msgid "Imported {0} DocTypes"
-msgstr "Importerade {0} DokumentTyper"
+msgstr "Importerade {0} Dokument Typer"
 
 #: banking/src/components/features/BankStatementImporter/CSV/StatementDetails.tsx:138
 msgid "Importing 1 transaction"
@@ -30437,12 +30437,12 @@ msgstr "Ogiltig debet/kredit formel: {0}"
 
 #: erpnext/accounts/doctype/pricing_rule/pricing_rule.py:891
 msgid "Invalid doctype"
-msgstr "Ogiltig dokumenttyp"
+msgstr "Ogiltig Dokument Typ"
 
 #: erpnext/accounts/doctype/sales_invoice/sales_invoice.py:3396
 #, python-brace-format
 msgid "Invalid doctype {0}"
-msgstr "Ogiltig dokumenttyp {0}"
+msgstr "Ogiltig Dokument Typ {0}"
 
 #: erpnext/assets/doctype/asset/asset.py:1573
 #: erpnext/controllers/sales_and_purchase_return.py:1897
@@ -30526,7 +30526,7 @@ msgstr "Ogiltig sorteringsorder"
 
 #: erpnext/controllers/accounts_controller.py:3799
 msgid "Invalid tax master doctype"
-msgstr "Ogiltig moms dokumenttyp"
+msgstr "Ogiltig moms Dokument Typ"
 
 #: erpnext/setup/utils.py:114
 msgid "Invalid transaction date"
@@ -30545,7 +30545,7 @@ msgstr "Ogiltigt värde {0} för 'Baserat På'"
 #: erpnext/selling/report/inactive_customers/inactive_customers.py:19
 #, python-brace-format
 msgid "Invalid value {0} for 'Doctype'"
-msgstr "Ogiltigt värde {0} för 'Doctype'"
+msgstr "Ogiltigt värde {0} för 'Dokument Typ'"
 
 #: erpnext/accounts/doctype/payment_ledger_entry/payment_ledger_entry.py:111
 #: erpnext/accounts/doctype/payment_ledger_entry/payment_ledger_entry.py:121
@@ -38482,7 +38482,7 @@ msgstr "Ingen Försäljning Följesedel vald för Kund {}"
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:886
 msgid "No DocTypes in To Delete list. Please generate or import the list before submitting."
-msgstr "Inga DokumentTyper i Att ta bort lista. Skapa eller importera listan innan godkännande."
+msgstr "Inga Dokument Typer i Att ta bort lista. Skapa eller importera listan innan godkännande."
 
 #: islands/src/project_overview/components/TaskDonut.vue:22
 msgid "No Due Date"
@@ -39624,7 +39624,7 @@ msgstr "Inget att beställa från valda rader"
 
 #: erpnext/manufacturing/report/material_requirements_planning_report/material_requirements_planning_report.py:1521
 msgid "Nothing to order, the selected rows are already covered by stock or existing orders"
-msgstr "Inget att beställa, valda rader är redan täckta av lager eller befintliga ordrar"
+msgstr "Inget att beställa, valda rader omfattas redan av lager eller befintliga ordrar"
 
 #: erpnext/public/js/supplier_overview.js:233
 msgid "Nothing to receive"
@@ -42520,21 +42520,21 @@ msgstr "Förpackning Lista"
 #: erpnext/stock/sidebar/stock/stock.json:311
 #: erpnext/workspace_sidebar/stock.json:144
 msgid "Packing Slip"
-msgstr "Förpackning Sedel"
+msgstr "Packsedel"
 
 #. Name of a DocType
 #: erpnext/stock/doctype/packing_slip_item/packing_slip_item.json:145
 msgid "Packing Slip Item"
-msgstr "Förpackning Sedel Artikel"
+msgstr "Packsedel Artikel"
 
 #: erpnext/stock/doctype/packing_slip/packing_slip.py:81
 #, python-brace-format
 msgid "Packing Slip cannot be cancelled as Delivery Note {0} is already submitted."
-msgstr "Förpackning Sedel kan inte annulleras eftersom Försäljning Följesedel {0} redan är godkänd."
+msgstr "Packsedel kan inte annulleras eftersom Försäljning Följesedel {0} redan är godkänd."
 
 #: erpnext/stock/doctype/delivery_note/delivery_note.py:659
 msgid "Packing Slip(s) cancelled"
-msgstr "Förpackning Sedlar Annullerade"
+msgstr "Packsedlar Annullerade"
 
 #. Label of the packing_unit (Int) field in DocType 'Item Price'
 #: erpnext/stock/doctype/item_price/item_price.json:69
@@ -43754,7 +43754,7 @@ msgstr "Betalning Dokument"
 #: erpnext/accounts/report/cheques_and_deposits_incorrectly_cleared/cheques_and_deposits_incorrectly_cleared.py:120
 #: erpnext/accounts/report/payment_period_based_on_invoice_date/payment_period_based_on_invoice_date.py:90
 msgid "Payment Document Type"
-msgstr "Betalning DokumentTyp"
+msgstr "Betalning Dokument Typ"
 
 #. Label of the due_date (Date) field in DocType 'POS Invoice'
 #. Label of the due_date (Date) field in DocType 'Sales Invoice'
@@ -46375,11 +46375,11 @@ msgstr "Välj Kund."
 #: erpnext/selling/report/sales_person_commission_summary/sales_person_commission_summary.py:46
 #: erpnext/selling/report/sales_person_wise_transaction_summary/sales_person_wise_transaction_summary.py:62
 msgid "Please select the document type first"
-msgstr "Välj DokumentTyp"
+msgstr "Välj Dokument Typ"
 
 #: erpnext/selling/report/sales_partner_commission_summary/sales_partner_commission_summary.py:50
 msgid "Please select the document type first."
-msgstr "Välj DokumentTyp."
+msgstr "Välj Dokument Typ."
 
 #: erpnext/stock/report/batch_item_expiry_status/batch_item_expiry_status.py:31
 msgid "Please select the required filters"
@@ -47228,7 +47228,7 @@ msgstr "Tryck"
 #. Label of the prevdoc_doctype (Data) field in DocType 'Packed Item'
 #: erpnext/stock/doctype/packed_item/packed_item.json:197
 msgid "Prevdoc DocType"
-msgstr "Föregående DokumentTyp"
+msgstr "Föregående Dokument Typ"
 
 #. Label of the prevent_pos (Check) field in DocType 'Supplier'
 #. Label of the prevent_pos (Check) field in DocType 'Supplier Scorecard'
@@ -49105,7 +49105,7 @@ msgstr "Potentiella Kunder Engagerade men inte Konverterade"
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:197
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:931
 msgid "Protected DocType"
-msgstr "Skyddad DokumentTyp"
+msgstr "Skyddad Dokument Typ"
 
 #. Description of the 'Company Email' (Data) field in DocType 'Employee'
 #: erpnext/setup/doctype/employee/employee.json:468
@@ -52569,7 +52569,7 @@ msgstr "Referens Detalj Nummer"
 #: erpnext/accounts/doctype/payment_entry/payment_entry.py:802
 #, python-brace-format
 msgid "Reference Doctype must be one of {0}"
-msgstr "Referens DokumentTyp måste vara en av {0}"
+msgstr "Referens Dokument Typ måste vara en av {0}"
 
 #. Label of the reference_due_date (Date) field in DocType 'Journal Entry
 #. Account'
@@ -53026,12 +53026,12 @@ msgstr "Döp om Verktyg: {0} av {1} {2} rader kunde inte döpas om"
 #: erpnext/utilities/doctype/rename_tool/rename_tool.js:27
 #, python-brace-format
 msgid "Rename jobs for doctype {0} have been enqueued."
-msgstr "Ändra Namn Jobb för dokumenttyp {0} är i kö."
+msgstr "Ändra Namn Jobb för Dokument Typ {0} är i kö."
 
 #: erpnext/utilities/doctype/rename_tool/rename_tool.js:40
 #, python-brace-format
 msgid "Rename jobs for doctype {0} have not been enqueued."
-msgstr "Ändra Namn Jobb för dokumenttyp {0} är inte i kö."
+msgstr "Ändra Namn Jobb för Dokument Typ {0} är inte i kö."
 
 #: erpnext/accounts/doctype/account/account.py:635
 #, python-brace-format
@@ -55478,7 +55478,7 @@ msgstr "Rad #{0}: Försäljning Följesedel {1} har lagts till mer än en gång"
 #: erpnext/stock/doctype/shipment/shipment.py:194
 #, python-brace-format
 msgid "Row #{0}: Delivery Note {1} is already in Shipment {2}"
-msgstr "Rad #{0}: Försäljning Följesedel {1} är redan i Sändning {2}"
+msgstr "Rad #{0}: Försäljning Följesedel {1} är redan i Leverans {2}"
 
 #: erpnext/stock/doctype/shipment/shipment.py:182
 #, python-brace-format
@@ -56867,7 +56867,7 @@ msgstr "Rad # {0}: Förfallo Datum i Betalning Villkor Tabell får inte vara fö
 #: erpnext/stock/doctype/packing_slip/packing_slip.py:139
 #, python-brace-format
 msgid "Row {0}: Either Delivery Note Item or Packed Item reference is mandatory."
-msgstr "Rad # {0}: Antingen Följesedel eller Packad Artikel Referens erfordras"
+msgstr "Rad # {0}: Antingen Försäljning Följesedel eller Packad Artikel Referens erfordras."
 
 #: erpnext/manufacturing/doctype/job_card/job_card.py:553
 #, python-brace-format
@@ -57021,7 +57021,7 @@ msgstr "Rad # {0}: Packad Kvantitet måste vara lika med {1} Kvantitet."
 #: erpnext/stock/doctype/packing_slip/packing_slip.py:185
 #, python-brace-format
 msgid "Row {0}: Packing Slip is already created for Item {1}."
-msgstr "Rad # {0}: Förpackning Sedel är redan skapad för Artikel {1}."
+msgstr "Rad # {0}: Packsedel är redan skapad för Artikel {1}."
 
 #: erpnext/accounts/doctype/journal_entry/journal_entry.py:860
 #, python-brace-format
@@ -62150,7 +62150,7 @@ msgstr "Tyvärr, Kupongkod giltighet har inte börjat gälla"
 #. Label of the source_doctype (Link) field in DocType 'Support Search Source'
 #: erpnext/support/doctype/support_search_source/support_search_source.json:119
 msgid "Source DocType"
-msgstr "Käll DokumentTyp"
+msgstr "Käll Dokument Typ"
 
 #. Label of the source_document_section (Section Break) field in DocType
 #. 'Serial No'
@@ -63766,7 +63766,7 @@ msgstr "Lager kan inte reserveras i grupp lager {0}."
 #: erpnext/accounts/doctype/sales_invoice/sales_invoice.py:1535
 #, python-brace-format
 msgid "Stock cannot be updated against the following Delivery Notes: {0}"
-msgstr "Lager kan inte uppdateras mot följande Försäljning Följesedel {0}"
+msgstr "Lager kan inte uppdateras mot följande Försäljning Följesedlar {0}"
 
 #: erpnext/accounts/doctype/sales_invoice/sales_invoice.py:1606
 msgid "Stock cannot be updated because the invoice contains a drop shipping item. Please disable 'Update Stock' or remove the drop shipping item."
@@ -69001,7 +69001,7 @@ msgstr "Till Datum och Tid"
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.js:120
 #, python-brace-format
 msgid "To Delete list generated with {0} DocTypes"
-msgstr "För att ta bort listan som genererats med {0} DokumentTyper"
+msgstr "För att ta bort listan som genererats med {0} Dokument Typer"
 
 #. Option for the 'Sales Order Status' (Select) field in DocType 'Production
 #. Plan'
@@ -69041,7 +69041,7 @@ msgstr "Till Leverans Datum"
 #. Detail'
 #: erpnext/bulk_transaction/doctype/bulk_transaction_log_detail/bulk_transaction_log_detail.json:54
 msgid "To Doctype"
-msgstr "Till DokumentTyp"
+msgstr "Till Dokument Typ"
 
 #: erpnext/selling/report/payment_terms_status_for_sales_order/payment_terms_status_for_sales_order.js:83
 msgid "To Due Date"
@@ -71436,7 +71436,7 @@ msgstr "Kunde inte Omboka Bokföring Register"
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:507
 msgid "Unable to fetch DocType details. Please contact system administrator."
-msgstr "Kan inte hämta DokumentTyp detaljer. Kontakta system administratör."
+msgstr "Kan inte hämta Dokument Typ detaljer. Kontakta system administratör."
 
 #: erpnext/setup/utils.py:207
 #, python-brace-format
@@ -73397,7 +73397,7 @@ msgstr "Vimeo"
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:221
 msgid "Virtual DocType"
-msgstr "Virtuell DokumentTyp"
+msgstr "Virtuell Dokument Typ"
 
 #: erpnext/templates/pages/help.html:46
 msgid "Visit the forums"
@@ -74024,7 +74024,7 @@ msgstr "Varna för nya Inköp Offerter"
 #. in DocType 'Selling Settings'
 #: erpnext/selling/doctype/selling_settings/selling_settings.json:133
 msgid "Warn or stop if Item rate is changed in Delivery Notes and Sales Invoices generated from a Sales Order."
-msgstr "Varna eller stoppa om artikel pris ändras i följesedlar och försäljning fakturor som skapas från försäljning order."
+msgstr "Varna eller stoppa om artikel pris ändras i Försäljning Följesedlar och Försäljning Fakturor som skapas från Försäljning Order."
 
 #. Description of the 'Maintain same rate throughout the purchase  cycle'
 #. (Check) field in DocType 'Buying Settings'
@@ -74558,7 +74558,7 @@ msgstr "När artikel skapas, om värde är angiven för detta fält, skapas arti
 #. (Check) field in DocType 'Selling Settings'
 #: erpnext/selling/doctype/selling_settings/selling_settings.json:251
 msgid "When enabled, it adds a cutoff date filter to Delivery Notes created in bulk from Sales Orders. This allows you to process orders only with a transaction date up to the specified cutoff date, which is useful for period-end processing and batch fulfillment."
-msgstr "När funktion är aktiverad läggs ett filter för stopp datum till i följesedlar som skapas från försäljning order. Detta gör att du endast kan bearbeta order med transaktion datum upp till angiven stopp datumet, vilket är användbart för behandling i slutet av period och parti."
+msgstr "När funktion är aktiverad läggs ett filter för slut datum till i Försäljning Följesedlar som skapas från Försäljning Ordrar. Detta gör att du endast kan bearbeta order med transaktion datum upp till angiven slut datum, vilket är användbart för behandling i slutet av period och parti."
 
 #. Description of the 'Block Supplier' (Check) field in DocType 'Supplier'
 #: erpnext/buying/doctype/supplier/supplier.json:321
@@ -78146,7 +78146,7 @@ msgstr "{0}: Endast godkända verifikationer kan stämmas av."
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:557
 #, python-brace-format
 msgid "{0}: Protected DocType"
-msgstr "{0}: Skyddad DokumentTyp"
+msgstr "{0}: Skyddad Dokument Typ"
 
 #: erpnext/accounts/doctype/bank_clearance/bank_clearance.py:237
 #, python-brace-format
@@ -78156,7 +78156,7 @@ msgstr "{0}: Återställ verifikat avstämning från bank transaktion innan avr�
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:575
 #, python-brace-format
 msgid "{0}: Virtual DocType (no database table)"
-msgstr "{0}: Virtuell DokumentTyp (ingen databas tabell)"
+msgstr "{0}: Virtuell Dokument Typ (ingen databas tabell)"
 
 #: erpnext/manufacturing/doctype/bom_creator/operation_plan.py:146
 #, python-brace-format
@@ -78296,7 +78296,7 @@ msgstr "{doctype} {name} är annullerad eller stängd."
 #: erpnext/controllers/buying_controller.py:1310
 #, python-brace-format
 msgid "{field_label} is mandatory for sub-contracted {doctype}."
-msgstr "{field_label} erfordras för underleverantör {dokumenttyp}."
+msgstr "{field_label} erfordras för underleverantör {Dokument Typ}."
 
 #: erpnext/controllers/stock_controller.py:3145
 #, python-brace-format
