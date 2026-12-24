@@ -487,6 +487,41 @@ class TestInventoryDimension(ERPNextTestSuite):
 				purchase_receipt.validate_inventory_dimension_mandatory,
 			)
 
+	def test_reconciliation_of_stock_with_a_dimension_is_refused(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		store = create_store("Reconciliation Store")
+		item_code = make_item().name
+		warehouse = "_Test Warehouse - _TC"
+		receipt = make_stock_entry(
+			item_code=item_code, target=warehouse, qty=10, rate=100, do_not_submit=True
+		)
+		receipt.items[0].to_store = store
+		receipt.submit()
+
+		reconcile = partial(create_stock_reconciliation, item_code=item_code, warehouse=warehouse)
+		# a new qty, then only a new rate
+		for row in ({"qty": 12, "rate": 100}, {"qty": 10, "rate": 120}):
+			self.assertRaisesRegex(
+				frappe.ValidationError, "have stock with the inventory dimension", reconcile, **row
+			)
+
+		issue = make_stock_entry(item_code=item_code, source=warehouse, qty=10, do_not_submit=True)
+		issue.items[0].store = store
+		issue.submit()
+		make_stock_entry(item_code=item_code, target=warehouse, qty=5, rate=100)
+
+		# the stock left has no dimension
+		reconciliation = reconcile(qty=8, rate=100)
+		self.assertEqual(
+			get_voucher_sl_entries(reconciliation.name, ["qty_after_transaction"])[0].qty_after_transaction, 8
+		)
+
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
 		module = "erpnext.stock.doctype.inventory_dimension.inventory_dimension"
@@ -1530,6 +1565,13 @@ def create_inventory_dimension(**args):
 		doc.insert(ignore_permissions=True)
 
 	return doc
+
+
+def create_store(store_name):
+	if not frappe.db.exists("Store", store_name):
+		frappe.get_doc({"doctype": "Store", "store_name": store_name}).insert(ignore_permissions=True)
+
+	return store_name
 
 
 def patch_mandatory_store_dimension():
