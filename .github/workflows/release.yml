@@ -1,0 +1,65 @@
+name: Generate Semantic Release
+on:
+  push:
+    branches:
+      - version-14
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: release-${{ github.ref_name }}
+    steps:
+      - name: Checkout Entire Repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@7c12f8017d5436eb855f1ed4399f037a36fbd9e8 # v2.5.2
+        with:
+          node-version: 20
+
+      - name: Setup dependencies
+        run: npm ci --ignore-scripts --prefix .github/release
+      - name: Get ERPNext Release Bot token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.ERPNEXT_BOT_CLIENT_ID }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+      - name: Create Release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          GIT_AUTHOR_NAME: "erpnext-release-bot[bot]"
+          GIT_AUTHOR_EMAIL: "373053313+erpnext-release-bot[bot]@users.noreply.github.com"
+          GIT_COMMITTER_NAME: "erpnext-release-bot[bot]"
+          GIT_COMMITTER_EMAIL: "373053313+erpnext-release-bot[bot]@users.noreply.github.com"
+        run: .github/release/node_modules/.bin/semantic-release
+      - name: Comment on released pull requests
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          tag=$(git tag --points-at HEAD 'v*' | head -1)
+          [ -n "$tag" ] || exit 0
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "$tag^")
+          body=$(printf ':tada: This PR is included in version %s :tada:\n\nThe release is available on [GitHub release](%s)' \
+            "${tag#v}" "https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag")
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$tag" -f previous_tag_name="$prev" --jq .body \
+            | grep -oE "/$GITHUB_REPOSITORY/pull/[0-9]+" | grep -oE '[0-9]+$' | sort -un \
+            | while read -r pr; do
+                if gh api "repos/$GITHUB_REPOSITORY/issues/$pr/labels" --jq '.[].name' | grep -qx released; then
+                  continue
+                fi
+                gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f body="$body" > /dev/null
+                gh api "repos/$GITHUB_REPOSITORY/issues/$pr/labels" -f "labels[]=released" > /dev/null
+                sleep 2
+              done
