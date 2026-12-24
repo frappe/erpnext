@@ -1923,14 +1923,8 @@ def get_previous_operation_output_sn_batch(work_order, item_code, warehouse):
 
 def _limit_pool_to_stock(pool, item_code, warehouse):
 	"""Leave out what is no longer in ``warehouse``, and batches that are expired or disabled."""
-	if pool.serial_nos:
-		in_stock = set(
-			frappe.get_all(
-				"Serial No", filters={"name": ("in", pool.serial_nos), "warehouse": warehouse}, pluck="name"
-			)
-		)
-		pool.serial_nos = [serial_no for serial_no in pool.serial_nos if serial_no in in_stock]
-	elif pool.batches:
+	serial_filters = {"name": ("in", pool.serial_nos), "warehouse": warehouse}
+	if pool.batches:
 		stock = get_auto_batch_nos(
 			frappe._dict(
 				item_code=item_code,
@@ -1945,13 +1939,17 @@ def _limit_pool_to_stock(pool, item_code, warehouse):
 			for batch_no, qty in pool.batches.items()
 			if batch_no in in_stock
 		}
+		serial_filters["batch_no"] = ("in", list(pool.batches))
+
+	if pool.serial_nos:
+		in_stock = set(frappe.get_all("Serial No", filters=serial_filters, pluck="name"))
+		pool.serial_nos = [serial_no for serial_no in pool.serial_nos if serial_no in in_stock]
+		pool.batches = {}  # or the row falls back to any serial nos of these batches
 
 
 def _get_operation_sn_batch(work_order, item_code, warehouse, produced=True):
 	bundles = _get_operation_bundles(work_order, item_code, warehouse, produced)
-	if produced:
-		bundles += _get_subcontracted_operation_bundles(work_order, item_code, warehouse)
-
+	bundles += _get_subcontracted_operation_bundles(work_order, item_code, warehouse, produced)
 	result = frappe._dict(serial_nos=[], batches=defaultdict(float))
 	if not bundles:
 		return result
@@ -1998,8 +1996,8 @@ def _get_operation_bundles(work_order, item_code, warehouse, produced):
 	return [row[0] for row in query.run()]
 
 
-def _get_subcontracted_operation_bundles(work_order, item_code, warehouse):
-	"""Bundles received from the subcontractor of a job card of the work order."""
+def _get_subcontracted_operation_bundles(work_order, item_code, warehouse, produced):
+	"""Bundles received from the subcontractor, or returned to them when not ``produced``."""
 	scr = frappe.qb.DocType("Subcontracting Receipt")
 	scr_item = frappe.qb.DocType("Subcontracting Receipt Item")
 	job_card = frappe.qb.DocType("Job Card")
@@ -2014,7 +2012,7 @@ def _get_subcontracted_operation_bundles(work_order, item_code, warehouse):
 		.where(
 			(job_card.work_order == work_order)
 			& (scr.docstatus == 1)
-			& (scr.is_return == 0)
+			& (scr.is_return == (0 if produced else 1))
 			& (scr_item.item_code == item_code)
 			& (scr_item.warehouse == warehouse)
 			& (scr_item.serial_and_batch_bundle.isnotnull())
