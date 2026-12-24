@@ -9,7 +9,10 @@ from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import flt
 from pypika.queries import QueryBuilder
 
-from erpnext.stock.doctype.purchase_receipt.services.billing_status import set_order_factors
+from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+	round_billed_amount,
+	set_order_factors,
+)
 
 
 class OrderBillingAsOn:
@@ -231,7 +234,7 @@ class OrderBillingPool:
 			share = min((flt(row.amount) - billed) / row.rate_rounding_factor, self.amount)
 			self.qty *= 1 - share / self.amount
 		self.amount -= share
-		return share * row.rate_rounding_factor
+		return round_billed_amount(share * row.rate_rounding_factor, row.currency)
 
 
 def group_by_order_line(rows: list[frappe._dict]) -> dict[str, list[frappe._dict]]:

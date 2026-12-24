@@ -231,20 +231,13 @@ class TestReceivedItemsToBeBilled(ERPNextTestSuite):
 
 	def test_fractional_order_billing_later_is_converted_before_rounding(self):
 		order_billing = OrderBillingAsOn(
-			"Purchase Receipt", BILLING_LINKS["Purchase Receipt"], "2026-06-10", precision=2
+			"Delivery Note", BILLING_LINKS["Delivery Note"], "2026-06-10", precision=2
 		)
-		row = frappe._dict(
-			name="receipt-row",
-			amount=100,
-			qty=3,
-			conversion_rate=100,
-			order_uom_factor=1,
-			rate_rounding_factor=1,
-		)
+		row = frappe._dict(name="delivery-row", amount=100, qty=3, conversion_rate=100)
 		billed = frappe._dict(amount=1.004, qty=1, amount_then=1, qty_then=1)
 
 		billed_later = order_billing.get_line_billed_later([row], billed, {})
-		self.assertAlmostEqual(billed_later["receipt-row"], 0.4)
+		self.assertAlmostEqual(billed_later["delivery-row"], 0.4)
 
 
 def make_receipt_from_order(purchase_order, qty, posting_date, **row):
