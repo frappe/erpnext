@@ -526,8 +526,10 @@ def get_rows_at_invoice_rate(doc) -> set:
 
 
 def is_at_invoice_rate(row, precision: int) -> bool:
-	invoice_rate = row.invoice_net_rate
-	if row.uom != row.invoice_uom:
-		invoice_rate = invoice_rate * row.conversion_factor / row.invoice_conversion_factor
+	"""Same rate per UOM or per stock unit; the size of a UOM may differ in each document."""
+	net_rate = flt(row.net_rate, precision)
+	if row.uom == row.invoice_uom and net_rate == flt(row.invoice_net_rate, precision):
+		return True
 
-	return flt(row.net_rate, precision) == flt(invoice_rate, precision)
+	invoice_rate = row.invoice_net_rate * row.conversion_factor / row.invoice_conversion_factor
+	return net_rate == flt(invoice_rate, precision)
