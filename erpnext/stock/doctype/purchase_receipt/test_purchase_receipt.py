@@ -10698,7 +10698,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 	def test_order_invoice_reverses_the_provision_left_after_a_return_in_stock_uom(self):
 		purchase_order = self.make_provisional_purchase_order(uom="Box", conversion_factor=12, rate=240)
-		(receipt,) = make_receipts_against_order(purchase_order.name, ((10, "08:00"),))
+		(receipt,) = make_receipts_against_order(purchase_order.name, ((10, "00:01"),))
 		receipt_return = submit_return_in_stock_uom(receipt, qty=12, rate=20)
 		invoice = make_invoice_against_order(purchase_order.name, qty=9, rate=240)
 
@@ -10824,7 +10824,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"})
 		purchase_order = create_purchase_order(item_code=item.name, qty=2, rate=33.33)
-		receipts = make_receipts_against_order(purchase_order.name, ((1, "08:00"), (1, "10:00")))
+		receipts = make_receipts_against_order(purchase_order.name, ((1, "00:01"), (1, "00:02")))
 		make_receipt_return(receipts[0].name, qty=0.5)  # 16.665 is left to bill
 		make_invoice_against_order(purchase_order.name, qty=1, rate=33.33)
 
