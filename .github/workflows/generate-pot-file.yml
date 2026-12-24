@@ -21,23 +21,23 @@ jobs:
 
     steps:
         - name: Checkout
-          uses: actions/checkout@v6
+          uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
           with:
             ref: ${{ matrix.branch }}
 
         - name: Setup Python
-          uses: actions/setup-python@v6
+          uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
           with:
             python-version: "3.14"
 
         - name: Setup Node
-          uses: actions/setup-node@v6
+          uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
           with:
             node-version: 24
 
         - name: Get Frappe Release Bot token
           id: app-token
-          uses: actions/create-github-app-token@v3
+          uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
           with:
             client-id: ${{ vars.FRAPPE_BOT_CLIENT_ID }}
             private-key: ${{ secrets.FRAPPE_BOT_PRIVATE_KEY }}
