@@ -155,7 +155,11 @@ class TransactionBase(StatusUpdater):
 			frappe.throw(_("Invalid reference {0} {1}").format(reference_doctype, reference_name))
 
 		for field, condition in fields:
-			if prevdoc_values[field] not in [None, ""] and field not in self.exclude_fields:
+			if (
+				prevdoc_values[field] not in [None, ""]
+				and field not in self.exclude_fields
+				and not is_same_float(doc or self, field, prevdoc_values[field])
+			):
 				self.validate_value(field, condition, prevdoc_values[field], doc)
 
 	def get_prev_doc_reference_details(self, reference_names, reference_doctype, fields):
@@ -703,6 +707,15 @@ class TransactionBase(StatusUpdater):
 	def calculate_net_weight(self):
 		self.total_net_weight = sum([x.get("total_weight") or 0 for x in self.items])
 		self.apply_shipping_rule()
+
+
+def is_same_float(doc, field, value) -> bool:
+	"""Compare at the field's precision, as the form rounds floats to it."""
+	if doc.meta.get_field(field).fieldtype != "Float":
+		return False
+
+	precision = doc.precision(field)
+	return flt(doc.get(field), precision) == flt(value, precision)
 
 
 def delete_events(ref_type, ref_name):
