@@ -4252,6 +4252,47 @@ class TestJobCard(ERPNextTestSuite):
 		pool = get_previous_operation_output_sn_batch(work_order.name, sfg, warehouse)
 		self.assertEqual(pool.batches, {batch_no: 4})
 
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_to_date(today(), days=-1))
+		pool = get_previous_operation_output_sn_batch(work_order.name, sfg, warehouse)
+		self.assertFalse(pool.batches)
+
+	def test_serial_nos_received_again_after_a_return_are_picked_for_the_next_operation(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.stock_entry.services.manufacturing import (
+			get_previous_operation_output_sn_batch,
+		)
+		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
+			get_mapped_subcontracting_receipt,
+		)
+
+		warehouse = "Stores - _TC"
+		sfg = "Subcontracted Rework Op SFG"
+		work_order, _second, _sterilization, _packaging = self.receive_first_subcontracted_job_card(
+			"Subcontracted Rework Op", {"has_serial_no": 1, "serial_no_series": "SRO-SFG-.#####"}
+		)
+		pool = get_previous_operation_output_sn_batch(work_order.name, sfg, warehouse)
+		self.assertEqual(len(pool.serial_nos), 6)
+
+		receipt_item = frappe.get_all(
+			"Subcontracting Receipt Item",
+			filters={"item_code": sfg},
+			fields=["parent", "subcontracting_order", "subcontracting_order_item"],
+		)[0]
+		make_return_doc("Subcontracting Receipt", receipt_item.parent).submit()
+		self.assertFalse(get_previous_operation_output_sn_batch(work_order.name, sfg, warehouse).serial_nos)
+
+		receipt = get_mapped_subcontracting_receipt(
+			receipt_item.subcontracting_order,
+			items=[{"name": receipt_item.subcontracting_order_item, "qty": 6}],
+		)
+		receipt.items[0].use_serial_batch_fields = 1
+		receipt.items[0].serial_no = "\n".join(
+			frappe.get_all("Serial No", filters={"item_code": sfg}, pluck="serial_no")
+		)
+		receipt.submit()
+		picked = get_previous_operation_output_sn_batch(work_order.name, sfg, warehouse).serial_nos
+		self.assertCountEqual(picked, pool.serial_nos)
+
 	def test_only_the_final_stage_makes_the_secondary_items_of_the_work_order_bom(self):
 		work_order, skins = self.make_stages_without_their_own_bom("Rows")
 
