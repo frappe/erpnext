@@ -5,12 +5,8 @@ import unittest
 from unittest.mock import patch
 
 import frappe
-<<<<<<< HEAD
 from frappe.tests.utils import change_settings
-from frappe.utils import add_days
-=======
-from frappe.utils import add_days, getdate
->>>>>>> a9ce265 (fix: validate fiscal year in process deferred accounting (#71261))
+from frappe.utils import getdate
 
 from erpnext.accounts import deferred_revenue
 from erpnext.accounts.deferred_revenue import (
@@ -317,9 +313,7 @@ class TestProcessDeferredAccounting(unittest.TestCase):
 		):
 			self.assertRaises(FiscalYearError, pda.insert)
 
-	@ERPNextTestSuite.change_settings(
-		"Accounts Settings", {"automatically_process_deferred_accounting_entry": 1}
-	)
+	@change_settings("Accounts Settings", {"automatically_process_deferred_accounting_entry": 1})
 	def test_scheduled_run_continues_after_a_company_fails(self):
 		def get_fiscal_year_failing_for_test_company_1(*args, **kwargs):
 			if kwargs.get("company") == "_Test Company 1":
