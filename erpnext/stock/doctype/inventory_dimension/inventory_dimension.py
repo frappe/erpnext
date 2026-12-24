@@ -464,6 +464,8 @@ MANDATORY_SOURCE_CONDITIONS = {
 	"Stock Entry Detail": "doc.s_warehouse",
 	"Purchase Receipt Item": "doc.qty",
 	"Purchase Invoice Item": "doc.qty",
+	# StockReconciliation.counts_existing_stock: such a row takes no dimension
+	"Stock Reconciliation Item": "doc.batch_no or not doc.current_qty",
 	"Subcontracting Receipt Supplied Item": "doc.reference_name",
 	"Packed Item": "doc.parent_detail_docname and parent.doctype in ('Delivery Note', 'Sales Invoice', 'POS Invoice')",
 }

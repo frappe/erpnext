@@ -192,11 +192,16 @@ class StockReconciliation(StockController):
 			.run()
 		)
 
+	@staticmethod
+	def counts_existing_stock(row) -> bool:
+		"""Such a row sets the balance of the item and warehouse, so it takes no dimension."""
+		return bool(row.current_qty and not row.batch_no)
+
 	def validate_inventory_dimension(self):
 		dimensions = get_inventory_dimensions()
 		for dimension in dimensions:
 			for row in self.items:
-				if not row.batch_no and row.current_qty and row.get(dimension.get("source_fieldname")):
+				if self.counts_existing_stock(row) and row.get(dimension.get("source_fieldname")):
 					frappe.throw(
 						_(
 							"Row #{0}: You cannot use the inventory dimension '{1}' in Stock Reconciliation to modify the quantity or valuation rate. Stock reconciliation with inventory dimensions is intended solely for performing opening entries."
@@ -1337,7 +1342,9 @@ class StockReconciliation(StockController):
 
 		from erpnext.stock.services.stock_ledger_service import StockLedgerService
 
-		StockLedgerService(self).update_inventory_dimensions(row, data)
+		# the parent's dimension would make the ledger ignore the counted qty
+		if has_dimensions or not self.counts_existing_stock(row):
+			StockLedgerService(self).update_inventory_dimensions(row, data)
 
 		return data
 
