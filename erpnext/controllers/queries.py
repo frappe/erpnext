@@ -7,7 +7,6 @@ from collections import OrderedDict, defaultdict
 
 import frappe
 from frappe import _, qb
-from frappe.permissions import get_allowed_docs_for_doctype, get_user_permissions
 from frappe.query_builder import Case, Criterion, DocType
 from frappe.query_builder.functions import (
 	Cast_,
@@ -1165,12 +1164,10 @@ def warehouse_query(doctype: str, txt: str, searchfield: str, start: int, page_l
 			bin_query = bin_query.where(condition)
 		stock = bin_query.as_("stock")
 
-		# Show no quantity, instead of 0, for warehouses the user can't see
-		actual_qty = Concat("Actual Qty", " : ", IfNull(Round(stock.actual_qty, 2), 0))
-		user_permissions = get_user_permissions(frappe.session.user)
-		for field, link_doctype in ((wh.name, "Warehouse"), (wh.company, "Company")):
-			if allowed := get_allowed_docs_for_doctype(user_permissions.get(link_doctype, []), "Bin"):
-				actual_qty = Case().when(stock.warehouse.isnotnull() | field.isin(allowed), actual_qty)
+		# No quantity, instead of 0, for warehouses without a bin the user can read
+		actual_qty = Case().when(
+			stock.warehouse.isnotnull(), Concat("Actual Qty", " : ", Round(stock.actual_qty, 2))
+		)
 
 		query = (
 			query.left_join(stock)
