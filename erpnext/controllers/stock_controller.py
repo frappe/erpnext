@@ -68,6 +68,13 @@ PARENT_WAREHOUSE_FIELDS = (
 
 class StockController(AccountsController):
 	def before_validate(self):
+		self.convert_update_stock_to_number()
+
+	def before_cancel(self):
+		self.convert_update_stock_to_number()
+		super().before_cancel()
+
+	def convert_update_stock_to_number(self):
 		# the REST API can send it as a string, and "0" is truthy
 		if self.meta.has_field("update_stock"):
 			self.update_stock = cint(self.update_stock)
