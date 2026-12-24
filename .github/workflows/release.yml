@@ -13,7 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
+    outputs:
+      published: ${{ steps.new-release.outputs.published }}
     concurrency:
       group: release-${{ github.ref_name }}
     steps:
@@ -27,8 +28,7 @@ jobs:
         with:
           node-version: 20
       - name: Setup dependencies
-        run: |
-          npm install @semantic-release/git @semantic-release/exec --no-save
+        run: npm ci --ignore-scripts --prefix .github/release
       - name: Get Frappe Release Bot token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -46,7 +46,7 @@ jobs:
           GIT_AUTHOR_EMAIL: "346168705+frappe-release-bot[bot]@users.noreply.github.com"
           GIT_COMMITTER_NAME: "frappe-release-bot[bot]"
           GIT_COMMITTER_EMAIL: "346168705+frappe-release-bot[bot]@users.noreply.github.com"
-        run: npx semantic-release
+        run: .github/release/node_modules/.bin/semantic-release
       - name: Comment on released pull requests
         continue-on-error: true
         env:
@@ -72,9 +72,17 @@ jobs:
         id: new-release
         run: |
           if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then echo "published=true" >> "$GITHUB_OUTPUT"; fi
+
+  docker:
+    name: Start Docker build
+    needs: release
+    if: needs.release.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
       - name: Get ERPNext Release Bot token for frappe_docker
         id: docker-token
-        if: steps.new-release.outputs.published == 'true'
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.ERPNEXT_BOT_CLIENT_ID }}
@@ -82,7 +90,6 @@ jobs:
           repositories: frappe_docker
           permission-actions: write
       - name: Start Docker build
-        if: steps.new-release.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ steps.docker-token.outputs.token }}
         run: gh workflow run build_stable.yml --repo frappe/frappe_docker --ref main
