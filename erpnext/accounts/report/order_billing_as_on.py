@@ -242,7 +242,7 @@ class OrderBillingPool:
 			share = min(flt(row.amount) - billed, self.amount)
 			self.qty *= 1 - share / self.amount
 		self.amount -= share
-		return round_billed_amount(share, row.currency)
+		return round_billed_amount(billed + share, row.currency) - billed
 
 
 def group_by_order_line(rows: list[frappe._dict]) -> dict[str, list[frappe._dict]]:
