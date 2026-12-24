@@ -12,6 +12,7 @@ from frappe.query_builder.functions import CombineDatetime, Max
 from frappe.utils import (
 	add_days,
 	cint,
+	formatdate,
 	get_datetime,
 	get_link_to_form,
 	get_weekday,
@@ -106,7 +107,7 @@ class RepostItemValuation(Document):
 		self.set_status(write=False)
 		self.reset_field_values()
 		self.validate_accounts_freeze()
-		check_stock_frozen_date(self.posting_date)
+		self.validate_stock_freeze()
 		self.reset_recreate_stock_ledgers()
 		self.validate_recreate_stock_ledgers()
 
@@ -314,7 +315,20 @@ class RepostItemValuation(Document):
 			):
 				frappe.msgprint(_("Caution: This might alter frozen accounts."))
 				return
-			frappe.throw(_("You cannot repost item valuation before {}").format(acc_settings.acc_frozen_upto))
+			frappe.throw(
+				_(
+					"You cannot repost item valuation on or before {0} because {1} in {2} is set to this date. Change the date, or ask a user with the role set in {3} to repost."
+				).format(
+					frappe.bold(formatdate(acc_settings.acc_frozen_upto)),
+					frappe.bold(_("Accounts Frozen Till Date")),
+					get_link_to_form("Accounts Settings", "Accounts Settings"),
+					frappe.bold(_("Role Allowed to Set Frozen Accounts and Edit Frozen Entries")),
+				),
+				title=_("Accounts Frozen"),
+			)
+
+	def validate_stock_freeze(self):
+		check_stock_frozen_date(self.posting_date)
 
 	def reset_field_values(self):
 		if self.based_on == "Transaction":

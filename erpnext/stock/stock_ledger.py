@@ -1736,7 +1736,7 @@ class update_entries_after:
 			return True
 
 	def get_dynamic_incoming_outgoing_rate(self, sle):
-		if sle.voucher_type == "Stock Entry" and flt(sle.actual_qty) < 0:
+		if self.has_stale_outgoing_rate(sle):
 			# the ledger values it; a stored rate is left over from an old Recalculate Valuation Rate repost
 			sle.outgoing_rate = 0.0
 			return
@@ -1868,6 +1868,20 @@ class update_entries_after:
 
 		additional_cost = frappe.db.get_value("Stock Entry Detail", sle.voucher_detail_no, "additional_cost")
 		return abs(flt(outward_value)) + flt(additional_cost)
+
+	def has_stale_outgoing_rate(self, sle):
+		"""An outward row whose voucher sets no outgoing rate; only a return does."""
+		if flt(sle.actual_qty) >= 0:
+			return False
+
+		if sle.voucher_type == "Stock Entry":
+			return True
+
+		return bool(
+			sle.voucher_type in ("Delivery Note", "Sales Invoice", "Subcontracting Receipt")
+			and flt(sle.outgoing_rate)
+			and not frappe.get_cached_value(sle.voucher_type, sle.voucher_no, "is_return")
+		)
 
 	def recalculates_voucher(self, sle):
 		return bool(
@@ -3053,19 +3067,17 @@ def get_stock_value_difference_of_cancelled_entry(args):
 
 def get_stock_reco_qty_shift(args):
 	stock_reco_qty_shift = 0
+	if args.get("serial_and_batch_bundle"):
+		# a bundle entry moves its serial and batch nos in and out, on submit and on cancel
+		return flt(args.actual_qty)
+
 	if args.get("is_cancelled"):
 		if args.get("previous_qty_after_transaction"):
-			if args.get("serial_and_batch_bundle"):
-				return args.get("previous_qty_after_transaction")
-
 			# get qty (balance) that was set at submission
 			last_balance = args.get("previous_qty_after_transaction")
 			stock_reco_qty_shift = flt(args.qty_after_transaction) - flt(last_balance)
 		else:
 			stock_reco_qty_shift = flt(args.actual_qty)
-
-	elif args.get("serial_and_batch_bundle"):
-		stock_reco_qty_shift = flt(args.actual_qty)
 
 	else:
 		# reco is being submitted

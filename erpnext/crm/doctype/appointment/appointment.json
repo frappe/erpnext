@@ -72,7 +72,9 @@
    "fieldname": "calendar_event",
    "fieldtype": "Link",
    "label": "Calendar Event",
-   "options": "Event"
+   "no_copy": 1,
+   "options": "Event",
+   "read_only": 1
   },
   {
    "fieldname": "col_br_2",
@@ -137,7 +139,7 @@
   }
  ],
  "links": [],
- "modified": "2026-10-05 12:00:00.000000",
+ "modified": "2026-12-12 21:48:18.124171",
  "modified_by": "Administrator",
  "module": "CRM",
  "name": "Appointment",

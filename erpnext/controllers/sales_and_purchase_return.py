@@ -1824,7 +1824,7 @@ def is_batch_expired(batch_no, posting_date):
 
 
 def get_change_by_payment_row(invoice):
-	from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import get_change_payment_row
+	from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_change_payment_row
 
 	change_row = get_change_payment_row(invoice.payments, invoice.account_for_change_amount)
 	# take the change off its own row first, a smaller row spills over to the rest

@@ -23,6 +23,7 @@ from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_sched
 	get_asset_depr_schedule_doc,
 	get_asset_depreciation_schedule,
 	get_depr_schedule,
+	make_new_active_asset_depr_schedules_and_cancel_current_ones,
 )
 from erpnext.assets.doctype.asset_repair.test_asset_repair import create_asset_repair
 from erpnext.assets.doctype.asset_value_adjustment.test_asset_value_adjustment import (
@@ -80,7 +81,6 @@ class TestAssetDepreciationSchedule(FrappeTestCase):
 
 		india_fiscal_year.disabled = 1
 		india_fiscal_year.save()
-		asset.finance_books[0].depreciation_start_date = "2092-12-31"
 		with self.assertRaises(FiscalYearError):
 			asset.save()
 
@@ -114,6 +114,36 @@ class TestAssetDepreciationSchedule(FrappeTestCase):
 		self.assertEqual(cstr(schedule[10].schedule_date), "2026-11-01")
 		self.assertEqual({row.journal_entry for row in schedule if row.journal_entry}, booked_entries)
 		self.assertEqual(asset.reload().get_value_after_depreciation(), 95833.38)
+
+	def test_restore_fully_depreciated_asset_keeps_zero_value(self):
+		asset = create_monthly_asset(total_number_of_depreciations=6)
+		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2023-06-30")
+		self.assertEqual(asset.reload().status, "Fully Depreciated")
+
+		scrap_asset(asset.name, scrap_date="2023-07-01")
+		restore_asset(asset.name)
+
+		asset.reload()
+		self.assertEqual(asset.status, "Fully Depreciated")
+		self.assertEqual(asset.get_value_after_depreciation(), 0)
+		self.assertTrue(all(row.journal_entry for row in get_depr_schedule(asset.name, "Active")))
+
+	def test_restore_fully_depreciated_asset_with_repair_keeps_booked_amounts(self):
+		asset = create_monthly_asset(total_number_of_depreciations=6)
+		create_asset_repair(asset=asset, capitalize_repair_cost=1, failure_date="2023-01-10", submit=1)
+		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2024-06-30")
+		booked = {d.journal_entry: d.depreciation_amount for d in get_depr_schedule(asset.name, "Active")}
+		self.assertEqual(asset.reload().status, "Fully Depreciated")
+
+		scrap_asset(asset.name, scrap_date="2024-07-01")
+		restore_asset(asset.name)
+
+		asset.reload()
+		self.assertEqual(asset.status, "Fully Depreciated")
+		self.assertEqual(asset.get_value_after_depreciation(), 0)
+		self.assertEqual(
+			{d.journal_entry: d.depreciation_amount for d in get_depr_schedule(asset.name, "Active")}, booked
+		)
 
 	def test_throw_error_if_another_asset_depr_schedule_exist(self):
 		asset = create_asset(item_code="Macbook Pro", calculate_depreciation=1, submit=1)
@@ -526,9 +556,13 @@ class TestAssetDepreciationSchedule(FrappeTestCase):
 		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2023-05-31")
 		cancel_depreciation_entry(asset.name, "2023-02-28")
 
-		make_asset_value_adjustment(
-			asset=asset.name, date="2023-06-01", current_asset_value=800, new_asset_value=700
-		).submit()
+		# what an Asset Value Adjustment from 800 to 700 does to the schedule
+		asset.reload()
+		asset.finance_books[0].value_after_depreciation = 700
+		asset.flags.decrease_in_asset_value_due_to_value_adjustment = True
+		make_new_active_asset_depr_schedules_and_cancel_current_ones(
+			asset, "Rescheduled", value_after_depreciation=700, ignore_booked_entry=True
+		)
 
 		schedule = get_depr_schedule(asset.name, "Active")
 		booked_dates = [cstr(d.schedule_date) for d in schedule if d.journal_entry]

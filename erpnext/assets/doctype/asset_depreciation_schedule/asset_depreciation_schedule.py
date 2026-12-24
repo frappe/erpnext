@@ -631,8 +631,8 @@ class AssetDepreciationSchedule(Document):
 			shift = (
 				self.schedules_before_clearing[schedule_idx].shift
 				if self.schedules_before_clearing and len(self.schedules_before_clearing) > schedule_idx
-				else get_default_shift_name()
-			)
+				else None
+			) or get_default_shift_name()
 		else:
 			shift = None
 
@@ -696,6 +696,7 @@ class AssetDepreciationSchedule(Document):
 				and not date_of_disposal
 				and not date_of_return
 				and not row.shift_based
+				and not d.journal_entry
 			):
 				d.depreciation_amount += flt(
 					value_after_depreciation - flt(row.expected_value_after_useful_life),
@@ -709,7 +710,10 @@ class AssetDepreciationSchedule(Document):
 
 
 def _get_value_after_depreciation_for_making_schedule(asset_doc, fb_row):
-	if asset_doc.docstatus == 1 and fb_row.value_after_depreciation:
+	# a value of 0 is real once depreciation is booked: the book is fully depreciated
+	if asset_doc.docstatus == 1 and (
+		fb_row.value_after_depreciation or cint(fb_row.total_number_of_booked_depreciations)
+	):
 		value_after_depreciation = flt(fb_row.value_after_depreciation)
 	else:
 		value_after_depreciation = flt(asset_doc.gross_purchase_amount) - flt(
@@ -722,24 +726,7 @@ def _get_value_after_depreciation_for_making_schedule(asset_doc, fb_row):
 # if it returns True, depreciation_amount will not be equal for the first and last rows
 def _check_is_pro_rata(asset_doc, row, wdv_or_dd_non_yearly=False):
 	has_pro_rata = False
-
-	# if not existing asset, from_date = available_for_use_date
-	# otherwise, if opening_number_of_booked_depreciations = 2, available_for_use_date = 01/01/2020 and frequency_of_depreciation = 12
-	# from_date = 01/01/2022
-	if row.depreciation_method in ("Straight Line", "Manual"):
-		prev_depreciation_start_date = get_last_day(
-			add_months(
-				row.depreciation_start_date,
-				(row.frequency_of_depreciation * -1) * asset_doc.opening_number_of_booked_depreciations,
-			)
-		)
-		from_date = asset_doc.available_for_use_date
-		days = date_diff(prev_depreciation_start_date, from_date) + 1
-		total_days = get_total_days(prev_depreciation_start_date, row.frequency_of_depreciation)
-	else:
-		from_date = _get_modified_available_for_use_date(asset_doc, row, wdv_or_dd_non_yearly=False)
-		days = date_diff(row.depreciation_start_date, from_date) + 1
-		total_days = get_total_days(row.depreciation_start_date, row.frequency_of_depreciation)
+	days, total_days = _get_first_period_days(asset_doc, row)
 	if days <= 0:
 		frappe.throw(
 			_(
@@ -754,6 +741,28 @@ def _check_is_pro_rata(asset_doc, row, wdv_or_dd_non_yearly=False):
 	if days < total_days:
 		has_pro_rata = True
 	return has_pro_rata
+
+
+def _get_first_period_days(asset_doc, row):
+	# if not existing asset, from_date = available_for_use_date
+	# otherwise, if opening_number_of_booked_depreciations = 2, available_for_use_date = 01/01/2020 and frequency_of_depreciation = 12
+	# from_date = 01/01/2022
+	if row.depreciation_method in ("Straight Line", "Manual"):
+		prev_depreciation_start_date = add_months(
+			row.depreciation_start_date,
+			(row.frequency_of_depreciation * -1) * asset_doc.opening_number_of_booked_depreciations,
+		)
+		# booked periods are counted as months of use, so keep the month end for existing assets
+		if asset_doc.opening_number_of_booked_depreciations:
+			prev_depreciation_start_date = get_last_day(prev_depreciation_start_date)
+		from_date = asset_doc.available_for_use_date
+		days = date_diff(prev_depreciation_start_date, from_date) + 1
+		total_days = get_total_days(prev_depreciation_start_date, row.frequency_of_depreciation)
+	else:
+		from_date = _get_modified_available_for_use_date(asset_doc, row, wdv_or_dd_non_yearly=False)
+		days = date_diff(row.depreciation_start_date, from_date) + 1
+		total_days = get_total_days(row.depreciation_start_date, row.frequency_of_depreciation)
+	return days, total_days
 
 
 def _get_modified_available_for_use_date(asset_doc, row, wdv_or_dd_non_yearly=False):
@@ -955,16 +964,18 @@ def get_shift_depr_amount(asset_depr_schedule, asset, row, schedule_idx):
 		) / flt(row.total_number_of_depreciations - asset.opening_number_of_booked_depreciations)
 
 	asset_shift_factors_map = get_asset_shift_factors_map()
-	shift = (
-		asset_depr_schedule.schedules_before_clearing[schedule_idx].shift
-		if len(asset_depr_schedule.schedules_before_clearing) > schedule_idx
-		else None
-	)
-	shift_factor = asset_shift_factors_map.get(shift) if shift else 0
+	shift_factor = flt(asset_shift_factors_map.get(get_row_shift(asset_depr_schedule, asset, schedule_idx)))
 
+	# a draft takes only the shifts from its old rows, its rows follow the current dates
+	row_count = (
+		get_final_number_of_depreciations(asset, row)
+		if asset.docstatus == 0
+		else len(asset_depr_schedule.schedules_before_clearing)
+	)
 	shift_factors_sum = sum(
-		flt(asset_shift_factors_map.get(schedule.shift))
-		for schedule in asset_depr_schedule.schedules_before_clearing
+		flt(asset_shift_factors_map.get(get_row_shift(asset_depr_schedule, asset, idx)))
+		* get_period_share(asset, row, idx)
+		for idx in range(row_count)
 	)
 
 	return (
@@ -975,6 +986,51 @@ def get_shift_depr_amount(asset_depr_schedule, asset, row, schedule_idx):
 		)
 		/ flt(shift_factors_sum)
 	) * shift_factor
+
+
+def get_period_share(asset, row, schedule_idx):
+	# the pro-rata first and last rows together cover one period
+	first_period_share = get_first_period_share(asset, row)
+	if first_period_share == 1:
+		return 1
+
+	if schedule_idx == 0:
+		return first_period_share
+
+	if schedule_idx == cint(row.total_number_of_depreciations) - cint(
+		asset.opening_number_of_booked_depreciations
+	):
+		return 1 - first_period_share
+
+	return 1
+
+
+def get_final_number_of_depreciations(asset, row):
+	return (
+		cint(row.total_number_of_depreciations)
+		- cint(asset.opening_number_of_booked_depreciations)
+		+ (1 if get_first_period_share(asset, row) < 1 else 0)
+	)
+
+
+def get_first_period_share(asset, row):
+	# an existing asset's first row is not pro-rated, so its pending value is spread over full periods
+	if asset.opening_accumulated_depreciation:
+		return 1
+
+	days, total_days = _get_first_period_days(asset, row)
+	return min(flt(days) / flt(total_days), 1)
+
+
+def get_row_shift(asset_depr_schedule, asset, schedule_idx):
+	rows = asset_depr_schedule.schedules_before_clearing or []
+	shift = rows[schedule_idx].shift if schedule_idx < len(rows) else None
+
+	# a shift allocation on a submitted asset drops rows to end the schedule early
+	if not shift and asset.docstatus == 0:
+		return get_default_shift_name()
+
+	return shift
 
 
 def get_asset_shift_factors_map():

@@ -318,6 +318,7 @@ class DeliveryNote(SellingController):
 		from erpnext.stock.doctype.packed_item.packed_item import make_packing_list
 
 		make_packing_list(self)
+		self.validate_putaway_capacity()
 		self.update_current_stock()
 
 		if not self.installation_status:

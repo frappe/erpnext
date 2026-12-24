@@ -120,6 +120,62 @@ class TestAsset(AssetSetup):
 		asset.save()
 		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 0)
 
+	def test_written_down_value_rate_follows_a_changed_salvage_value(self):
+		asset = create_written_down_value_asset(rate=53.584)
+		asset.finance_books[0].expected_value_after_useful_life = 30000
+		asset.save()
+
+		asset.reload()
+		row = asset.finance_books[0]
+		self.assertEqual((row.rate_of_depreciation, row.is_rate_of_depreciation_entered), (33.057, 0))
+
+	def test_written_down_value_rate_follows_a_changed_gross_purchase_amount(self):
+		asset = create_written_down_value_asset(rate=53.584)
+		asset.gross_purchase_amount = asset.purchase_amount = 200000
+		# keep the salvage value at 10000, else it scales with the gross amount and the rate stays the same
+		asset.finance_books[0].salvage_value_percentage = 5
+		asset.save()
+
+		self.assertEqual(asset.finance_books[0].rate_of_depreciation, 63.16)
+
+	def test_typed_rate_saved_before_the_entered_flag_existed_is_kept(self):
+		# the entered flag stays unset, as on rows saved before it existed
+		asset = create_written_down_value_asset(rate=40)
+		asset.finance_books[0].expected_value_after_useful_life = 30000
+		asset.save()
+
+		self.assertEqual(asset.finance_books[0].rate_of_depreciation, 40)
+
+	def test_rate_entered_with_a_changed_salvage_value_is_kept(self):
+		asset = create_written_down_value_asset(rate=53.584)
+		row = asset.finance_books[0]
+		row.expected_value_after_useful_life = 30000
+		row.is_rate_of_depreciation_entered = 1
+		asset.save()
+
+		self.assertEqual(row.rate_of_depreciation, 53.584)
+
+	def test_derived_rate_of_existing_asset_is_kept_on_save(self):
+		asset = create_written_down_value_asset(
+			rate=50,
+			total_number_of_depreciations=5,
+			opening_accumulated_depreciation=20000,
+			opening_number_of_booked_depreciations=2,
+			# the 2 booked periods must fall before the depreciation start date
+			available_for_use_date="2024-01-01",
+			purchase_date="2024-01-01",
+		)
+		asset.save()
+
+		self.assertEqual(asset.finance_books[0].rate_of_depreciation, 50)
+
+	def test_written_down_value_rate_is_kept_when_salvage_value_is_cleared(self):
+		asset = create_written_down_value_asset(rate=53.584)
+		asset.finance_books[0].expected_value_after_useful_life = 0
+		asset.save()
+
+		self.assertEqual(asset.finance_books[0].rate_of_depreciation, 53.584)
+
 	def test_asset_category_is_fetched(self):
 		"""Tests if the Item's Asset Category value is assigned to the Asset, if the field is empty."""
 
@@ -535,6 +591,23 @@ class TestAsset(AssetSetup):
 		this_month_depr_amount = 9000.0 if is_last_day_of_the_month(date) else 0
 
 		self.assertEqual(accumulated_depr_amount, 18000.0 + this_month_depr_amount)
+
+	def test_scrap_asset_with_long_first_depreciation_period(self):
+		purchase_date = add_months(get_first_day(nowdate()), -3)
+		asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date=purchase_date,
+			purchase_date=purchase_date,
+			depreciation_start_date=get_last_day(purchase_date),
+			total_number_of_depreciations=12,
+			frequency_of_depreciation=1,
+			submit=1,
+		)
+		# assets submitted before the first period check can have a longer first period
+		asset.finance_books[0].db_set("depreciation_start_date", get_last_day(add_months(purchase_date, 2)))
+
+		scrap_asset(asset.name)
+		self.assertEqual(frappe.db.get_value("Asset", asset.name, "status"), "Scrapped")
 
 	def test_gle_made_by_asset_sale(self):
 		date = nowdate()
@@ -1421,6 +1494,24 @@ class TestDepreciationMethods(AssetSetup):
 
 		self.assertEqual(schedules, expected_schedules)
 
+		mid_month_asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date="2030-01-20",
+			purchase_date="2030-01-20",
+			is_existing_asset=1,
+			gross_purchase_amount=14000,
+			purchase_amount=14000,
+			opening_number_of_booked_depreciations=11,
+			opening_accumulated_depreciation=11000,
+			depreciation_start_date="2030-12-15",
+			total_number_of_depreciations=14,
+			frequency_of_depreciation=1,
+		)
+
+		schedules = get_depr_schedule(mid_month_asset.name, "Draft")
+		self.assertEqual(cstr(schedules[0].schedule_date), "2030-12-15")
+		self.assertEqual(flt(schedules[-1].accumulated_depreciation_amount, 2), 14000.0)
+
 	def test_schedule_for_double_declining_method(self):
 		asset = create_asset(
 			calculate_depreciation=1,
@@ -1499,6 +1590,31 @@ class TestDepreciationMethods(AssetSetup):
 				flt(d.accumulated_depreciation_amount, 2),
 			]
 			for d in get_depr_schedule(asset.name, "Draft")
+		]
+
+		self.assertEqual(schedules, expected_schedules)
+
+		mid_month_asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date="2030-01-01",
+			purchase_date="2030-01-01",
+			gross_purchase_amount=93000,
+			purchase_amount=93000,
+			depreciation_start_date="2030-01-15",
+			total_number_of_depreciations=3,
+			frequency_of_depreciation=1,
+		)
+
+		expected_schedules = [
+			["2030-01-15", 15000.0, 15000.0],
+			["2030-02-15", 31000.0, 46000.0],
+			["2030-03-15", 31000.0, 77000.0],
+			["2030-04-01", 16000.0, 93000.0],
+		]
+
+		schedules = [
+			[cstr(d.schedule_date), flt(d.depreciation_amount, 2), flt(d.accumulated_depreciation_amount, 2)]
+			for d in get_depr_schedule(mid_month_asset.name, "Draft")
 		]
 
 		self.assertEqual(schedules, expected_schedules)
@@ -1850,7 +1966,7 @@ class TestDepreciationBasics(AssetSetup):
 
 		self.assertRaises(frappe.ValidationError, asset.save)
 
-	def test_depreciation_start_date_is_before_available_for_use_date(self):
+	def test_depreciation_start_date_against_available_for_use_date(self):
 		asset = create_asset(
 			item_code="Macbook Pro",
 			calculate_depreciation=1,
@@ -1862,6 +1978,13 @@ class TestDepreciationBasics(AssetSetup):
 		)
 
 		self.assertRaises(frappe.ValidationError, asset.save)
+
+		# more than one period after it would stretch the asset's life
+		asset.finance_books[0].depreciation_start_date = "2021-06-30"
+		self.assertRaises(frappe.ValidationError, asset.save)
+
+		asset.finance_books[0].depreciation_start_date = "2020-12-31"
+		asset.save()
 
 	def test_finance_books_are_present_if_calculate_depreciation_is_enabled(self):
 		asset = create_asset(item_code="Macbook Pro", do_not_save=1)
@@ -2219,8 +2342,8 @@ class TestDepreciationBasics(AssetSetup):
 		asset = create_asset(
 			item_code="Macbook Pro",
 			calculate_depreciation=1,
-			purchase_date="2020-01-30",
-			available_for_use_date="2020-01-30",
+			purchase_date="2020-03-01",
+			available_for_use_date="2020-03-01",
 			depreciation_start_date="2020-12-31",
 			frequency_of_depreciation=10,
 			total_number_of_depreciations=3,
@@ -2436,6 +2559,25 @@ def create_asset_data():
 		frappe.get_doc({"doctype": "Finance Book", "finance_book_name": "Test Finance Book 3"}).insert()
 
 
+def create_written_down_value_asset(rate, **args):
+	args = {
+		"calculate_depreciation": 1,
+		"depreciation_method": "Written Down Value",
+		"expected_value_after_useful_life": 10000,
+		"total_number_of_depreciations": 3,
+		"frequency_of_depreciation": 12,
+		"available_for_use_date": "2026-01-01",
+		"purchase_date": "2026-01-01",
+		"depreciation_start_date": "2026-12-31",
+		**args,
+	}
+	asset = create_asset(**args)
+	# the rate the form saves on the row
+	asset.finance_books[0].db_set("rate_of_depreciation", rate)
+	asset.reload()
+	return asset
+
+
 def create_asset(**args):
 	args = frappe._dict(args)
 
@@ -2528,9 +2670,10 @@ def set_mandatory_dimension_default_for_other_company(test_case):
 
 
 def get_department_dimension():
-	if frappe.db.exists("Accounting Dimension", "Department"):
-		return frappe.get_doc("Accounting Dimension", "Department")
-	return frappe.get_doc({"doctype": "Accounting Dimension", "document_type": "Department"})
+	if not frappe.db.exists("Accounting Dimension", "Department"):
+		# Its custom field DDL commits, so create it before the test default is added
+		frappe.get_doc({"doctype": "Accounting Dimension", "document_type": "Department"}).insert()
+	return frappe.get_doc("Accounting Dimension", "Department")
 
 
 def restore_department_dimension(disabled):

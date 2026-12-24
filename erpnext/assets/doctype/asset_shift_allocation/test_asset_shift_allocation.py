@@ -163,6 +163,49 @@ class TestAssetShiftAllocation(FrappeTestCase):
 		)
 		self.assertEqual(len(schedule), 11)
 
+	def test_pro_rata_schedule_unchanged_on_resave(self):
+		asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date="2026-04-01",
+			purchase_date="2026-04-01",
+			gross_purchase_amount=120000,
+			depreciation_start_date="2026-04-30",
+			total_number_of_depreciations=6,
+			frequency_of_depreciation=1,
+			shift_based=1,
+		)
+		pro_rata_amounts = [10666.67] + [20000.0] * 5 + [9333.33]
+		for available_for_use_date, expected_amounts in (
+			("2026-04-15", pro_rata_amounts),
+			("2026-04-15", pro_rata_amounts),
+			("2026-04-01", [20000.0] * 6),
+		):
+			asset.reload()
+			asset.available_for_use_date = available_for_use_date
+			asset.save()
+			# a shift based draft schedule is rebuilt from the saved asset, so dates apply on the next save
+			asset.reload()
+			asset.save()
+			self.assertEqual(get_draft_schedule_amounts(asset.name), expected_amounts)
+
+	def test_existing_asset_schedule_unchanged_on_resave(self):
+		asset = create_asset(
+			calculate_depreciation=1,
+			is_existing_asset=1,
+			available_for_use_date="2026-01-15",
+			purchase_date="2026-01-15",
+			gross_purchase_amount=12000,
+			opening_accumulated_depreciation=6000,
+			opening_number_of_booked_depreciations=6,
+			depreciation_start_date="2026-07-31",
+			total_number_of_depreciations=12,
+			frequency_of_depreciation=1,
+			shift_based=1,
+		)
+		asset.reload()
+		asset.save()
+		self.assertEqual(get_draft_schedule_amounts(asset.name), [1000.0] * 6)
+
 
 def create_shift_based_asset():
 	return create_asset(
@@ -192,6 +235,10 @@ def get_active_schedule(asset: str) -> list[tuple]:
 		(cstr(d.schedule_date), d.depreciation_amount, d.shift, d.journal_entry)
 		for d in get_depr_schedule(asset, "Active")
 	]
+
+
+def get_draft_schedule_amounts(asset: str) -> list[float]:
+	return [d.depreciation_amount for d in get_depr_schedule(asset, "Draft")]
 
 
 def create_asset_shift_factors():

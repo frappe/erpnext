@@ -46,6 +46,7 @@ class Prospect(CRMNote):
 
 	def validate(self):
 		self.validate_leads()
+		self.set_note_authors()
 
 	def validate_leads(self):
 		leads = [row.lead for row in self.leads]
@@ -58,6 +59,9 @@ class Prospect(CRMNote):
 				filters["parent"] = ["!=", self.name]
 			if other := frappe.db.get_value("Prospect Lead", filters, "parent"):
 				self.throw_lead_in_other_prospect(lead, other)
+
+	def get_source_leads(self) -> list[str]:
+		return [row.lead for row in self.leads if row.lead]
 
 	def throw_lead_in_other_prospect(self, lead: str, other: str):
 		message = _("Lead {0} is already in another Prospect").format(frappe.bold(lead))

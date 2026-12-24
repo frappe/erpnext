@@ -5,12 +5,12 @@
 import frappe
 from frappe import _
 from frappe.desk.reportview import build_match_conditions
-from frappe.query_builder import Case
 from frappe.query_builder.custom import ConstantColumn
 from frappe.query_builder.functions import IfNull
-from frappe.utils import cstr
+from frappe.utils import cstr, flt
 from pypika.terms import Bracket, LiteralValue
 
+from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_change_payment_row
 from erpnext.accounts.report.sales_register.sales_register import get_mode_of_payments
 from erpnext.accounts.report.utils import validate_date_range
 
@@ -96,17 +96,51 @@ def get_invoice_entries(doctype, filters, group_by_field):
 
 	if group_by_field == "mode_of_payment":
 		sip = frappe.qb.DocType("Sales Invoice Payment")
-		paid_amount = sip.base_amount - Case().when(sip.type == "Cash", p.base_change_amount).else_(0)
 		query = (
 			query.inner_join(sip)
 			.on((sip.parent == p.name) & (sip.parenttype == doctype))
-			.select(sip.mode_of_payment, paid_amount.as_("paid_amount"))
-			.where(IfNull(paid_amount, 0) != 0)
+			.select(
+				sip.mode_of_payment,
+				sip.account,
+				sip.type,
+				sip.base_amount,
+				p.account_for_change_amount,
+				p.base_change_amount,
+			)
+			.orderby(sip.idx)
 		)
+		return get_paid_amount_by_payment_row(query.run(as_dict=1))
 	elif group_by_field:
 		query = query.select((p.base_paid_amount - p.base_change_amount).as_("paid_amount"))
 
 	return query.run(as_dict=1)
+
+
+def get_paid_amount_by_payment_row(rows):
+	"""Take the change off the one payment row that gave it, as the POS Closing Entry does."""
+	rows_by_invoice = {}
+	for row in rows:
+		rows_by_invoice.setdefault(row.pos_invoice, []).append(row)
+
+	entries = []
+	for payments in rows_by_invoice.values():
+		change_row = get_change_payment_row(payments, payments[0].account_for_change_amount)
+		for row in payments:
+			row.paid_amount = flt(row.base_amount)
+			if row is change_row:
+				row.paid_amount -= flt(row.base_change_amount)
+			for field in (
+				"account",
+				"type",
+				"base_amount",
+				"account_for_change_amount",
+				"base_change_amount",
+			):
+				row.pop(field)
+			if row.paid_amount:
+				entries.append(row)
+
+	return entries
 
 
 def show_grand_total_once(entries):

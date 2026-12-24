@@ -290,7 +290,7 @@ class SellingController(StockController):
 		sales_person_status = frappe.db.get_all(
 			"Sales Person",
 			filters={"name": ["in", sales_persons]},
-			fields=["name", "enabled", "is_group", "commission_rate"],
+			fields=["name", "enabled", "commission_rate"],
 		)
 
 		inherited = set()
@@ -300,8 +300,6 @@ class SellingController(StockController):
 			inherited = self.get_inherited_sales_persons()
 
 		for row in sales_person_status:
-			if row.is_group:
-				frappe.throw(_("Sales Person {0} is a group.").format(frappe.bold(row.name)))
 			if not row.enabled and row.name not in inherited:
 				frappe.throw(_("Sales Person <b>{0}</b> is disabled.").format(row.name))
 
@@ -799,6 +797,16 @@ class SellingController(StockController):
 				d.incoming_rate = get_rate_for_return(
 					self.doctype, self.name, d.item_code, self.return_against, item_row=d
 				)
+
+	def get_stock_movements(self) -> list[tuple]:
+		"""(item, warehouse, stock qty) of each move the rows make, negative when stock goes out."""
+		movements = []
+		for row in self.get_item_list():
+			movements.append((row.item_code, row.warehouse, -flt(row.qty)))
+			if row.target_warehouse:
+				movements.append((row.item_code, row.target_warehouse, flt(row.qty)))
+
+		return movements
 
 	def update_stock_ledger(self, allow_negative_stock=False):
 		self.update_reserved_qty()

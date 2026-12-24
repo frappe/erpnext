@@ -94,6 +94,7 @@ class Lead(SellingController, CRMNote):
 		self.set_status()
 		self.check_email_id_is_unique()
 		self.validate_email_id()
+		self.set_note_authors()
 
 	def before_insert(self):
 		self.contact_doc = None

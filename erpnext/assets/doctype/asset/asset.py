@@ -8,6 +8,7 @@ import math
 import frappe
 from frappe import _
 from frappe.utils import (
+	add_months,
 	cint,
 	cstr,
 	flt,
@@ -15,6 +16,7 @@ from frappe.utils import (
 	get_last_day,
 	get_link_to_form,
 	getdate,
+	is_last_day_of_the_month,
 	nowdate,
 	today,
 )
@@ -360,7 +362,9 @@ class Asset(AccountsController):
 			self.asset_category = frappe.get_cached_value("Item", self.item_code, "asset_category")
 
 		if self.item_code and not self.get("finance_books"):
-			finance_books = get_item_details(self.item_code, self.asset_category, self.gross_purchase_amount)
+			finance_books = get_item_details(
+				self.item_code, self.asset_category, self.gross_purchase_amount, self.available_for_use_date
+			)
 			self.set("finance_books", finance_books)
 
 		if self.asset_owner == "Company" and not self.asset_owner_company:
@@ -558,6 +562,12 @@ class Asset(AccountsController):
 	def set_depreciation_rate(self):
 		for d in self.get("finance_books"):
 			self.validate_asset_finance_books(d)
+			# only on save and submit: rescheduling a submitted asset must not reject its old dates
+			self.validate_first_depreciation_period(d)
+			if self.is_derived_rate_unchanged(d):
+				# the stored rate came from the old values, so derive it again from the new ones
+				d.db_set("rate_of_depreciation", self.get_initial_depreciation_rate(d), update_modified=False)
+
 			if self.docstatus == 0 or getattr(self, "_action", None) == "submit":
 				d.is_rate_of_depreciation_entered = self.is_entered_depreciation_rate(d)
 			if self.flags.increase_in_asset_value_due_to_repair and is_depreciation_rate_entered(self, d):
@@ -566,6 +576,21 @@ class Asset(AccountsController):
 			d.rate_of_depreciation = flt(
 				self.get_depreciation_rate(d, on_validate=True), d.precision("rate_of_depreciation")
 			)
+
+	def is_derived_rate_unchanged(self, row) -> bool:
+		"""A rate that was derived from the old values, not entered, and that this save did not change."""
+		before = self.get_doc_before_save()
+		previous = before and before.get("finance_books", {"name": row.name})
+		precision = row.precision("rate_of_depreciation")
+		return bool(
+			previous
+			and row.depreciation_method == "Written Down Value"
+			and flt(row.expected_value_after_useful_life)
+			and not row.is_rate_of_depreciation_entered
+			and flt(previous[0].rate_of_depreciation, precision) == flt(row.rate_of_depreciation, precision)
+			# rows saved before the entered flag existed have it unset, so judge by the old values
+			and not before.is_entered_depreciation_rate(previous[0])
+		)
 
 	def is_entered_depreciation_rate(self, settings) -> bool:
 		"""A Written Down Value rate is entered when it differs from the rate derived from the salvage value.
@@ -629,6 +654,23 @@ class Asset(AccountsController):
 			self.opening_number_of_booked_depreciations = 0
 		else:
 			self.validate_opening_depreciation_values(row)
+
+	def validate_first_depreciation_period(self, row):
+		if not self.available_for_use_date or cint(self.opening_number_of_booked_depreciations):
+			return
+
+		# a first period longer than one frequency is booked as one period, stretching the asset's life
+		previous_period_end = add_months(row.depreciation_start_date, -cint(row.frequency_of_depreciation))
+		if is_last_day_of_the_month(row.depreciation_start_date):
+			previous_period_end = get_last_day(previous_period_end)
+
+		if getdate(self.available_for_use_date) < getdate(previous_period_end):
+			frappe.throw(
+				_(
+					"Row #{0}: Depreciation Posting Date is more than one depreciation period after the Available-for-use Date"
+				).format(row.idx),
+				title=_("Invalid Schedule"),
+			)
 
 	def validate_written_down_value_rate(self, row):
 		if (
@@ -1269,7 +1311,7 @@ def transfer_asset(args):
 
 
 @frappe.whitelist()
-def get_item_details(item_code, asset_category, gross_purchase_amount):
+def get_item_details(item_code, asset_category, gross_purchase_amount, available_for_use_date=None):
 	frappe.has_permission("Asset Category", "read", asset_category, throw=True)
 	asset_category_doc = frappe.get_cached_doc("Asset Category", asset_category)
 	books = []
@@ -1285,7 +1327,8 @@ def get_item_details(item_code, asset_category, gross_purchase_amount):
 				"salvage_value_percentage": d.salvage_value_percentage,
 				"expected_value_after_useful_life": flt(gross_purchase_amount)
 				* flt(d.salvage_value_percentage / 100),
-				"depreciation_start_date": d.depreciation_start_date or nowdate(),
+				"depreciation_start_date": d.depreciation_start_date
+				or get_last_day(available_for_use_date or nowdate()),
 				"rate_of_depreciation": d.rate_of_depreciation,
 			}
 		)

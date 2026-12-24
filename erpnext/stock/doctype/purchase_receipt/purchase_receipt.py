@@ -278,7 +278,9 @@ class PurchaseReceipt(BuyingController):
 		from erpnext.stock.doctype.putaway_rule.putaway_rule import _apply_putaway_rule
 
 		if self.get("items") and self.apply_putaway_rule and not self.get("is_return"):
-			_apply_putaway_rule(self.doctype, self.get("items"), self.company)
+			_apply_putaway_rule(
+				self.doctype, self.get("items"), self.company, on_submit=self._action == "submit"
+			)
 
 	def validate(self):
 		self.validate_posting_time()
@@ -1152,17 +1154,23 @@ def get_purchase_receipts_against_po_details(po_details):
 
 
 def get_billed_amount_against_pr(pr_items):
-	# Get billed amount directly against Purchase Receipt
-
+	"""Billed amount directly against Purchase Receipt; debit notes that do not update the receipt are left out."""
 	if not pr_items:
 		return {}
 
+	purchase_invoice = frappe.qb.DocType("Purchase Invoice")
 	purchase_invoice_item = frappe.qb.DocType("Purchase Invoice Item")
 
 	query = (
 		frappe.qb.from_(purchase_invoice_item)
+		.inner_join(purchase_invoice)
+		.on(purchase_invoice_item.parent == purchase_invoice.name)
 		.select(fn.Sum(purchase_invoice_item.amount).as_("billed_amt"), purchase_invoice_item.pr_detail)
-		.where((purchase_invoice_item.pr_detail.isin(pr_items)) & (purchase_invoice_item.docstatus == 1))
+		.where(
+			(purchase_invoice_item.pr_detail.isin(pr_items))
+			& (purchase_invoice.docstatus == 1)
+			& updates_receipt_billing(purchase_invoice)
+		)
 		.groupby(purchase_invoice_item.pr_detail)
 	).run(as_dict=1)
 
@@ -1170,7 +1178,7 @@ def get_billed_amount_against_pr(pr_items):
 
 
 def get_billed_amount_against_po(po_items):
-	# Get billed amount directly against Purchase Order
+	"""Billed amount directly against Purchase Order; debit notes that do not update the receipt are left out."""
 	if not po_items:
 		return {}
 
@@ -1187,6 +1195,7 @@ def get_billed_amount_against_po(po_items):
 			& (purchase_invoice.docstatus == 1)
 			& (purchase_invoice_item.pr_detail.isnull())
 			& (purchase_invoice.update_stock == 0)
+			& updates_receipt_billing(purchase_invoice)
 		)
 		.groupby(purchase_invoice_item.po_detail)
 	).run(as_dict=1)
@@ -1194,16 +1203,12 @@ def get_billed_amount_against_po(po_items):
 	return {d.po_detail: flt(d.billed_amt) for d in query}
 
 
-def update_billing_percentage(pr_doc, update_modified=True, adjust_incoming_rate=False):
-	buying_settings = frappe.get_single("Buying Settings")
-	bill_for_rejected = buying_settings.bill_for_rejected_quantity_in_purchase_invoice
+def update_billing_percentage(
+	pr_doc, update_modified=True, adjust_incoming_rate=False, validate_over_billing: bool = True
+):
+	"""Repair patches turn off `validate_over_billing`, so receipts billed over their allowance do not stop them."""
 	items = pr_doc.items
-
-	if buying_settings.set_landed_cost_based_on_purchase_invoice_rate:
-		percent_billed = get_percent_billed_by_qty(pr_doc, items, bill_for_rejected)
-	else:
-		percent_billed = get_percent_billed_by_amount(pr_doc, items, bill_for_rejected)
-
+	percent_billed = get_percent_billed(pr_doc, validate_over_billing)
 	pr_doc.db_set("per_billed", percent_billed)
 
 	if update_modified:
@@ -1215,7 +1220,18 @@ def update_billing_percentage(pr_doc, update_modified=True, adjust_incoming_rate
 		adjust_incoming_rate_for_pr(pr_doc)
 
 
-def get_percent_billed_by_amount(pr_doc, items: list, bill_for_rejected: bool) -> float:
+def get_percent_billed(pr_doc, validate_over_billing: bool = True) -> float:
+	buying_settings = frappe.get_single("Buying Settings")
+	bill_for_rejected = buying_settings.bill_for_rejected_quantity_in_purchase_invoice
+	if buying_settings.set_landed_cost_based_on_purchase_invoice_rate:
+		return get_percent_billed_by_qty(pr_doc, pr_doc.items, bill_for_rejected)
+
+	return get_percent_billed_by_amount(pr_doc, pr_doc.items, bill_for_rejected, validate_over_billing)
+
+
+def get_percent_billed_by_amount(
+	pr_doc, items: list, bill_for_rejected: bool, validate_over_billing: bool
+) -> float:
 	over_billing_allowance = frappe.db.get_single_value("Accounts Settings", "over_billing_allowance")
 	role_allowed_to_over_bill = frappe.db.get_single_value("Accounts Settings", "role_allowed_to_over_bill")
 
@@ -1245,7 +1261,7 @@ def get_percent_billed_by_amount(pr_doc, items: list, bill_for_rejected: bool) -
 
 		amount = flt(item.amount) + rejected_amount
 
-		if amount and item.billed_amt > amount:
+		if validate_over_billing and amount and item.billed_amt > amount:
 			per_over_billed = flt(item.billed_amt / amount * 100 - 100, 2)
 			if (
 				per_over_billed > over_billing_allowance
@@ -1355,10 +1371,7 @@ def get_qty_invoiced_against_po_for_receipts(po_details: list) -> dict:
 			& ((purchase_invoice_item.pr_detail.isnull()) | (purchase_invoice_item.pr_detail == ""))
 			& (purchase_invoice.docstatus == 1)
 			& (purchase_invoice.update_stock == 0)
-			& (
-				(purchase_invoice.is_return == 0)
-				| (purchase_invoice.update_billed_amount_in_purchase_receipt == 1)
-			)
+			& updates_receipt_billing(purchase_invoice)
 		)
 		.groupby(purchase_invoice_item.po_detail)
 	)
@@ -1436,9 +1449,7 @@ def get_billed_qty_amount_against_purchase_receipt(pr_names: list, billing_only:
 		.groupby(table.pr_detail)
 	)
 	if billing_only:
-		query = query.where(
-			(parent_table.is_return == 0) | (parent_table.update_billed_amount_in_purchase_receipt == 1)
-		)
+		query = query.where(updates_receipt_billing(parent_table))
 	invoice_data = query.run(as_dict=1)
 
 	billed_qty_amt = frappe._dict(
@@ -1455,6 +1466,11 @@ def get_billed_qty_amount_against_purchase_receipt(pr_names: list, billing_only:
 				billed["qty"] = 0
 
 	return billed_qty_amt
+
+
+def updates_receipt_billing(invoice):
+	"""Invoices that count as billing of a receipt: debit notes count only with Update Billed Amount in Purchase Receipt."""
+	return (invoice.is_return == 0) | (invoice.update_billed_amount_in_purchase_receipt == 1)
 
 
 def is_invoice_debit_note(invoice, invoice_item):
@@ -1795,12 +1811,14 @@ def get_sales_invoice_items(delivery_note_items: list) -> dict:
 
 
 def get_invoiced_qty_map(purchase_receipt):
-	"""returns a map: {pr_detail: invoiced_qty}"""
+	"""returns a map: {pr_detail: invoiced_qty}, leaving out returns that do not touch the receipt"""
 	invoiced_qty_map = {}
 
 	for pr_detail, qty in frappe.db.sql(
-		"""select pr_detail, qty from `tabPurchase Invoice Item`
-		where purchase_receipt=%s and docstatus=1""",
+		"""select pi_item.pr_detail, pi_item.qty from `tabPurchase Invoice Item` pi_item
+		inner join `tabPurchase Invoice` pi on pi.name = pi_item.parent
+		where pi_item.purchase_receipt=%s and pi_item.docstatus=1
+		and (pi.is_return = 0 or pi.update_billed_amount_in_purchase_receipt = 1)""",
 		purchase_receipt,
 	):
 		if not invoiced_qty_map.get(pr_detail):

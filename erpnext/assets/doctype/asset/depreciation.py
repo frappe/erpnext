@@ -92,7 +92,8 @@ def post_depreciation_entries(date=None):
 				accounting_dimensions,
 			)
 
-			frappe.db.commit()
+			if not frappe.flags.in_test:
+				frappe.db.commit()
 		except Exception as e:
 			frappe.db.rollback()
 			failed_asset_names.append(asset_name)
@@ -103,8 +104,9 @@ def post_depreciation_entries(date=None):
 		set_depr_entry_posting_status_for_failed_assets(failed_asset_names)
 		notify_depr_entry_posting_error(failed_asset_names, error_log_names)
 
-	# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
-	frappe.db.commit()
+	if not frappe.flags.in_test:
+		# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
+		frappe.db.commit()
 
 
 def get_depreciable_asset_depr_schedules_data(date):
@@ -209,7 +211,7 @@ def make_depreciation_entry(
 	asset_depr_schedule_doc = frappe.get_doc("Asset Depreciation Schedule", asset_depr_schedule_name)
 	frappe.has_permission("Asset Depreciation Schedule", "write", asset_depr_schedule_doc, throw=True)
 	frappe.has_permission("Asset", "write", asset_depr_schedule_doc.asset, throw=True)
-	frappe.has_permission("Journal Entry", throw=True)
+	frappe.has_permission("Journal Entry", "submit", throw=True)
 
 	return _make_depreciation_entry(
 		asset_depr_schedule_name,
@@ -582,14 +584,17 @@ def reset_depreciation_schedule(asset_doc, date, notes):
 
 def modify_depreciation_schedule_for_asset_repairs(asset, notes):
 	asset_repairs = frappe.get_all(
-		"Asset Repair", filters={"asset": asset.name}, fields=["name", "increase_in_asset_life"]
+		"Asset Repair",
+		filters={"asset": asset.name, "docstatus": 1, "increase_in_asset_life": (">", 0)},
+		fields=["name"],
+		order_by="creation",
 	)
 
 	for repair in asset_repairs:
-		if repair.increase_in_asset_life:
-			asset_repair = frappe.get_doc("Asset Repair", repair.name)
-			asset_repair.asset_doc = asset
-			asset_repair.modify_depreciation_schedule()
+		asset_repair = frappe.get_doc("Asset Repair", repair.name)
+		asset_repair.asset_doc = asset
+		# the stored total already includes the increase, so only the extra months move the last date
+		if asset_repair.set_last_schedule_date_for_extra_months():
 			make_new_active_asset_depr_schedules_and_cancel_current_ones(asset, notes)
 
 
