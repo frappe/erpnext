@@ -65,6 +65,7 @@ from erpnext.setup.doctype.company.company import update_company_current_month_s
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import clear_inapplicable_terms
 from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.delivery_note.delivery_note import update_billed_amount_based_on_so
+from erpnext.stock.doctype.inventory_dimension.inventory_dimension import set_transit_dimensions
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.utils import get_bin_qty_map
 
@@ -3008,6 +3009,9 @@ def make_inter_company_transaction(doctype, source_name, target_doc=None):
 
 		if (source.get("serial_no") or source.get("batch_no")) and not source.get("serial_and_batch_bundle"):
 			target.use_serial_batch_fields = 1
+
+		if source_doc.get("update_stock"):
+			set_transit_dimensions(source, target)
 
 		clear_item_tax_template_of_other_company(target, details.get("company"))
 
