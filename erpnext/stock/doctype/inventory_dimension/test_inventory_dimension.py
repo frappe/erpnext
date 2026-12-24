@@ -365,6 +365,135 @@ class TestInventoryDimension(ERPNextTestSuite):
 		self.assertFalse(document_field.get("reqd") or document_field.get("mandatory_depends_on"))
 		self.assertFalse(ledger_field.get("reqd") or ledger_field.get("mandatory_depends_on"))
 
+	def test_project_dimension_keeps_project_of_receipt(self):
+		create_inventory_dimension(
+			reference_document="Project",
+			dimension_name="Receipt Project",
+			source_fieldname="project",
+			target_fieldname="project",
+			apply_to_all_doctypes=0,
+			document_type="Purchase Receipt Item",
+		)
+		project = create_project("Inventory Dimension Receipt Project")
+
+		receipt = make_purchase_receipt(qty=5, rate=100, do_not_submit=True)
+		receipt.project = project
+		receipt.items[0].project = None
+		receipt.submit()
+
+		self.assertEqual(get_voucher_sl_entries(receipt.name, ["project"])[0].project, project)
+
+	def test_project_dimension_reads_project_of_stock_entry_row(self):
+		dimension = create_inventory_dimension(
+			reference_document="Project",
+			dimension_name="Stock Entry Project",
+			source_fieldname="project",
+			target_fieldname="project",
+			apply_to_all_doctypes=0,
+			document_type="Stock Entry Detail",
+			istable=1,
+		)
+		dimension.db_set("fetch_from_parent", "project")
+		project = create_project("Inventory Dimension Stock Entry Project")
+		header_project = create_project("Inventory Dimension Stock Entry Header Project")
+		warehouse = create_warehouse("Project Dimension Warehouse")
+
+		entry = make_stock_entry(
+			item_code="_Test Item", target=warehouse, qty=5, rate=100, do_not_submit=True
+		)
+		entry.project = header_project
+		entry.items[0].project = project
+		entry.submit()
+
+		self.assertEqual(get_voucher_sl_entries(entry.name, ["project"])[0].project, project)
+
+	def test_fetched_dimension_of_packed_item_in_internal_transfer(self):
+		from erpnext.stock.doctype.packed_item.test_packed_item import create_product_bundle
+
+		if not frappe.db.exists("Custom Field", {"dt": "Delivery Note", "fieldname": "dimension_store"}):
+			create_custom_field(
+				"Delivery Note",
+				{
+					"fieldname": "dimension_store",
+					"label": "Dimension Store",
+					"fieldtype": "Link",
+					"options": "Store",
+				},
+			)
+
+		dimension = create_inventory_dimension(
+			reference_document="Store",
+			dimension_name="Packed Store",
+			apply_to_all_doctypes=0,
+			document_type="Packed Item",
+			istable=1,
+			type_of_transaction="Inward",
+			fetch_from_parent="dimension_store",
+		)
+		data = prepare_data_for_internal_transfer()
+		bundle, components = create_product_bundle(quantities=[2])
+		make_purchase_receipt(
+			company=data.company, item_code=components[0], warehouse=data.from_warehouse, qty=10, rate=100
+		)
+
+		delivery = create_delivery_note(
+			customer=data.customer,
+			company=data.company,
+			warehouse=data.from_warehouse,
+			target_warehouse=data.to_warehouse,
+			item_code=bundle,
+			qty=1,
+			cost_center=data.cost_center,
+			expense_account=data.expense_account,
+			do_not_save=True,
+		)
+		delivery.dimension_store = "Inter Transfer Store 2"
+		delivery.submit()
+
+		entries = get_voucher_sl_entries(delivery.name, [dimension.target_fieldname, "actual_qty"])
+		self.assertEqual(
+			{(d.actual_qty > 0, d.get(dimension.target_fieldname)) for d in entries},
+			{(False, None), (True, "Inter Transfer Store 2")},
+		)
+		self.assertEqual(delivery.packed_items[0].get(dimension.source_fieldname), "Inter Transfer Store 2")
+
+	def test_fetch_from_parent_on_stock_entry_target_row(self):
+		dimension = create_store_dimension_fetched_from_stock_entry()
+		warehouse = create_warehouse("Fetched Store Warehouse")
+
+		entry = make_stock_entry(
+			item_code="_Test Item", target=warehouse, qty=5, rate=100, do_not_submit=True
+		)
+		entry.dimension_store = "Fetched Store 1"
+		entry.submit()
+
+		self.assertEqual(
+			get_voucher_sl_entries(entry.name, [dimension.target_fieldname])[0].get(
+				dimension.target_fieldname
+			),
+			"Fetched Store 1",
+		)
+		self.assertEqual(entry.items[0].get(f"to_{dimension.source_fieldname}"), "Fetched Store 1")
+
+	def test_mandatory_dimension_takes_value_from_parent(self):
+		dimension = create_store_dimension_fetched_from_stock_entry()
+		warehouse = create_warehouse("Fetched Store Warehouse")
+		dimension.db_set("reqd", 1)
+
+		entry = make_stock_entry(item_code="_Test Item", target=warehouse, qty=5, rate=100, do_not_save=True)
+		self.assertRaisesRegex(frappe.ValidationError, "is mandatory for the Inventory Dimension", entry.save)
+
+		entry.dimension_store = "Fetched Store 1"
+		entry.save()
+		entry.submit()
+
+		self.assertEqual(
+			get_voucher_sl_entries(entry.name, [dimension.target_fieldname])[0].get(
+				dimension.target_fieldname
+			),
+			"Fetched Store 1",
+		)
+
 	def test_mandatory_dimension_skipped_on_invoice_without_update_stock(self):
 		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 
@@ -1232,6 +1361,40 @@ class TestInventoryDimension(ERPNextTestSuite):
 def get_voucher_sl_entries(voucher_no, fields):
 	return frappe.get_all(
 		"Stock Ledger Entry", filters={"voucher_no": voucher_no}, fields=fields, order_by="creation"
+	)
+
+
+def create_project(project_name):
+	if not frappe.db.exists("Project", {"project_name": project_name}):
+		frappe.get_doc(
+			{"doctype": "Project", "project_name": project_name, "company": "_Test Company"}
+		).insert()
+
+	return frappe.db.get_value("Project", {"project_name": project_name})
+
+
+def create_store_dimension_fetched_from_stock_entry():
+	if not frappe.db.exists("Custom Field", {"dt": "Stock Entry", "fieldname": "dimension_store"}):
+		create_custom_field(
+			"Stock Entry",
+			{
+				"fieldname": "dimension_store",
+				"label": "Dimension Store",
+				"fieldtype": "Link",
+				"options": "Store",
+			},
+		)
+
+	if not frappe.db.exists("Store", "Fetched Store 1"):
+		frappe.get_doc({"doctype": "Store", "store_name": "Fetched Store 1"}).insert(ignore_permissions=True)
+
+	return create_inventory_dimension(
+		reference_document="Store",
+		dimension_name="Fetched Store",
+		apply_to_all_doctypes=0,
+		document_type="Stock Entry Detail",
+		istable=1,
+		fetch_from_parent="dimension_store",
 	)
 
 

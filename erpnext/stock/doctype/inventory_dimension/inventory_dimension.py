@@ -459,11 +459,26 @@ def get_mandatory_inventory_dimensions(doctype) -> list:
 	"""Return the mandatory or conditionally mandatory dimensions of the child `doctype`."""
 	dimensions = frappe.get_all(
 		"Inventory Dimension",
-		fields=["name", "source_fieldname", "reqd", "mandatory_depends_on_backend"],
+		fields=["name", "source_fieldname", "reqd", "mandatory_depends_on_backend", "fetch_from_parent"],
 		or_filters={"document_type": doctype, "apply_to_all_doctypes": 1},
 	)
 
 	return [d for d in dimensions if d.reqd or (d.mandatory_depends_on_backend or "").strip()]
+
+
+def get_parent_dimension_value(parent_doc, fetch_from_parent):
+	"""Value of `fetch_from_parent` on the parent: a field name, or a DocType that a parent field links to."""
+	if not fetch_from_parent:
+		return None
+
+	if value := parent_doc.get(fetch_from_parent):
+		return value
+
+	fieldname = next(
+		(df.fieldname for df in parent_doc.meta.fields if df.options == fetch_from_parent),
+		None,
+	)
+	return parent_doc.get(fieldname) if fieldname else None
 
 
 def get_mandatory_dimension_fields(doctype, dimension) -> list:

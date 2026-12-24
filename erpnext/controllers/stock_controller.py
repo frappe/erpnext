@@ -39,6 +39,7 @@ from erpnext.stock import get_warehouse_account, get_warehouse_account_map
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 	get_mandatory_dimension_fields,
 	get_mandatory_inventory_dimensions,
+	get_parent_dimension_value,
 )
 from erpnext.stock.doctype.item.item import get_item_defaults
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import is_billed_by_qty
@@ -116,6 +117,10 @@ class StockController(AccountsController):
 
 		child_meta = frappe.get_meta(child_doctype)
 		for dimension in dimensions:
+			# the ledger entries take the parent value when the row has none
+			if get_parent_dimension_value(self, dimension.fetch_from_parent):
+				continue
+
 			mandatory_fields = get_mandatory_dimension_fields(child_doctype, dimension)
 			for row in rows:
 				if not self.is_service_item_row(row):
