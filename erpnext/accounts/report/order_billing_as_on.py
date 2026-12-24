@@ -62,7 +62,10 @@ class OrderBillingAsOn:
 	def get_line_billed_later(
 		self, rows: list[frappe._dict], billed: frappe._dict, billed_against_rows: dict
 	) -> dict[str, float]:
-		today = self.spread(rows, billed.amount, billed.qty, billed_against_rows, "amount")
+		if self.doctype == "Purchase Receipt":
+			today = self.get_stored_share(rows, billed_against_rows)
+		else:
+			today = self.spread(rows, billed.amount, billed.qty, billed_against_rows, "amount")
 		then = self.spread(rows, billed.amount_then, billed.qty_then, billed_against_rows, "amount_then")
 		billed_later = {}
 		for row in rows:
@@ -70,6 +73,13 @@ class OrderBillingAsOn:
 			if difference:
 				billed_later[row.name] = difference
 		return billed_later
+
+	def get_stored_share(self, rows: list[frappe._dict], billed_against_rows: dict) -> dict[str, float]:
+		"""Order-level part of each receipt row's billed_amt, however it was spread when it was stored."""
+		return {
+			row.name: flt(row.billed_amt) - flt(billed_against_rows.get(row.name, {}).get("amount"))
+			for row in rows
+		}
 
 	def spread(
 		self, rows: list, amount: float, qty: float, billed_against_rows: dict, billed_field: str
@@ -171,6 +181,7 @@ class OrderBillingAsOn:
 				child.name,
 				child[self.links.order_link].as_("order_detail"),
 				child.amount,
+				child.billed_amt,
 				child.qty,
 				parent.currency,
 				IfNull(parent.conversion_rate, 1).as_("conversion_rate"),
