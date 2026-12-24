@@ -139,14 +139,25 @@ def get_billed_amounts(pr_details, po_billed_amt_details, pr_items_billed_amount
 
 
 def set_qty_and_amount_net_of_returns(pr_details: list) -> None:
+	bill_for_rejected = is_rejected_qty_billed()
 	returned_qty_map = {}
-	if not frappe.db.get_single_value("Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice"):
+	if not bill_for_rejected:
 		returned_qty_map = get_item_wise_returned_qty([pr_detail.name for pr_detail in pr_details])
 
 	for pr_detail in pr_details:
-		returned_qty = flt(returned_qty_map.get(pr_detail.name))
-		pr_detail.net_qty = flt(pr_detail.qty) - returned_qty
-		pr_detail.net_amount = flt(pr_detail.amount) - returned_qty * flt(pr_detail.rate)
+		if bill_for_rejected:
+			extra_qty = flt(pr_detail.rejected_qty)
+		else:
+			extra_qty = -flt(returned_qty_map.get(pr_detail.name))
+
+		pr_detail.net_qty = flt(pr_detail.qty) + extra_qty
+		pr_detail.net_amount = flt(pr_detail.amount) + extra_qty * flt(pr_detail.rate)
+
+
+def is_rejected_qty_billed() -> bool:
+	return bool(
+		frappe.db.get_single_value("Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice")
+	)
 
 
 def get_qty_in_source_uom(row, source_conversion_factor):
@@ -261,7 +272,7 @@ def update_billing_percentage(
 	if billing_data is None and is_billed_by_qty():
 		billing_data = get_receipt_billing_data(
 			pr_doc.items,
-			frappe.db.get_single_value("Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice"),
+			is_rejected_qty_billed(),
 		)
 
 	percent_billed = get_percent_billed(pr_doc, billing_data, validate_over_billing)
@@ -280,9 +291,7 @@ def get_percent_billed(
 	pr_doc, billing_data: frappe._dict | None, validate_over_billing: bool = True
 ) -> float:
 	"""Billing by qty needs `billing_data` from get_receipt_billing_data."""
-	bill_for_rejected = frappe.db.get_single_value(
-		"Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice"
-	)
+	bill_for_rejected = is_rejected_qty_billed()
 	items = get_items_to_bill(pr_doc)
 	if is_billed_by_qty():
 		return get_percent_billed_by_qty(pr_doc, items, bill_for_rejected, billing_data)
