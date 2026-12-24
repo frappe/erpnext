@@ -23,3 +23,11 @@ def get_qty_already_mapped(target_doc, ref_field: str, qty_field: str = "qty") -
 			qty_map[ref] = qty_map.get(ref, 0) + flt(row.get(qty_field))
 
 	return qty_map
+
+
+def get_uom_factor(row, reference) -> float:
+	"""Units of the reference row's UOM in one unit of the row's UOM; 1 when both name the same UOM."""
+	if row.get("uom") == reference.get("uom") or not flt(reference.get("conversion_factor")):
+		return 1.0
+
+	return flt(row.get("conversion_factor")) / flt(reference.get("conversion_factor"))
