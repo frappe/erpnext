@@ -1650,6 +1650,88 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		po.reload()
 		self.assertEqual(po.items[0].received_qty, 0)
 
+	@ERPNextTestSuite.change_settings("Buying Settings", {"maintain_same_rate": 1})
+	def test_receipt_in_another_uom_than_its_order(self):
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_receipt_from_order,
+		)
+
+		po = make_order_in_boxes(qty=2, rate=1200)
+		self.assertRaisesRegex(
+			frappe.ValidationError, "Rate must be same", make_receipt_in_stock_uom, po.name, 1, 90
+		)
+
+		make_receipt_in_stock_uom(po.name, 1, 100)
+		pr = make_receipt_from_order(po.name)
+		self.assertEqual(
+			[(row.qty, row.uom, row.rate) for row in pr.items], [(23, pr.items[0].stock_uom, 100)]
+		)
+
+		pr.submit()
+		po.reload()
+		self.assertEqual(po.per_received, 100)
+
+		po = make_order_in_boxes(qty=2, rate=1200)
+		self.assertRaises(
+			erpnext.controllers.status_updater.OverAllowanceError,
+			make_receipt_in_stock_uom,
+			po.name,
+			25,
+			100,
+		)
+
+	def test_order_mapped_twice_counts_rows_in_another_uom(self):
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_receipt_from_order,
+		)
+
+		po = make_order_in_boxes(qty=2, rate=1200)
+		pr = make_receipt_from_order(po.name)
+		pr.items[0].update({"uom": pr.items[0].stock_uom, "conversion_factor": 1, "qty": 5})
+
+		pr = make_receipt_from_order(po.name, pr.as_json())
+		self.assertEqual([row.qty for row in pr.items], [5, 19])
+		self.assertEqual(len(make_receipt_from_order(po.name, pr.as_json()).items), 2)
+
+	def test_order_invoice_split_over_receipts_in_another_uom(self):
+		for landed_cost_by_invoice_rate in (0, 1):
+			with (
+				self.subTest(landed_cost_by_invoice_rate=landed_cost_by_invoice_rate),
+				self.change_settings(
+					"Buying Settings",
+					{
+						"maintain_same_rate": 0,
+						"set_landed_cost_based_on_purchase_invoice_rate": landed_cost_by_invoice_rate,
+					},
+				),
+			):
+				po = make_order_in_boxes(qty=2, rate=1200)
+				receipts = [
+					make_receipt_in_stock_uom(po.name, qty, 100, posting_time)
+					for qty, posting_time in ((6, "08:00"), (18, "10:00"))
+				]
+				make_invoice_against_order(po.name, qty=1, rate=1200)
+
+				per_billed = [
+					frappe.db.get_value("Purchase Receipt", pr.name, "per_billed") for pr in receipts
+				]
+				self.assertEqual([flt(value, 2) for value in per_billed], [100, 33.33])
+
+	def test_only_a_receipt_can_be_invoiced_in_another_uom_than_the_order(self):
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_invoice as make_invoice_from_order,
+		)
+
+		po = make_order_in_boxes(qty=2, rate=1200)
+		pi = make_invoice_from_order(po.name)
+		pi.items[0].update({"uom": pi.items[0].stock_uom, "conversion_factor": 1, "qty": 24, "rate": 100})
+		self.assertRaisesRegex(frappe.ValidationError, "must be equal to 'Box'", pi.insert)
+
+		pr = make_receipt_in_stock_uom(po.name, 24, 100)
+		make_purchase_invoice(pr.name).submit()
+		po.reload()
+		self.assertEqual(po.per_billed, 100)
+
 	def test_return_allowed_when_purchase_order_required(self):
 		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
 
@@ -10541,7 +10623,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		invoice.cancel()
 		self.assertEqual(self.get_provisional_balance(receipt.name, invoice.name), -1000)
 
-	def make_provisional_purchase_order(self):
+	def make_provisional_purchase_order(self, **row):
 		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
 			setup_provisional_accounting,
 			toggle_provisional_accounting_setting,
@@ -10550,7 +10632,12 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		setup_provisional_accounting()
 		self.addCleanup(toggle_provisional_accounting_setting)
-		return create_purchase_order(item_code="_Test Non Stock Item", qty=10, rate=200)
+		purchase_order = create_purchase_order(
+			item_code="_Test Non Stock Item", qty=10, rate=200, do_not_save=True
+		)
+		purchase_order.items[0].update(row)
+		purchase_order.submit()
+		return purchase_order
 
 	def test_order_invoice_skips_receipt_qty_billed_directly(self):
 		purchase_order = self.make_provisional_purchase_order()
@@ -10581,6 +10668,15 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		for qty, balance in ((7, -600), (3, 0)):
 			vouchers.append(make_invoice_against_order(purchase_order.name, qty=qty, rate=200).name)
 			self.assertEqual(self.get_provisional_balance(*vouchers), balance)
+
+	def test_order_invoices_reverse_provisional_entries_of_a_receipt_in_another_uom(self):
+		purchase_order = self.make_provisional_purchase_order(uom="Box", conversion_factor=12)
+		vouchers = [make_receipt_in_stock_uom(purchase_order.name, 120, flt(200 / 12, 2)).name]
+		booked = -self.get_provisional_balance(*vouchers)
+
+		for qty, open_share in ((7, 0.3), (3, 0)):
+			vouchers.append(make_invoice_against_order(purchase_order.name, qty=qty, rate=200).name)
+			self.assertAlmostEqual(self.get_provisional_balance(*vouchers), -booked * open_share, delta=0.01)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", {"set_valuation_rate_for_rejected_materials": 1})
 	def test_rejected_material_is_valued_without_the_valuation_charges(self):
@@ -11591,6 +11687,36 @@ def make_receipts_against_order(purchase_order: str, receipts: tuple) -> list:
 		receipt_docs.append(pr)
 
 	return receipt_docs
+
+
+def make_order_in_boxes(qty: float, rate: float):
+	from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+	item = make_item(uoms=[{"uom": "Box", "conversion_factor": 12}])
+	purchase_order = create_purchase_order(item_code=item.name, qty=qty, rate=rate, do_not_save=True)
+	purchase_order.items[0].update({"uom": "Box", "conversion_factor": 12})
+	purchase_order.submit()
+	return purchase_order
+
+
+def make_receipt_in_stock_uom(purchase_order: str, qty: float, rate: float, posting_time: str = "08:00"):
+	from erpnext.buying.doctype.purchase_order.mapper import make_purchase_receipt as make_receipt_from_order
+
+	pr = make_receipt_from_order(purchase_order)
+	pr.set_posting_time = 1
+	pr.posting_time = posting_time
+	pr.items[0].update(
+		{
+			"uom": pr.items[0].stock_uom,
+			"conversion_factor": 1,
+			"qty": qty,
+			"received_qty": qty,
+			"rate": rate,
+			"price_list_rate": 0,
+		}
+	)
+	pr.submit()
+	return pr
 
 
 def get_amount_differences(receipts: list) -> list:
