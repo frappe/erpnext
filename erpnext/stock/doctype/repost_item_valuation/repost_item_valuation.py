@@ -597,11 +597,15 @@ class RepostItemValuation(Document):
 		"""Recreate Stock Ledger Entries for the transaction."""
 		if self.based_on == "Transaction" and self.recreate_stock_ledgers:
 			doc = frappe.get_doc(self.voucher_type, self.voucher_no)
-			doc.db_set("docstatus", 2)
-			doc.update_stock_ledger(allow_negative_stock=True)
+			frappe.flags.recreating_stock_ledger = True
+			try:
+				doc.db_set("docstatus", 2)
+				doc.update_stock_ledger(allow_negative_stock=True)
 
-			doc.db_set("docstatus", 1)
-			doc.update_stock_ledger(allow_negative_stock=True)
+				doc.db_set("docstatus", 1)
+				doc.update_stock_ledger(allow_negative_stock=True)
+			finally:
+				frappe.flags.recreating_stock_ledger = False
 
 
 @frappe.whitelist(methods=["POST"])
