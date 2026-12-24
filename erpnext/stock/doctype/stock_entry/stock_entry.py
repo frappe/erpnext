@@ -551,6 +551,8 @@ class StockEntry(StockController, SubcontractingInwardController):
 			self.purpose_cls(self).before_submit()
 
 	def on_submit(self):
+		from erpnext.stock.services.serial_batch_validation_service import SerialBatchValidationService
+
 		self.make_bundle_using_old_serial_batch_fields()
 		if self.purpose_cls and hasattr(self.purpose_cls, "on_submit"):
 			self.purpose_cls(self).on_submit()
@@ -564,6 +566,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		auto_picked_rows = StockEntrySABB(self).make_bundles_for_blank_rows()
 		BatchSplitFinishedGood(self).process()
 		self.update_stock_ledger(auto_picked_rows=auto_picked_rows)
+		SerialBatchValidationService(self).validate_serialized_batch()
 		self.validate_future_batch_quantity()
 		# finished good serial / batch nos exist only after the stock ledger is posted
 		set_fg_mapping_on_submit(self)
@@ -1541,8 +1544,6 @@ class StockEntry(StockController, SubcontractingInwardController):
 		"""On submit, post the source legs, recalculate once for auto picked bundles,
 		then post the target legs. All gates are taken first to keep their sorted order, and only
 		the second call updates batch qty, for the whole voucher."""
-		from erpnext.stock.services.serial_batch_validation_service import SerialBatchValidationService
-
 		source_entries, target_entries = [], []
 		finished_item_row = self.get_finished_item_row()
 		self.get_sle_for_source_warehouse(source_entries, finished_item_row)
@@ -1562,7 +1563,6 @@ class StockEntry(StockController, SubcontractingInwardController):
 			source_entries, allow_negative_stock, via_landed_cost_voucher, defer_dimension_checks=True
 		)
 		if self.recalculate_for_bundles_picked_while_posting():
-			SerialBatchValidationService(self).validate_serialized_batch()
 			valuation_rates = {d.name: flt(d.valuation_rate) for d in self.items}
 			for sle in target_entries:
 				sle.incoming_rate = valuation_rates[sle.voucher_detail_no]
