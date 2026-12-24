@@ -254,16 +254,19 @@ def get_rate_rounding_factor(row, order_row) -> float:
 
 def get_order_billed_amount_field(rate_precision: int) -> str:
 	"""SQL for the amount an invoice row bills on its Purchase Order row, for the status updater.
-	The order's rate replaces an invoice rate that is only the order's rate rounded in another UOM."""
+	The order's rate replaces an invoice rate that is only the order's rate rounded in another UOM.
+	Rounding of over 1% stays, so that the over billing check sees it."""
 	invoice_item = "`tabPurchase Invoice Item`"
 	uom_factor = f"{invoice_item}.conversion_factor / order_item.conversion_factor"
+	rounding = f"abs(order_item.rate * {uom_factor} - {invoice_item}.rate)"
 	return f"""coalesce((
 		select {invoice_item}.qty * order_item.rate * {uom_factor}
 		from `tabPurchase Order Item` order_item
 		where order_item.name = {invoice_item}.po_detail
 		and order_item.uom != {invoice_item}.uom
-		and {invoice_item}.rate != 0
-		and abs(order_item.rate * {uom_factor} - {invoice_item}.rate) <= {0.5 / 10**rate_precision:.10f}
+		and {invoice_item}.qty != 0
+		and {rounding} <= {0.5 / 10**rate_precision:.10f}
+		and {rounding} * 100 <= abs({invoice_item}.rate)
 	), {invoice_item}.amount)"""
 
 
