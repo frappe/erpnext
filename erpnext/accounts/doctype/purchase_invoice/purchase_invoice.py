@@ -57,6 +57,7 @@ from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 	get_billed_amount_against_po,
 	get_billed_amount_against_pr,
 	get_billed_amounts,
+	get_order_billed_amount_field,
 	get_purchase_receipts_against_po_details,
 	is_billed_by_qty,
 	set_qty_and_amount_net_of_returns,
@@ -744,6 +745,7 @@ class PurchaseInvoice(BuyingController):
 		)
 
 	def update_status_updater_args(self):
+		self.set_purchase_order_billed_amount_field()
 		if is_billed_by_qty():
 			self.set_purchase_order_billing_by_qty()
 
@@ -806,6 +808,12 @@ class PurchaseInvoice(BuyingController):
 						where name=`tabPurchase Receipt Item`.parent and is_return=1)""",
 					}
 				)
+
+	def set_purchase_order_billed_amount_field(self):
+		"""Bill the order at its own rate when the rate of a receipt in another UOM differs only by rounding."""
+		for args in self.status_updater:
+			if args.get("overflow_type") == "billing":
+				args["source_field"] = get_order_billed_amount_field(self.precision("rate", "items"))
 
 	def set_purchase_order_billing_by_qty(self):
 		"""The status updater keeps billed_amt current; billing % and over-billing follow invoiced qty instead."""

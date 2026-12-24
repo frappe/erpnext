@@ -252,6 +252,21 @@ def get_rate_rounding_factor(row, order_row) -> float:
 	return flt(row.rate) / converted_rate if is_rounded else 1.0
 
 
+def get_order_billed_amount_field(rate_precision: int) -> str:
+	"""SQL for the amount an invoice row bills on its Purchase Order row, for the status updater.
+	The order's rate replaces an invoice rate that is only the order's rate rounded in another UOM."""
+	invoice_item = "`tabPurchase Invoice Item`"
+	uom_factor = f"{invoice_item}.conversion_factor / order_item.conversion_factor"
+	return f"""coalesce((
+		select {invoice_item}.qty * order_item.rate * {uom_factor}
+		from `tabPurchase Order Item` order_item
+		where order_item.name = {invoice_item}.po_detail
+		and order_item.uom != {invoice_item}.uom
+		and {invoice_item}.rate != 0
+		and abs(order_item.rate * {uom_factor} - {invoice_item}.rate) <= {0.5 / 10**rate_precision:.10f}
+	), {invoice_item}.amount)"""
+
+
 def get_billed_amount_against_pr(pr_items: list) -> dict:
 	"""Billed amount directly against Purchase Receipt; debit notes that do not update the receipt are left out."""
 	if not pr_items:
