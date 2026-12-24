@@ -557,6 +557,37 @@ class TestAssetCapitalization(ERPNextTestSuite):
 			[(component_fixed_asset, 0, 10000), ("_Test Fixed Asset - _TC", 10000, 0)],
 		)
 
+	def test_composite_asset_posts_nothing_for_a_component_booked_into_its_own_account(self):
+		composite, component, _cwip, component_fixed_asset = self.make_composite_with_component()
+		component.reload()
+		component.make_gl_entries()
+		self.set_fixed_asset_account(composite.asset_category, component_fixed_asset)
+
+		composite.submit()
+
+		self.assertEqual(self.get_asset_gle(composite.name), [])
+		self.assertTrue(frappe.db.get_value("Asset", composite.name, "booked_fixed_asset"))
+
+	def test_composite_asset_posts_only_the_value_outside_its_own_account(self):
+		composite, component, _cwip, component_fixed_asset = self.make_composite_with_component(
+			service_rate=500
+		)
+		component.reload()
+		component.make_gl_entries()
+		self.set_fixed_asset_account(composite.asset_category, component_fixed_asset)
+
+		composite.submit()
+
+		self.assertEqual(
+			self.get_asset_gle(composite.name),
+			[("CWIP Account - _TC", 0, 500), (component_fixed_asset, 500, 0)],
+		)
+
+	def set_fixed_asset_account(self, asset_category, account):
+		category = frappe.get_doc("Asset Category", asset_category)
+		row = next(d for d in category.accounts if d.company_name == "_Test Company")
+		row.db_set("fixed_asset_account", account)
+
 	def test_split_composite_asset_clears_its_share_of_component_cwip(self):
 		from erpnext.assets.doctype.asset.asset import make_post_gl_entry
 		from erpnext.assets.doctype.asset.mapper import split_asset
