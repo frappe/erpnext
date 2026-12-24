@@ -1687,10 +1687,12 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		po = make_order_in_boxes(qty=2, rate=1200)
 		pr = make_receipt_from_order(po.name)
-		pr.items[0].update({"uom": pr.items[0].stock_uom, "conversion_factor": 1, "qty": 5})
+		pr.items[0].update(
+			{"uom": pr.items[0].stock_uom, "conversion_factor": 1, "qty": 4, "rejected_qty": 1}
+		)
 
 		pr = make_receipt_from_order(po.name, pr.as_json())
-		self.assertEqual([row.qty for row in pr.items], [5, 19])
+		self.assertEqual([row.qty for row in pr.items], [4, 19])
 		self.assertEqual(len(make_receipt_from_order(po.name, pr.as_json()).items), 2)
 
 	def test_order_invoice_split_over_receipts_in_another_uom(self):
@@ -1746,6 +1748,12 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 				po.reload()
 				self.assertEqual((po.per_billed, po.items[0].billed_amt), (100, order_rate * 2))
+
+		po = make_order_in_boxes(qty=2, rate=0.07)
+		pr = make_receipt_in_stock_uom(po.name, 24, 0.01)
+		self.assertRaises(
+			erpnext.controllers.status_updater.OverAllowanceError, make_purchase_invoice(pr.name).submit
+		)
 
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": 0}
