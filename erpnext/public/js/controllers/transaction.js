@@ -2666,11 +2666,12 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 							},
 							() => {
 								if (args.items.length) {
-									// a row locked to its source rate comes back without its name
 									const [child] = r.message.children || [];
-									if (item && child) {
-										child.doctype = item.doctype;
-										child.name = item.name;
+									if (item && child && !child.doctype) {
+										// locked to the source row's rate, so no handler may recalculate it
+										Object.assign(item, child);
+										me.calculate_stock_uom_rate(me.frm.doc, item.doctype, item.name);
+										return me.calculate_taxes_and_totals();
 									}
 									me._set_values_for_item_list(r.message.children);
 									$.each(r.message.children || [], function (i, d) {
