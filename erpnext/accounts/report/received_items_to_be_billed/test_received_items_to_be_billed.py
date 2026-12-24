@@ -10,6 +10,7 @@ from erpnext.accounts.report.received_items_to_be_billed.received_items_to_be_bi
 from erpnext.buying.doctype.purchase_order.mapper import make_purchase_invoice as make_pi_from_po
 from erpnext.buying.doctype.purchase_order.mapper import make_purchase_receipt as make_pr_from_po
 from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_invoice as make_pi_from_pr
 from erpnext.stock.doctype.purchase_receipt.mapper import (
 	make_purchase_return,
@@ -204,23 +205,46 @@ class TestReceivedItemsToBeBilled(ERPNextTestSuite):
 		self.assertEqual(self.get_row(data, first_pr.name).pending_amount, 40)
 		self.assertEqual(self.get_row(data, second_pr.name).pending_amount, 60)
 
+	@ERPNextTestSuite.change_settings("Buying Settings", {"maintain_same_rate": 0})
+	def test_later_order_billing_of_receipts_in_another_uom(self):
+		item = make_item(uoms=[{"uom": "Box", "conversion_factor": 12}])
+		po = create_purchase_order(
+			item_code=item.name, qty=2, rate=1200, transaction_date="2026-05-25", do_not_save=True
+		)
+		po.items[0].update({"uom": "Box", "conversion_factor": 12})
+		po.submit()
+
+		in_stock_uom = {"uom": item.stock_uom, "conversion_factor": 1, "price_list_rate": 0}
+		receipts = [
+			make_receipt_from_order(po.name, 6, "2026-06-01", rate=110, **in_stock_uom),
+			make_receipt_from_order(po.name, 18, "2026-06-02", rate=100, **in_stock_uom),
+		]
+		make_invoice_from_order(po.name, qty=1, posting_date="2026-06-20")
+
+		for posting_date, amounts in (
+			("2026-06-10", [(0, 660), (0, 1800)]),
+			("2026-06-30", [(600, 60), (600, 1200)]),
+		):
+			data = self.run_report(posting_date=posting_date)
+			rows = [self.get_row(data, pr.name) for pr in receipts]
+			self.assertEqual([(row.billed_amount, row.pending_amount) for row in rows], amounts)
+
 	def test_fractional_order_billing_later_is_converted_before_rounding(self):
 		order_billing = OrderBillingAsOn(
 			"Purchase Receipt", BILLING_LINKS["Purchase Receipt"], "2026-06-10", precision=2
 		)
-		row = frappe._dict(name="receipt-row", amount=100, qty=3, conversion_rate=100)
+		row = frappe._dict(name="receipt-row", amount=100, qty=3, conversion_rate=100, order_uom_factor=1)
 		billed = frappe._dict(amount=1.004, qty=1, amount_then=1, qty_then=1)
 
 		billed_later = order_billing.get_line_billed_later([row], billed, {})
 		self.assertAlmostEqual(billed_later["receipt-row"], 0.4)
 
 
-def make_receipt_from_order(purchase_order, qty, posting_date):
+def make_receipt_from_order(purchase_order, qty, posting_date, **row):
 	pr = make_pr_from_po(purchase_order)
 	pr.set_posting_time = 1
 	pr.posting_date = posting_date
-	pr.items[0].qty = qty
-	pr.items[0].received_qty = qty
+	pr.items[0].update({"qty": qty, "received_qty": qty, **row})
 	pr.submit()
 	return pr
 
