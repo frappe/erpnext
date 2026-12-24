@@ -7,6 +7,7 @@ from frappe.utils import add_days, today
 from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note, make_purchase_receipt
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
 from erpnext.accounts.report.billed_items_to_be_received.billed_items_to_be_received import execute
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_invoice as make_invoice_from_receipt
 from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt as make_receipt
@@ -113,8 +114,6 @@ class TestBilledItemsToBeReceived(ERPNextTestSuite):
 		self.assertNotIn(debit_note.name, names)
 
 	def test_debit_note_in_another_uom_is_counted_in_invoice_uom(self):
-		from erpnext.stock.doctype.item.test_item import make_item
-
 		item_code = make_item(
 			properties={
 				"is_stock_item": 1,
@@ -219,6 +218,25 @@ class TestBilledItemsToBeReceived(ERPNextTestSuite):
 		rows = self.get_rows_for(self.run_report(), pi.name)
 
 		self.assertEqual([(row.qty, row.received_qty, row.returned_qty) for row in rows], [(10, 6, 0)])
+
+	def test_receipt_in_another_uom_is_counted_in_invoice_uom(self):
+		item_code = make_item(
+			properties={"is_stock_item": 1, "uoms": [{"uom": "_Test UOM 1", "conversion_factor": 12}]}
+		).name
+		pi = make_purchase_invoice(
+			supplier="_Test Supplier", item_code=item_code, qty=2, update_stock=0, do_not_save=True
+		)
+		pi.items[0].update({"uom": "_Test UOM 1", "conversion_factor": 12})
+		pi.submit()
+
+		receipt = make_purchase_receipt(pi.name)
+		receipt.items[0].update({"uom": "Nos", "conversion_factor": 1, "qty": 24, "received_qty": 24})
+		receipt.submit()
+		self.assertFalse(self.get_rows_for(self.run_report(), pi.name))
+
+		self.return_to_supplier(receipt.name, qty=6)
+		rows = self.get_rows_for(self.run_report(), pi.name)
+		self.assertEqual([(row.qty, row.received_qty) for row in rows], [(2, 1.5)])
 
 	def receive(self, invoice: str, posting_date: str, qty: float | None = None) -> str:
 		receipt = make_purchase_receipt(invoice)
