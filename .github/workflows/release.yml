@@ -7,6 +7,9 @@ jobs:
   release:
     name: Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     concurrency:
       group: release-${{ github.ref_name }}
     steps:
@@ -62,3 +65,22 @@ jobs:
                 gh api "repos/$GITHUB_REPOSITORY/issues/$pr/labels" -f "labels[]=released" > /dev/null
                 sleep 2
               done
+      # The bump commit starts this workflow again, so check that this run made the release
+      - name: Check for a new release
+        id: new-release
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then echo "published=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Get ERPNext Release Bot token for frappe_docker
+        id: docker-token
+        if: steps.new-release.outputs.published == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.ERPNEXT_BOT_CLIENT_ID }}
+          owner: frappe
+          repositories: frappe_docker
+          permission-actions: write
+      - name: Start Docker build
+        if: steps.new-release.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ steps.docker-token.outputs.token }}
+        run: gh workflow run build_stable.yml --repo frappe/frappe_docker --ref main
