@@ -16,6 +16,7 @@ from erpnext.accounts.doctype.dunning.dunning import (
 from erpnext.accounts.doctype.sales_invoice.services.inter_company import get_inter_company_counterpart
 from erpnext.accounts.party import CROSS_PARTY_FIELD_NO_MAP, _get_party_details
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import clear_inapplicable_terms
+from erpnext.stock.doctype.inventory_dimension.inventory_dimension import set_transit_dimensions
 
 
 @frappe.whitelist()
@@ -252,6 +253,9 @@ def make_inter_company_transaction(doctype, source_name, target_doc=None):
 
 		if (source.get("serial_no") or source.get("batch_no")) and not source.get("serial_and_batch_bundle"):
 			target.use_serial_batch_fields = 1
+
+		if source_doc.get("update_stock"):
+			set_transit_dimensions(source, target)
 
 		clear_item_tax_template_of_other_company(target, details.get("company"))
 
