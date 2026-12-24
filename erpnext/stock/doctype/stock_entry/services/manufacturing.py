@@ -2020,6 +2020,15 @@ def _get_subcontracted_operation_bundles(work_order, item_code, warehouse, produ
 		)
 	)
 
+	if not produced:
+		# stock received in another warehouse was never part of this warehouse's output
+		received_item = scr_item.as_("received_item")
+		query = (
+			query.inner_join(received_item)
+			.on(received_item.name == scr_item.subcontracting_receipt_item)
+			.where(received_item.warehouse == warehouse)
+		)
+
 	return [row[0] for row in query.run()]
 
 
