@@ -291,6 +291,119 @@ class TestPutawayRule(ERPNextTestSuite):
 		pr.delete()
 		rule_1.delete()
 
+	def test_sales_return_over_capacity_is_refused(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target=self.warehouse_1, qty=20, basic_rate=100)
+		args = {"item_code": item, "warehouse": self.warehouse_1, "qty": 5}
+		vouchers = [create_delivery_note(**args), create_sales_invoice(**args, update_stock=1)]
+		create_putaway_rule(item_code=item, warehouse=self.warehouse_1, capacity=13)  # 10 in stock
+
+		for voucher in vouchers:
+			sales_return = make_return_doc(voucher.doctype, voucher.name)
+			self.assertRaisesRegex(
+				frappe.ValidationError, "is being received into Warehouse", sales_return.save
+			)
+
+			sales_return = make_return_doc(voucher.doctype, voucher.name)
+			sales_return.items[0].qty = -1
+			sales_return.submit()
+
+	def test_return_of_a_product_bundle_over_capacity_is_refused(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle, [component], qty=2)
+		make_stock_entry(item_code=component, target=self.warehouse_1, qty=10, basic_rate=100)
+		delivery_note = create_delivery_note(item_code=bundle, warehouse=self.warehouse_1, qty=3)
+		create_putaway_rule(item_code=component, warehouse=self.warehouse_1, capacity=9)  # 4 in stock
+
+		delivery_return = make_return_doc("Delivery Note", delivery_note.name)
+		self.assertRaisesRegex(
+			frappe.ValidationError, "is being received into Warehouse", delivery_return.submit
+		)
+
+	def test_internal_transfer_over_capacity_is_refused(self):
+		from erpnext.selling.doctype.customer.test_customer import create_internal_customer
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target=self.warehouse_1, qty=5, basic_rate=100)
+		create_putaway_rule(item_code=item, warehouse=self.warehouse_2, capacity=4)
+		delivery_note = create_delivery_note(
+			item_code=item,
+			customer=create_internal_customer(represents_company="_Test Company"),
+			warehouse=self.warehouse_1,
+			target_warehouse=self.warehouse_2,
+			qty=5,
+			do_not_save=1,
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "is being received into Warehouse", delivery_note.save)
+
+	def test_rejected_qty_over_capacity_is_refused(self):
+		item = make_item(properties={"is_stock_item": 1}).name
+		create_putaway_rule(item_code=item, warehouse=self.warehouse_1, capacity=4)
+		args = {"item_code": item, "qty": 1, "rejected_warehouse": self.warehouse_1, "do_not_save": 1}
+
+		receipt = make_purchase_receipt(**args, rejected_qty=5)
+		self.assertRaisesRegex(frappe.ValidationError, "is being received into Warehouse", receipt.save)
+
+		make_purchase_receipt(**args, rejected_qty=4).submit()
+
+	def test_stock_moved_within_a_full_warehouse_is_allowed(self):
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target=self.warehouse_1, qty=10, basic_rate=100)
+		create_putaway_rule(item_code=item, warehouse=self.warehouse_1, capacity=10)
+
+		# as Split Batch does
+		repack = make_stock_entry(
+			item_code=item, source=self.warehouse_1, qty=4, purpose="Repack", do_not_save=1
+		)
+		repack.append("items", {"item_code": item, "t_warehouse": self.warehouse_1, "qty": 4})
+		repack.submit()
+
+	def test_reconciliation_counts_only_the_stock_it_adds(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		batches = [
+			get_batch_from_bundle(
+				make_stock_entry(item_code="_Rice", target=self.warehouse_1, qty=qty, basic_rate=100)
+				.items[0]
+				.serial_and_batch_bundle
+			)
+			for qty in (10, 5)
+		]
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=16, uom="Kg")
+		args = {
+			"item_code": "_Rice",
+			"warehouse": self.warehouse_1,
+			"batch_no": batches[1],
+			"rate": 100,
+			"use_serial_batch_fields": 1,
+			"reconcile_all_serial_batch": 0,
+			"do_not_save": 1,
+		}
+
+		# the other batch holds 10 of the 16
+		reconciliation = create_stock_reconciliation(**args, qty=7)
+		self.assertRaisesRegex(
+			frappe.ValidationError, "is being received into Warehouse", reconciliation.save
+		)
+
+		create_stock_reconciliation(**args, qty=6).submit()
+
+		# a warehouse over its capacity can still be corrected downwards
+		frappe.db.set_value("Putaway Rule", {"item_code": "_Rice"}, "stock_capacity", 3)
+		create_stock_reconciliation(**args, qty=4).submit()
+
 	def test_putaway_rule_on_stock_entry_material_transfer(self):
 		"""Test if source warehouse is considered while applying rules."""
 		rule_1 = create_putaway_rule(
@@ -497,6 +610,120 @@ class TestPutawayRule(ERPNextTestSuite):
 		rule_1.delete()
 		rule_2.delete()
 
+	def test_submit_is_refused_when_the_saved_qty_no_longer_fits(self):
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=200, uom="Kg")
+		stock_entry = make_stock_entry(
+			item_code="_Rice",
+			qty=150,
+			target="_Test Warehouse - _TC",
+			purpose="Material Receipt",
+			apply_putaway_rule=1,
+			do_not_submit=1,
+		)
+		pr = make_purchase_receipt(item_code="_Rice", qty=150, apply_putaway_rule=1, do_not_submit=1)
+		make_stock_entry(item_code="_Rice", qty=100, target=self.warehouse_1, purpose="Material Receipt")
+
+		for doc in (stock_entry, pr):
+			doc.reload()
+			self.assertRaises(frappe.ValidationError, doc.submit)
+			doc.reload()
+			self.assertEqual(doc.items[0].qty, 150)
+
+	def test_submit_a_fractional_qty_split_across_rules(self):
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=0.7, uom="Kg")
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_2, capacity=0.1, uom="Kg", priority=2)
+
+		# Submitted in one step, so the first split runs on submit
+		pr = make_purchase_receipt(item_code="_Rice", qty=0.8, apply_putaway_rule=1, do_not_save=1)
+		pr.submit()
+
+		self.assertEqual(
+			[(d.qty, d.warehouse) for d in pr.items], [(0.7, self.warehouse_1), (0.1, self.warehouse_2)]
+		)
+
+	def test_submit_is_refused_for_a_shortfall_below_stock_precision(self):
+		item = frappe.get_doc("Item", "_Rice")
+		if not frappe.db.get_value("UOM Conversion Detail", {"parent": "_Rice", "uom": "Gram"}):
+			item.append("uoms", {"uom": "Gram", "conversion_factor": 0.001})
+			item.save()
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=1, uom="Kg")
+
+		# 0.4 Gram left over is 0.0004 Kg, below the stock qty precision
+		pr = make_purchase_receipt(
+			item_code="_Rice",
+			qty=1000.4,
+			uom="Gram",
+			conversion_factor=0.001,
+			apply_putaway_rule=1,
+			do_not_save=1,
+		)
+
+		self.assertRaises(frappe.ValidationError, pr.submit)
+
+	def test_submit_is_refused_for_a_shortfall_below_row_precision(self):
+		item = frappe.get_doc("Item", "_Rice")
+		if not frappe.db.get_value("UOM Conversion Detail", {"parent": "_Rice", "uom": "Tonne"}):
+			item.append("uoms", {"uom": "Tonne", "conversion_factor": 1000})
+			item.save()
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=2999.6, uom="Kg")
+
+		# 0.4 Kg left over is 0.0004 Tonne, below the row qty precision
+		stock_entry = make_stock_entry(
+			item_code="_Rice",
+			qty=3,
+			conversion_factor=1000,
+			target="_Test Warehouse - _TC",
+			purpose="Material Receipt",
+			apply_putaway_rule=1,
+			do_not_save=1,
+		)
+		stock_entry.items[0].uom = "Tonne"
+
+		self.assertRaises(frappe.ValidationError, stock_entry.submit)
+
+	def test_split_is_refused_when_its_rounded_rows_add_up_to_less(self):
+		item_code = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Kg",
+				"uoms": [{"uom": "_Test UOM 1", "conversion_factor": 1.2356}],
+			}
+		).name
+		create_putaway_rule(item_code=item_code, warehouse=self.warehouse_1, capacity=1.2349)
+		create_putaway_rule(item_code=item_code, warehouse=self.warehouse_2, capacity=10, priority=2)
+
+		# 1.2356 Kg is 1.24 on the row, but the Rack 1 row rounds to 1.23 and the rest to zero
+		stock_entry = make_stock_entry(
+			item_code=item_code,
+			qty=1,
+			conversion_factor=1.2356,
+			target="_Test Warehouse - _TC",
+			purpose="Material Receipt",
+			apply_putaway_rule=1,
+			do_not_save=1,
+		)
+		stock_entry.items[0].uom = "_Test UOM 1"
+
+		self.assertRaisesRegex(frappe.ValidationError, "After rounding", stock_entry.submit)
+
+	def test_rejected_qty_is_kept_when_the_accepted_qty_rounds_to_zero(self):
+		from erpnext.stock.doctype.putaway_rule.putaway_rule import apply_putaway_rule
+
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=200, uom="Kg")
+		row = {"item_code": "_Rice", "uom": "Kg", "warehouse": "_Test Warehouse - _TC"}
+
+		rows = apply_putaway_rule(
+			"Purchase Receipt",
+			[{**row, "qty": 0.0001, "rejected_qty": 5}, {**row, "qty": 100, "rejected_qty": 0}],
+			"_Test Company",
+			sync=True,
+		)
+
+		self.assertEqual(
+			[(item.rejected_qty, item.warehouse) for item in rows],
+			[(5, "_Test Warehouse - _TC"), (0, self.warehouse_1)],
+		)
+
 	def test_warehouse_capacity_dashbord(self):
 		from erpnext.stock.dashboard.warehouse_capacity_dashboard import get_data
 
@@ -579,6 +806,20 @@ class TestPutawayRule(ERPNextTestSuite):
 		rule.update({"uom": "Box", "capacity": 3, "conversion_factor": 1000})
 		rule.save()
 		self.assertEqual((rule.conversion_factor, rule.stock_capacity), (10, 30))
+
+	def test_putaway_rule_can_be_disabled_when_stock_exceeds_its_capacity(self):
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target=self.warehouse_1, qty=10, basic_rate=100)
+		rule = create_putaway_rule(item_code=item, warehouse=self.warehouse_1, capacity=10)
+		frappe.db.set_value("Putaway Rule", rule.name, {"capacity": 6, "stock_capacity": 6})
+		rule.reload()
+
+		rule.disable = 1
+		rule.save()
+		self.assertEqual(frappe.db.get_value("Putaway Rule", rule.name, "disable"), 1)
+
+		rule.disable = 0
+		self.assertRaises(frappe.ValidationError, rule.save)
 
 	def test_putaway_rule_needs_an_enabled_ledger_warehouse_and_a_stock_item(self):
 		stock_item = make_item(properties={"is_stock_item": 1}).name

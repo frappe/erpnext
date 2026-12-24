@@ -389,7 +389,7 @@ class TestAssetValueAdjustment(ERPNextTestSuite):
 			asset=asset_doc.name,
 			current_asset_value=current_asset_value,
 			new_asset_value=40000,
-			date="2023-08-21",
+			date="2023-01-20",
 		)
 		adj_doc.submit()
 		difference_amount = adj_doc.new_asset_value - adj_doc.current_asset_value
@@ -425,7 +425,7 @@ class TestAssetValueAdjustment(ERPNextTestSuite):
 			asset=asset_doc.name,
 			current_asset_value=current_asset_value,
 			new_asset_value=40000,
-			date="2023-08-21",
+			date="2023-01-20",
 		)
 		adj_doc.submit()
 		difference_amount = adj_doc.new_asset_value - adj_doc.current_asset_value
@@ -436,16 +436,29 @@ class TestAssetValueAdjustment(ERPNextTestSuite):
 
 	def test_current_asset_value_is_recomputed_on_submit(self):
 		asset = create_asset_for_value_adjustment()
+		with self.change_settings("Accounts Settings", {"book_asset_depreciation_entry_automatically": 0}):
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"Post the depreciation entries",
+				make_asset_value_adjustment,
+				asset=asset.name,
+				new_asset_value=30000,
+				date="2023-08-21",
+			)
+
 		adjustment = make_asset_value_adjustment(
-			asset=asset.name, current_asset_value=10000, new_asset_value=100000, date="2023-08-21"
+			asset=asset.name, current_asset_value=10000, new_asset_value=30000, date="2023-08-21"
 		)
-		self.assertEqual(adjustment.current_asset_value, 120000)
+		# January to July are due on the adjustment date, though none is posted yet
+		self.assertEqual(adjustment.current_asset_value, 50000)
 
 		post_depreciation_entries(getdate("2023-01-31"))
 		adjustment.submit()
 
-		self.assertEqual(adjustment.current_asset_value, 110000)
-		self.assertEqual(get_asset_value_after_depreciation(asset.name), 100000)
+		self.assertEqual(adjustment.current_asset_value, 50000)
+		self.assertEqual(get_asset_value_after_depreciation(asset.name), 30000)
+		schedule = get_asset_depr_schedule_doc(asset.name, "Active").depreciation_schedule
+		self.assertTrue(all(row.journal_entry for row in schedule if cstr(row.schedule_date) < "2023-08-21"))
 
 	def test_value_of_a_disposed_asset_cannot_be_adjusted(self):
 		asset = create_asset_for_value_adjustment()
@@ -513,6 +526,16 @@ class TestAssetValueAdjustment(ERPNextTestSuite):
 			asset=asset.name, finance_book="Test Finance Book 2", new_asset_value=100000, date="2023-02-15"
 		)
 		self.assertEqual(getdate(adjustment.date), getdate("2023-02-15"))
+
+		default_book_value = frappe.db.get_value("Asset", asset.name, "value_after_depreciation")
+		adjustment.submit()
+		self.assertEqual(
+			frappe.db.get_value("Asset", asset.name, "value_after_depreciation"), default_book_value
+		)
+		adjustment.cancel()
+		self.assertEqual(
+			frappe.db.get_value("Asset", asset.name, "value_after_depreciation"), default_book_value
+		)
 
 	def test_negative_new_asset_value_is_refused(self):
 		asset = create_asset_for_value_adjustment()

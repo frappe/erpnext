@@ -647,11 +647,9 @@ def create_rfq_items(sq_doc, supplier, rfq_row, data, dimension_fields):
 		]
 	}
 	args.update({field: rfq_row.get(field) for field in dimension_fields})
-	rate = flt(data.get("rate"), sq_doc.precision("rate", "items"))
 	args.update(
 		{
 			"qty": flt(data.get("qty")),
-			"rate": rate,
 			"request_for_quotation_item": rfq_row.name,
 			"request_for_quotation": rfq_row.parent,
 			"supplier_part_no": frappe.db.get_value(
@@ -660,10 +658,9 @@ def create_rfq_items(sq_doc, supplier, rfq_row, data, dimension_fields):
 		}
 	)
 
-	# a quoted zero is otherwise replaced by the price list rate on save; the desk form avoids
-	# this by turning a typed rate into a discount. A row sent without a rate keeps that default.
-	if data.get("rate") not in (None, "") and not rate:
-		args["discount_percentage"] = 100
+	# a row the supplier left blank takes the price list rate
+	if data.get("rate") not in (None, ""):
+		args["rate"] = flt(data.get("rate"), sq_doc.precision("rate", "items"))
 
 	sq_doc.append("items", args)
 

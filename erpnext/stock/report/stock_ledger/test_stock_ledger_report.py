@@ -520,6 +520,31 @@ class TestStockLedgerReport(ERPNextTestSuite):
 
 		self.assertEqual(opening["qty_after_transaction_box"], 1.7)
 
+	def test_outgoing_rate_in_the_include_uom_keeps_the_full_rate(self):
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"uoms": [{"uom": "Box", "conversion_factor": 1000}],
+			}
+		).name
+		make_stock_entry(item_code=item, to_warehouse=WAREHOUSE, qty=5000, basic_rate=0.1234)
+		make_stock_entry(item_code=item, from_warehouse=WAREHOUSE, qty=2000)
+
+		filters = frappe._dict(
+			company="_Test Company",
+			from_date=add_days(today(), -1),
+			to_date=today(),
+			item_code=[item],
+			warehouse=WAREHOUSE,
+			include_uom="Box",
+		)
+		issue = execute(filters)[1][-1]
+
+		self.assertAlmostEqual(issue["in_out_rate_box"], 123.4)
+
 	def test_reconciliation_first_in_the_range_shows_its_change(self):
 		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (

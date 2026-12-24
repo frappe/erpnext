@@ -156,7 +156,6 @@ class StockController(AccountsController):
 		self.reset_conversion_factor()
 		self.set_rate_of_stock_uom()
 		self.validate_internal_transfer()
-		self.validate_putaway_capacity()
 		self.validate_inventory_dimension_mandatory()
 
 	def on_update(self):
@@ -987,6 +986,23 @@ class StockController(AccountsController):
 				).format(row.idx, row.serial_and_batch_bundle)
 			)
 
+	def validate_future_batch_quantity(self):
+		"""Block a batch taken out from going negative later. Call once the voucher's ledger is posted."""
+		bundles = frappe.get_all(
+			"Serial and Batch Bundle",
+			filters={
+				"voucher_type": self.doctype,
+				"voucher_no": self.name,
+				"type_of_transaction": "Outward",
+				"has_batch_no": 1,
+				"docstatus": 1,
+				"is_cancelled": 0,
+			},
+			pluck="name",
+		)
+		for bundle in bundles:
+			frappe.get_doc("Serial and Batch Bundle", bundle).validate_future_batch_quantity()
+
 	def set_use_serial_batch_fields(self):
 		if frappe.get_single_value("Stock Settings", "use_serial_batch_fields"):
 			for row in self.items:
@@ -1688,14 +1704,15 @@ class StockController(AccountsController):
 		return {key: list(charges.values()) for key, charges in item_account_wise_cost.items()}
 
 	def validate_inventory_dimension_mandatory(self):
-		# Mandatory inventory dimensions are enforced here (instead of via field-level `reqd`)
-		# so we can skip service rows and never block a document that is being cancelled.
-		if self.docstatus >= 2:
+		# Done here instead of field-level `reqd`, to skip service rows and never block a cancel.
+		# An invoice without Update Stock moves no stock, so dimensions do not apply to it.
+		if self.docstatus >= 2 or (
+			self.doctype in ("Sales Invoice", "Purchase Invoice") and not self.update_stock
+		):
 			return
 
 		for table_field in ["items", "packed_items", "supplied_items"]:
-			rows = self.get(table_field)
-			if rows:
+			if rows := self.get(table_field):
 				self.validate_mandatory_dimensions_in_table(rows)
 
 	def validate_mandatory_dimensions_in_table(self, rows):
@@ -1708,7 +1725,7 @@ class StockController(AccountsController):
 		for dimension in dimensions:
 			mandatory_fields = get_mandatory_dimension_fields(child_doctype, dimension)
 			for row in rows:
-				if mandatory_fields and not self.is_service_item_row(row):
+				if not self.is_service_item_row(row):
 					self.validate_mandatory_dimension_row(row, dimension, mandatory_fields, child_meta)
 
 	def is_service_item_row(self, row) -> bool:
@@ -2380,72 +2397,9 @@ class StockController(AccountsController):
 		return item_wise_received_qty
 
 	def validate_putaway_capacity(self):
-		# if over receipt is attempted while 'apply putaway rule' is disabled
-		# and if rule was applied on the transaction, validate it.
-		from erpnext.stock.doctype.putaway_rule.putaway_rule import _get_available_putaway_capacity
+		from erpnext.stock.doctype.putaway_rule.putaway_rule import validate_putaway_capacity
 
-		valid_doctype = self.doctype in (
-			"Purchase Receipt",
-			"Stock Entry",
-			"Purchase Invoice",
-			"Stock Reconciliation",
-		)
-
-		if not frappe.get_all("Putaway Rule", limit=1):
-			return
-
-		if self.doctype == "Purchase Invoice" and self.get("update_stock") == 0:
-			valid_doctype = False
-
-		if valid_doctype:
-			rule_map = defaultdict(dict)
-			for item in self.get("items"):
-				warehouse_field = "t_warehouse" if self.doctype == "Stock Entry" else "warehouse"
-				rule = frappe.db.get_value(
-					"Putaway Rule",
-					{"item_code": item.get("item_code"), "warehouse": item.get(warehouse_field)},
-					["stock_capacity", "name", "disable"],
-					as_dict=True,
-				)
-				if rule:
-					if rule.get("disabled"):
-						continue  # dont validate for disabled rule
-
-					if self.doctype == "Stock Reconciliation":
-						stock_qty = flt(item.qty)
-					else:
-						stock_qty = (
-							flt(item.transfer_qty) if self.doctype == "Stock Entry" else flt(item.stock_qty)
-						)
-
-					rule_name = rule.get("name")
-					if not rule_map[rule_name]:
-						rule_map[rule_name]["warehouse"] = item.get(warehouse_field)
-						rule_map[rule_name]["item"] = item.get("item_code")
-						rule_map[rule_name]["qty_put"] = 0
-						rule_map[rule_name]["capacity"] = (
-							rule.stock_capacity
-							if self.doctype == "Stock Reconciliation"
-							else _get_available_putaway_capacity(rule_name)
-						)
-					rule_map[rule_name]["qty_put"] += flt(stock_qty)
-
-			for rule, values in rule_map.items():
-				if flt(values["qty_put"]) > flt(values["capacity"]):
-					message = self.prepare_over_receipt_message(rule, values)
-					frappe.throw(msg=message, title=_("Over Receipt"))
-
-	def prepare_over_receipt_message(self, rule, values):
-		message = _("{0} qty of Item {1} is being received into Warehouse {2} with capacity {3}.").format(
-			frappe.bold(values["qty_put"]),
-			frappe.bold(values["item"]),
-			frappe.bold(values["warehouse"]),
-			frappe.bold(values["capacity"]),
-		)
-		message += "<br><br>"
-		rule_link = frappe.utils.get_link_to_form("Putaway Rule", rule)
-		message += _("Please adjust the qty or edit {0} to proceed.").format(rule_link)
-		return message
+		validate_putaway_capacity(self)
 
 	def run_before_save_methods(self):
 		from erpnext.stock.utils import lock_bins

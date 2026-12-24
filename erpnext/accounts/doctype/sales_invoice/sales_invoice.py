@@ -36,6 +36,8 @@ from erpnext.accounts.doctype.dunning.dunning import (
 	get_payment_schedule_outstanding,
 )
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
+	get_loyalty_amount,
+	get_loyalty_program,
 	get_loyalty_program_details_with_points,
 	validate_loyalty_points,
 )
@@ -348,6 +350,8 @@ class SalesInvoice(SellingController):
 
 		self.validate_auto_set_posting_time()
 		self.unlink_rate_adjustment_from_orders()
+		self.clear_stale_cash_discount()
+		self.set_loyalty_amount()
 		super().validate()
 
 		self.is_subcontracted()
@@ -425,6 +429,9 @@ class SalesInvoice(SellingController):
 		self.validate_against_pick_list_items()
 		self.set_serial_and_batch_bundle_from_pick_list()
 		self.update_packing_list()
+		# a consolidated invoice posts returns the POS already took back
+		if self.update_stock and not self.is_consolidated:
+			self.validate_putaway_capacity()
 		self.set_billing_hours_and_amount()
 		self.update_timesheet_billing_for_project()
 		self.set_status()
@@ -443,6 +450,14 @@ class SalesInvoice(SellingController):
 		self.reset_default_field_value("set_target_warehouse", "items", "target_warehouse")
 		self.validate_subcontracted_sales_order()
 		self.validate_scio_self_rm_qty()
+
+	def set_loyalty_amount(self):
+		# the totals count the loyalty amount as paid, so it must be set before they run
+		if not (self.redeem_loyalty_points and self.loyalty_points) or self.is_consolidated:
+			return
+
+		if loyalty_program := get_loyalty_program(self):
+			self.loyalty_amount = get_loyalty_amount(loyalty_program, self.loyalty_points)
 
 	def validate_update_stock_for_pick_list_reference(self):
 		if self.update_stock or self.is_return:
@@ -1041,8 +1056,12 @@ class SalesInvoice(SellingController):
 			paid_amount += data.amount
 			base_paid_amount += data.base_amount
 
-		self.paid_amount = paid_amount
-		self.base_paid_amount = base_paid_amount
+		if self.redeem_loyalty_points and self.loyalty_amount:
+			base_paid_amount += flt(self.loyalty_amount)
+			paid_amount += flt(self.loyalty_amount) / flt(self.conversion_rate)
+
+		self.paid_amount = flt(paid_amount, self.precision("paid_amount"))
+		self.base_paid_amount = flt(base_paid_amount, self.precision("base_paid_amount"))
 
 	@frappe.whitelist()
 	def set_account_for_mode_of_payment(self):
@@ -1279,6 +1298,11 @@ class SalesInvoice(SellingController):
 			self.validate_rate_with_reference_doc(
 				[["Sales Order", "sales_order", "so_detail"], ["Delivery Note", "delivery_note", "dn_detail"]]
 			)
+
+	def clear_stale_cash_discount(self):
+		# the form only hides this flag when the discount moves off Grand Total
+		if self.apply_discount_on != "Grand Total":
+			self.is_cash_or_non_trade_discount = 0
 
 	def unlink_rate_adjustment_from_orders(self):
 		"""A rate adjustment re-prices billed rows, so it must not bill their orders or delivery notes again."""
@@ -2125,29 +2149,49 @@ class SalesInvoice(SellingController):
 
 					amount, base_amount = self.get_amount_and_base_amount(item, enable_discount_accounting)
 
-					account_currency = get_account_currency(income_account)
-					gl_entries.append(
-						self.get_gl_dict(
-							{
-								"account": income_account,
-								"voucher_detail_no": item.name
-								if self.is_return and item.enable_deferred_revenue
-								else None,
-								"against": self.customer,
-								"credit": flt(base_amount, item.precision("base_net_amount")),
-								"credit_in_account_currency": (
-									flt(base_amount, item.precision("base_net_amount"))
-									if account_currency == self.company_currency
-									else flt(amount, item.precision("net_amount"))
-								),
-								"credit_in_transaction_currency": flt(amount, item.precision("net_amount")),
-								"cost_center": item.cost_center,
-								"project": item.project or self.project,
-							},
-							account_currency,
-							item=item,
+					entries = [(income_account, amount, base_amount)]
+					if (
+						item.enable_deferred_revenue
+						and income_account == item.deferred_revenue_account
+						and flt(base_amount) != flt(item.base_net_amount)
+						and not self.reverses_discount_in_deferred_revenue(item, deferred_return_items)
+					):
+						# Deferred revenue recognises only the net amount; the discount added back is income
+						entries = [
+							(income_account, item.net_amount, item.base_net_amount),
+							(
+								item.income_account,
+								amount - item.net_amount,
+								base_amount - item.base_net_amount,
+							),
+						]
+
+					for account, amount, base_amount in entries:
+						account_currency = get_account_currency(account)
+						gl_entries.append(
+							self.get_gl_dict(
+								{
+									"account": account,
+									"voucher_detail_no": item.name
+									if self.is_return and item.enable_deferred_revenue
+									else None,
+									"against": self.customer,
+									"credit": flt(base_amount, item.precision("base_net_amount")),
+									"credit_in_account_currency": (
+										flt(base_amount, item.precision("base_net_amount"))
+										if account_currency == self.company_currency
+										else flt(amount, item.precision("net_amount"))
+									),
+									"credit_in_transaction_currency": flt(
+										amount, item.precision("net_amount")
+									),
+									"cost_center": item.cost_center,
+									"project": item.project or self.project,
+								},
+								account_currency,
+								item=item,
+							)
 						)
-					)
 
 		# expense account gl entries
 		if cint(self.update_stock) and erpnext.is_perpetual_inventory_enabled(self.company):
@@ -2166,6 +2210,51 @@ class SalesInvoice(SellingController):
 		if item.name in deferred_return_items:
 			return item.deferred_revenue_account
 		return item.income_account
+
+	def reverses_discount_in_deferred_revenue(self, item, deferred_return_items=None) -> bool:
+		"""A return reverses the discount on the deferred revenue account when its original invoice
+		booked the discount there, as invoices did before the discount went to the income account."""
+		return bool(
+			self.is_return
+			and self.get_item_income_account(item, deferred_return_items) == item.deferred_revenue_account
+			and item.deferred_revenue_account in self.get_deferred_accounts_with_discount()
+		)
+
+	def get_deferred_accounts_with_discount(self):
+		"""Deferred revenue accounts the original invoice credited with more than its net amounts."""
+		if hasattr(self, "_deferred_accounts_with_discount"):
+			return self._deferred_accounts_with_discount
+
+		self._deferred_accounts_with_discount = set()
+		invoice = frappe.get_cached_doc("Sales Invoice", self.return_against)
+		net_amounts = {}
+		for item in invoice.items:
+			if item.enable_deferred_revenue:
+				account = item.deferred_revenue_account
+				net_amounts[account] = net_amounts.get(account, 0) + flt(item.base_net_amount)
+		if not net_amounts:
+			return self._deferred_accounts_with_discount
+
+		from frappe.query_builder.functions import Sum
+
+		gle = frappe.qb.DocType("GL Entry")
+		credits = (
+			frappe.qb.from_(gle)
+			.select(gle.account, Sum(gle.credit - gle.debit))
+			.where(
+				(gle.voucher_type == "Sales Invoice")
+				& (gle.voucher_no == invoice.name)
+				& (gle.is_cancelled == 0)
+				& (gle.account.isin(list(net_amounts)))
+			)
+			.groupby(gle.account)
+			.run()
+		)
+		precision = invoice.items[0].precision("base_net_amount")
+		self._deferred_accounts_with_discount = {
+			account for account, credit in credits if flt(credit - net_amounts[account], precision) > 0
+		}
+		return self._deferred_accounts_with_discount
 
 	def get_deferred_return_items(self):
 		if not self.is_return or not self.return_against:

@@ -390,6 +390,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 	onload() {
 		var me = this;
+		erpnext.utils.set_details_party(this.frm);
 
 		if (this.frm.doc.__islocal) {
 			var currency = frappe.defaults.get_user_default("currency");
@@ -658,6 +659,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 	}
 
 	refresh() {
+		// a save syncs the doc from the server, which drops the marker
+		erpnext.utils.set_details_party(this.frm);
 		erpnext.toggle_naming_series();
 		erpnext.hide_company(this.frm);
 		// Remember the currency the rendered document is denominated in, so that a
@@ -2476,7 +2479,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 			// if pricing rule set as blank from an existing value, apply price_list
 			if (!this.frm.doc.ignore_pricing_rule && existing_pricing_rule && !child.pricing_rules) {
-				this.apply_price_list(frappe.get_doc(child.doctype, child.name));
+				this.apply_price_list(frappe.get_doc(child.doctype, child.name), true);
 			} else if (!child.pricing_rules) {
 				this.remove_pricing_rule(frappe.get_doc(child.doctype, child.name));
 			}
@@ -2602,7 +2605,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 									);
 							},
 							() => {
-								if (r.message.parent.plc_conversion_rate)
+								// a rate of 0 means none was found, keep it so the user is asked for one
+								if (r.message.parent.price_list_currency)
 									me.frm.set_value(
 										"plc_conversion_rate",
 										r.message.parent.plc_conversion_rate

@@ -10,6 +10,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import (
+	add_months,
 	cint,
 	cstr,
 	flt,
@@ -17,6 +18,7 @@ from frappe.utils import (
 	get_last_day,
 	get_link_to_form,
 	getdate,
+	is_last_day_of_the_month,
 	nowdate,
 	today,
 )
@@ -134,7 +136,7 @@ class Asset(AccountsController):
 		self.validate_asset_and_reference()
 		self.validate_item()
 		self.validate_cost_center()
-		self.set_missing_values()
+		self.set_missing_values(check_category_access=True)
 		self.validate_gross_and_purchase_amount()
 		self.validate_finance_books()
 		self.sync_salvage_values()
@@ -425,12 +427,18 @@ class Asset(AccountsController):
 					title=_("Incorrect Date"),
 				)
 
-	def set_missing_values(self):
+	def set_missing_values(self, check_category_access=False):
 		if not self.asset_category:
 			self.asset_category = frappe.get_cached_value("Item", self.item_code, "asset_category")
 
 		if self.item_code and not self.get("finance_books"):
-			finance_books = get_item_details(self.item_code, self.asset_category, self.net_purchase_amount)
+			# the category may come from the Item after the create permission check, so the
+			# user's save checks it here; the Purchase Receipt's auto-created asset skips it
+			if check_category_access and not self.flags.ignore_permissions:
+				check_asset_category_access(self.asset_category)
+			finance_books = get_finance_books_from_category(
+				self.asset_category, self.net_purchase_amount, self.available_for_use_date
+			)
 			self.set("finance_books", finance_books)
 
 		if self.asset_owner == "Company" and not self.asset_owner_company:
@@ -714,6 +722,25 @@ class Asset(AccountsController):
 			self.opening_number_of_booked_depreciations = 0
 		else:
 			self.validate_opening_depreciation_values(row)
+
+		self.validate_first_depreciation_period(row)
+
+	def validate_first_depreciation_period(self, row):
+		if not self.available_for_use_date or cint(self.opening_number_of_booked_depreciations):
+			return
+
+		# a first period longer than one frequency is booked as one period, stretching the asset's life
+		previous_period_end = add_months(row.depreciation_start_date, -cint(row.frequency_of_depreciation))
+		if is_last_day_of_the_month(row.depreciation_start_date):
+			previous_period_end = get_last_day(previous_period_end)
+
+		if getdate(self.available_for_use_date) < getdate(previous_period_end):
+			frappe.throw(
+				_(
+					"Row #{0}: Depreciation Posting Date is more than one depreciation period after the Available-for-use Date"
+				).format(row.idx),
+				title=_("Invalid Schedule"),
+			)
 
 	def validate_written_down_value_rate(self, row):
 		if (
@@ -1418,8 +1445,21 @@ def transfer_asset(args):
 
 
 @frappe.whitelist()
-def get_item_details(item_code, asset_category, net_purchase_amount):
-	frappe.has_permission("Asset Category", "read", asset_category, throw=True)
+def get_item_details(item_code, asset_category, net_purchase_amount, available_for_use_date=None):
+	check_asset_category_access(asset_category)
+	return get_finance_books_from_category(asset_category, net_purchase_amount, available_for_use_date)
+
+
+def check_asset_category_access(asset_category):
+	# the rule link search uses: other companies' account rows don't hide the category
+	if not frappe.get_list("Asset Category", filters={"name": asset_category}, pluck="name", limit=1):
+		frappe.throw(
+			_("You do not have permission to access Asset Category {0}").format(frappe.bold(asset_category)),
+			frappe.PermissionError,
+		)
+
+
+def get_finance_books_from_category(asset_category, net_purchase_amount, available_for_use_date=None):
 	asset_category_doc = frappe.get_cached_doc("Asset Category", asset_category)
 	books = []
 	for d in asset_category_doc.finance_books:
@@ -1434,7 +1474,8 @@ def get_item_details(item_code, asset_category, net_purchase_amount):
 				"salvage_value_percentage": d.salvage_value_percentage,
 				"expected_value_after_useful_life": flt(net_purchase_amount)
 				* flt(d.salvage_value_percentage / 100),
-				"depreciation_start_date": d.depreciation_start_date or nowdate(),
+				"depreciation_start_date": d.depreciation_start_date
+				or get_last_day(available_for_use_date or nowdate()),
 				"rate_of_depreciation": d.rate_of_depreciation,
 			}
 		)

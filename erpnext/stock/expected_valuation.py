@@ -37,8 +37,9 @@ How an entry is valued
   With them, it is an issue of the counted-out lots and a receipt of the counted-in ones.
   For an item valued in the pool alone (serial no wise valuation off, no batches) both
   its entries set the counted qty: the count-out at the rate on hand, the count-in at
-  the reconciled rate. Either way the balance comes from the reconciliation row, never
-  from the ledger entry being checked.
+  the reconciled rate. A row that counts only its selected serial nos moves them instead.
+  Either way the balance comes from the reconciliation row, never from the ledger entry
+  being checked.
 * Once the warehouse holds no stock, whatever value is left over is written off.
   A lot that runs out takes its leftover value with it.
 * Stock going out with nothing on hand to price it uses the warehouse's average
@@ -752,11 +753,18 @@ class ValuationDetails:
 			return False
 
 		if self.values_everything_in_pool and not self.has_batch_no:
-			return True
+			return not self.is_specific_serial_batch_count(entry)
 
 		# otherwise a serial / batch reconciliation is a count-out of the lots on hand and a
 		# count-in of the counted ones, which are replayed as movements
 		return not entry.serial_and_batch_bundle and not entry.serial_no
+
+	def is_specific_serial_batch_count(self, entry) -> bool:
+		"""A row that counts only its selected serial nos moves them, as in the stock ledger."""
+		reconciled = self.data.reconciled_balances.get(entry.voucher_detail_no)
+		return bool(
+			entry.serial_and_batch_bundle and reconciled and not reconciled.reconcile_all_serial_batch
+		)
 
 	def get_reconciled_balance(self, entry) -> tuple[float, float]:
 		reconciled = self.data.reconciled_balances.get(entry.voucher_detail_no)
@@ -795,7 +803,13 @@ class ValuationDetails:
 		qty = abs(flt(entry.actual_qty))
 
 		if self.values_everything_in_pool:
-			return [LotMovement(qty=qty, rate=flt(entry.incoming_rate))]
+			rate = entry.incoming_rate
+			reconciled = self.data.reconciled_balances.get(entry.voucher_detail_no)
+			if entry.voucher_type == "Stock Reconciliation" and reconciled:
+				# counted in at the rate on its row
+				rate = reconciled.valuation_rate
+
+			return [LotMovement(qty=qty, rate=flt(rate))]
 
 		bundle_rows = self.data.bundle_rows.get(entry.serial_and_batch_bundle)
 		if entry.serial_and_batch_bundle and bundle_rows:
@@ -957,7 +971,7 @@ def get_reconciled_balances(ledger_entries) -> dict[str, frappe._dict]:
 		for row in frappe.get_all(
 			"Stock Reconciliation Item",
 			filters={"name": ("in", rows_to_read)},
-			fields=["name", "qty", "valuation_rate", "current_valuation_rate"],
+			fields=["name", "qty", "valuation_rate", "current_valuation_rate", "reconcile_all_serial_batch"],
 		):
 			reconciled_balances[row.name] = row
 

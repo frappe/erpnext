@@ -1,14 +1,22 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
 
+from unittest.mock import patch
+
 import frappe
 
 from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import prepare_closing_stock_balance
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
 from erpnext.stock.report.batch_wise_balance_history.batch_wise_balance_history import execute
 from erpnext.tests.utils import ERPNextTestSuite
 
 WH = "Stores - _TC"
+WAREHOUSE = 3
+OPENING_QTY = 5
+IN_QTY = 6
+BALANCE_QTY = 8
 VALUATION_RATE = 9
 BALANCE_VALUE = 10
 
@@ -25,11 +33,61 @@ class TestBatchWiseBalanceHistory(ERPNextTestSuite):
 			}
 		).name
 
-	def run_report(self, item, from_date="2026-01-01", to_date="2026-12-31"):
+	def run_report(self, item, from_date="2026-01-01", to_date="2026-12-31", **extra):
 		filters = frappe._dict(
-			{"company": "_Test Company", "item_code": item, "from_date": from_date, "to_date": to_date}
+			{
+				"company": "_Test Company",
+				"item_code": item,
+				"from_date": from_date,
+				"to_date": to_date,
+				**extra,
+			}
 		)
 		return execute(filters)[1]
+
+	def close_stock(self, to_date):
+		closing = frappe.new_doc("Stock Closing Entry")
+		closing.company = "_Test Company"
+		closing.to_date = to_date
+		with patch("erpnext.stock.doctype.stock_closing_entry.stock_closing_entry.enqueue"):
+			closing.submit()
+		prepare_closing_stock_balance(closing.name)
+		self.assertEqual(frappe.db.get_value("Stock Closing Entry", closing.name, "status"), "Completed")
+
+	def test_group_warehouse_reads_closing_balance_of_its_children(self):
+		item = self.make_batch_item()
+		make_stock_entry(item_code=item, to_warehouse=WH, qty=10, rate=10, posting_date="2026-06-01")
+		self.close_stock("2026-06-10")
+		batch = frappe.db.get_value("Batch", {"item": item})
+		make_stock_entry(
+			item_code=item, to_warehouse=WH, qty=5, rate=10, batch_no=batch, posting_date="2026-06-20"
+		)
+
+		(row,) = self.run_report(
+			item, from_date="2026-06-15", warehouse=frappe.db.get_value("Warehouse", WH, "parent_warehouse")
+		)
+		self.assertEqual(row[OPENING_QTY], 10)
+		self.assertEqual(row[IN_QTY], 5)
+		self.assertEqual(row[BALANCE_QTY], 15)
+
+	def test_warehouse_type_does_not_widen_the_selected_warehouse(self):
+		warehouse_type = frappe.get_doc({"doctype": "Warehouse Type", "name": "_Test BWB Cold"}).insert().name
+		inside = create_warehouse("_Test BWB Cold Inside", {"warehouse_type": warehouse_type})
+		frappe.db.set_value("Warehouse", WH, "warehouse_type", warehouse_type)
+		item = self.make_batch_item()
+		for warehouse in (inside, WH):
+			make_stock_entry(
+				item_code=item, to_warehouse=warehouse, qty=10, rate=10, posting_date="2026-06-01"
+			)
+		self.close_stock("2026-06-10")
+
+		rows = self.run_report(
+			item,
+			from_date="2026-06-15",
+			warehouse=frappe.db.get_value("Warehouse", inside, "parent_warehouse"),
+			warehouse_type=warehouse_type,
+		)
+		self.assertEqual([row[WAREHOUSE] for row in rows], [inside])
 
 	def test_pooled_batches_use_warehouse_rate(self):
 		frappe.db.set_single_value("Stock Settings", "do_not_use_batchwise_valuation", 1)

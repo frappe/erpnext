@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.exceptions import ValidationError
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, nowtime
 from frappe.utils.data import add_to_date, getdate
 
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
@@ -15,6 +15,7 @@ from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
 	BatchNegativeStockError,
+	get_available_serial_nos,
 )
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
 	get_batch_from_bundle,
@@ -469,6 +470,228 @@ class TestBatch(ERPNextTestSuite):
 		sales_invoice.insert()
 		sales_invoice.submit()
 		self.assertEqual(sales_invoice.items[0].batch_no, batch_no)
+
+	def test_backdated_delivery_picks_a_batch_that_expired_after_its_posting_date(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		item = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BEXPD-.#####"}
+		).name
+		receipt = make_stock_entry(
+			item_code=item,
+			target="_Test Warehouse - _TC",
+			qty=5,
+			basic_rate=10,
+			posting_date=add_to_date(getdate(), days=-10),
+		)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_to_date(getdate(), days=-2))
+
+		delivery_note = create_delivery_note(
+			item_code=item, qty=2, posting_date=add_to_date(getdate(), days=-5)
+		)
+		self.assertEqual(get_batch_from_bundle(delivery_note.items[0].serial_and_batch_bundle), batch_no)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
+	def test_backdated_delivery_picks_serials_of_a_batch_that_expired_after_its_posting_date(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		item = make_item(
+			properties={
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "BEXPS-.#####",
+				"has_serial_no": 1,
+				"serial_no_series": "SEXPS-.#####",
+			}
+		).name
+		receipt = make_stock_entry(
+			item_code=item,
+			target="_Test Warehouse - _TC",
+			qty=5,
+			basic_rate=10,
+			posting_date=add_to_date(getdate(), days=-10),
+		)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_to_date(getdate(), days=-2))
+
+		delivery_note = create_delivery_note(
+			item_code=item,
+			qty=2,
+			posting_date=add_to_date(getdate(), days=-5),
+			batch_no=batch_no,
+			use_serial_batch_fields=1,
+		)
+		self.assertEqual(len(get_serial_nos_from_bundle(delivery_note.items[0].serial_and_batch_bundle)), 2)
+
+	def test_auto_picked_serials_skip_a_batch_expired_before_the_posting_date(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		item = make_item(
+			properties={
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "BEXPA-.#####",
+				"has_serial_no": 1,
+				"serial_no_series": "SEXPA-.#####",
+			}
+		).name
+		batches = []
+		# the second batch has no expiry date, which must not count as expired
+		for expiry in (-7, None):
+			receipt = make_stock_entry(
+				item_code=item,
+				target="_Test Warehouse - _TC",
+				qty=2,
+				basic_rate=10,
+				posting_date=add_to_date(getdate(), days=-10),
+			)
+			batches.append(get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle))
+			if expiry:
+				frappe.db.set_value("Batch", batches[-1], "expiry_date", add_to_date(getdate(), days=expiry))
+
+		delivery_note = create_delivery_note(
+			item_code=item, qty=2, posting_date=add_to_date(getdate(), days=-5)
+		)
+		self.assertEqual(get_batch_from_bundle(delivery_note.items[0].serial_and_batch_bundle), batches[1])
+
+		# only the auto pick leaves them out: a stock reconciliation or the selector still lists them
+		serials = get_available_serial_nos(
+			frappe._dict(item_code=item, warehouse="_Test Warehouse - _TC", has_batch_no=1)
+		)
+		self.assertIn(batches[0], [row.batch_no for row in serials])
+
+	def test_backdated_delivery_skips_a_batch_used_up_after_its_posting_date(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		for expiry in (None, -2):
+			with self.subTest(expiry=expiry):
+				item = make_item(
+					properties={
+						"has_batch_no": 1,
+						"create_new_batch": 1,
+						"batch_number_series": "BUSED-.#####",
+					}
+				).name
+				batches = []
+				for _ in range(2):
+					receipt = make_stock_entry(
+						item_code=item,
+						target="_Test Warehouse - _TC",
+						qty=5,
+						basic_rate=10,
+						posting_date=add_to_date(getdate(), days=-10),
+					)
+					batches.append(get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle))
+				if expiry:
+					frappe.db.set_value(
+						"Batch", batches[0], "expiry_date", add_to_date(getdate(), days=expiry)
+					)
+
+				make_stock_entry(
+					item_code=item,
+					source="_Test Warehouse - _TC",
+					qty=5,
+					batch_no=batches[0],
+					purpose="Material Issue",
+					posting_date=add_to_date(getdate(), days=-3),
+				)
+				delivery_note = create_delivery_note(
+					item_code=item, qty=2, posting_date=add_to_date(getdate(), days=-5)
+				)
+				self.assertEqual(
+					get_batch_from_bundle(delivery_note.items[0].serial_and_batch_bundle), batches[1]
+				)
+
+	def test_backdated_delivery_takes_only_what_is_left_in_a_batch_after_its_posting_date(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import get_auto_batch_nos
+		from erpnext.stock.serial_batch_bundle import get_batch_nos
+
+		item = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BLEFT-.#####"}
+		).name
+		batches = []
+		for _ in range(2):
+			receipt = make_stock_entry(
+				item_code=item,
+				target="_Test Warehouse - _TC",
+				qty=5,
+				basic_rate=10,
+				posting_date=add_to_date(getdate(), days=-10),
+			)
+			batches.append(get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle))
+		frappe.db.set_value("Batch", batches[0], "expiry_date", add_to_date(getdate(), days=-2))
+
+		make_stock_entry(
+			item_code=item,
+			source="_Test Warehouse - _TC",
+			qty=4,
+			batch_no=batches[0],
+			purpose="Material Issue",
+			posting_date=add_to_date(getdate(), days=-3),
+		)
+		posting_date = add_to_date(getdate(), days=-5)
+		auto_picked = get_auto_batch_nos(
+			frappe._dict(
+				item_code=item,
+				warehouse="_Test Warehouse - _TC",
+				posting_date=posting_date,
+				posting_time=nowtime(),
+			)
+		)
+		self.assertEqual({row.batch_no: row.qty for row in auto_picked}, {batches[0]: 1, batches[1]: 5})
+		# stock levels are not capped by the later entries
+		self.assertEqual(
+			get_batch_qty(
+				batches[0],
+				"_Test Warehouse - _TC",
+				posting_date=posting_date,
+				posting_time=nowtime(),
+				for_stock_levels=True,
+			),
+			5,
+		)
+
+		delivery_note = create_delivery_note(item_code=item, qty=2, posting_date=posting_date)
+		picked = get_batch_nos(delivery_note.items[0].serial_and_batch_bundle)
+		self.assertEqual(
+			{batch_no: abs(row.qty) for batch_no, row in picked.items()}, {batches[0]: 1, batches[1]: 1}
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
+	def test_resized_material_issue_keeps_serials_of_an_expired_batch(self):
+		item = make_item(
+			properties={
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "BEXPR-.#####",
+				"has_serial_no": 1,
+				"serial_no_series": "SEXPR-.#####",
+			}
+		).name
+		receipt = make_stock_entry(
+			item_code=item,
+			target="_Test Warehouse - _TC",
+			qty=3,
+			basic_rate=10,
+			posting_date=add_to_date(getdate(), days=-10),
+		)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_to_date(getdate(), days=-3))
+
+		serial_no = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)[0]
+		issue = make_stock_entry(
+			item_code=item,
+			source="_Test Warehouse - _TC",
+			qty=1,
+			purpose="Material Issue",
+			serial_no=[serial_no],
+			do_not_submit=True,
+		)
+		issue.items[0].qty = issue.items[0].transfer_qty = 2
+		issue.submit()
+		self.assertEqual(len(get_serial_nos_from_bundle(issue.items[0].serial_and_batch_bundle)), 2)
 
 	def test_disabled_batch_cannot_be_issued(self):
 		receipt = self.test_purchase_receipt(10)
@@ -1079,6 +1302,19 @@ class TestBatch(ERPNextTestSuite):
 		self.assertEqual(batch.manufacturing_date, posting_date)
 		self.assertEqual(batch.expiry_date, add_to_date(posting_date, days=10))
 
+	def test_batch_with_only_expiry_date_cannot_expire_before_manufacturing(self):
+		item_code = make_item(properties={"has_batch_no": 1, "has_expiry_date": 1}).name
+		batch = frappe.get_doc(
+			{
+				"doctype": "Batch",
+				"batch_id": frappe.generate_hash(length=10),
+				"item": item_code,
+				"expiry_date": add_to_date(getdate(), days=-10),
+			}
+		)
+
+		self.assertRaises(frappe.exceptions.InvalidDates, batch.insert)
+
 	def test_autocreation_of_batches(self):
 		"""
 		Test if auto created Serial No excludes existing serial numbers
@@ -1237,6 +1473,7 @@ def make_new_batch(**args):
 				"doctype": "Batch",
 				"batch_id": args.batch_id,
 				"item": args.item_code,
+				"manufacturing_date": args.manufacturing_date,
 				"expiry_date": args.expiry_date,
 			}
 		)

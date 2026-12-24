@@ -257,6 +257,30 @@ class TestStockValuationComparison(ERPNextTestSuite):
 		)
 		self.assertEqual(self.run_report(item, show=SHOW_FIRST_DIFFERENCE)[0].stock_ledger_entry, count_in)
 
+	def test_specific_serial_no_reconciliation_without_serial_no_wise_valuation(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "SVC-SSR-.#####",
+				"valuation_method": "FIFO",
+				"use_serial_no_wise_valuation": 0,
+			}
+		).name
+
+		receipt = make_stock_entry(item_code=item, target=WAREHOUSE, qty=2, rate=100)
+		create_stock_reconciliation(
+			item_code=item,
+			warehouse=WAREHOUSE,
+			qty=1,
+			rate=120,
+			serial_no=get_serial_nos_of_entry(receipt)[:1],
+			reconcile_all_serial_batch=0,
+		)
+
+		self.assertNoDifferences(item)
+		self.assertEqual(get_expected_valuation(item, WAREHOUSE)[-1][1].stock_value, 220)
+
 	def test_standard_cost_serial_no_reconciliation_without_serial_no_wise_valuation(self):
 		from erpnext.stock.doctype.item_standard_cost.test_item_standard_cost import (
 			create_item_standard_cost,
@@ -455,7 +479,7 @@ class TestStockValuationComparison(ERPNextTestSuite):
 		)
 
 		preview = get_repost_preview("_Test Company", [sle])
-		self.assertIn("You cannot repost item valuation before", preview[0]["blocked_reason"])
+		self.assertIn("Accounts Frozen Till Date", preview[0]["blocked_reason"])
 
 		result = make_repost_entries("_Test Company", [sle])
 		self.assertFalse(result["created"])

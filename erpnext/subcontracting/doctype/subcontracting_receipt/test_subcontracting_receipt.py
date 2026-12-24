@@ -420,6 +420,67 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		self.assertEqual(scr1.status, "Return Issued")
 		self.assertEqual(scr1.items[0].returned_qty, 10)
 
+	def test_return_against_closed_order_keeps_it_closed(self):
+		for closed_doctype in ("Subcontracting Order", "Purchase Order"):
+			with self.subTest(closed_doctype=closed_doctype):
+				sco = get_subcontracting_order()
+				rm_items = get_rm_items(sco.supplied_items)
+				make_stock_transfer_entry(
+					sco_no=sco.name,
+					rm_items=rm_items,
+					itemwise_details=make_stock_in_entry(rm_items=rm_items),
+				)
+				scr = make_subcontracting_receipt(sco.name)
+				scr.items[0].qty = 6
+				scr.submit()
+
+				closed_order = sco.name if closed_doctype == "Subcontracting Order" else sco.purchase_order
+				frappe.get_doc(closed_doctype, closed_order).update_status("Closed")
+
+				scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-2)
+				sco.load_from_db()
+				self.assertEqual((sco.status, sco.items[0].received_qty), ("Closed", 4))
+
+				scr_return.cancel()
+				sco.load_from_db()
+				self.assertEqual((sco.status, sco.items[0].received_qty), ("Closed", 6))
+
+				self.assertRaises(frappe.InvalidStatusError, make_subcontracting_receipt(sco.name).submit)
+
+	def test_receipt_and_return_over_putaway_capacity_are_refused(self):
+		from erpnext.stock.doctype.putaway_rule.test_putaway_rule import create_putaway_rule
+		from erpnext.stock.utils import get_stock_balance
+
+		sco = get_subcontracting_order()
+		rm_items = get_rm_items(sco.supplied_items)
+		itemwise_details = make_stock_in_entry(rm_items=rm_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name,
+			rm_items=rm_items,
+			itemwise_details=copy.deepcopy(itemwise_details),
+		)
+		scr = make_subcontracting_receipt(sco.name)
+		scr.save()
+
+		finished_good = scr.items[0]
+		stock = get_stock_balance(finished_good.item_code, finished_good.warehouse)
+		rule = create_putaway_rule(
+			item_code=finished_good.item_code, warehouse=finished_good.warehouse, capacity=stock + 9
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "is being received into Warehouse", scr.submit)
+
+		rule.capacity = stock + 10
+		rule.save()
+		scr.reload()
+		scr.submit()
+
+		# the return puts the raw materials back in the job worker's warehouse
+		raw_material = scr.supplied_items[0].rm_item_code
+		stock = get_stock_balance(raw_material, scr.supplier_warehouse)
+		create_putaway_rule(item_code=raw_material, warehouse=scr.supplier_warehouse, capacity=stock + 1)
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		self.assertRaisesRegex(frappe.ValidationError, "is being received into Warehouse", scr_return.save)
+
 	def test_full_return_with_secondary_items_marks_the_receipt_returned(self):
 		fg_item = "Subcontracted Item SA1"
 		make_bom_with_secondary_item(fg_item)

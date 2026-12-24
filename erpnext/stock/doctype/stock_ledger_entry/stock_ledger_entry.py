@@ -10,7 +10,7 @@ from frappe.core.doctype.role.role import get_users
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname
 from frappe.query_builder.functions import Min, Sum
-from frappe.utils import add_days, cint, flt, formatdate, get_datetime, getdate
+from frappe.utils import add_days, cint, flt, formatdate, get_datetime, get_link_to_form, getdate
 
 from erpnext.accounts.utils import get_fiscal_year
 from erpnext.controllers.item_variant import ItemTemplateCannotHaveStock
@@ -399,7 +399,7 @@ class StockLedgerEntry(Document):
 	def block_transactions_against_group_warehouse(self):
 		from erpnext.stock.utils import is_group_warehouse
 
-		is_group_warehouse(self.warehouse)
+		is_group_warehouse(self.warehouse, self.item_code)
 
 	def validate_with_last_transaction_posting_time(self):
 		authorized_role = frappe.get_single_value(
@@ -458,18 +458,36 @@ def check_stock_frozen_date(posting_date):
 			getdate(posting_date) <= getdate(stock_settings.stock_frozen_upto)
 			and stock_settings.stock_auth_role not in frappe.get_roles()
 		):
-			frappe.throw(
-				_("Stock transactions before {0} are frozen").format(
-					formatdate(stock_settings.stock_frozen_upto)
+			throw_stock_freeze_error(
+				_(
+					"Stock transactions on or before {0} are frozen because {1} in {2} is set to this date. Change the date, or ask a user with the role set in {3} to post this transaction."
 				),
-				StockFreezeError,
+				formatdate(stock_settings.stock_frozen_upto),
+				"stock_frozen_upto",
 			)
 
 	stock_frozen_upto_days = cint(stock_settings.stock_frozen_upto_days)
 	if stock_frozen_upto_days:
 		older_than_x_days_ago = add_days(getdate(posting_date), stock_frozen_upto_days) <= date.today()
 		if older_than_x_days_ago and stock_settings.stock_auth_role not in frappe.get_roles():
-			frappe.throw(
-				_("Not allowed to update stock transactions older than {0}").format(stock_frozen_upto_days),
-				StockFreezeError,
+			throw_stock_freeze_error(
+				_(
+					"Stock transactions that are {0} or more days old are frozen because of {1} in {2}. Change the number of days, or ask a user with the role set in {3} to post this transaction."
+				),
+				stock_frozen_upto_days,
+				"stock_frozen_upto_days",
 			)
+
+
+def throw_stock_freeze_error(message, value, fieldname):
+	meta = frappe.get_meta("Stock Settings")
+	frappe.throw(
+		message.format(
+			frappe.bold(value),
+			frappe.bold(_(meta.get_label(fieldname))),
+			get_link_to_form("Stock Settings", "Stock Settings"),
+			frappe.bold(_(meta.get_label("stock_auth_role"))),
+		),
+		StockFreezeError,
+		title=_("Stock Frozen"),
+	)

@@ -565,6 +565,38 @@ class TestAsset(AssetSetup):
 
 		self.assertEqual(accumulated_depr_amount, 18000.0 + this_month_depr_amount)
 
+	def test_invoice_paid_after_asset_restore(self):
+		from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		date = "2025-05-05"
+		purchase_date = add_months(get_first_day(date), -2)
+		asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date=purchase_date,
+			purchase_date=purchase_date,
+			expected_value_after_useful_life=10000,
+			total_number_of_depreciations=10,
+			frequency_of_depreciation=1,
+			submit=1,
+		)
+		post_depreciation_entries(date=add_months(purchase_date, 2))
+
+		# scrapping mid-month books a depreciation entry that restore reverses
+		scrap_asset(asset.name, date)
+		restore_asset(asset.name)
+		self.assertFalse(frappe.flags.is_reverse_depr_entry)
+
+		si = create_sales_invoice()
+		pe = get_payment_entry("Sales Invoice", si.name)
+		pe.reference_no = "1"
+		pe.reference_date = nowdate()
+		pe.submit()
+
+		si.reload()
+		self.assertEqual(si.outstanding_amount, 0)
+		self.assertEqual(si.status, "Paid")
+
 	def test_gle_made_by_asset_sale(self):
 		date = nowdate()
 		purchase_date = add_months(get_first_day(date), -2)
@@ -1024,7 +1056,7 @@ class TestAsset(AssetSetup):
 	def test_partial_asset_sale(self):
 		date = nowdate()
 		purchase_date = add_months(get_first_day(date), -2)
-		depreciation_start_date = add_months(get_last_day(date), -2)
+		depreciation_start_date = get_last_day(add_months(date, -2))
 
 		# create an asset
 		asset = create_asset(
@@ -1077,7 +1109,7 @@ class TestAsset(AssetSetup):
 	def test_asset_splitting_for_non_existing_asset(self):
 		date = nowdate()
 		purchase_date = add_months(get_first_day(date), -2)
-		depreciation_start_date = add_months(get_last_day(date), -2)
+		depreciation_start_date = get_last_day(add_months(date, -2))
 
 		asset_qty = 10
 		asset_rate = 100000.0
@@ -1349,6 +1381,41 @@ class TestAsset(AssetSetup):
 		self.assertEqual(asset.opening_accumulated_depreciation, 0)
 		self.assertEqual(asset.value_after_depreciation, 100000)
 
+	def test_asset_category_with_other_company_accounts_is_usable(self):
+		from erpnext.assets.doctype.asset.asset import get_item_details
+
+		category = create_shared_asset_category()
+		item = create_fixed_asset_item("_Test Shared Category Asset", asset_category=category)
+
+		accounts_user = make_company_fenced_user("asset-au@example.com", ["Accounts User"], "_Test Company")
+		with as_user(accounts_user):
+			self.assertEqual(len(get_item_details(item.name, category, 1000)), 1)
+
+		category_fenced_user = make_fenced_user(
+			"asset-category-au@example.com", ["Accounts User"], [("Asset Category", "Computers")]
+		)
+		stock_user = make_fenced_user("asset-stock-user@example.com", ["Stock User"])
+		for user in (category_fenced_user, stock_user):
+			with as_user(user):
+				self.assertRaises(frappe.PermissionError, get_item_details, item.name, category, 1000)
+
+		# saving an asset checks the category the item fills in, as the API does
+		for user, allowed in ((accounts_user, True), (category_fenced_user, False)):
+			asset = create_asset(item_code=item.name, do_not_save=1)
+			asset.asset_category = None
+			with as_user(user):
+				if allowed:
+					asset.insert()
+				else:
+					self.assertRaises(frappe.PermissionError, asset.insert)
+
+		# a Purchase Receipt auto-creating the asset fills its finance books this way
+		asset = frappe.new_doc("Asset")
+		asset.update({"item_code": item.name, "asset_category": category, "net_purchase_amount": 1000})
+		with as_user(stock_user):
+			asset.set_missing_values()
+		self.assertEqual(len(asset.finance_books), 1)
+
 	def test_asset_mappers_need_asset_read_permission(self):
 		from erpnext.assets.doctype.asset.asset import make_journal_entry
 		from erpnext.assets.doctype.asset.depreciation import get_value_after_depreciation_on_disposal_date
@@ -1609,6 +1676,24 @@ class TestDepreciationMethods(AssetSetup):
 
 		self.assertEqual(schedules, expected_schedules)
 
+		mid_month_asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date="2030-01-20",
+			purchase_date="2030-01-20",
+			asset_type="Existing Asset",
+			net_purchase_amount=14000,
+			purchase_amount=14000,
+			opening_number_of_booked_depreciations=11,
+			opening_accumulated_depreciation=11000,
+			depreciation_start_date="2030-12-15",
+			total_number_of_depreciations=14,
+			frequency_of_depreciation=1,
+		)
+
+		schedules = get_depr_schedule(mid_month_asset.name, "Draft")
+		self.assertEqual(cstr(schedules[0].schedule_date), "2030-12-15")
+		self.assertEqual(flt(schedules[-1].accumulated_depreciation_amount, 2), 14000.0)
+
 	def test_schedule_for_double_declining_method(self):
 		asset = create_asset(
 			calculate_depreciation=1,
@@ -1687,6 +1772,31 @@ class TestDepreciationMethods(AssetSetup):
 				flt(d.accumulated_depreciation_amount, 2),
 			]
 			for d in get_depr_schedule(asset.name, "Draft")
+		]
+
+		self.assertEqual(schedules, expected_schedules)
+
+		mid_month_asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date="2030-01-01",
+			purchase_date="2030-01-01",
+			net_purchase_amount=93000,
+			purchase_amount=93000,
+			depreciation_start_date="2030-01-15",
+			total_number_of_depreciations=3,
+			frequency_of_depreciation=1,
+		)
+
+		expected_schedules = [
+			["2030-01-15", 15000.0, 15000.0],
+			["2030-02-15", 31000.0, 46000.0],
+			["2030-03-15", 31000.0, 77000.0],
+			["2030-04-01", 16000.0, 93000.0],
+		]
+
+		schedules = [
+			[cstr(d.schedule_date), flt(d.depreciation_amount, 2), flt(d.accumulated_depreciation_amount, 2)]
+			for d in get_depr_schedule(mid_month_asset.name, "Draft")
 		]
 
 		self.assertEqual(schedules, expected_schedules)
@@ -2055,7 +2165,7 @@ class TestDepreciationBasics(AssetSetup):
 
 		self.assertRaises(frappe.ValidationError, asset.save)
 
-	def test_depreciation_start_date_is_before_available_for_use_date(self):
+	def test_depreciation_start_date_against_available_for_use_date(self):
 		asset = create_asset(
 			item_code="Macbook Pro",
 			calculate_depreciation=1,
@@ -2067,6 +2177,13 @@ class TestDepreciationBasics(AssetSetup):
 		)
 
 		self.assertRaises(frappe.ValidationError, asset.save)
+
+		# more than one period after it would stretch the asset's life
+		asset.finance_books[0].depreciation_start_date = "2021-06-30"
+		self.assertRaises(frappe.ValidationError, asset.save)
+
+		asset.finance_books[0].depreciation_start_date = "2020-12-31"
+		asset.save()
 
 	def test_finance_books_are_present_if_calculate_depreciation_is_enabled(self):
 		asset = create_asset(item_code="Macbook Pro", do_not_save=1)
@@ -2462,8 +2579,8 @@ class TestDepreciationBasics(AssetSetup):
 		asset = create_asset(
 			item_code="Macbook Pro",
 			calculate_depreciation=1,
-			purchase_date="2020-01-30",
-			available_for_use_date="2020-01-30",
+			purchase_date="2020-03-01",
+			available_for_use_date="2020-03-01",
 			depreciation_start_date="2020-12-31",
 			frequency_of_depreciation=10,
 			total_number_of_depreciations=3,
@@ -2909,6 +3026,30 @@ def create_asset_category(enable_cwip=1):
 	)
 
 	asset_category.insert()
+
+
+def create_shared_asset_category():
+	category = "_Test Shared Asset Category"
+	if frappe.db.exists("Asset Category", category):
+		return category
+
+	asset_category = frappe.new_doc("Asset Category")
+	asset_category.asset_category_name = category
+	for company, account in (
+		("_Test Company", "_Test Fixed Asset - _TC"),
+		("_Test Company with perpetual inventory", "_Test Fixed Asset - TCP1"),
+	):
+		asset_category.append("accounts", {"company_name": company, "fixed_asset_account": account})
+	asset_category.append(
+		"finance_books",
+		{
+			"depreciation_method": "Straight Line",
+			"total_number_of_depreciations": 3,
+			"frequency_of_depreciation": 12,
+		},
+	)
+	asset_category.insert()
+	return category
 
 
 def create_fixed_asset_item(item_code=None, auto_create_assets=1, is_grouped_asset=0, asset_category=None):

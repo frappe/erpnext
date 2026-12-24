@@ -650,9 +650,20 @@ def validate_warehouse_company(warehouse, company):
 		)
 
 
-def is_group_warehouse(warehouse):
-	if frappe.db.get_value("Warehouse", warehouse, "is_group", cache=True):
-		frappe.throw(_("Group node warehouse is not allowed to select for transactions"))
+def is_group_warehouse(warehouse, item_code=None):
+	if not frappe.db.get_value("Warehouse", warehouse, "is_group", cache=True):
+		return
+
+	if item_code:
+		message = _(
+			"Warehouse {0} of item {1} is a group warehouse. Select a warehouse that is not a group."
+		).format(frappe.bold(warehouse), frappe.bold(item_code))
+	else:
+		message = _("Warehouse {0} is a group warehouse. Select a warehouse that is not a group.").format(
+			frappe.bold(warehouse)
+		)
+
+	frappe.throw(message, title=_("Group Warehouse"))
 
 
 def validate_disabled_warehouse(warehouse):
@@ -734,10 +745,12 @@ def add_additional_uom_columns(columns, result, include_uom, conversion_factors)
 
 	for row_idx, row in enumerate(result):
 		for convertible_col, data in convertible_column_map.items():
-			conversion_factor = conversion_factors.get(row.get("item_code")) or 1.0
+			conversion_factor = conversion_factors.get(row.get("item_code"))
 			for_type = data.for_type
 			value_before_conversion = row.get(convertible_col)
-			if for_type == "rate":
+			if not conversion_factor:
+				row[data.converted_col] = None
+			elif for_type == "rate":
 				row[data.converted_col] = flt(value_before_conversion) * conversion_factor
 			else:
 				row[data.converted_col] = flt(value_before_conversion) / conversion_factor

@@ -4,6 +4,7 @@
 
 import frappe
 from frappe import qb
+from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, add_years, cint, flt, getdate, nowdate, today
 from frappe.utils.data import getdate as convert_to_date
 
@@ -16,6 +17,7 @@ from erpnext.accounts.party import get_party_account
 from erpnext.accounts.utils import get_fiscal_year
 from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
+from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 from erpnext.setup.doctype.employee.test_employee import make_employee
 from erpnext.stock.doctype.item.test_item import create_item
 from erpnext.tests.utils import ERPNextTestSuite
@@ -1259,6 +1261,116 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		self.assertEqual(len(pr.payments), 1)
 		self.assertEqual(pr.payments[0].amount, amount)
 		self.assertEqual(pr.payments[0].currency, "USD")
+
+	def test_exchange_gain_for_order_advance_and_unallocated_payment_on_one_invoice(self):
+		so = make_sales_order(customer=self.customer_usd, currency="USD", qty=1, rate=200, do_not_save=True)
+		so.conversion_rate = 85
+		so.save().submit()
+
+		pay = self.create_payment_entry(amount=200, customer=self.customer_usd)
+		pay.paid_from = self.debtors_usd
+		pay.paid_from_account_currency = "USD"
+		pay.source_exchange_rate = 85
+		pay.received_amount = 17000
+		pay.append(
+			"references",
+			{"reference_doctype": "Sales Order", "reference_name": so.name, "allocated_amount": 100},
+		)
+		pay.save().submit()
+
+		si = self.create_sales_invoice(qty=1, rate=200, do_not_save=True, do_not_submit=True)
+		si.customer = self.customer_usd
+		si.currency = "USD"
+		si.conversion_rate = 80
+		si.debit_to = self.debtors_usd
+		si.save().submit()
+
+		pr = self.create_payment_reconciliation()
+		pr.party = self.customer_usd
+		pr.receivable_payable_account = self.debtors_usd
+		# the order advance first, then the unallocated part of the same payment
+		for is_order_advance in (True, False):
+			pr.get_unreconciled_entries()
+			payments = [p.as_dict() for p in pr.payments if bool(p.reference_row) == is_order_advance]
+			invoices = [x.as_dict() for x in pr.invoices if x.invoice_number == si.name]
+			pr.allocate_entries(frappe._dict({"payments": payments, "invoices": invoices}))
+			pr.reconcile()
+
+		ple = frappe.qb.DocType("Payment Ledger Entry")
+		balance = (
+			frappe.qb.from_(ple)
+			.select(Sum(ple.amount), Sum(ple.amount_in_account_currency))
+			.where(
+				(ple.delinked == 0)
+				& (ple.against_voucher_type == "Sales Invoice")
+				& (ple.against_voucher_no == si.name)
+			)
+		).run()[0]
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount"), 0)
+		self.assertEqual([flt(x) for x in balance], [0, 0])
+
+	def test_exchange_gain_of_booked_invoice_row_not_rebooked_after_order_advance_reconciliation(self):
+		so = make_sales_order(customer=self.customer_usd, currency="USD", qty=1, rate=100, do_not_save=True)
+		so.conversion_rate = 85
+		so.save().submit()
+
+		invoices = []
+		for _i in range(2):
+			si = self.create_sales_invoice(qty=1, rate=100, do_not_save=True, do_not_submit=True)
+			si.customer = self.customer_usd
+			si.currency = "USD"
+			si.conversion_rate = 80
+			si.debit_to = self.debtors_usd
+			invoices.append(si.save().submit().name)
+
+		# the order row comes before the invoice row, whose gain is booked on submit
+		pay = self.create_payment_entry(amount=200, customer=self.customer_usd)
+		pay.paid_from = self.debtors_usd
+		pay.paid_from_account_currency = "USD"
+		pay.source_exchange_rate = 85
+		pay.received_amount = 17000
+		pay.append(
+			"references",
+			{"reference_doctype": "Sales Order", "reference_name": so.name, "allocated_amount": 100},
+		)
+		pay.append(
+			"references",
+			{"reference_doctype": "Sales Invoice", "reference_name": invoices[0], "allocated_amount": 100},
+		)
+		pay.save().submit()
+
+		pr = self.create_payment_reconciliation()
+		pr.party = self.customer_usd
+		pr.receivable_payable_account = self.debtors_usd
+		pr.get_unreconciled_entries()
+		payments = [p.as_dict() for p in pr.payments if p.reference_row]
+		pr.allocate_entries(
+			frappe._dict(
+				{
+					"payments": payments,
+					"invoices": [x.as_dict() for x in pr.invoices if x.invoice_number == invoices[1]],
+				}
+			)
+		)
+		pr.reconcile()
+
+		pay.reload()
+		self.assertEqual(
+			[(row.idx, row.reference_name) for row in pay.references],
+			[(2, invoices[0]), (3, invoices[1])],
+		)
+		for invoice in invoices:
+			gain_journals = frappe.get_all(
+				"Journal Entry",
+				filters=[
+					["voucher_type", "=", "Exchange Gain Or Loss"],
+					["docstatus", "=", 1],
+					["Journal Entry Account", "reference_name", "=", invoice],
+				],
+				pluck="name",
+				distinct=True,
+			)
+			self.assertEqual(len(gain_journals), 1)
 
 	def test_difference_amount_via_journal_entry(self):
 		# Make Sale Invoice
@@ -3038,6 +3150,56 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			fields=["debit", "credit"],
 		)
 		self.assertEqual(flt(sum(row.debit - row.credit for row in party_gl_entries)), 0)
+
+	def test_foreign_currency_reverse_payment_entry_at_same_rate_has_no_gain_loss(self):
+		amount, rate = 100, 90
+		self.supplier = "_Test Supplier USD"
+		for is_customer, party, party_account in (
+			(False, self.supplier, self.creditors_usd),
+			(True, self.customer_usd, self.debtors_usd),
+		):
+			payment_type = "Receive" if is_customer else "Pay"
+			entries = []
+			for ptype in (payment_type, "Pay" if payment_type == "Receive" else "Receive"):
+				pe = self.create_payment_entry(amount=amount, posting_date=nowdate())
+				pe.update(
+					{
+						"payment_type": ptype,
+						"party_type": "Customer" if is_customer else "Supplier",
+						"party": party,
+						"paid_from": party_account if ptype == "Receive" else self.cash,
+						"paid_to": self.cash if ptype == "Receive" else party_account,
+						"paid_from_account_currency": "USD" if ptype == "Receive" else "INR",
+						"paid_to_account_currency": "INR" if ptype == "Receive" else "USD",
+						"source_exchange_rate": rate if ptype == "Receive" else 1,
+						"target_exchange_rate": 1 if ptype == "Receive" else rate,
+						"paid_amount": amount if ptype == "Receive" else amount * rate,
+						"received_amount": amount * rate if ptype == "Receive" else amount,
+					}
+				)
+				entries.append(pe.save().submit())
+			payment, reverse_payment = entries
+
+			pr = self.create_payment_reconciliation(party_is_customer=is_customer)
+			pr.party = party
+			pr.receivable_payable_account = party_account
+			pr.get_unreconciled_entries()
+			invoices = [row.as_dict() for row in pr.invoices if row.invoice_number == reverse_payment.name]
+			payments = [row.as_dict() for row in pr.payments if row.reference_name == payment.name]
+			pr.allocate_entries(frappe._dict({"invoices": invoices, "payments": payments}))
+			self.assertEqual(flt(pr.allocation[0].difference_amount), 0)
+			pr.reconcile()
+
+			payment.reload()
+			reference = next(row for row in payment.references if row.reference_name == reverse_payment.name)
+			self.assertEqual(reference.exchange_rate, rate)
+			self.assertEqual(reference.exchange_gain_loss, 0)
+			self.assertFalse(
+				frappe.db.exists(
+					"Journal Entry Account",
+					{"reference_name": payment.name, "docstatus": 1},
+				)
+			)
 
 	def test_foreign_currency_reverse_journal_entry_against_journal_entry_for_customer(self):
 		transaction_date = nowdate()

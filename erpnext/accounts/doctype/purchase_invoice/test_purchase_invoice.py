@@ -494,6 +494,18 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		)
 		self.assertEqual(actual_qty, -5)
 
+	def test_partial_debit_note_against_a_receipt_sets_received_qty_from_its_qty(self):
+		pr = make_purchase_receipt(qty=60, rate=4)
+		pi = create_purchase_invoice_from_receipt(pr.name)
+		pi.submit()
+
+		debit_note = make_return_doc(pi.doctype, pi.name)
+		debit_note.items[0].qty = -10
+		debit_note.submit()
+
+		self.assertEqual(debit_note.items[0].received_qty, -10)
+		self.assertEqual(debit_note.per_received, 100)
+
 	def test_settled_purchase_invoice_cannot_be_held(self):
 		pi = make_purchase_invoice()
 
@@ -1318,6 +1330,37 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			self.assertEqual(expected_gl_entries[gle.account][0], gle.account)
 			self.assertEqual(expected_gl_entries[gle.account][1], gle.debit)
 			self.assertEqual(expected_gl_entries[gle.account][2], gle.credit)
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"allow_multi_currency_invoices_against_single_party_account": 1}
+	)
+	def test_is_paid_default_paid_amount_is_in_invoice_currency(self):
+		# qty -1 is a standalone debit note, refunded in cash
+		for currency, conversion_rate in (("INR", 1), ("USD", 83)):
+			for qty in (1, -1):
+				pi = make_purchase_invoice(
+					currency=currency,
+					conversion_rate=conversion_rate,
+					qty=qty,
+					rate=100,
+					is_return=qty < 0,
+					do_not_save=True,
+				)
+				pi.credit_to = "Creditors - _TC"
+				pi.disable_rounded_total = 1
+				pi.is_paid = 1
+				pi.mode_of_payment = "Cash"
+				pi.cash_bank_account = "Cash - _TC"
+				pi.insert()
+
+				self.assertEqual(pi.paid_amount, 100 * qty)
+				self.assertEqual(pi.base_paid_amount, 100 * qty * conversion_rate)
+				self.assertEqual(pi.outstanding_amount, 0)
+
+				pi.submit()
+				pi.reload()
+				self.assertEqual(pi.outstanding_amount, 0)
+				self.assertEqual(pi.status, "Paid" if qty > 0 else "Return")
 
 	def test_purchase_invoice_for_is_paid_and_update_stock_gl_entry_with_perpetual_inventory(self):
 		pi = make_purchase_invoice(
@@ -2761,6 +2804,24 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(pi.outstanding_amount, 500)
 
 		set_advance_flag(company="_Test Company", flag=0, default_account="")
+
+	def test_auto_allocated_advance_leaves_room_for_write_off(self):
+		from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
+
+		supplier = create_supplier().name
+		create_payment_entry(party=supplier, paid_amount=100, save=True, submit=True)
+
+		pi = make_purchase_invoice(supplier=supplier, rate=100, qty=1, do_not_save=True)
+		pi.disable_rounded_total = 1
+		pi.write_off_amount = 10
+		pi.write_off_account = "_Test Write Off - _TC"
+		pi.write_off_cost_center = "_Test Cost Center - _TC"
+		pi.allocate_advances_automatically = 1
+		pi.save()
+		pi.submit()
+
+		self.assertEqual(pi.total_advance, 90)
+		self.assertEqual(pi.outstanding_amount, 0)
 
 	def test_gl_entries_for_standalone_debit_note(self):
 		from erpnext.stock.doctype.item.test_item import make_item
@@ -4901,6 +4962,34 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		extra_invoice = frappe.copy_doc(pi)
 		extra_invoice.items[0].qty = 20
 		self.assertRaisesRegex(frappe.ValidationError, "Cannot overbill", extra_invoice.submit)
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"over_billing_allowance": 0})
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "bill_for_rejected_quantity_in_purchase_invoice": 0}
+	)
+	def test_non_updating_debit_note_capped_by_purchase_return(self):
+		pr = make_purchase_receipt(qty=10, rate=100)
+		purchase_return = make_purchase_receipt(qty=-2, rate=100, is_return=1, return_against=pr.name)
+		debit_note = create_purchase_invoice_from_receipt(purchase_return.name)
+		debit_note.update_billed_amount_in_purchase_receipt = 0
+
+		debit_note.items[0].qty = -3
+		self.assert_overbilled_in_both_billing_modes(debit_note)
+
+		debit_note.items[0].qty = -2
+		debit_note.submit()
+
+		debit_note.items[0].qty = -1
+		self.assert_overbilled_in_both_billing_modes(debit_note)
+
+	def assert_overbilled_in_both_billing_modes(self, invoice):
+		for qty_billing in (0, 1):
+			with self.change_settings(
+				"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": qty_billing}
+			):
+				self.assertRaisesRegex(
+					frappe.ValidationError, "Cannot overbill", frappe.copy_doc(invoice).submit
+				)
 
 	@ERPNextTestSuite.change_settings("Accounts Settings", {"over_billing_allowance": 0})
 	@ERPNextTestSuite.change_settings(

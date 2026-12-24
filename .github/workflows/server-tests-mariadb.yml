@@ -4,8 +4,8 @@ on:
   repository_dispatch:
     types: [frappe-framework-change]
   pull_request:
-    # 'labeled' so adding the 'run CI' label to an open PR triggers a run.
-    types: [opened, reopened, synchronize, labeled]
+    types: [opened, reopened, synchronize]
+  workflow_call:
   workflow_dispatch:
     inputs:
       user:
@@ -24,7 +24,7 @@ permissions:
   packages: read
 
 concurrency:
-  group: server-mariadb-develop-${{ github.event_name }}-${{ github.event.number || github.event_name == 'workflow_dispatch' && github.run_id || '' }}${{ github.event.action == 'labeled' && github.event.label.name != 'run CI' && format('-{0}', github.run_id) || '' }}
+  group: server-mariadb-develop-${{ github.event_name }}-${{ github.event.number || github.event_name == 'workflow_dispatch' && github.run_id || '' }}
   cancel-in-progress: true
 
 # Shared across both jobs. Both run in the SAME CI image so the bench lives at the identical
@@ -34,7 +34,6 @@ env:
   TZ: 'Asia/Kolkata'
   DEBIAN_FRONTEND: noninteractive
   NODE_ENV: "production"
-  WITH_COVERAGE: ${{ github.event_name != 'pull_request' }}
   ERPNEXT_CI_USER: ci
   PIP_CACHE_DIR: /home/ci/.cache/pip
   npm_config_cache: /home/ci/.cache/npm
@@ -49,8 +48,7 @@ jobs:
   setup:
     name: Build & reinstall (setup)
     if: >-
-      (github.event.action != 'labeled' || github.event.label.name == 'run CI')
-      && (github.event_name != 'pull_request'
+      (github.event_name != 'pull_request'
       || contains(github.event.pull_request.labels.*.name, 'run CI')
       || (github.event.pull_request.user.login == 'mergify[bot]' && startsWith(github.head_ref, 'mergify/merge-queue/'))
       || (startsWith(github.base_ref, 'version-') && !endsWith(github.base_ref, '-hotfix')))
@@ -73,7 +71,7 @@ jobs:
         shell: bash
     steps:
       - name: Clone
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Check for valid Python & Merge Conflicts
         run: |
@@ -198,12 +196,9 @@ jobs:
         run: |
           su -m "${ERPNEXT_CI_USER:-frappe}" -s /bin/bash <<'EOF'
           cd ~/frappe-bench/
-          coverage_flag=""
-          if [ "$WITH_COVERAGE" = "true" ]; then coverage_flag="--with-coverage"; fi
           bench --site test_site run-parallel-tests --lightmode --app erpnext \
             --total-builds ${{ strategy.job-total }} \
-            --build-number ${{ matrix.container }} \
-            $coverage_flag
+            --build-number ${{ matrix.container }}
           EOF
         env:
           TYPE: server
@@ -211,30 +206,3 @@ jobs:
       - name: Show bench output
         if: ${{ always() }}
         run: cat ~/frappe-bench/bench_start.log || true
-
-      - name: Upload coverage data
-        if: ${{ env.WITH_COVERAGE == 'true' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-${{ matrix.container }}
-          path: /home/ci/frappe-bench/sites/coverage.xml
-
-  coverage:
-    name: Coverage Wrap Up
-    needs: [test]
-    if: ${{ github.event_name != 'pull_request' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Clone
-        uses: actions/checkout@v6
-
-      - name: Download artifacts
-        uses: actions/download-artifact@v4
-
-      - name: Upload coverage data
-        uses: codecov/codecov-action@v4
-        with:
-          name: MariaDB
-          token: ${{ secrets.CODECOV_TOKEN }}
-          fail_ci_if_error: true
-          verbose: true

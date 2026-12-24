@@ -165,6 +165,7 @@ frappe.ui.form.on("Work Order", {
 					frm: frm,
 					child_docname: "required_items",
 					warehouse_field: "source_warehouse",
+					available_qty_field: "available_qty_at_source_warehouse",
 					child_doctype: "Work Order Item",
 					original_item_field: "original_item",
 					condition: (d) => {
@@ -657,6 +658,14 @@ frappe.ui.form.on("Work Order", {
 	},
 
 	bom_no: function (frm) {
+		// a new BOM brings its own default source warehouse
+		if (!frm.doc.subcontracting_inward_order) {
+			frm.doc.source_warehouse = "";
+		}
+		frm.trigger("get_items_and_operations_from_bom");
+	},
+
+	get_items_and_operations_from_bom: function (frm) {
 		return frm.call({
 			doc: frm.doc,
 			method: "get_items_and_operations_from_bom",
@@ -673,12 +682,12 @@ frappe.ui.form.on("Work Order", {
 
 	use_multi_level_bom: function (frm) {
 		if (frm.doc.bom_no) {
-			frm.trigger("bom_no");
+			frm.trigger("get_items_and_operations_from_bom");
 		}
 	},
 
 	qty: function (frm) {
-		frm.trigger("bom_no");
+		frm.trigger("get_items_and_operations_from_bom");
 	},
 
 	before_submit: function (frm) {
@@ -751,6 +760,9 @@ frappe.ui.form.on("Work Order Item", {
 							allow_alternative_item: r.message.allow_alternative_item,
 							include_item_in_manufacturing: r.message.include_item_in_manufacturing,
 						});
+						// warehouse may be unchanged, so its qty is not refreshed by set_value
+						frm.script_manager.trigger("source_warehouse", cdt, cdn);
+						frm.refresh_field("required_items");
 					}
 				},
 			});
@@ -1099,6 +1111,7 @@ erpnext.work_order = {
 	},
 
 	get_max_requestable_qty: (frm) => {
+		const target_ratio = erpnext.work_order.get_target_qty(frm) / flt(frm.doc.qty);
 		const required = {};
 		const covered = {};
 		(frm.doc.required_items || []).forEach((row) => {
@@ -1112,7 +1125,7 @@ erpnext.work_order = {
 		let max_fraction = 0;
 		Object.keys(required).forEach((item_code) => {
 			if (required[item_code] <= 0) return;
-			const pending = required[item_code] - covered[item_code];
+			const pending = required[item_code] * target_ratio - covered[item_code];
 			max_fraction = Math.max(max_fraction, pending / required[item_code]);
 		});
 		// round up, so a pending qty below the qty precision is still requestable;

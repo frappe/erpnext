@@ -749,6 +749,8 @@ def update_packed_item_price_data(pi_row, item_data, doc):
 			"price_list": doc.get("selling_price_list"),
 			"currency": doc.get("currency"),
 			"conversion_rate": doc.get("conversion_rate"),
+			"price_list_currency": doc.get("price_list_currency"),
+			"plc_conversion_rate": doc.get("plc_conversion_rate"),
 		}
 	)
 	if not ctx.transaction_date:
@@ -825,3 +827,29 @@ def get_items_from_product_bundle(row):
 		items.append(get_item_details(row))
 
 	return items
+
+
+def get_delivered_qty_of_packed_items(packed_items: list[str]) -> dict[str, float]:
+	"""Delivered qty per Sales Order Packed Item: its share of the bundle row's delivered qty."""
+	packed_item = frappe.qb.DocType("Packed Item")
+	so_item = frappe.qb.DocType("Sales Order Item")
+	rows = (
+		frappe.qb.from_(packed_item)
+		.join(so_item)
+		.on(so_item.name == packed_item.parent_detail_docname)
+		.select(
+			packed_item.name,
+			packed_item.qty,
+			so_item.stock_qty,
+			so_item.delivered_qty,
+			so_item.conversion_factor,
+		)
+		.where(packed_item.name.isin(packed_items))
+	).run(as_dict=True)
+	return {
+		row.name: flt(row.delivered_qty)
+		* flt(row.conversion_factor)
+		* flt(row.qty)
+		/ (flt(row.stock_qty) or 1)
+		for row in rows
+	}

@@ -11,39 +11,48 @@ jobs:
   release:
     name: Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      published: ${{ steps.release.outputs.published }}
     concurrency:
       group: release-${{ github.ref_name }}
     steps:
       - name: Checkout Entire Repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 20
       - name: Setup dependencies
-        run: |
-          npm install @semantic-release/git @semantic-release/exec --no-save
-      - name: Get Frappe Release Bot token
+        run: npm ci --ignore-scripts --prefix .github/release
+      - name: Get ERPNext Release Bot token
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.FRAPPE_BOT_CLIENT_ID }}
-          private-key: ${{ secrets.FRAPPE_BOT_PRIVATE_KEY }}
+          client-id: ${{ vars.ERPNEXT_BOT_CLIENT_ID }}
           permission-contents: write
           permission-issues: write
           permission-pull-requests: write
       - name: Create Release
+        id: release
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
-          GIT_AUTHOR_NAME: "frappe-release-bot[bot]"
-          GIT_AUTHOR_EMAIL: "346168705+frappe-release-bot[bot]@users.noreply.github.com"
-          GIT_COMMITTER_NAME: "frappe-release-bot[bot]"
-          GIT_COMMITTER_EMAIL: "346168705+frappe-release-bot[bot]@users.noreply.github.com"
-        run: npx semantic-release
+          GIT_AUTHOR_NAME: "erpnext-release-bot[bot]"
+          GIT_AUTHOR_EMAIL: "373053313+erpnext-release-bot[bot]@users.noreply.github.com"
+          GIT_COMMITTER_NAME: "erpnext-release-bot[bot]"
+          GIT_COMMITTER_EMAIL: "373053313+erpnext-release-bot[bot]@users.noreply.github.com"
+        run: |
+          last_tag() { git describe --tags --abbrev=0 --match 'v*'; }
+          before=$(last_tag)
+          .github/release/node_modules/.bin/semantic-release
+          # The run started by the bump commit makes no new tag, so it does not start a second Docker build
+          if [ "$(last_tag)" != "$before" ]; then echo "published=true" >> "$GITHUB_OUTPUT"; fi
       - name: Comment on released pull requests
         continue-on-error: true
         env:
@@ -64,3 +73,24 @@ jobs:
                 gh api "repos/$GITHUB_REPOSITORY/issues/$pr/labels" -f "labels[]=released" > /dev/null
                 sleep 2
               done
+
+  docker:
+    name: Start Docker build
+    needs: release
+    if: needs.release.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - name: Get ERPNext Release Bot token for frappe_docker
+        id: docker-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.ERPNEXT_BOT_CLIENT_ID }}
+          owner: frappe
+          repositories: frappe_docker
+          permission-actions: write
+      - name: Start Docker build
+        env:
+          GH_TOKEN: ${{ steps.docker-token.outputs.token }}
+        run: gh workflow run build_stable.yml --repo frappe/frappe_docker --ref main

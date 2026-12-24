@@ -236,6 +236,18 @@ class SubcontractingReceipt(SubcontractingController):
 		# last so auto-populated supplied-item dimensions (set_supplied_items_inventory_dimensions)
 		# are already in place.
 		self.validate_inventory_dimension_mandatory()
+		self.validate_putaway_capacity()
+
+	def get_stock_movements(self) -> list[tuple]:
+		"""(item, warehouse, stock qty) of each move the rows make, negative when stock goes out."""
+		movements = [
+			(row.rm_item_code, self.supplier_warehouse, -flt(row.consumed_qty)) for row in self.supplied_items
+		]
+		for row in self.items:
+			for warehouse, qty in ((row.warehouse, row.qty), (row.rejected_warehouse, row.rejected_qty)):
+				movements.append((row.item_code, warehouse, flt(qty) * flt(row.conversion_factor)))
+
+		return movements
 
 	def validate_purchase_orders_share_terms(self):
 		if not can_combine_purchase_orders(purchase_orders := get_purchase_orders(self)):
@@ -348,6 +360,9 @@ class SubcontractingReceipt(SubcontractingController):
 		self.create_raw_materials_supplied_or_received()
 
 	def validate_closed_subcontracting_order(self):
+		if self.is_return:
+			return
+
 		self.check_for_on_hold_or_closed_status("Subcontracting Order", "subcontracting_order")
 
 	def update_production_plan_received_qty(self):

@@ -233,6 +233,7 @@ class ReceivablePayableReport:
 			"outstanding",
 			*[f"range{i}" for i in [0, *self.range_numbers]],
 			"future_amount",
+			"draft_payment_amount",
 			"remaining_balance",
 		]
 
@@ -681,12 +682,18 @@ class ReceivablePayableReport:
 	def get_future_payments(self):
 		if self.filters.show_future_payments:
 			self.future_payments = frappe._dict()
-			future_payments = list(self.get_future_payments_from_payment_entry())
-			future_payments += list(self.get_future_payments_from_journal_entry())
-			if future_payments:
-				for d in future_payments:
-					if d.future_amount and d.invoice_no:
-						self.future_payments.setdefault((d.invoice_no, d.party), []).append(d)
+			self.draft_payments = frappe._dict()
+			payments = list(self.get_future_payments_from_payment_entry())
+			payments += list(self.get_future_payments_from_journal_entry())
+			for d in payments:
+				if d.future_amount and d.invoice_no:
+					payment_map = self.future_payments if d.docstatus == 1 else self.draft_payments
+					payment_map.setdefault((d.invoice_no, d.party), []).append(d)
+
+	def get_future_or_draft_condition(self, doctype):
+		return ((doctype.docstatus == 1) & (doctype.posting_date > self.filters.report_date)) | (
+			doctype.docstatus == 0
+		)
 
 	def get_future_payments_from_payment_entry(self):
 		pe = frappe.qb.DocType("Payment Entry")
@@ -701,6 +708,7 @@ class ReceivablePayableReport:
 				(pe_ref.reference_name).as_("invoice_no"),
 				pe.party,
 				pe.party_type,
+				pe.docstatus,
 				(pe.posting_date).as_("future_date"),
 				(pe_ref.allocated_amount).as_("future_amount"),
 				(pe.reference_no).as_("future_ref"),
@@ -710,11 +718,7 @@ class ReceivablePayableReport:
 					pe.target_exchange_rate * pe_ref.allocated_amount,
 				).as_("future_amount_in_base_currency"),
 			)
-			.where(
-				(pe.docstatus == 1)
-				& (pe.posting_date > self.filters.report_date)
-				& (pe.party_type.isin(self.party_type))
-			)
+			.where(self.get_future_or_draft_condition(pe) & (pe.party_type.isin(self.party_type)))
 		).run(as_dict=True)
 
 	def get_future_payments_from_journal_entry(self):
@@ -728,12 +732,12 @@ class ReceivablePayableReport:
 				jea.reference_name.as_("invoice_no"),
 				jea.party,
 				jea.party_type,
+				je.docstatus,
 				je.posting_date.as_("future_date"),
 				je.cheque_no.as_("future_ref"),
 			)
 			.where(
-				(je.docstatus == 1)
-				& (je.posting_date > self.filters.report_date)
+				self.get_future_or_draft_condition(je)
 				& (jea.party_type.isin(self.party_type))
 				& (jea.reference_name.isnotnull())
 				& (jea.reference_name != "")
@@ -765,6 +769,16 @@ class ReceivablePayableReport:
 				).as_("future_amount")
 			)
 
+		group_by = (
+			je.name,
+			jea.reference_name,
+			jea.party,
+			jea.party_type,
+			je.docstatus,
+			je.posting_date,
+			je.cheque_no,
+		)
+		query = query.groupby(*group_by).orderby(*group_by)
 		query = query.having(qb.Field("future_amount") > 0)
 		return query.run(as_dict=True)
 
@@ -775,26 +789,28 @@ class ReceivablePayableReport:
 		if not self.filters.show_future_payments:
 			return
 
-		row.remaining_balance = row.outstanding
-		row.future_amount = 0.0
-		for future in self.future_payments.get((row.voucher_no, row.party), []):
-			if self.filters.in_party_currency:
-				future_amount_field = "future_amount"
-			else:
-				future_amount_field = "future_amount_in_base_currency"
+		future_payments = self.future_payments.get((row.voucher_no, row.party), [])
+		row.future_amount, row.future_ref = self.allocate_payments(future_payments, row.outstanding)
+		draft_payments = self.draft_payments.get((row.voucher_no, row.party), [])
+		row.draft_payment_amount, row.draft_payment_ref = self.allocate_payments(
+			draft_payments, row.outstanding - row.future_amount
+		)
+		row.remaining_balance = row.outstanding - row.future_amount - row.draft_payment_amount
 
-			if row.remaining_balance != 0 and future.get(future_amount_field):
-				amount = min(future.get(future_amount_field), row.remaining_balance)
-				row.future_amount += amount
-				future[future_amount_field] -= amount
-				row.remaining_balance = row.outstanding - row.future_amount
+	def allocate_payments(self, payments, balance):
+		amount_field = "future_amount" if self.filters.in_party_currency else "future_amount_in_base_currency"
+		allocated = 0.0
+		references = []
+		for payment in payments:
+			remaining = balance - allocated
+			if remaining and payment.get(amount_field):
+				limit = min if remaining > 0 else max
+				amount = limit(payment.get(amount_field), remaining)
+				allocated += amount
+				payment[amount_field] -= amount
+				references.append(cstr(payment.future_ref) + "/" + cstr(payment.future_date))
 
-				row.setdefault("future_ref", []).append(
-					cstr(future.future_ref) + "/" + cstr(future.future_date)
-				)
-
-		if row.future_ref:
-			row.future_ref = ", ".join(row.future_ref)
+		return allocated, ", ".join(references) or None
 
 	def get_return_entries(self):
 		doctype = "Sales Invoice" if self.account_type == "Receivable" else "Purchase Invoice"
@@ -1279,6 +1295,10 @@ class ReceivablePayableReport:
 		if self.filters.show_future_payments:
 			self.add_column(label=_("Future Payment Ref"), fieldname="future_ref", fieldtype="Data")
 			self.add_column(label=_("Future Payment Amount"), fieldname="future_amount")
+			self.add_column(
+				label=_("PDC (Draft) Ref"), fieldname="draft_payment_ref", fieldtype="Data", width=160
+			)
+			self.add_column(label=_("PDC (Draft)"), fieldname="draft_payment_amount")
 			self.add_column(label=_("Remaining Balance"), fieldname="remaining_balance")
 
 		if self.filters.account_type == "Receivable":
