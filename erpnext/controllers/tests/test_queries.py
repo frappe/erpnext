@@ -10,6 +10,7 @@ from frappe.permissions import add_user_permission
 
 from erpnext.controllers import queries
 from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.subcontracting.doctype.subcontracting_order.test_subcontracting_order import (
 	make_subcontracted_variant,
 )
@@ -245,6 +246,9 @@ class TestQueries(ERPNextTestSuite):
 			("Company", "_Test Company", "_Test Warehouse 2 - _TC1"),
 		):
 			with self.subTest(allow=allow):
+				item = make_item(properties={"is_stock_item": 1}).name
+				make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=10)
+				make_stock_entry(item_code=item, target=hidden_warehouse, qty=10, basic_rate=10)
 				stock_user = create_user(f"warehouse_query_{allow.lower()}_user@example.com", "Stock User")
 				add_user_permission(allow, for_value, stock_user.name)
 
@@ -253,16 +257,16 @@ class TestQueries(ERPNextTestSuite):
 						doctype="Warehouse",
 						txt="_Test Warehouse",
 						query="erpnext.controllers.queries.warehouse_query",
-						filters=[["Bin", "item_code", "=", "_Test Item"]],
+						filters=[["Bin", "item_code", "=", item]],
 						page_length=500,
 						reference_doctype="Material Request",
 						link_fieldname="set_from_warehouse",
 						ignore_user_permissions=True,
 					)
 
-				stock = dict(rows)
-				self.assertTrue(stock["_Test Warehouse - _TC"].startswith("Actual Qty : "))
-				self.assertIsNone(stock[hidden_warehouse])
+				self.assertEqual(rows[0][0], "_Test Warehouse - _TC")
+				self.assertTrue(rows[0][1].startswith("Actual Qty : 5"))
+				self.assertIsNone(dict(rows)[hidden_warehouse])
 
 	def test_get_batch_numbers_query(self):
 		# converted from raw SQL to query builder; assert it executes on both engines
