@@ -333,16 +333,15 @@ def get_percent_billed_by_amount(
 
 	for item in items:
 		returned_qty = flt(item_wise_returned_qty.get(item.name))
-		returned_amount = flt(returned_qty) * flt(item.rate)
-		pending_amount = flt(item.amount) - returned_amount
+		amount = flt(item.amount)
+		pending_amount = flt(amount - returned_qty * flt(item.rate), item.precision("amount"))
 
 		# When rejected qty is billable, its value is part of the billable base too
-		rejected_amount = 0.0
 		if bill_for_rejected:
-			rejected_amount = flt(item.rejected_qty * item.rate, item.precision("amount"))
-			pending_amount = flt(item.amount) + rejected_amount
+			amount = flt(amount + flt(item.rejected_qty) * flt(item.rate), item.precision("amount"))
+			pending_amount = amount
 
-		total_billable_amount = abs(flt(item.amount) + rejected_amount)
+		total_billable_amount = abs(amount)
 		if pending_amount > 0:
 			total_billable_amount = pending_amount if item.billed_amt <= pending_amount else item.billed_amt
 
@@ -351,8 +350,6 @@ def get_percent_billed_by_amount(
 
 		if pr_doc.get("is_return") and not total_amount and total_billed_amount:
 			total_amount = total_billed_amount
-
-		amount = flt(item.amount) + rejected_amount
 
 		if validate_over_billing and amount and item.billed_amt > amount:
 			per_over_billed = flt(item.billed_amt / amount * 100 - 100, 2)
