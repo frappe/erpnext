@@ -23,6 +23,7 @@
 		"vue-router": "^4.2.2"
 	},
 	"resolutions": {
+		"postcss-selector-parser": "^6.1.6",
 		"reka-ui": "2.10.1"
 	}
 }
