@@ -420,6 +420,33 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		self.assertEqual(scr1.status, "Return Issued")
 		self.assertEqual(scr1.items[0].returned_qty, 10)
 
+	def test_return_against_closed_order_keeps_it_closed(self):
+		for closed_doctype in ("Subcontracting Order", "Purchase Order"):
+			with self.subTest(closed_doctype=closed_doctype):
+				sco = get_subcontracting_order()
+				rm_items = get_rm_items(sco.supplied_items)
+				make_stock_transfer_entry(
+					sco_no=sco.name,
+					rm_items=rm_items,
+					itemwise_details=make_stock_in_entry(rm_items=rm_items),
+				)
+				scr = make_subcontracting_receipt(sco.name)
+				scr.items[0].qty = 6
+				scr.submit()
+
+				closed_order = sco.name if closed_doctype == "Subcontracting Order" else sco.purchase_order
+				frappe.get_doc(closed_doctype, closed_order).update_status("Closed")
+
+				scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-2)
+				sco.load_from_db()
+				self.assertEqual((sco.status, sco.items[0].received_qty), ("Closed", 4))
+
+				scr_return.cancel()
+				sco.load_from_db()
+				self.assertEqual((sco.status, sco.items[0].received_qty), ("Closed", 6))
+
+				self.assertRaises(frappe.InvalidStatusError, make_subcontracting_receipt(sco.name).submit)
+
 	def test_receipt_and_return_over_putaway_capacity_are_refused(self):
 		from erpnext.stock.doctype.putaway_rule.test_putaway_rule import create_putaway_rule
 		from erpnext.stock.utils import get_stock_balance
