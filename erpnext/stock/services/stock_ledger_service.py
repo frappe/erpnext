@@ -181,7 +181,11 @@ class StockLedgerService:
 			elif row.get(dimension.source_fieldname):
 				sl_dict[dimension.target_fieldname] = row.get(dimension.source_fieldname)
 
-			if not sl_dict.get(dimension.target_fieldname) and dimension.fetch_from_parent:
+			if (
+				not sl_dict.get(dimension.target_fieldname)
+				and dimension.fetch_from_parent
+				and not self.is_counted_without_dimension(row, dimension)
+			):
 				sl_dict[dimension.target_fieldname] = self.doc.get(dimension.fetch_from_parent)
 
 				# Get value based on doctype name
@@ -200,6 +204,17 @@ class StockLedgerService:
 
 				if sl_dict[dimension.target_fieldname] and self.doc.docstatus == 1:
 					row.db_set(dimension.source_fieldname, sl_dict[dimension.target_fieldname])
+
+	def is_counted_without_dimension(self, row, dimension) -> bool:
+		"""Existing stock counted with a blank dimension has none, so the parent's would be wrong."""
+		if self.doc.doctype != "Stock Reconciliation" or not row.current_qty:
+			return False
+
+		# only a dimension of all documents is checked against the ledger, but a batch can move any other
+		return bool(
+			dimension.apply_to_all_doctypes
+			or not frappe.get_cached_value("Item", row.item_code, "has_batch_no")
+		)
 
 	def make_sl_entries(self, sl_entries, allow_negative_stock=False, via_landed_cost_voucher=False):
 		from erpnext.stock.serial_batch_bundle import update_batch_qty

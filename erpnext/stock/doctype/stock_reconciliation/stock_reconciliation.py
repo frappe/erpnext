@@ -1342,10 +1342,7 @@ class StockReconciliation(StockController):
 
 		from erpnext.stock.services.stock_ledger_service import StockLedgerService
 
-		# without a batch, the parent's dimension would make the ledger ignore the counted qty
-		has_batch_no = frappe.get_cached_value("Item", row.item_code, "has_batch_no")
-		if has_dimensions or has_batch_no or not row.current_qty:
-			StockLedgerService(self).update_inventory_dimensions(row, data)
+		StockLedgerService(self).update_inventory_dimensions(row, data)
 
 		return data
 

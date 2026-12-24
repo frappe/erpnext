@@ -454,6 +454,7 @@ def get_document_wise_inventory_dimensions(doctype) -> dict:
 			"target_fieldname",
 			"type_of_transaction",
 			"fetch_from_parent",
+			"apply_to_all_doctypes",
 		],
 		or_filters={"document_type": doctype, "apply_to_all_doctypes": 1},
 	)
