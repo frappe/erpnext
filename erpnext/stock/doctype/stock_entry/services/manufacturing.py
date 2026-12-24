@@ -1,5 +1,5 @@
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from functools import cached_property
 
 import frappe
@@ -1907,14 +1907,19 @@ def get_previous_operation_output_sn_batch(work_order, item_code, warehouse):
 		return result
 
 	produced = _get_operation_sn_batch(work_order, item_code, warehouse, produced=True)
+	consumed = _get_operation_sn_batch(work_order, item_code, warehouse, produced=False)
 	batches_in_stock = _get_batches_in_stock(item_code, warehouse, list(produced.batches))
+
 	if item_details.has_serial_no:
-		result.serial_nos = _get_serial_nos_in_stock(produced, warehouse, batches_in_stock)
+		# counted, as a serial no can be received again after a return to the subcontractor
+		serial_nos = list(Counter(produced.serial_nos) - Counter(consumed.serial_nos))
+		result.serial_nos = _get_serial_nos_in_stock(serial_nos, warehouse, batches_in_stock)
 		return result
 
-	consumed = _get_operation_sn_batch(work_order, item_code, warehouse, produced=False)
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
 	for batch_no, qty in produced.batches.items():
-		available = min(flt(qty) - flt(consumed.batches.get(batch_no)), flt(batches_in_stock.get(batch_no)))
+		unused_qty = qty - flt(consumed.batches.get(batch_no))
+		available = flt(min(unused_qty, flt(batches_in_stock.get(batch_no))), precision)
 		if available > 0:
 			result.batches[batch_no] = available
 
@@ -1932,14 +1937,14 @@ def _get_batches_in_stock(item_code, warehouse, batch_nos):
 	return {row.batch_no: row.qty for row in batches}
 
 
-def _get_serial_nos_in_stock(produced, warehouse, batches_in_stock):
-	filters = {"name": ("in", produced.serial_nos), "warehouse": warehouse}
-	if produced.batches:
-		filters["batch_no"] = ("in", list(batches_in_stock))
-
-	in_stock = set(frappe.get_all("Serial No", filters=filters, pluck="name"))
-	# one received again after a return to the subcontractor is listed twice
-	return [serial_no for serial_no in dict.fromkeys(produced.serial_nos) if serial_no in in_stock]
+def _get_serial_nos_in_stock(serial_nos, warehouse, batches_in_stock):
+	rows = frappe.get_all(
+		"Serial No",
+		filters={"name": ("in", serial_nos), "warehouse": warehouse},
+		fields=["name", "batch_no"],
+	)
+	in_stock = {row.name for row in rows if not row.batch_no or row.batch_no in batches_in_stock}
+	return [serial_no for serial_no in serial_nos if serial_no in in_stock]
 
 
 def _get_operation_sn_batch(work_order, item_code, warehouse, produced=True):
