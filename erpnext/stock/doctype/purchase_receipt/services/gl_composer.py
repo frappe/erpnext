@@ -58,9 +58,9 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 			frappe.db.get_value("Company", doc.company, "enable_provisional_accounting_for_non_stock_items")
 		)
 
-		exchange_rate_map, net_rate_map = get_purchase_document_details(doc)
+		exchange_rate_map = get_purchase_document_details(doc)[0]
 		stock_value_differences = get_stock_value_differences(doc.name)
-		rows_at_invoice_rate = get_rows_at_invoice_rate(doc, net_rate_map)
+		rows_at_invoice_rate = get_rows_at_invoice_rate(doc)
 		stock_items = doc.get_stock_items()
 		perpetual_inventory = erpnext.is_perpetual_inventory_enabled(doc.company)
 		warehouse_with_no_account = []
@@ -499,20 +499,35 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 					i += 1
 
 
-def get_rows_at_invoice_rate(doc, net_rate_map: dict) -> set:
+def get_rows_at_invoice_rate(doc) -> set:
 	"""Rows received at the Purchase Invoice net rate; a return row follows its original row."""
-	if not doc.is_return:
-		return {row.name for row in doc.items if row.net_rate == net_rate_map.get(row.purchase_invoice_item)}
-
+	link_field = "purchase_receipt_item" if doc.is_return else "name"
 	receipt_item = frappe.qb.DocType("Purchase Receipt Item")
 	invoice_item = frappe.qb.DocType("Purchase Invoice Item")
-	original_rows = (
+	received_rows = (
 		frappe.qb.from_(receipt_item)
 		.join(invoice_item)
 		.on(invoice_item.name == receipt_item.purchase_invoice_item)
-		.select(receipt_item.name)
-		.where(receipt_item.name.isin([row.purchase_receipt_item for row in doc.items]))
-		.where(receipt_item.net_rate == invoice_item.net_rate)
-		.run(pluck=True)
+		.select(
+			receipt_item.name,
+			receipt_item.uom,
+			receipt_item.conversion_factor,
+			receipt_item.net_rate,
+			invoice_item.uom.as_("invoice_uom"),
+			invoice_item.conversion_factor.as_("invoice_conversion_factor"),
+			invoice_item.net_rate.as_("invoice_net_rate"),
+		)
+		.where(receipt_item.name.isin([row.get(link_field) for row in doc.items]))
+		.run(as_dict=True)
 	)
-	return {row.name for row in doc.items if row.purchase_receipt_item in original_rows}
+	precision = doc.items[0].precision("net_rate")
+	rows_at_invoice_rate = {row.name for row in received_rows if is_at_invoice_rate(row, precision)}
+	return {row.name for row in doc.items if row.get(link_field) in rows_at_invoice_rate}
+
+
+def is_at_invoice_rate(row, precision: int) -> bool:
+	invoice_rate = row.invoice_net_rate
+	if row.uom != row.invoice_uom:
+		invoice_rate = invoice_rate * row.conversion_factor / row.invoice_conversion_factor
+
+	return flt(row.net_rate, precision) == flt(invoice_rate, precision)
