@@ -508,6 +508,28 @@ class TestInventoryDimension(ERPNextTestSuite):
 			)
 			self.assertEqual(reconcile(item_code=stocked_item).items[0].current_qty, 5)
 
+	def test_reconciliation_row_takes_no_dimension_from_parent(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		dimension = create_inventory_dimension(
+			reference_document="Cost Center", dimension_name="Reco Cost Center", apply_to_all_doctypes=1
+		)
+		new_item, stocked_item = make_item().name, make_item().name
+		make_stock_entry(item_code=stocked_item, target="_Test Warehouse - _TC", qty=5, rate=100)
+
+		# set in the database only, so that the rollback keeps it out of other tests
+		dimension.db_set("fetch_from_parent", "Cost Center")
+		frappe.local.request_cache.clear()
+		for item_code in (new_item, stocked_item):
+			reconciliation = create_stock_reconciliation(item_code=item_code, qty=8, rate=100)
+			entry = get_voucher_sl_entries(
+				reconciliation.name, ["reco_cost_center", "qty_after_transaction"]
+			)[0]
+			self.assertFalse(entry.reco_cost_center)
+			self.assertEqual(entry.qty_after_transaction, 8)
+
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
 		module = "erpnext.stock.doctype.inventory_dimension.inventory_dimension"
