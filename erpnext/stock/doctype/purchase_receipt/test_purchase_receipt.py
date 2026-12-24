@@ -3783,6 +3783,23 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			pi.reload()
 			self.assertEqual((pi.items[0].received_qty, pi.per_received), (received_qty, per_received))
 
+	def test_invoice_in_a_small_uom_is_mapped_once_into_a_saved_receipt(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import (
+			make_purchase_receipt as make_purchase_receipt_from_invoice,
+		)
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+
+		ounce = {"uom": "Ounce", "conversion_factor": 0.0283495}
+		item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg", "uoms": [ounce]})
+		pi = make_purchase_invoice(item_code=item.name, qty=10, do_not_save=True)
+		pi.items[0].update(ounce)
+		pi.submit()
+
+		# saving rounds the stock qty of the row
+		draft = make_purchase_receipt_from_invoice(pi.name).save()
+		draft = make_purchase_receipt_from_invoice(pi.name, draft)
+		self.assertEqual([(row.qty, row.uom) for row in draft.items], [(10, "Ounce")])
+
 	def test_duplicated_receipt_drops_its_purchase_invoice(self):
 		from erpnext.accounts.doctype.purchase_invoice.mapper import (
 			make_purchase_receipt as make_purchase_receipt_from_invoice,
