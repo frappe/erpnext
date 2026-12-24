@@ -75,6 +75,18 @@ class TestInventoryDimension(FrappeTestCase):
 		doc.condition = "doc.qty > 0"
 		doc.validate_condition()
 
+	def test_condition_is_saved_without_surrounding_spaces(self):
+		doc = frappe.get_doc({"doctype": "Inventory Dimension", "condition": " doc.qty > 0\n"})
+		doc.validate_condition()
+
+		self.assertEqual(doc.condition, "doc.qty > 0")
+
+	def test_condition_of_dimension_for_all_documents_does_not_block_saving(self):
+		doc = frappe.get_doc(
+			{"doctype": "Inventory Dimension", "apply_to_all_doctypes": 1, "condition": "doc.qty > > 0"}
+		)
+		doc.validate_condition()
+
 	def test_fetch_from_parent_must_be_a_parent_field(self):
 		doc = frappe.get_doc(
 			{
