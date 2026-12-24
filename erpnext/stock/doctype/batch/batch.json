@@ -83,6 +83,7 @@
    "fieldname": "parent_batch",
    "fieldtype": "Link",
    "label": "Parent Batch",
+   "no_copy": 1,
    "options": "Batch",
    "read_only": 1
   },
@@ -227,7 +228,7 @@
  "image_field": "image",
  "links": [],
  "max_attachments": 5,
- "modified": "2026-12-24 21:45:00.000000",
+ "modified": "2026-12-24 22:45:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Batch",
