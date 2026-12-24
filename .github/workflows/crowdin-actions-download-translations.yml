@@ -13,12 +13,10 @@ permissions:
   contents: read
 
 jobs:
-  download-translations:
-    name: Download translations into ${{ matrix.branch }}
+  # Runs Crowdin's Docker image, so it must not have access to the bot
+  download:
+    name: Download translations for ${{ matrix.branch }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -29,9 +27,44 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ matrix.branch }}
-          fetch-depth: 0
           persist-credentials: false
 
+      - name: Download translations
+        uses: crowdin/github-action@8f01d54f70f1713ee3f09d82c2bbb2daeac28689 # v2.17.1
+        with:
+          config: crowdin.yml
+          upload_sources: false
+          upload_translations: false
+          download_translations: true
+          push_translations: false
+          create_pull_request: false
+          crowdin_branch_name: "[frappe.erpnext] ${{ matrix.branch }}"
+        env:
+          CROWDIN_PROJECT_ID: ${{ secrets.CROWDIN_PROJECT_ID }}
+          CROWDIN_PERSONAL_TOKEN: ${{ secrets.CROWDIN_PERSONAL_TOKEN }}
+
+      - name: Upload translations
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: translations-${{ matrix.branch }}
+          path: erpnext/locale/*.po
+          if-no-files-found: error
+
+  open-pr:
+    name: Open PR for ${{ matrix.branch }}
+    needs: download
+    # One branch failing must not stop the PR for the other
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ["develop", "version-16-hotfix"]
+
+    steps:
       - name: Get ERPNext Release Bot token
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -40,23 +73,35 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Download translations and open PR
-        uses: crowdin/github-action@8f01d54f70f1713ee3f09d82c2bbb2daeac28689 # v2.17.1
+      - name: Checkout ${{ matrix.branch }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          config: crowdin.yml
-          upload_sources: false
-          upload_translations: false
-          download_translations: true
-          crowdin_branch_name: "[frappe.erpnext] ${{ matrix.branch }}"
-          skip_ref_checkout: true
-          localization_branch_name: l10n_crowdin_${{ matrix.branch }}
-          create_pull_request: true
-          pull_request_base_branch_name: ${{ matrix.branch }}
-          commit_message: "fix: sync translations from crowdin"
-          pull_request_title: "fix: sync translations from crowdin (${{ matrix.branch }})"
-          pull_request_labels: "translation, skip-release-notes"
-          pull_request_reviewers: barredterra
+          ref: ${{ matrix.branch }}
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Download translations
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: translations-${{ matrix.branch }}
+          path: erpnext/locale
+
+      - name: Open or update PR
+        run: |
+          git add erpnext/locale/*.po
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          head="l10n_crowdin_${BASE_BRANCH}"
+          git config user.name "erpnext-release-bot[bot]"
+          git config user.email "373053313+erpnext-release-bot[bot]@users.noreply.github.com"
+          git switch -c "$head"
+          git commit -m "fix: sync translations from crowdin"
+          git push --force origin "$head"
+          if [ -n "$(gh pr list --base "$BASE_BRANCH" --head "$head" --json number --jq '.[].number')" ]; then
+            echo "The open PR is updated"; exit 0
+          fi
+          gh pr create --base "$BASE_BRANCH" --head "$head" \
+            --title "fix: sync translations from crowdin ($BASE_BRANCH)" --body "Weekly translations from Crowdin." \
+            --label translation --label skip-release-notes --reviewer "$PR_REVIEWER"
         env:
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
-          CROWDIN_PROJECT_ID: ${{ secrets.CROWDIN_PROJECT_ID }}
-          CROWDIN_PERSONAL_TOKEN: ${{ secrets.CROWDIN_PERSONAL_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BASE_BRANCH: ${{ matrix.branch }}
+          PR_REVIEWER: barredterra
