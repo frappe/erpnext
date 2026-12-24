@@ -15,7 +15,6 @@ jobs:
   close:
     runs-on: ubuntu-latest
     if: >-
-      github.event.pull_request.user.login != 'frappe-release-bot[bot]' &&
       github.event.pull_request.user.login != 'erpnext-release-bot[bot]' &&
       github.event.pull_request.user.login != 'mergify[bot]' &&
       (github.event.action != 'edited' || github.event.changes.base)
