@@ -37,6 +37,13 @@ def set_pending_qty(target, pending_qty):
 		target.qty = flt(pending_stock_qty, target.precision("qty"))
 
 
+def set_allowance_qty(target, allowance_qty):
+	"""Map the qty left in the over receipt allowance, rounded when the order's UOM can hold a fraction."""
+	target.qty = flt(allowance_qty, target.precision("qty"))
+	if not fits_in_uom(target, target.qty * flt(target.conversion_factor)):
+		set_pending_qty(target, allowance_qty)
+
+
 @frappe.whitelist()
 def make_purchase_receipt(
 	source_name: str, target_doc: str | dict | Document | None = None, args: str | dict | None = None
@@ -61,7 +68,7 @@ def make_purchase_receipt(
 		elif pending_qty > 0:
 			set_pending_qty(target, pending_qty)
 		else:
-			target.qty = flt(max(obj.max_receivable_qty - received_qty, 0), obj.precision("qty"))
+			set_allowance_qty(target, max(obj.max_receivable_qty - received_qty, 0))
 
 		target.stock_qty = target.qty * flt(target.conversion_factor)
 		target.amount = target.qty * flt(target.rate)
