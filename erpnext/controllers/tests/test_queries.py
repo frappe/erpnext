@@ -240,24 +240,29 @@ class TestQueries(ERPNextTestSuite):
 			self.assertTrue(all(len(row) == 1 for row in rows))
 
 	def test_warehouse_query_hides_stock_of_restricted_warehouses(self):
-		stock_user = create_user("warehouse_query_restricted_user@example.com", "Stock User")
-		add_user_permission("Warehouse", "_Test Warehouse - _TC", stock_user.name)
+		for allow, for_value, hidden_warehouse in (
+			("Warehouse", "_Test Warehouse - _TC", "_Test Warehouse 1 - _TC"),
+			("Company", "_Test Company", "_Test Warehouse 2 - _TC1"),
+		):
+			with self.subTest(allow=allow):
+				stock_user = create_user(f"warehouse_query_{allow.lower()}_user@example.com", "Stock User")
+				add_user_permission(allow, for_value, stock_user.name)
 
-		with self.set_user(stock_user.name):
-			rows = search_widget(
-				doctype="Warehouse",
-				txt="_Test Warehouse",
-				query="erpnext.controllers.queries.warehouse_query",
-				filters=[["Bin", "item_code", "=", "_Test Item"], ["Warehouse", "company", "=", "_Test Company"]],
-				page_length=50,
-				reference_doctype="Material Request",
-				link_fieldname="set_from_warehouse",
-				ignore_user_permissions=True,
-			)
+				with self.set_user(stock_user.name):
+					rows = search_widget(
+						doctype="Warehouse",
+						txt="_Test Warehouse",
+						query="erpnext.controllers.queries.warehouse_query",
+						filters=[["Bin", "item_code", "=", "_Test Item"]],
+						page_length=500,
+						reference_doctype="Material Request",
+						link_fieldname="set_from_warehouse",
+						ignore_user_permissions=True,
+					)
 
-		stock = dict(rows)
-		self.assertTrue(stock["_Test Warehouse - _TC"].startswith("Actual Qty : "))
-		self.assertIsNone(stock["_Test Warehouse 1 - _TC"])
+				stock = dict(rows)
+				self.assertTrue(stock["_Test Warehouse - _TC"].startswith("Actual Qty : "))
+				self.assertIsNone(stock[hidden_warehouse])
 
 	def test_get_batch_numbers_query(self):
 		# converted from raw SQL to query builder; assert it executes on both engines
