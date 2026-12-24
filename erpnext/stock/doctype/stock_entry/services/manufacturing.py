@@ -1907,44 +1907,39 @@ def get_previous_operation_output_sn_batch(work_order, item_code, warehouse):
 		return result
 
 	produced = _get_operation_sn_batch(work_order, item_code, warehouse, produced=True)
+	batches_in_stock = _get_batches_in_stock(item_code, warehouse, list(produced.batches))
+	if item_details.has_serial_no:
+		result.serial_nos = _get_serial_nos_in_stock(produced, warehouse, batches_in_stock)
+		return result
+
 	consumed = _get_operation_sn_batch(work_order, item_code, warehouse, produced=False)
-
-	# one received again after a return to the subcontractor is listed twice
-	result.serial_nos = list(dict.fromkeys(produced.serial_nos))
-
 	for batch_no, qty in produced.batches.items():
-		available = flt(qty) - flt(consumed.batches.get(batch_no))
+		available = min(flt(qty) - flt(consumed.batches.get(batch_no)), flt(batches_in_stock.get(batch_no)))
 		if available > 0:
 			result.batches[batch_no] = available
 
-	_limit_pool_to_stock(result, item_code, warehouse)
 	return result
 
 
-def _limit_pool_to_stock(pool, item_code, warehouse):
-	"""Leave out what is no longer in ``warehouse``, and batches that are expired or disabled."""
-	serial_filters = {"name": ("in", pool.serial_nos), "warehouse": warehouse}
-	if pool.batches:
-		stock = get_auto_batch_nos(
-			frappe._dict(
-				item_code=item_code,
-				warehouse=warehouse,
-				batch_no=list(pool.batches),
-				ignore_reserved_stock=True,
-			)
-		)
-		in_stock = {row.batch_no: row.qty for row in stock}
-		pool.batches = {
-			batch_no: min(qty, in_stock[batch_no])
-			for batch_no, qty in pool.batches.items()
-			if batch_no in in_stock
-		}
-		serial_filters["batch_no"] = ("in", list(pool.batches))
+def _get_batches_in_stock(item_code, warehouse, batch_nos):
+	"""Qty per batch in ``warehouse``, without expired and disabled batches."""
+	if not batch_nos:
+		return {}
 
-	if pool.serial_nos:
-		in_stock = set(frappe.get_all("Serial No", filters=serial_filters, pluck="name"))
-		pool.serial_nos = [serial_no for serial_no in pool.serial_nos if serial_no in in_stock]
-		pool.batches = {}  # or the row falls back to any serial nos of these batches
+	batches = get_auto_batch_nos(
+		frappe._dict(item_code=item_code, warehouse=warehouse, batch_no=batch_nos, ignore_reserved_stock=True)
+	)
+	return {row.batch_no: row.qty for row in batches}
+
+
+def _get_serial_nos_in_stock(produced, warehouse, batches_in_stock):
+	filters = {"name": ("in", produced.serial_nos), "warehouse": warehouse}
+	if produced.batches:
+		filters["batch_no"] = ("in", list(batches_in_stock))
+
+	in_stock = set(frappe.get_all("Serial No", filters=filters, pluck="name"))
+	# one received again after a return to the subcontractor is listed twice
+	return [serial_no for serial_no in dict.fromkeys(produced.serial_nos) if serial_no in in_stock]
 
 
 def _get_operation_sn_batch(work_order, item_code, warehouse, produced=True):
@@ -2013,6 +2008,7 @@ def _get_subcontracted_operation_bundles(work_order, item_code, warehouse, produ
 			(job_card.work_order == work_order)
 			& (scr.docstatus == 1)
 			& (scr.is_return == (0 if produced else 1))
+			& (scr_item.return_qty_from_rejected_warehouse == 0)
 			& (scr_item.item_code == item_code)
 			& (scr_item.warehouse == warehouse)
 			& (scr_item.serial_and_batch_bundle.isnotnull())
