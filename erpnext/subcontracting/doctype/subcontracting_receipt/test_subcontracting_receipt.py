@@ -4805,6 +4805,46 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		self.assertEqual(pr.items[0].qty, 10)
 		self.assertEqual(frappe.db.get_value("Purchase Order", sco.purchase_order, "per_received"), 100)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"over_delivery_receipt_allowance": 0})
+	def test_purchase_receipt_leaves_out_returned_qty(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		set_backflush_based_on("BOM")
+		sco = get_subcontracting_order()
+		rm_items = get_rm_items(sco.supplied_items)
+		itemwise_details = make_stock_in_entry(rm_items=rm_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name, rm_items=rm_items, itemwise_details=copy.deepcopy(itemwise_details)
+		)
+		scr = make_subcontracting_receipt(sco.name)
+		scr.submit()
+		make_return_subcontracting_receipt(scr_name=scr.name, qty=-4)
+
+		pr = make_purchase_receipt(scr.name)
+		self.assertEqual(pr.items[0].qty, 6)
+		pr.submit()
+
+		replacement = make_subcontracting_receipt(sco.name)
+		self.assertEqual(replacement.items[0].qty, 4)
+		replacement.submit()
+		make_purchase_receipt(replacement.name).submit()
+		self.assertEqual(frappe.db.get_value("Purchase Order", sco.purchase_order, "per_received"), 100)
+
+	def test_purchase_receipt_leaves_out_returned_rejected_qty(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr, _scrap_item = make_receipt_with_rejected_qty_and_scrap()
+		make_return_doc("Subcontracting Receipt", scr.name, return_against_rejected_qty=True).submit()
+
+		pr = make_purchase_receipt(scr.name)
+		self.assertEqual((pr.items[0].qty, pr.items[0].rejected_qty), (1, 0))
+
+		accepted_return = make_return_doc("Subcontracting Receipt", scr.name)
+		accepted_return.save()
+		accepted_return.get_secondary_items()
+		accepted_return.submit()
+		self.assertRaisesRegex(frappe.ValidationError, "are returned", make_purchase_receipt, scr.name)
+
 	def test_purchase_receipt_only_once_from_submitted_receipt(self):
 		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
 
