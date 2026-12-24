@@ -54,10 +54,12 @@ def make_purchase_receipt(
 		args = {}
 	args = frappe.parse_json(args)
 
-	mapped_qty_by_item = get_qty_already_mapped(target_doc, "purchase_invoice_item")
+	mapped_stock_qty_by_item = get_qty_already_mapped(target_doc, "purchase_invoice_item", "stock_qty")
 
 	def received_and_mapped_qty(obj):
-		return flt(obj.received_qty) + flt(mapped_qty_by_item.get(obj.name, 0))
+		# a mapped row may be in another UOM
+		mapped_qty = flt(mapped_stock_qty_by_item.get(obj.name)) / flt(obj.conversion_factor or 1)
+		return flt(obj.received_qty) + mapped_qty
 
 	def post_parent_process(source_parent, target_parent):
 		remove_items_with_zero_qty(target_parent)
