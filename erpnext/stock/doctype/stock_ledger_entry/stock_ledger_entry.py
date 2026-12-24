@@ -323,7 +323,7 @@ class StockLedgerEntry(Document):
 			)
 
 		self.validate_serial_batch_no_bundle()
-		if self.auto_created_serial_and_batch_bundle:
+		if self.voucher_type == "Stock Entry" and self.auto_created_serial_and_batch_bundle:
 			self.validate_serial_no_inventory_dimension()
 
 	def validate_mandatory(self):
