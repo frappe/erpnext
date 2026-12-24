@@ -55,7 +55,7 @@ manufacturing:
   - any-glob-to-any-file:
     - erpnext/manufacturing/**
 
-crm:
+CRM:
 - changed-files:
   - any-glob-to-any-file:
     - erpnext/crm/**
