@@ -68,16 +68,15 @@ PARENT_WAREHOUSE_FIELDS = (
 
 class StockController(AccountsController):
 	def before_validate(self):
-		self.convert_update_stock_to_number()
+		# the REST API can send any value, so read it as Frappe saves a checkbox
+		if self.meta.has_field("update_stock"):
+			self.update_stock = 1 if cint(self.update_stock) else 0
 
 	def before_cancel(self):
-		self.convert_update_stock_to_number()
-		super().before_cancel()
-
-	def convert_update_stock_to_number(self):
-		# the REST API can send it as a string, and "0" is truthy
+		# reverse what the submit posted, whatever value the request sends
 		if self.meta.has_field("update_stock"):
-			self.update_stock = cint(self.update_stock)
+			self.update_stock = self.get_doc_before_save().update_stock
+		super().before_cancel()
 
 	def validate(self):
 		from erpnext.stock.services.serial_batch_bundle_service import SerialBatchBundleService
