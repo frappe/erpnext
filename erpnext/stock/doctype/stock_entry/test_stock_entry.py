@@ -21,6 +21,9 @@ from erpnext.stock.doctype.material_request.test_material_request import (
 	get_in_transit_warehouse,
 	make_material_request,
 )
+from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+	add_serial_batch_ledgers,
+)
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
 	get_batch_from_bundle,
 	get_serial_nos_from_bundle,
@@ -943,6 +946,76 @@ class TestStockEntry(ERPNextTestSuite):
 
 		self.assertEqual(self.get_batch_rates(bundle), [110, 210])
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"do_not_use_batchwise_valuation": 0})
+	def test_leftover_draft_bundle_does_not_value_transfer(self):
+		transfer, draft, batch_no = self.make_draft_transfer_with_bundle()
+		make_stock_entry(
+			item_code=transfer.items[0].item_code,
+			target=transfer.items[0].s_warehouse,
+			qty=10,
+			rate=200,
+			batch_no=batch_no,
+			use_serial_batch_fields=1,
+		)
+		transfer.reload()
+		transfer.items[0].update(
+			{"serial_and_batch_bundle": None, "use_serial_batch_fields": 1, "batch_no": batch_no}
+		)
+		transfer.save()
+		transfer.submit()
+
+		self.assertEqual(frappe.db.get_value("Serial and Batch Bundle", draft, "docstatus"), 0)
+		inward = self.get_inward_transfer_leg(transfer)
+		self.assertEqual(self.get_batch_rates(inward.serial_and_batch_bundle), [150])
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"do_not_use_batchwise_valuation": 0})
+	def test_leftover_draft_bundle_does_not_value_receipt(self):
+		entry, draft, batch_no = self.make_draft_transfer_with_bundle()
+		entry.stock_entry_type = entry.purpose = "Material Receipt"
+		entry.items[0].update(
+			{
+				"s_warehouse": None,
+				"serial_and_batch_bundle": None,
+				"use_serial_batch_fields": 1,
+				"batch_no": batch_no,
+				"basic_rate": 200,
+				"set_basic_rate_manually": 1,
+			}
+		)
+		entry.save()
+		entry.submit()
+
+		self.assertEqual(frappe.db.get_value("Serial and Batch Bundle", draft, "docstatus"), 0)
+		inward = self.get_inward_transfer_leg(entry)
+		self.assertEqual(inward.stock_value_difference, 1000)
+		self.assertEqual(self.get_batch_rates(inward.serial_and_batch_bundle), [200])
+
+	def make_draft_transfer_with_bundle(self):
+		source, target = "_Test Warehouse - _TC", "_Test Warehouse 1 - _TC"
+		item_code = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "LDB-.#####",
+			}
+		).name
+		receipt = make_stock_entry(item_code=item_code, target=source, qty=10, rate=100)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+
+		transfer = make_stock_entry(
+			item_code=item_code, source=source, target=target, qty=5, do_not_save=True
+		)
+		transfer.items[0].use_serial_batch_fields = 0
+		transfer.insert()
+		draft = add_serial_batch_ledgers(
+			[{"batch_no": batch_no, "qty": 5}], transfer.items[0].as_dict(), transfer.as_dict(), source
+		)
+		transfer.items[0].serial_and_batch_bundle = draft.name
+		transfer.save()
+		self.assertEqual(self.get_batch_rates(draft.name), [100])
+		return transfer, draft.name, batch_no
+
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings",
 		{"auto_create_serial_and_batch_bundle_for_outward": 1, "do_not_use_batchwise_valuation": 0},
@@ -1101,7 +1174,7 @@ class TestStockEntry(ERPNextTestSuite):
 		return frappe.db.get_value(
 			"Stock Ledger Entry",
 			{"voucher_no": transfer.name, "actual_qty": (">", 0), "is_cancelled": 0},
-			["incoming_rate", "serial_and_batch_bundle"],
+			["incoming_rate", "stock_value_difference", "serial_and_batch_bundle"],
 			as_dict=True,
 		)
 
