@@ -1285,13 +1285,14 @@ class StockReconciliation(StockController):
 			data.qty_after_transaction = 0.0
 			data.incoming_rate = flt(row.valuation_rate)
 
-		# any other row sets the balance, which the ledger ignores on an entry with a dimension
-		if (
+		# the ledger ignores the balance of an entry with a dimension
+		sets_balance = (row.qty or row.current_qty) and not (
 			has_dimensions
 			or row.batch_no
 			or row.serial_and_batch_bundle
 			or row.current_serial_and_batch_bundle
-		):
+		)
+		if not sets_balance:
 			from erpnext.stock.services.stock_ledger_service import StockLedgerService
 
 			StockLedgerService(self).update_inventory_dimensions(row, data)
