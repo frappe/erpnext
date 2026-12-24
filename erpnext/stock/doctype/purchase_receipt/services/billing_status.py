@@ -525,6 +525,12 @@ def get_po_invoices(po_details: list) -> dict:
 		invoice.qty += flt(row.qty)
 		invoice.amount += flt(row.base_net_amount)
 
+	for invoices in po_invoices.values():
+		for invoice in invoices.values():
+			# drop float residue, keep every other qty exact
+			if not flt(invoice.qty, 9):
+				invoice.qty = 0
+
 	return {
 		po_detail: get_open_invoices(list(invoices.values())) for po_detail, invoices in po_invoices.items()
 	}
