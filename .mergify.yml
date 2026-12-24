@@ -27,6 +27,7 @@ commands_restrictions:
           - sender-permission=admin
           - sender=barredterra
           - sender=vorasmit
+          - sender=sagarvora
           - sender=Sudharsanan11
           - sender=ljain112
 
