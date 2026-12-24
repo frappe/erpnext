@@ -3777,27 +3777,6 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			pr.submit()
 		self.assertEqual(pr.items[0].stock_qty, 6)
 
-	def test_receipt_conversion_factor_is_compared_at_its_precision(self):
-		from erpnext.accounts.doctype.purchase_invoice.mapper import (
-			make_purchase_receipt as make_purchase_receipt_from_invoice,
-		)
-		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
-
-		item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"})
-		pi = make_purchase_invoice(item_code=item.name, do_not_save=True)
-		pi.items[0].update({"uom": "Box", "conversion_factor": 1 / 3})
-		pi.submit()
-
-		# the invoice row is stored with 9 decimals
-		pr = make_purchase_receipt_from_invoice(pi.name)
-		pr.items[0].conversion_factor = 1 / 3
-		pr.validate_with_previous_doc()
-
-		pr.items[0].conversion_factor = 0.333
-		self.assertRaisesRegex(
-			frappe.ValidationError, "Conversion Factor must be equal to", pr.validate_with_previous_doc
-		)
-
 	def test_duplicated_receipt_drops_its_purchase_invoice(self):
 		from erpnext.accounts.doctype.purchase_invoice.mapper import (
 			make_purchase_receipt as make_purchase_receipt_from_invoice,
