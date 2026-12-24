@@ -195,6 +195,7 @@
    "fieldtype": "Currency",
    "label": "Billing Rate",
    "options": "Company:company:default_currency",
+   "permlevel": 1,
    "print_hide": 1,
    "read_only": 1
   },
@@ -203,6 +204,7 @@
    "fieldtype": "Currency",
    "label": "Billing Amount",
    "options": "Company:company:default_currency",
+   "permlevel": 1,
    "print_hide": 1,
    "read_only": 1
   },
@@ -211,6 +213,7 @@
    "fieldtype": "Currency",
    "label": "Costing Rate",
    "options": "Company:company:default_currency",
+   "permlevel": 1,
    "print_hide": 1,
    "read_only": 1
   },
@@ -219,6 +222,7 @@
    "fieldtype": "Currency",
    "label": "Costing Amount",
    "options": "Company:company:default_currency",
+   "permlevel": 1,
    "print_hide": 1,
    "read_only": 1
   }
@@ -226,7 +230,7 @@
  "idx": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-11 09:47:21.652614",
+ "modified": "2026-12-24 21:45:00.000000",
  "modified_by": "Administrator",
  "module": "Projects",
  "name": "Timesheet Detail",
