@@ -4475,12 +4475,50 @@ class TestPickList(FrappeTestCase):
 			self.assertEqual(pick_list.name in [row["name"] for row in result], expected, (allow, value))
 			frappe.set_user("Administrator")
 
+	def test_pending_work_orders_keep_company_restricted_user_in_own_company(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.permissions import add_user_permission
+
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+		from erpnext.stock.doctype.pick_list.pick_list import get_pending_work_orders
+
+		work_order = make_wo_order_test_record(qty=1)
+		filters = {"company": work_order.company}
+		users = {}
+		for company in ("_Test Company 1", "_Test Company"):
+			users[company] = create_user(
+				f"pending-work-orders-{frappe.scrub(company)}@example.com", "Stock User"
+			).name
+			if not frappe.db.exists("User Permission", {"user": users[company], "allow": "Company"}):
+				add_user_permission("Company", company, users[company])
+		self.addCleanup(frappe.set_user, "Administrator")
+
+		frappe.set_user(users["_Test Company 1"])
+		self.assertRaises(
+			frappe.PermissionError,
+			get_pending_work_orders,
+			"Work Order",
+			work_order.name,
+			"name",
+			0,
+			20,
+			filters,
+			False,
+		)
+
+		frappe.set_user(users["_Test Company"])
+		result = get_pending_work_orders("Work Order", work_order.name, "name", 0, 20, filters, False)
+		self.assertEqual([row[0] for row in result], [work_order.name])
+
 	def test_pick_list_query_refuses_a_company_that_is_not_text(self):
-		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_query
+		from erpnext.stock.doctype.pick_list.pick_list import get_pending_work_orders, get_pick_list_query
 
 		filters = {"company": 123, "customer": "_Test Customer"}
 		self.assertRaises(
 			frappe.ValidationError, get_pick_list_query, "Pick List", "", "name", 0, 20, filters
+		)
+		self.assertRaises(
+			frappe.ValidationError, get_pending_work_orders, "Work Order", "", "name", 0, 20, filters, False
 		)
 
 	def test_transferred_qty_is_no_longer_held_by_the_pick_list(self):
