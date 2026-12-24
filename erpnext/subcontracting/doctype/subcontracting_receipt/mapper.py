@@ -46,18 +46,24 @@ def make_purchase_receipt(
 
 	validate_no_purchase_receipt_made(source_doc)
 
-	po_sr_items = defaultdict(list)
-	for item in source_doc.items:
-		if item.purchase_order:
-			po_sr_items[item.purchase_order_item].append(item)
-
-	purchase_orders = get_purchase_orders(source_doc)
-	if not purchase_orders:
+	if not get_purchase_orders(source_doc):
 		frappe.throw(
 			_("Purchase Order Item reference is missing in Subcontracting Receipt {0}").format(
 				source_doc.name
 			)
 		)
+
+	qty_left = get_qty_left_after_returns(source_doc)
+	po_sr_items = defaultdict(list)
+	purchase_orders = []
+	for item in source_doc.items:
+		if item.purchase_order and (qty_left[item.name].qty or qty_left[item.name].rejected_qty):
+			po_sr_items[item.purchase_order_item].append(item)
+			if item.purchase_order not in purchase_orders:
+				purchase_orders.append(item.purchase_order)
+
+	if not purchase_orders:
+		frappe.throw(_("All items of Subcontracting Receipt {0} are returned").format(source_doc.name))
 
 	if not can_combine_purchase_orders(purchase_orders):
 		frappe.throw(get_uncombinable_orders_message(purchase_orders), title=_("Cannot Combine Orders"))
@@ -68,9 +74,8 @@ def make_purchase_receipt(
 
 		target.update(
 			{
-				# the job worker did the work on the units lost in process too
-				"qty": ratio * sum(flt(item.qty) + flt(item.process_loss_qty) for item in sr_items),
-				"rejected_qty": ratio * sum(flt(item.rejected_qty) for item in sr_items),
+				"qty": ratio * sum(qty_left[item.name].qty for item in sr_items),
+				"rejected_qty": ratio * sum(qty_left[item.name].rejected_qty for item in sr_items),
 				"warehouse": sr_items[0].warehouse,
 				"rejected_warehouse": next(
 					(item.rejected_warehouse for item in sr_items if item.rejected_warehouse), None
@@ -160,6 +165,45 @@ def make_purchase_receipt(
 			)
 
 	return target_doc
+
+
+def get_qty_left_after_returns(scr_doc) -> dict[str, dict]:
+	"""Accepted and rejected qty of each receipt row, less what submitted returns sent back."""
+	from erpnext.controllers.sales_and_purchase_return import is_rejected_subcontracting_return
+
+	rows = {item.name: item for item in scr_doc.items}
+	# the job worker did the work on the units lost in process too
+	qty_left = {
+		name: frappe._dict(
+			qty=flt(item.qty) + flt(item.process_loss_qty),
+			rejected_qty=flt(item.rejected_qty),
+		)
+		for name, item in rows.items()
+	}
+
+	# return qty is negative
+	for returned in frappe.get_all(
+		"Subcontracting Receipt Item",
+		filters={"subcontracting_receipt_item": ["in", list(rows)], "docstatus": 1},
+		fields=[
+			"subcontracting_receipt_item",
+			"qty",
+			"rejected_qty",
+			"warehouse",
+			"return_qty_from_rejected_warehouse",
+		],
+	):
+		row = rows[returned.subcontracting_receipt_item]
+		left = qty_left[row.name]
+		from_rejected = is_rejected_subcontracting_return(returned, row.rejected_warehouse)
+		left["rejected_qty" if from_rejected else "qty"] += flt(returned.qty)
+		left.rejected_qty += flt(returned.rejected_qty)
+
+	for name, left in qty_left.items():
+		left.qty = flt(left.qty, rows[name].precision("qty"))
+		left.rejected_qty = flt(left.rejected_qty, rows[name].precision("rejected_qty"))
+
+	return qty_left
 
 
 def get_purchase_orders(scr_doc) -> list[str]:
