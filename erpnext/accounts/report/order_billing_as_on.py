@@ -9,7 +9,10 @@ from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import flt
 from pypika.queries import QueryBuilder
 
-from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_qty_in_source_uom
+from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+	get_qty_in_source_uom,
+	is_rejected_qty_billed,
+)
 
 
 class OrderBillingAsOn:
@@ -188,7 +191,17 @@ class OrderBillingAsOn:
 					self.invoice.name.as_("invoice_as_on_date"),
 				)
 			)
+		if self.doctype == "Purchase Receipt" and is_rejected_qty_billed():
+			return self.add_rejected_qty(query.select(child.rejected_qty, child.rate).run(as_dict=True))
+
 		return query.run(as_dict=True)
+
+	def add_rejected_qty(self, rows: list[frappe._dict]) -> list[frappe._dict]:
+		"""Billable rejected qty takes its share of the order billing too."""
+		for row in rows:
+			row.qty = flt(row.qty) + flt(row.rejected_qty)
+			row.amount = flt(row.amount) + flt(row.rejected_qty) * flt(row.rate)
+		return rows
 
 
 class OrderBillingPool:
