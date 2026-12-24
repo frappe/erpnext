@@ -17,6 +17,7 @@ from pypika import Order
 
 import erpnext
 from erpnext.accounts.utils import build_qb_match_conditions
+from erpnext.controllers.linked_company_permission import get_allowed_companies
 from erpnext.selling.doctype.party_specific_item.party_specific_item import get_party_specific_items
 from erpnext.stock.doctype.item.item import get_allowed_uoms
 from erpnext.stock.get_item_details import _get_item_tax_template
@@ -821,12 +822,18 @@ def warehouse_query(doctype, txt, searchfield, start, page_len, filters):
 
 	stock_column, bin_join, stock_order = "", "", ""
 	if frappe.has_permission("Bin", "read"):
-		stock_column = (
-			", CONCAT_WS(' : ', 'Actual Qty', ifnull(round(`tabBin`.actual_qty, 2), 0 )) actual_qty"
-		)
-		bin_join = "left join `tabBin` on `tabBin`.warehouse = `tabWarehouse`.name " + get_filters_cond(
-			doctype, filter_dict.get("Bin"), bin_conditions, ignore_permissions=True
-		)
+		# The Warehouse link field may ignore user permissions, so join only the stock the user can read
+		readable_bins = frappe.get_list("Bin", fields=["name"], order_by=None, run=False)
+		stock_column = """, case when `tabBin`.name is not null
+			then CONCAT_WS(' : ', 'Actual Qty', round(`tabBin`.actual_qty, 2)) end actual_qty"""
+		bin_join = (
+			"left join `tabBin` on `tabBin`.warehouse = `tabWarehouse`.name "
+			f"and `tabBin`.name in ({readable_bins}) "
+		) + get_filters_cond(doctype, filter_dict.get("Bin"), bin_conditions, ignore_permissions=True)
+		# Bin has no company, so apply Company user permissions through its warehouse
+		if companies := get_allowed_companies(None, "Bin"):
+			allowed = ", ".join(frappe.db.escape(company, percent=False) for company in companies)
+			bin_join += f" and `tabWarehouse`.company in ({allowed})"
 		stock_order = "ifnull(`tabBin`.actual_qty, 0) desc,"
 
 	query = """select `tabWarehouse`.`{warehouse_field}` {stock_column}

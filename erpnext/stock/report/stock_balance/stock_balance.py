@@ -558,8 +558,8 @@ class StockBalanceReport:
 		if inventory_dimension_fields:
 			for fieldname in inventory_dimension_fields:
 				query = query.select(fieldname)
-				if self.filters.get(fieldname):
-					query = query.where(sle[fieldname].isin(self.filters.get(fieldname)))
+				if values := self.filters.get(fieldname):
+					query = query.where(sle[fieldname].isin(values if isinstance(values, list) else [values]))
 
 		return query
 
