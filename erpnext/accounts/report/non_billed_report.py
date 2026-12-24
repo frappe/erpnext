@@ -16,6 +16,7 @@ BILLING_LINKS = {
 	"Delivery Note": frappe._dict(
 		invoice="Sales Invoice",
 		invoice_link="dn_detail",
+		order="Sales Order",
 		order_link="so_detail",
 		invoice_order_link="so_detail",
 		invoiced_row_link="si_detail",
@@ -27,6 +28,7 @@ BILLING_LINKS = {
 	"Purchase Receipt": frappe._dict(
 		invoice="Purchase Invoice",
 		invoice_link="pr_detail",
+		order="Purchase Order",
 		order_link="purchase_order_item",
 		invoice_order_link="po_detail",
 		billing_flag="update_billed_amount_in_purchase_receipt",

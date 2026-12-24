@@ -149,6 +149,11 @@ def set_qty_and_amount_net_of_returns(pr_details: list) -> None:
 		pr_detail.net_amount = flt(pr_detail.amount) - returned_qty * flt(pr_detail.rate)
 
 
+def get_qty_in_source_uom(row, source_conversion_factor):
+	"""Qty of a document row or query table in the UOM of its source row; a return can be in another UOM."""
+	return row.qty * row.conversion_factor / source_conversion_factor
+
+
 def get_purchase_receipts_against_po_details(po_details: list) -> list[dict]:
 	# Get Purchase Receipts against Purchase Order Items
 
@@ -213,14 +218,19 @@ def get_billed_amount_against_po(po_items: list) -> dict:
 
 	purchase_invoice = frappe.qb.DocType("Purchase Invoice")
 	purchase_invoice_item = frappe.qb.DocType("Purchase Invoice Item")
+	purchase_order_item = frappe.qb.DocType("Purchase Order Item")
 
 	query = (
 		frappe.qb.from_(purchase_invoice_item)
 		.inner_join(purchase_invoice)
 		.on(purchase_invoice_item.parent == purchase_invoice.name)
+		.inner_join(purchase_order_item)
+		.on(purchase_order_item.name == purchase_invoice_item.po_detail)
 		.select(
 			fn.Sum(purchase_invoice_item.amount).as_("billed_amt"),
-			fn.Sum(purchase_invoice_item.qty).as_("qty"),
+			fn.Sum(get_qty_in_source_uom(purchase_invoice_item, purchase_order_item.conversion_factor)).as_(
+				"qty"
+			),
 			purchase_invoice_item.po_detail,
 		)
 		.where(
@@ -465,15 +475,18 @@ def get_po_invoices(po_details: list) -> dict:
 	Debit note rows net against the row they return; notes that do not update receipt billing are left out."""
 	purchase_invoice = frappe.qb.DocType("Purchase Invoice")
 	purchase_invoice_item = frappe.qb.DocType("Purchase Invoice Item")
+	purchase_order_item = frappe.qb.DocType("Purchase Order Item")
 
 	rows = (
 		frappe.qb.from_(purchase_invoice_item)
 		.inner_join(purchase_invoice)
 		.on(purchase_invoice_item.parent == purchase_invoice.name)
+		.inner_join(purchase_order_item)
+		.on(purchase_order_item.name == purchase_invoice_item.po_detail)
 		.select(
 			purchase_invoice_item.name,
 			purchase_invoice_item.po_detail,
-			purchase_invoice_item.qty,
+			get_qty_in_source_uom(purchase_invoice_item, purchase_order_item.conversion_factor).as_("qty"),
 			purchase_invoice_item.base_net_amount,
 			purchase_invoice_item.purchase_invoice_item,
 			purchase_invoice.is_return,
@@ -589,16 +602,20 @@ def get_billed_qty_amount_against_purchase_receipt(pr_names: list) -> dict:
 
 	parent_table = frappe.qb.DocType("Purchase Invoice")
 	table = frappe.qb.DocType("Purchase Invoice Item")
+	receipt_item = frappe.qb.DocType("Purchase Receipt Item")
 	is_debit_note = is_invoice_debit_note(parent_table, table)
+	qty = get_qty_in_source_uom(table, receipt_item.conversion_factor)
 	query = (
 		frappe.qb.from_(parent_table)
 		.inner_join(table)
 		.on(parent_table.name == table.parent)
+		.inner_join(receipt_item)
+		.on(receipt_item.name == table.pr_detail)
 		.select(
 			table.pr_detail,
 			fn.Sum(table.base_net_amount).as_("amount"),
-			fn.Sum(Case().when(is_debit_note, 0).else_(table.qty)).as_("qty"),
-			fn.Sum(Case().when(is_debit_note, -table.qty).else_(0)).as_("debit_note_qty"),
+			fn.Sum(Case().when(is_debit_note, 0).else_(qty)).as_("qty"),
+			fn.Sum(Case().when(is_debit_note, -qty).else_(0)).as_("debit_note_qty"),
 		)
 		.where(
 			(table.pr_detail.isin(pr_names)) & (table.docstatus == 1) & updates_receipt_billing(parent_table)
