@@ -1262,7 +1262,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 
 	def test_update_stock_sent_as_a_string(self):
 		item = self.make_item().name
-		for update_stock, qty_moved in (("1", 1), ("0", 0)):
+		for update_stock, qty_moved in (("1", 1), ("0", 0), ("2", 1)):
 			pi = make_purchase_invoice(
 				item=item,
 				qty=1,
@@ -1282,7 +1282,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			self.assertEqual(sum(frappe.get_all("GL Entry", stock_gle, pluck="debit")), qty_moved * 100)
 
 			pi.reload()
-			pi.update_stock = update_stock
+			pi.update_stock = "0"
 			pi.cancel()
 			self.assertFalse(frappe.get_all("Stock Ledger Entry", sle))
 
