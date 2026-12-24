@@ -4639,23 +4639,33 @@ class TestWorkOrder(ERPNextTestSuite):
 			"get_rm_cost_from_consumption_entry": 0,
 		},
 	)
-	def test_disassembly_returns_own_material_of_the_manufacture_entry_first(self):
-		# 5 made from the material of their own Manufacture entry, the other 5 from a consumption entry
+	def test_disassembly_of_material_in_manufacture_and_consumption_entries(self):
+		consumption_purpose = "Material Consumption for Manufacture"
+
+		def get_returned(**kwargs):
+			disassembly = frappe.get_doc(
+				make_stock_entry(work_order.name, "Disassemble", 5, **kwargs)
+			).submit()
+			return {row.against_stock_entry: row.qty for row in disassembly.items if not row.is_finished_item}
+
+		# 5 made from the material of their own entry, more consumed for the other 5
 		work_order = make_transferred_consumption_work_order()
 		manufacture = frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 5)).submit()
-		consumption = frappe.get_doc(
-			make_stock_entry(work_order.name, "Material Consumption for Manufacture", 5)
-		).submit()
+		consumption = frappe.get_doc(make_stock_entry(work_order.name, consumption_purpose, 5)).submit()
+		self.assertRaisesRegex(frappe.ValidationError, "finished goods made so far need", get_returned)
 
-		for source in (manufacture, consumption):
-			disassembly = frappe.get_doc(make_stock_entry(work_order.name, "Disassemble", 5)).submit()
-			returned = {
-				row.against_stock_entry: row.qty for row in disassembly.items if not row.is_finished_item
-			}
-			self.assertEqual(returned, {source.name: 10})
-			self.assertEqual(disassembly.total_incoming_value, disassembly.total_outgoing_value)
-			if source == manufacture:
-				make_manufacture_entry_without_materials(work_order, 5)
+		other_manufacture = make_manufacture_entry_without_materials(work_order, 5)
+		self.assertEqual(get_returned(source_stock_entry=manufacture.name), {manufacture.name: 10})
+		self.assertEqual(get_returned(source_stock_entry=other_manufacture.name), {consumption.name: 10})
+
+		# half of the material of the same 5 in each entry
+		work_order = make_transferred_consumption_work_order()
+		entries = []
+		for purpose in (consumption_purpose, "Manufacture"):
+			entry = frappe.get_doc(make_stock_entry(work_order.name, purpose, 5))
+			next(row for row in entry.items if not row.is_finished_item).qty = 5
+			entries.append(entry.submit().name)
+		self.assertEqual(get_returned(), dict.fromkeys(entries, 5))
 
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings",
