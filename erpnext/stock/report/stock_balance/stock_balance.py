@@ -183,9 +183,9 @@ class StockBalanceReport:
 	def apply_closing_dimension_filters(self, query, closing):
 		dimension_keys = []
 		for field in self.inventory_dimensions:
-			if values := self.filters.get(field):
+			if self.filters.get(field):
 				dimension_keys.append(field)
-				query = query.where(closing[field].isin(values if isinstance(values, list) else [values]))
+				query = query.where(closing[field].isin(self.get_dimension_filter_values(field)))
 
 		if dimension_keys:
 			return query.where(
@@ -611,9 +611,13 @@ class StockBalanceReport:
 			for fieldname in inventory_dimension_fields:
 				query = query.select(fieldname)
 				if self.filters.get(fieldname):
-					query = query.where(sle[fieldname].isin(self.filters.get(fieldname)))
+					query = query.where(sle[fieldname].isin(self.get_dimension_filter_values(fieldname)))
 
 		return query
+
+	def get_dimension_filter_values(self, fieldname) -> list:
+		values = self.filters.get(fieldname)
+		return values if isinstance(values, list) else [values]
 
 	def apply_warehouse_filters(self, query, sle) -> str:
 		warehouse_table = frappe.qb.DocType("Warehouse")
