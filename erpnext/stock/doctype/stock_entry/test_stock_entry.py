@@ -21,13 +21,10 @@ from erpnext.stock.doctype.material_request.test_material_request import (
 	get_in_transit_warehouse,
 	make_material_request,
 )
-<<<<<<< HEAD
 from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
 	SerialNoExistsInFutureTransactionError,
+	add_serial_batch_ledgers,
 )
-=======
-from erpnext.stock.doctype.serial_and_batch_bundle.api import add_serial_batch_ledgers
->>>>>>> 68f6a45 (fix(stock): ignore leftover draft bundles when valuing the inward side of a transfer (#72801))
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
 	get_batch_from_bundle,
 	get_serial_nos_from_bundle,
@@ -939,10 +936,7 @@ class TestStockEntry(FrappeTestCase):
 
 		self.assertEqual(self.get_batch_rates(bundle), [110, 210])
 
-<<<<<<< HEAD
-	@change_settings(
-=======
-	@ERPNextTestSuite.change_settings("Stock Settings", {"do_not_use_batchwise_valuation": 0})
+	@change_settings("Stock Settings", {"do_not_use_batchwise_valuation": 0})
 	def test_leftover_draft_bundle_does_not_value_transfer(self):
 		transfer, draft, batch_no = self.make_draft_transfer_with_bundle()
 		make_stock_entry(
@@ -964,7 +958,7 @@ class TestStockEntry(FrappeTestCase):
 		inward = self.get_inward_transfer_leg(transfer)
 		self.assertEqual(self.get_batch_rates(inward.serial_and_batch_bundle), [150])
 
-	@ERPNextTestSuite.change_settings("Stock Settings", {"do_not_use_batchwise_valuation": 0})
+	@change_settings("Stock Settings", {"do_not_use_batchwise_valuation": 0})
 	def test_leftover_draft_bundle_does_not_value_receipt(self):
 		entry, draft, batch_no = self.make_draft_transfer_with_bundle()
 		entry.stock_entry_type = entry.purpose = "Material Receipt"
@@ -1012,8 +1006,7 @@ class TestStockEntry(FrappeTestCase):
 		self.assertEqual(self.get_batch_rates(draft.name), [100])
 		return transfer, draft.name, batch_no
 
-	@ERPNextTestSuite.change_settings(
->>>>>>> 68f6a45 (fix(stock): ignore leftover draft bundles when valuing the inward side of a transfer (#72801))
+	@change_settings(
 		"Stock Settings",
 		{"auto_create_serial_and_batch_bundle_for_outward": 1, "do_not_use_batchwise_valuation": 0},
 	)
