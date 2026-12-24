@@ -947,11 +947,12 @@ def warehouse_query(doctype, txt, searchfield, start, page_len, filters):
 
 	stock_column, bin_join, stock_order = "", "", ""
 	if frappe.has_permission("Bin", "read"):
-		stock_column = (
-			", CONCAT_WS(' : ', 'Actual Qty', ifnull(round(`tabBin`.actual_qty, 2), 0 )) actual_qty"
-		)
-		bin_join = "left join `tabBin` on `tabBin`.warehouse = `tabWarehouse`.name " + get_filters_cond(
-			doctype, filter_dict.get("Bin"), bin_conditions, ignore_permissions=True
+		# The Warehouse link field may ignore user permissions, so join only the stock the user can read
+		stock_column = """, case when `tabBin`.name is not null
+			then CONCAT_WS(' : ', 'Actual Qty', round(`tabBin`.actual_qty, 2)) end actual_qty"""
+		bin_join = "left join `tabBin` on `tabBin`.warehouse = `tabWarehouse`.name {} {}".format(
+			get_filters_cond(doctype, filter_dict.get("Bin"), bin_conditions, ignore_permissions=True),
+			get_match_cond("Bin"),
 		)
 		stock_order = "ifnull(`tabBin`.actual_qty, 0) desc,"
 
