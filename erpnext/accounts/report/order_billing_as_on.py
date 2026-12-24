@@ -10,7 +10,7 @@ from frappe.utils import flt
 from pypika.queries import QueryBuilder
 
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
-	get_billed_qty_query,
+	get_qty_in_source_uom_query,
 	round_billed_amount,
 	set_qty_and_amount_net_of_returns,
 )
@@ -130,9 +130,7 @@ class OrderBillingAsOn:
 		invoice_item = self.invoice_item
 		order_link = invoice_item[self.links.invoice_order_link]
 		order_item = frappe.qb.DocType(self.links.order + " Item")
-		qty = invoice_item.qty
-		if self.doctype == "Purchase Receipt":
-			qty = get_billed_qty_query(invoice_item, order_item)
+		qty = get_qty_in_source_uom_query(invoice_item, order_item)
 		query = (
 			self.get_billed_query(order_link)
 			.inner_join(order_item)
