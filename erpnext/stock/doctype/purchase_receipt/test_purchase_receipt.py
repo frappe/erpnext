@@ -10741,6 +10741,30 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
+	def test_order_invoice_with_another_box_size_bills_the_boxes_of_its_receipt(self):
+		from erpnext.buying.doctype.purchase_order.mapper import make_purchase_invoice as make_order_invoice
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_receipt_from_order,
+		)
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		item = make_item(uoms=[{"uom": "Box", "conversion_factor": 12}])
+		purchase_order = create_purchase_order(item_code=item.name, qty=2, rate=1200, do_not_save=True)
+		purchase_order.items[0].update({"uom": "Box", "conversion_factor": 12})
+		purchase_order.submit()
+		receipt = make_receipt_from_order(purchase_order.name)
+		receipt.items[0].conversion_factor = 10
+		receipt.submit()
+		invoice = make_order_invoice(purchase_order.name)
+		invoice.items[0].conversion_factor = 10
+		invoice.submit()
+
+		self.assertEqual(frappe.db.get_value("Purchase Receipt", receipt.name, "per_billed"), 100)
+		self.assertEqual(get_amount_differences([receipt]), [0])
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
 	def test_order_invoice_debited_in_parts_of_a_box_leaves_no_qty(self):
 		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 
