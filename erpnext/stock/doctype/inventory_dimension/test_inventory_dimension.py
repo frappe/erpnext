@@ -75,7 +75,8 @@ class TestInventoryDimension(ERPNextTestSuite):
 						"doctype": "Inventory Dimension",
 						"dimension_name": "_Test Invalid Condition",
 						"reference_document": "Store",
-						"apply_to_all_doctypes": 1,
+						"apply_to_all_doctypes": 0,
+						"document_type": "Stock Entry Detail",
 						fieldname: condition,
 					}
 				)
@@ -83,6 +84,31 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 			doc.set(fieldname, "doc.qty > 0")
 			doc.validate_conditions()
+
+	def test_condition_is_saved_without_surrounding_spaces(self):
+		doc = frappe.get_doc(
+			{
+				"doctype": "Inventory Dimension",
+				"condition": " doc.qty > 0\n",
+				"mandatory_depends_on_backend": "\tdoc.qty > 0",
+			}
+		)
+		doc.validate_conditions()
+
+		self.assertEqual(doc.condition, "doc.qty > 0")
+		self.assertEqual(doc.mandatory_depends_on_backend, "doc.qty > 0")
+
+	def test_condition_not_in_use_does_not_block_saving(self):
+		doc = frappe.get_doc(
+			{
+				"doctype": "Inventory Dimension",
+				"apply_to_all_doctypes": 1,
+				"reqd": 1,
+				"condition": "doc.qty > > 0",
+				"mandatory_depends_on_backend": "(doc.qty > 0",
+			}
+		)
+		doc.validate_conditions()
 
 	def test_delete_inventory_dimension(self):
 		inv_dim1 = create_inventory_dimension(
