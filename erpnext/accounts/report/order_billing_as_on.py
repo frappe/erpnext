@@ -12,6 +12,7 @@ from pypika.queries import QueryBuilder
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 	get_qty_in_source_uom_query,
 	round_billed_amount,
+	set_order_factors,
 	set_qty_and_amount_net_of_returns,
 )
 
@@ -182,6 +183,9 @@ class OrderBillingAsOn:
 				child[self.links.order_link].as_("order_detail"),
 				child.amount,
 				child.qty,
+				child.uom,
+				child.conversion_factor,
+				child.rate,
 				parent.currency,
 				IfNull(parent.conversion_rate, 1).as_("conversion_rate"),
 			)
@@ -206,7 +210,8 @@ class OrderBillingAsOn:
 		if self.doctype != "Purchase Receipt":
 			return query.run(as_dict=True)
 
-		rows = query.select(child.rejected_qty, child.rate, child.billed_amt).run(as_dict=True)
+		rows = query.select(child.rejected_qty, child.billed_amt).run(as_dict=True)
+		set_order_factors(rows, "order_detail")
 		set_qty_and_amount_net_of_returns(rows, self.as_on_date)
 		return rows
 
@@ -244,9 +249,10 @@ class OrderBillingPool:
 			share = self.amount * row.net_qty / self.qty
 			self.qty -= row.net_qty
 		else:
-			share = min(row.net_amount - billed, self.amount)
+			share = min((row.net_amount - billed) / row.rate_rounding_factor, self.amount)
 			self.qty *= 1 - share / self.amount
 		self.amount -= share
+		share *= row.rate_rounding_factor
 		return round_billed_amount(billed + share, row.currency) - billed
 
 
