@@ -1144,6 +1144,13 @@ class Asset(AccountsController):
 			self.available_for_use_date
 		) <= getdate():
 			cwip_credits = self.get_cwip_credits(cwip_account)
+			# A component booked into the same fixed asset account has nothing left to move
+			booked_amount = cwip_credits.pop(fixed_asset_account, 0)
+			if not cwip_credits:
+				self.db_set("booked_fixed_asset", 1)
+				return
+
+			amount_to_book = flt(self.purchase_amount - booked_amount, self.precision("purchase_amount"))
 			for account, amount in cwip_credits.items():
 				gl_entries.append(
 					self.get_gl_dict(
@@ -1167,8 +1174,8 @@ class Asset(AccountsController):
 						"against": ", ".join(cwip_credits),
 						"remarks": self.get("remarks") or _("Accounting Entry for Asset"),
 						"posting_date": self.available_for_use_date,
-						"debit": self.purchase_amount,
-						"debit_in_account_currency": self.purchase_amount,
+						"debit": amount_to_book,
+						"debit_in_account_currency": amount_to_book,
 						"cost_center": self.cost_center,
 					},
 					item=self,
