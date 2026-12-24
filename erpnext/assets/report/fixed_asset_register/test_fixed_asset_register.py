@@ -11,20 +11,10 @@ from erpnext.assets.doctype.asset.depreciation import (
 	scrap_asset,
 )
 from erpnext.assets.doctype.asset.test_asset import AssetSetup, create_asset
-<<<<<<< HEAD
-from erpnext.assets.report.fixed_asset_register.fixed_asset_register import execute
-=======
-from erpnext.assets.doctype.asset_capitalization.test_asset_capitalization import (
-	create_asset_capitalization,
-)
-from erpnext.assets.doctype.asset_value_adjustment.test_asset_value_adjustment import (
-	make_asset_value_adjustment,
-)
 from erpnext.assets.report.fixed_asset_register.fixed_asset_register import (
 	execute,
 	prepare_chart_data,
 )
->>>>>>> d24959f (fix: match fixed asset register chart periods by date (#72388))
 
 
 class TestFixedAssetRegister(AssetSetup):
