@@ -144,6 +144,8 @@ def get_total_days_late(scorecard):
 	PR = frappe.qb.DocType("Purchase Receipt")
 	PR_Item = frappe.qb.DocType("Purchase Receipt Item")
 
+	qty_in_order_uom = PR_Item.qty * PR_Item.conversion_factor / PO_Item.conversion_factor
+
 	query_delivered = (
 		frappe.qb.from_(PR_Item)
 		.join(PR)
@@ -152,7 +154,7 @@ def get_total_days_late(scorecard):
 		.on(PR_Item.purchase_order_item == PO_Item.name)
 		.join(PO)
 		.on(PO_Item.parent == PO.name)
-		.select(Sum(DateDiff(PR.posting_date, PO_Item.schedule_date) * PR_Item.qty))
+		.select(Sum(DateDiff(PR.posting_date, PO_Item.schedule_date) * qty_in_order_uom))
 		.where(PO.supplier == scorecard.supplier)
 		.where(PO_Item.schedule_date[scorecard.start_date : scorecard.end_date])
 		.where(PO_Item.schedule_date < PR.posting_date)

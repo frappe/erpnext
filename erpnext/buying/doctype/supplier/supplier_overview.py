@@ -237,11 +237,16 @@ def delivery(supplier, company, from_date, to_date, as_of):
 			"items.name as line",
 			"items.qty",
 			"items.received_qty",
+			"items.conversion_factor",
 			"items.schedule_date",
 			"items.closed",
 		],
 	)
-	received_on = fulfilment_dates(supplier, company, {line.line: flt(line.qty) for line in lines})
+	received_on = fulfilment_dates(
+		supplier,
+		company,
+		{line.line: flt(flt(line.qty) * flt(line.conversion_factor), 6) for line in lines},
+	)
 	counts = {"on_time": 0, "late": 0, "overdue": 0}
 	orders = set()
 	for line in lines:
@@ -271,6 +276,7 @@ def delivery(supplier, company, from_date, to_date, as_of):
 
 
 def fulfilment_dates(supplier, company, ordered):
+	"""Date each order line was received in full. Quantities are in the stock UOM."""
 	receipts = {}
 	for doctype, line_field, extra in (
 		("Purchase Receipt", "purchase_order_item", {}),
@@ -288,7 +294,7 @@ def fulfilment_dates(supplier, company, ordered):
 			[
 				f"items.{line_field} as line",
 				"posting_date",
-				Sum(item.received_qty).as_("qty"),
+				Sum(item.received_qty * item.conversion_factor).as_("qty"),
 			],
 			group_by=f"items.{line_field}, posting_date",
 		):
@@ -301,7 +307,7 @@ def fulfilment_dates(supplier, company, ordered):
 		received, fulfilled = 0, None
 		for posted in sorted(by_day):
 			received += by_day[posted]
-			if received < ordered[line]:
+			if flt(received, 6) < ordered[line]:
 				fulfilled = None
 			elif not fulfilled:
 				fulfilled = posted
