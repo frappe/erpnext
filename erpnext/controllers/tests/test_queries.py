@@ -230,10 +230,13 @@ class TestQueries(ERPNextTestSuite):
 		stock_user = create_user("warehouse_query_stock_user@example.com", "Stock User")
 		website_manager = create_user("warehouse_query_website_manager@example.com", "Website Manager")
 
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=10)
+
 		with self.set_user(stock_user.name):
-			rows = query(txt="_Test Warehouse - _TC", filters=[])
-			self.assertTrue(rows)
-			self.assertTrue(all(row[1].startswith("Actual Qty : ") for row in rows))
+			rows = dict(query(txt="_Test Warehouse", filters=[["Bin", "item_code", "=", item]], page_len=500))
+			self.assertTrue(rows["_Test Warehouse - _TC"].startswith("Actual Qty : 5"))
+			self.assertIsNone(rows["_Test Warehouse 1 - _TC"])
 
 		with self.set_user(website_manager.name):
 			rows = query(txt="_Test Warehouse - _TC", filters=[])
