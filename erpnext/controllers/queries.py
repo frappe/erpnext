@@ -951,7 +951,9 @@ def warehouse_query(doctype, txt, searchfield, start, page_len, filters):
 		stock_column = """, case when `tabBin`.name is not null
 			then CONCAT_WS(' : ', 'Actual Qty', round(`tabBin`.actual_qty, 2)) end actual_qty"""
 		bin_join = "left join `tabBin` on `tabBin`.warehouse = `tabWarehouse`.name {} {}".format(
-			get_filters_cond(doctype, filter_dict.get("Bin"), bin_conditions, ignore_permissions=True),
+			get_filters_cond(
+				doctype, filter_dict.get("Bin"), bin_conditions, ignore_permissions=True
+			).replace("%", "%%"),
 			get_match_cond("Bin"),
 		)
 		stock_order = "ifnull(`tabBin`.actual_qty, 0) desc,"
@@ -959,7 +961,7 @@ def warehouse_query(doctype, txt, searchfield, start, page_len, filters):
 	query = """select `tabWarehouse`.`{warehouse_field}` {stock_column}
 		from `tabWarehouse` {bin_join}
 		where
-			`tabWarehouse`.`{key}` like {txt}
+			`tabWarehouse`.`{key}` like %(txt)s
 			{fcond} {mcond}
 		order by {stock_order} `tabWarehouse`.`{warehouse_field}` asc
 		limit
@@ -970,14 +972,13 @@ def warehouse_query(doctype, txt, searchfield, start, page_len, filters):
 		bin_join=bin_join,
 		stock_order=stock_order,
 		key=searchfield,
-		fcond=get_filters_cond(doctype, filter_dict.get("Warehouse"), conditions),
+		fcond=get_filters_cond(doctype, filter_dict.get("Warehouse"), conditions).replace("%", "%%"),
 		mcond=get_match_cond(doctype),
 		start=start,
 		page_len=page_len,
-		txt=frappe.db.escape(f"%{txt}%"),
 	)
 
-	return frappe.db.sql(query)
+	return frappe.db.sql(query, {"txt": f"%{txt}%"})
 
 
 def get_doctype_wise_filters(filters):
