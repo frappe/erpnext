@@ -21,6 +21,7 @@ from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 )
 from erpnext.stock.doctype.item.test_item import create_item, make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import get_batch_from_bundle
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry import (
 	InventoryDimensionNegativeStockError,
@@ -531,7 +532,12 @@ class TestInventoryDimension(ERPNextTestSuite):
 			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
 		)
 		new_item, stocked_item = make_item().name, make_item().name
+		batch_item = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "RSD-.#####"}
+		).name
 		make_stock_entry(item_code=stocked_item, target="_Test Warehouse - _TC", qty=5, rate=100)
+		receipt = make_stock_entry(item_code=batch_item, target="_Test Warehouse - _TC", qty=5, rate=100)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
 
 		with patch_mandatory_store_dimension():
 			self.assertRaisesRegex(
@@ -542,11 +548,14 @@ class TestInventoryDimension(ERPNextTestSuite):
 				qty=8,
 				rate=100,
 			)
-			reconciliation = create_stock_reconciliation(item_code=stocked_item, qty=8, rate=100)
-
-		self.assertEqual(
-			get_voucher_sl_entries(reconciliation.name, ["qty_after_transaction"])[0].qty_after_transaction, 8
-		)
+			for row in (
+				{"item_code": stocked_item},
+				{"item_code": batch_item, "batch_no": batch_no, "use_serial_batch_fields": 1},
+			):
+				reconciliation = create_stock_reconciliation(qty=8, rate=100, **row)
+				entries = get_voucher_sl_entries(reconciliation.name, ["store", "qty_after_transaction"])
+				self.assertFalse(entries[-1].store)
+				self.assertEqual(entries[-1].qty_after_transaction, 8)
 
 	def test_reconciliation_takes_dimension_from_parent_only_for_new_stock(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
