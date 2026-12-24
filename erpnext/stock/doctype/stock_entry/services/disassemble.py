@@ -373,8 +373,10 @@ class DisassembleStockEntry(BaseStockEntry):
 		return_qty = {}
 		for item_code, material in materials.items():
 			used_qty = sum(flt(row.transfer_qty) for row in material.rows)
-			used_qty *= self.get_used_share(material, work_order)
-			used_qty += sum(flt(row.transfer_qty) for row in material.own_rows)
+			used_qty *= self.get_used_share(material.rows, work_order)
+			if material.rows and material.own_rows:
+				used_qty += sum(flt(row.transfer_qty) for row in material.own_rows)
+				self.validate_no_material_consumed_ahead(item_code, used_qty, work_order)
 			due_qty = used_qty * progress.share_to_date - returned_qty.get(item_code, 0)
 			return_qty.update(
 				self.share_over_rows(due_qty - manufacture_return_qty[item_code], material.rows)
@@ -420,27 +422,45 @@ class DisassembleStockEntry(BaseStockEntry):
 			.run(as_dict=True)
 		)
 
-	def get_used_share(self, material, work_order) -> float:
-		"""Share of the material in the consumption entries that the finished goods made so far used. The
-		rest was consumed ahead, unless they take their cost from these entries and so carry all of it."""
-		if not material.own_rows and self.doc.is_rm_cost_from_consumption_entries():
-			return 1
-
-		covered_qty = self.get_covered_qty(material.rows, flt(work_order.qty))
-		if not covered_qty:
-			return 1
-
-		# finished goods whose own entry held the material did not use these, if the order has room for both
-		room = max(flt(work_order.qty) - covered_qty, 0)
-		own_qty = min(sum(self.get_fg_qty_by_entry(material.own_rows)), room)
+	def validate_no_material_consumed_ahead(self, item_code, used_qty, work_order):
+		"""With the material on both kinds of entry, nothing tells which of them the finished goods made so
+		far used. That only matters when more was consumed than they need."""
 		processed_qty = flt(work_order.produced_qty) + flt(work_order.process_loss_qty)
-		return min(max((processed_qty - own_qty) / covered_qty, 0), 1)
+		if processed_qty >= flt(work_order.qty):
+			return
+
+		required_qty = frappe.get_all(
+			"Work Order Item",
+			filters={"parent": self.doc.work_order, "item_code": item_code},
+			pluck="required_qty",
+		)
+		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+		if flt(used_qty, precision) <= flt(sum(required_qty) * processed_qty / work_order.qty, precision):
+			return
+
+		frappe.throw(
+			_(
+				"Item {0} was consumed in both Manufacture and Material Consumption entries of Work Order {1}, "
+				"and more than the finished goods made so far need. Manufacture the remaining quantity first, "
+				"or cancel the Material Consumption entries that were not used yet."
+			).format(frappe.bold(item_code), get_link_to_form("Work Order", self.doc.work_order)),
+			title=_("Material Consumed Ahead"),
+		)
+
+	def get_used_share(self, rows, work_order) -> float:
+		"""Share of a consumed material that the finished goods made so far used. The rest was consumed
+		ahead, unless the finished goods take their cost from these entries and so carry all of it."""
+		if self.doc.is_rm_cost_from_consumption_entries():
+			return 1
+
+		processed_qty = flt(work_order.produced_qty) + flt(work_order.process_loss_qty)
+		return processed_qty / max(processed_qty, self.get_covered_qty(rows, flt(work_order.qty)))
 
 	def get_covered_qty(self, rows, planned_qty) -> float:
 		"""Finished goods the consumption entries were made for, overproduction included. Entries made once
 		the planned qty is covered add material to it."""
 		covered_qty = 0.0
-		for fg_qty in self.get_fg_qty_by_entry(rows):
+		for fg_qty in {row.parent: flt(row.fg_completed_qty) for row in rows}.values():
 			if covered_qty < planned_qty:
 				covered_qty += fg_qty
 
@@ -448,10 +468,6 @@ class DisassembleStockEntry(BaseStockEntry):
 			"Manufacturing Settings", "overproduction_percentage_for_work_order"
 		)
 		return min(covered_qty, planned_qty * (1 + flt(allowance) / 100))
-
-	@staticmethod
-	def get_fg_qty_by_entry(rows) -> list[float]:
-		return list({row.parent: flt(row.fg_completed_qty) for row in rows}.values())
 
 	def share_over_rows(self, due_qty, rows) -> dict[str, float]:
 		"""Share a qty over the rows by what each still holds. What a row cannot return because of
