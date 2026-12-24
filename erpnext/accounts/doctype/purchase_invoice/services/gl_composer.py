@@ -530,7 +530,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 			}
 
 	def make_provisional_gl_entry(self, gl_entries, item):
-		from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_qty_in_source_uom
+		from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_billed_qty
 		from erpnext.stock.doctype.purchase_receipt.services.provisional_accounting import (
 			ProvisionalAccountingService,
 		)
@@ -542,7 +542,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 				conversion_rate = frappe.get_cached_value(
 					"Purchase Receipt", item.purchase_receipt, "conversion_rate"
 				)
-				billed_qty = get_qty_in_source_uom(item, pr_item.get("uom"), pr_item.get("conversion_factor"))
+				billed_qty = get_billed_qty(item, pr_item.get("uom"), pr_item.get("conversion_factor"))
 				qty = min(billed_qty, pr_item.get("qty"))
 
 				service.add_provisional_gl_entry(
