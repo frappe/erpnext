@@ -1455,10 +1455,15 @@ def is_cleared_by_composite(asset_name: str) -> bool:
 	target_asset = capitalization and frappe.db.get_value(
 		"Asset Capitalization", capitalization, "target_asset"
 	)
-	return (
-		bool(target_asset)
-		and not frappe.get_doc("Asset", target_asset).check_asset_capitalization_gl_entries()
-	)
+	if not target_asset:
+		return False
+
+	composite = frappe.get_doc("Asset", target_asset)
+	# The daily job books a composite later only when its category has CWIP on
+	if not (composite.booked_fixed_asset or is_cwip_accounting_enabled(composite.asset_category)):
+		return False
+
+	return not composite.check_asset_capitalization_gl_entries()
 
 
 def post_cwip_gl_entry(asset_name: str) -> None:
