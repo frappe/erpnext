@@ -230,12 +230,15 @@ def prepare_chart_data(data, filters):
 		)
 
 	for d in data:
-		if d.get(date_field):
-			date = d.get(date_field)
-			belongs_to_month = formatdate(date, "MMM YYYY")
+		if not d.get(date_field):
+			continue
 
-			labels_values_map[belongs_to_month].asset_value += d.get("asset_value")
-			labels_values_map[belongs_to_month].depreciated_amount += d.get("depreciated_amount")
+		# A fiscal year can start mid-month, so match the period by date, not by month name
+		date = getdate(d.get(date_field))
+		period = next((p for p in period_list if p.from_date <= date <= p.to_date), None)
+		if period:
+			labels_values_map[period.label].asset_value += d.get("asset_value")
+			labels_values_map[period.label].depreciated_amount += d.get("depreciated_amount")
 
 	return {
 		"data": {
