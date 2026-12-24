@@ -3,7 +3,7 @@ msgstr ""
 "Project-Id-Version: frappe\n"
 "Report-Msgid-Bugs-To: hello@frappe.io\n"
 "POT-Creation-Date: 2026-12-20 09:34+0000\n"
-"PO-Revision-Date: 2026-12-21 04:06\n"
+"PO-Revision-Date: 2026-12-24 09:22\n"
 "Last-Translator: hello@frappe.io\n"
 "Language-Team: Persian\n"
 "MIME-Version: 1.0\n"
@@ -628,7 +628,7 @@ msgstr "۱ کارت کار معلق"
 
 #: islands/src/plant_builder/components/setup/FormulaStatus.vue:15
 msgid "1 problem"
-msgstr ""
+msgstr "۱ مشکل"
 
 #: erpnext/public/js/customer_overview.js:4
 #: erpnext/public/js/supplier_overview.js:3
@@ -1096,7 +1096,14 @@ msgid "<pre><h5>Message Example</h5>\n\n"
 "When paid into a bank account:\n"
 "{{ bank_details }}\n\n"
 "</pre>\n"
-msgstr ""
+msgstr "<pre><h5>نمونه پیام</h5>\n\n"
+"&lt;p&gt;{{ doc.contact_display }} عزیز،&lt;/p&gt;\n\n"
+"&lt;p&gt;درخواست پرداخت مبلغ {{ payment_request.get_formatted(\"grand_total\") }} برای {{ doc.doctype }} {{ doc.name }}.&lt;/p&gt;\n\n"
+"هنگام پرداخت از طریق درگاه پرداخت:\n"
+"&lt;a href=\"{{ payment_url }}\"&gt;برای پرداخت اینجا کلیک کنید&lt;/a&gt;\n\n"
+"هنگام پرداخت به حساب بانکی:\n"
+"{{ bank_details }}\n\n"
+"</pre>\n"
 
 #: erpnext/public/js/utils/serial_no_batch_selector.js:870
 #, python-brace-format
@@ -1548,7 +1555,7 @@ msgstr "هنگام ایجاد شماره‌های سریال، تداخلی در
 #: islands/src/plant_builder/components/run/RepeatDialog.vue:59
 #, python-brace-format
 msgid "A new Work Order for {0}."
-msgstr ""
+msgstr "یک دستور کار جدید برای {0}."
 
 #: erpnext/templates/emails/confirm_appointment.html:1
 #, python-brace-format
@@ -1820,7 +1827,7 @@ msgstr ""
 
 #: erpnext/manufacturing/doctype/bom_creator/bom_creator.py:442
 msgid "A submitted process design cannot be changed. Make a new revision to change it."
-msgstr ""
+msgstr "طرح فرآیند ثبت‌شده را نمی‌توان تغییر داد. برای تغییر آن، نسخهٔ جدیدی ایجاد کنید."
 
 #: erpnext/projects/doctype/task/task_kanban.js:8
 msgid "A task becomes Overdue on its own once its Expected End Date passes"
@@ -3788,7 +3795,7 @@ msgstr "افزودن تخفیف سفارش"
 
 #: islands/src/plant_builder/components/setup/StageMaterials.vue:281
 msgid "Add Packing Material"
-msgstr ""
+msgstr "افزودن ماده بسته‌بندی"
 
 #: erpnext/stock/doctype/item/item.js:874
 msgid "Add Price"
@@ -3816,7 +3823,7 @@ msgstr "افزودن مواد اولیه"
 #: islands/src/plant_builder/components/parts/PartRows.vue:151
 #: islands/src/plant_builder/views/PartDesign.vue:99
 msgid "Add Routing"
-msgstr ""
+msgstr "افزودن مسیریابی"
 
 #: banking/src/components/features/BankReconciliation/BankEntryModalContent.tsx:687
 #: banking/src/components/features/BankReconciliation/RecordPaymentModalContent.tsx:1307
@@ -3845,7 +3852,7 @@ msgstr "افزودن زمان‌بندی"
 
 #: islands/src/plant_builder/components/parts/PartRows.vue:157
 msgid "Add Secondary Item"
-msgstr ""
+msgstr "افزودن آیتم ثانویه"
 
 #. Label of the add_serial_batch_bundle (Button) field in DocType
 #. 'Subcontracting Receipt Item'
@@ -4059,7 +4066,7 @@ msgstr ""
 
 #: islands/src/plant_builder/components/setup/StagesSection.vue:41
 msgid "Add the operations in the Operations table above. Their materials show here."
-msgstr ""
+msgstr "عملیات‌ها را در جدول عملیات بالا اضافه کنید. مواد آن‌ها اینجا نمایش داده می‌شود."
 
 #. Description of the Onboarding Step 'Invite your team'
 #: erpnext/setup/onboarding_step/invite_users/invite_users.json:5
@@ -4982,7 +4989,7 @@ msgstr "در مقابل نوع سند مالی"
 #: erpnext/accounts/doctype/payment_request/payment_request.py:2143
 #, python-brace-format
 msgid "Against: {0} {1}"
-msgstr ""
+msgstr "بابت: {0} {1}"
 
 #: erpnext/accounts/report/payment_period_based_on_invoice_date/payment_period_based_on_invoice_date.py:135
 #: erpnext/manufacturing/report/work_order_summary/work_order_summary.js:60
@@ -7341,7 +7348,7 @@ msgstr ""
 #: erpnext/manufacturing/doctype/bom_creator/part_tree_plan.py:137
 #, python-brace-format
 msgid "Assemblies {0} and {1} are mapped to item {2} but have different operations, secondary items or process loss."
-msgstr ""
+msgstr "مجموعه‌های {0} و {1} به آیتم {2} نگاشت شده‌اند، اما عملیات، آیتم‌های ثانویه یا هدررفت فرآیند متفاوتی دارند."
 
 #: erpnext/manufacturing/doctype/bom_creator/part_tree_plan.py:131
 #, python-brace-format
@@ -7353,7 +7360,7 @@ msgstr ""
 #: erpnext/manufacturing/doctype/bom_creator_operation/bom_creator_operation.json:51
 #: erpnext/manufacturing/doctype/bom_creator_secondary_item/bom_creator_secondary_item.json:38
 msgid "Assembly"
-msgstr ""
+msgstr "مجموعه"
 
 #. Label of the po_items (Table) field in DocType 'Production Plan'
 #: erpnext/manufacturing/doctype/production_plan/production_plan.json:218
@@ -8221,7 +8228,7 @@ msgstr "پیوست فایل نمودار حساب‌های سفارشی"
 #. Label of the print_format (Link) field in DocType 'Payment Request'
 #: erpnext/accounts/doctype/payment_request/payment_request.json:283
 msgid "Attachment Print Format"
-msgstr ""
+msgstr "قالب چاپ پیوست"
 
 #. Label of the attendance_and_leave_details (Tab Break) field in DocType
 #. 'Employee'
@@ -8981,7 +8988,7 @@ msgstr ""
 #. Name of a DocType
 #: erpnext/manufacturing/doctype/bom_creator_secondary_item/bom_creator_secondary_item.json:138
 msgid "BOM Creator Secondary Item"
-msgstr ""
+msgstr "آیتم ثانویه سازنده BOM"
 
 #. Label of the bom_detail_no (Data) field in DocType 'Purchase Receipt Item
 #. Supplied'
@@ -9483,7 +9490,7 @@ msgstr "تعادلی، دسته را تکمیل می‌کند"
 
 #: islands/src/plant_builder/components/setup/FormulaStatus.vue:26
 msgid "Balanced"
-msgstr ""
+msgstr "متعادل"
 
 #: banking/src/components/features/BankReconciliation/BankBalance.tsx:399
 #, python-brace-format
@@ -9623,12 +9630,12 @@ msgstr ""
 #: erpnext/accounts/doctype/payment_request/payment_request.py:294
 #, python-brace-format
 msgid "Bank Account {0} is not a bank account of Company {1}"
-msgstr ""
+msgstr "حساب بانکی {0} حساب بانکی شرکت {1} نیست"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:305
 #, python-brace-format
 msgid "Bank Account {0} is not a bank account of {1} {2}"
-msgstr ""
+msgstr "حساب بانکی {0} حساب بانکی {1} {2} نیست"
 
 #: erpnext/accounts/doctype/payment_order/payment_order.py:178
 #, python-brace-format
@@ -9928,7 +9935,7 @@ msgstr "کارمزد بانک، تخفیف‌ها یا رندکردنی که ت�
 
 #: erpnext/accounts/doctype/payment_request/payment_request.js:70
 msgid "Bank details cleared, as a payment gateway is selected"
-msgstr ""
+msgstr "جزئیات بانکی پاک شد، چون یک درگاه پرداخت انتخاب شده است"
 
 #: erpnext/accounts/doctype/payment_entry/payment_entry.js:604
 msgid "Bank or cash account the money is paid from."
@@ -12477,12 +12484,12 @@ msgstr "نمی‌توان نوع سند مرجع را تغییر داد."
 #: erpnext/accounts/doctype/account/account.py:229
 #, python-brace-format
 msgid "Cannot change Report Type of {0} from {1} to {2} because Period Closing Voucher {3} has closed a period with ledger entries of the account or its child accounts. Cancel {3} and the Period Closing Vouchers after it, starting with the latest, and try again."
-msgstr ""
+msgstr "نمی‌توان نوع گزارش {0} را از {1} به {2} تغییر داد، زیرا سند مالی پایان دورهٔ {3} دوره‌ای را بسته است که ثبت‌های دفتر کلِ حساب یا حساب‌های فرزند آن را دارد. {3} و سندهای مالی پایان دورهٔ پس از آن را، با شروع از جدیدترین، لغو کنید و دوباره تلاش کنید."
 
 #: erpnext/accounts/doctype/account/account.py:221
 #, python-brace-format
 msgid "Cannot change Report Type of {0} while the GL Entry Processing Status of Period Closing Voucher {1} is {2}. Try again after it is Completed."
-msgstr ""
+msgstr "تا زمانی که وضعیت پردازش ثبت دفتر کلِ سند مالی پایان دورهٔ {1} برابر با {2} است، نمی‌توان نوع گزارش {0} را تغییر داد. پس از تکمیل آن دوباره تلاش کنید."
 
 #: erpnext/accounts/deferred_revenue.py:57
 #, python-brace-format
@@ -13476,7 +13483,7 @@ msgstr "هزینه‌ها در رسید خرید برای هر آیتم به‌�
 #. Request'
 #: erpnext/accounts/doctype/payment_request/payment_request.json:161
 msgid "Charges the customer automatically every billing period. Untick to collect only this payment. Works with Stripe."
-msgstr ""
+msgstr "در هر دورهٔ صورت‌حساب به‌طور خودکار از مشتری هزینه دریافت می‌کند. برای دریافت فقط همین پرداخت، تیک را بردارید. با Stripe کار می‌کند."
 
 #: erpnext/stock/doctype/landed_cost_voucher/landed_cost_voucher.js:18
 msgid "Charges will be distributed proportionately based on item qty or amount, as per your selection"
@@ -13795,7 +13802,7 @@ msgstr "انبار فرزند برای این انبار وجود دارد. شم
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:202
 msgid "Choose One Payment Route"
-msgstr ""
+msgstr "یک مسیر پرداخت را انتخاب کنید"
 
 #: erpnext/accounts/dashboard_chart_source/account_balance_timeline/account_balance_timeline.py:48
 #, python-brace-format
@@ -13872,7 +13879,7 @@ msgstr "پاک کردن اعلان ها"
 
 #: erpnext/manufacturing/doctype/bom_creator/process_formula.py:405
 msgid "Clear Parallel on the last operation. It runs on its own, after all other operations."
-msgstr ""
+msgstr "تیک «موازی» را در آخرین عملیات بردارید. این عملیات پس از همهٔ عملیات دیگر، به‌تنهایی اجرا می‌شود."
 
 #. Label of the clear_table (Button) field in DocType 'Holiday List'
 #: erpnext/setup/doctype/holiday_list/holiday_list.json:108
@@ -14341,7 +14348,7 @@ msgstr "سهم ترکیبی فاکتور باید 100٪ باشد"
 
 #: islands/src/plant_builder/components/setup/StageMaterials.vue:189
 msgid "Comes from the previous operation. Do not add it again."
-msgstr ""
+msgstr "از عملیات قبلی به دست می‌آید. آن را دوباره اضافه نکنید."
 
 #: erpnext/public/js/sales_order_proforma.js:348
 msgid "Comma separated email addresses"
@@ -18248,7 +18255,7 @@ msgstr "واحد پول برای {0} باید {1} باشد"
 #: erpnext/controllers/sales_and_purchase_return.py:200
 #, python-brace-format
 msgid "Currency must be same as {0} {1} ({2})"
-msgstr ""
+msgstr "واحد پول باید با {0} {1} ({2}) یکسان باشد"
 
 #: erpnext/accounts/services/internal_transfer.py:126
 #, python-brace-format
@@ -23431,7 +23438,7 @@ msgstr "ارسال اطلاعیهٔ پرداخت به {0} با ایمیل"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.js:218
 msgid "Email queued"
-msgstr ""
+msgstr "ایمیل در صف قرار گرفت"
 
 #: erpnext/public/js/utils/record_payment_dialog.js:382
 #, python-brace-format
@@ -24250,7 +24257,7 @@ msgstr "برای هر مقدار یک عدد وارد کنید"
 
 #: islands/src/plant_builder/components/run/RepeatDialog.vue:65
 msgid "Enter a quantity above 0"
-msgstr ""
+msgstr "مقداری بزرگ‌تر از ۰ وارد کنید"
 
 #. Title of an Onboarding Step
 #: erpnext/accounts/onboarding_step/create_accounting_purchase_invoice/create_accounting_purchase_invoice.json:20
@@ -24833,7 +24840,7 @@ msgstr "نرخ تبدیل"
 
 #: erpnext/accounts/doctype/currency_exchange_settings/currency_exchange_settings.py:108
 msgid "Exchange Rate Check Failed"
-msgstr ""
+msgstr "بررسی نرخ ارز ناموفق بود"
 
 #: erpnext/accounts/report/utils.py:131
 #: erpnext/projects/doctype/timesheet/timesheet.py:112
@@ -26183,7 +26190,7 @@ msgstr ""
 #: erpnext/stock/doctype/stock_entry/services/material_transfer.py:428
 #, python-brace-format
 msgid "Finished Good Quantity {0} is more than the {1} that the returned components cover. Set it to {1} or less."
-msgstr ""
+msgstr "مقدار کالای تمام‌شدهٔ {0} از {1} که اجزای برگشتی پوشش می‌دهند بیشتر است. آن را روی {1} یا کمتر تنظیم کنید."
 
 #. Label of the serial_no_and_batch_for_finished_good_section (Section Break)
 #. field in DocType 'Work Order'
@@ -26876,7 +26883,7 @@ msgstr "برای شماره‌سریال‌های قدیمی، نرخ ورودی
 #. Secondary Item'
 #: erpnext/manufacturing/doctype/bom_creator_secondary_item/bom_creator_secondary_item.json:72
 msgid "For one unit of the assembly in a discrete design. For the Finished Good Quantity in a process design."
-msgstr ""
+msgstr "برای یک واحد از مجموعه در طراحی گسسته. برای مقدار کالای تمام‌شده در طراحی فرآیند."
 
 #: erpnext/manufacturing/doctype/work_order/mapper.py:611
 #, python-brace-format
@@ -27046,7 +27053,7 @@ msgstr "تلورانس فرمول"
 
 #: islands/src/plant_builder/components/setup/StagesSection.vue:24
 msgid "Formula and Materials"
-msgstr ""
+msgstr "فرمول و مواد"
 
 #: erpnext/accounts/doctype/financial_report_template/financial_report_validation.py:403
 msgid "Formula exceeds maximum recursion depth."
@@ -27165,7 +27172,7 @@ msgstr "آیتم رایگان در قانون قیمت گذاری تنظیم ن�
 #: erpnext/manufacturing/doctype/work_order/services/plant_run/actions.py:353
 #, python-brace-format
 msgid "Free machines of the same type: {0}. Select one in Machine and start again."
-msgstr ""
+msgstr "ماشین‌های آزاد از همان نوع: {0}. یکی را در فیلد ماشین انتخاب کنید و دوباره شروع کنید."
 
 #: erpnext/stock/doctype/pick_list/pick_list.js:515
 msgid "Free to Pick"
@@ -27857,7 +27864,7 @@ msgstr "نمودار گانت از همه تسک‌ها."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.js:60
 msgid "Gateway details cleared, as a bank account is selected"
-msgstr ""
+msgstr "جزئیات درگاه پاک شد، چون یک حساب بانکی انتخاب شده است"
 
 #. Name of a UOM
 #: erpnext/setup/setup_wizard/data/uom_data.json
@@ -28531,7 +28538,7 @@ msgstr "جمع کل باید با مجموع مراجع پرداخت مطابق�
 #: erpnext/accounts/doctype/payment_request/payment_request.py:2144
 #, python-brace-format
 msgid "Grand Total: {0}"
-msgstr ""
+msgstr "جمع کل: {0}"
 
 #. Label of the grant_commission (Check) field in DocType 'POS Invoice Item'
 #. Label of the grant_commission (Check) field in DocType 'Sales Invoice Item'
@@ -31584,7 +31591,7 @@ msgstr "هزینه بهره"
 #. Label of the interest_from (Date) field in DocType 'Overdue Payment'
 #: erpnext/accounts/doctype/overdue_payment/overdue_payment.json:141
 msgid "Interest From"
-msgstr ""
+msgstr "بهره از تاریخ"
 
 #: erpnext/accounts/doctype/account/chart_of_accounts/verified/standard_chart_of_accounts.py:151
 #: erpnext/accounts/doctype/account/chart_of_accounts/verified/standard_chart_of_accounts_with_account_number.py:249
@@ -31598,7 +31605,7 @@ msgstr "بهره و/یا هزینه اخطار بدهی"
 #. Description of the 'Interest From' (Date) field in DocType 'Overdue Payment'
 #: erpnext/accounts/doctype/overdue_payment/overdue_payment.json:138
 msgid "Interest is charged from this date: the due date, or the date of the latest earlier dunning that has been paid"
-msgstr ""
+msgstr "بهره از این تاریخ محاسبه می‌شود: تاریخ سررسید، یا تاریخ آخرین اخطار بدهیِ پیشین که پرداخت شده است"
 
 #: erpnext/accounts/doctype/account/chart_of_accounts/verified/standard_chart_of_accounts.py:152
 #: erpnext/accounts/doctype/account/chart_of_accounts/verified/standard_chart_of_accounts_with_account_number.py:250
@@ -31828,7 +31835,7 @@ msgstr "پیکربندی نامعتبر"
 
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:40
 msgid "Invalid Cost Allocation"
-msgstr ""
+msgstr "تخصیص هزینه نامعتبر است"
 
 #: erpnext/accounts/services/taxes.py:357
 #: erpnext/assets/doctype/asset/asset.py:413
@@ -31996,7 +32003,7 @@ msgstr ""
 
 #: erpnext/accounts/doctype/payment_entry/payment_entry.py:575
 msgid "Invalid Payment Request"
-msgstr ""
+msgstr "درخواست پرداخت نامعتبر"
 
 #: erpnext/stock/doctype/stock_entry/services/disassemble.py:76
 #: erpnext/stock/doctype/stock_entry/services/material_transfer.py:145
@@ -32029,7 +32036,7 @@ msgstr "اولویت نامعتبر است"
 
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:53
 msgid "Invalid Process Loss"
-msgstr ""
+msgstr "هدررفت فرآیند نامعتبر"
 
 #: erpnext/manufacturing/doctype/bom/bom.py:1401
 msgid "Invalid Process Loss Configuration"
@@ -32080,7 +32087,7 @@ msgstr "زمان‌بندی نامعتبر است"
 
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:62
 msgid "Invalid Secondary Item"
-msgstr ""
+msgstr "آیتم ثانویه نامعتبر"
 
 #: erpnext/controllers/selling_controller.py:443
 msgid "Invalid Selling Price"
@@ -35390,11 +35397,11 @@ msgstr ""
 #: erpnext/public/js/bom_creator/part_actions.js:199
 #, python-brace-format
 msgid "Its operations are added after the operations of {0}."
-msgstr ""
+msgstr "عملیات‌های آن پس از عملیات‌های {0} اضافه می‌شود."
 
 #: erpnext/public/js/bom_creator/part_actions.js:198
 msgid "Its operations are added to the Operations table."
-msgstr ""
+msgstr "عملیات‌های آن به جدول عملیات اضافه می‌شود."
 
 #. Description of the 'Balance Item' (Check) field in DocType 'BOM Creator
 #. Material'
@@ -35540,7 +35547,7 @@ msgstr ""
 #: erpnext/manufacturing/doctype/job_card/job_card.py:2509
 #, python-brace-format
 msgid "Job Card {0} has no running time log. Start the job, or add a time log with a From Time, then complete it."
-msgstr ""
+msgstr "کارت کار {0} هیچ گزارش زمان در حال اجرایی ندارد. کار را شروع کنید، یا یک گزارش زمان با مقدار «از زمان» اضافه کنید، سپس آن را تکمیل کنید."
 
 #: erpnext/manufacturing/doctype/job_card/job_card.py:1948
 #, python-brace-format
@@ -36233,7 +36240,7 @@ msgstr ""
 #. 'Payment Request'
 #: erpnext/accounts/doctype/payment_request/payment_request.json:280
 msgid "Layout of the invoice or order PDF attached to the email. Leave empty to use its default print format."
-msgstr ""
+msgstr "قالب‌بندی PDF فاکتور یا سفارشی که به ایمیل پیوست می‌شود. برای استفاده از قالب چاپ پیش‌فرض آن، خالی بگذارید."
 
 #. Label of the section_break_5 (Section Break) field in DocType 'CRM Settings'
 #. Option for the 'Email Campaign For ' (Select) field in DocType 'Email
@@ -36883,7 +36890,7 @@ msgstr ""
 #: islands/src/plant_builder/components/setup/StageCard.vue:75
 #, python-brace-format
 msgid "Loses {0} {1} to the yield"
-msgstr ""
+msgstr "در بازدهی، {0} {1} از دست می‌رود"
 
 #: erpnext/public/js/templates/shop_floor_template.html:1071
 msgid "Loss"
@@ -40716,7 +40723,7 @@ msgstr "هیچ الگوی بازرسی کیفیتی برای این عملیات
 
 #: erpnext/manufacturing/doctype/job_card/job_card.py:2511
 msgid "No Running Time Log"
-msgstr ""
+msgstr "گزارش زمان در حال اجرا وجود ندارد"
 
 #: erpnext/public/js/utils/unreconcile.js:148
 msgid "No Selection"
@@ -41153,7 +41160,7 @@ msgstr ""
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:951
 msgid "No outgoing Email Account is set up."
-msgstr ""
+msgstr "هیچ حساب ایمیل خروجی پیکربندی نشده است."
 
 #: erpnext/accounts/bulk_payment.py:138
 msgid "No outstanding amount for the selected invoice(s)."
@@ -41372,7 +41379,7 @@ msgstr "اینجا دستور کاری وجود ندارد."
 #: islands/src/plant_builder/components/parts/PartStageCard.vue:32
 #: islands/src/plant_builder/components/setup/StageCard.vue:52
 msgid "No workstation"
-msgstr ""
+msgstr "ایستگاه کاری تنظیم نشده است"
 
 #: erpnext/accounts/doctype/sales_invoice/mapper.py:172
 #, python-brace-format
@@ -41407,7 +41414,7 @@ msgstr ""
 #. Item'
 #: erpnext/manufacturing/doctype/bom_creator_secondary_item/bom_creator_secondary_item.json:26
 msgid "Node of the assembly whose BOM makes this item. 0 means the finished good."
-msgstr ""
+msgstr "گرهی از مجموعه که BOM آن این آیتم را می‌سازد. ۰ یعنی کالای تمام‌شده."
 
 #. Description of the 'BOM Node' (Int) field in DocType 'BOM Creator Material'
 #. Description of the 'BOM Node' (Int) field in DocType 'BOM Creator Operation'
@@ -42401,7 +42408,7 @@ msgstr "مزایده‌های آنلاین"
 #: erpnext/accounts/doctype/payment_request/payment_request.py:1187
 #, python-brace-format
 msgid "Online payment isn't available for this order. Please contact {0}."
-msgstr ""
+msgstr "پرداخت آنلاین برای این سفارش در دسترس نیست. لطفاً با {0} تماس بگیرید."
 
 #. Description of the 'Default Advance Account' (Link) field in DocType
 #. 'Payment Reconciliation'
@@ -42512,7 +42519,7 @@ msgstr "فقط پیش‌فاکتور صادرشده را می‌توان ایم�
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:910
 msgid "Only an unpaid phone request can be sent again."
-msgstr ""
+msgstr "فقط درخواست پرداخت تلفنیِ پرداخت‌نشده را می‌توان دوباره ارسال کرد."
 
 #. Description of the 'Posting Date inheritance for exchange gain / loss'
 #. (Select) field in DocType 'Accounts Settings'
@@ -43404,7 +43411,7 @@ msgstr ""
 #: islands/src/plant_builder/components/setup/StageMaterials.vue:31
 #, python-brace-format
 msgid "Operation {0}"
-msgstr ""
+msgstr "عملیات {0}"
 
 #: erpnext/manufacturing/doctype/job_card/job_card.py:1923
 #, python-brace-format
@@ -44145,7 +44152,7 @@ msgstr ""
 #. Operation'
 #: erpnext/manufacturing/doctype/bom_creator_operation/bom_creator_operation.json:110
 msgid "Output Quantity per Unit"
-msgstr ""
+msgstr "مقدار خروجی به ازای هر واحد"
 
 #. Label of the from_operation_id (Int) field in DocType 'BOM Creator Material'
 #: erpnext/manufacturing/doctype/bom_creator_material/bom_creator_material.json:38
@@ -44220,7 +44227,7 @@ msgstr "مبلغ معوقه"
 #: erpnext/accounts/doctype/payment_request/payment_request.py:2145
 #, python-brace-format
 msgid "Outstanding Amount: {0}"
-msgstr ""
+msgstr "مبلغ معوق: {0}"
 
 #: erpnext/selling/report/customer_credit_balance/customer_credit_balance.py:67
 msgid "Outstanding Amt"
@@ -44975,7 +44982,7 @@ msgstr "لیست بسته بندی"
 
 #: islands/src/plant_builder/components/setup/StageMaterials.vue:172
 msgid "Packing Materials"
-msgstr ""
+msgstr "مواد بسته‌بندی"
 
 #. Name of a DocType
 #. Label of a Sidebar Item
@@ -45148,7 +45155,7 @@ msgstr "پالت"
 #. Label of the is_parallel (Check) field in DocType 'BOM Creator Operation'
 #: erpnext/manufacturing/doctype/bom_creator_operation/bom_creator_operation.json:165
 msgid "Parallel Operation"
-msgstr ""
+msgstr "عملیات موازی"
 
 #. Label of the parameter_group (Link) field in DocType 'Item Quality
 #. Inspection Parameter'
@@ -46042,7 +46049,7 @@ msgstr "گذشت"
 #: islands/src/plant_builder/components/parts/PartStageCard.vue:64
 #: islands/src/plant_builder/components/setup/StageCard.vue:26
 msgid "Passes to the next operation"
-msgstr ""
+msgstr "به عملیات بعدی منتقل می‌شود"
 
 #. Label of the passport_details_section (Section Break) field in DocType
 #. 'Employee'
@@ -46215,7 +46222,7 @@ msgstr ""
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:226
 msgid "Payment Details Missing"
-msgstr ""
+msgstr "جزئیات پرداخت موجود نیست"
 
 #. Label of the payment_document (Link) field in DocType 'Bank Clearance
 #. Detail'
@@ -46251,7 +46258,7 @@ msgstr "سررسید پرداخت"
 #: erpnext/accounts/doctype/payment_request/payment_request.py:455
 #: erpnext/accounts/doctype/payment_request/payment_request.py:889
 msgid "Payment Email Not Sent"
-msgstr ""
+msgstr "ایمیل پرداخت ارسال نشد"
 
 #. Label of the payment_entries (Table) field in DocType 'Bank Clearance'
 #. Label of the payment_entries (Table) field in DocType 'Bank Transaction'
@@ -46403,11 +46410,11 @@ msgstr "حالت پرداخت"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:1188
 msgid "Payment Not Available"
-msgstr ""
+msgstr "پرداخت در دسترس نیست"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:1054
 msgid "Payment Not Recorded"
-msgstr ""
+msgstr "پرداخت ثبت نشد"
 
 #. Label of the payment_options_section (Section Break) field in DocType
 #. 'Accounts Settings'
@@ -46628,7 +46635,7 @@ msgstr "زمان‌بندی پرداخت"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:1200
 msgid "Payment Schedule based Payment Requests cannot be created because a Payment Entry without payment terms already exists for this document."
-msgstr ""
+msgstr "درخواست‌های پرداخت مبتنی بر زمان‌بندی پرداخت را نمی‌توان ایجاد کرد، زیرا از قبل یک ثبت پرداخت بدون شرایط پرداخت برای این سند وجود دارد."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:1514
 #, python-brace-format
@@ -46823,7 +46830,7 @@ msgstr "پرداخت {0} با موفقیت دریافت شد. در انتظار 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:923
 #, python-brace-format
 msgid "Payment prompt sent to {0}"
-msgstr ""
+msgstr "اعلان پرداخت به {0} ارسال شد"
 
 #: erpnext/accounts/doctype/pos_invoice/pos_invoice.py:418
 #, python-brace-format
@@ -46899,7 +46906,7 @@ msgstr "پرداخت‌های دریافتی"
 #: erpnext/accounts/doctype/payment_order/payment_order.py:490
 #, python-brace-format
 msgid "Payments are already created for Supplier {0}"
-msgstr ""
+msgstr "پرداخت‌ها از قبل برای تأمین‌کنندهٔ {0} ایجاد شده‌اند"
 
 #: erpnext/accounts/doctype/pos_invoice/pos_invoice.js:343
 msgid "Payments could not be updated."
@@ -47467,7 +47474,7 @@ msgstr "شماره تلفن"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:207
 msgid "Phone Number Required"
-msgstr ""
+msgstr "شماره تلفن الزامی است"
 
 #: erpnext/stock/serial_batch_identity.py:60
 msgid "Physical numbers cannot be empty"
@@ -50880,7 +50887,7 @@ msgstr "مقدار هدررفت فرآیند"
 #: islands/src/plant_builder/components/parts/PartRows.vue:162
 #, python-brace-format
 msgid "Process Loss {0}%"
-msgstr ""
+msgstr "هدررفت فرآیند {0}%"
 
 #: erpnext/manufacturing/doctype/bom_creator/bom_creator.py:297
 msgid "Process Manufacturing"
@@ -51860,7 +51867,7 @@ msgstr "اعلان مقدار"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:943
 msgid "Prompt Still Open"
-msgstr ""
+msgstr "اعلان هنوز باز است"
 
 #: erpnext/setup/setup_wizard/operations/install_fixtures.py:274
 msgid "Proposal Writing"
@@ -53790,11 +53797,11 @@ msgstr "مقدار و انبار"
 
 #: erpnext/public/js/bom_creator/design_view.js:98
 msgid "Quantity and cost are for the Finished Good Quantity."
-msgstr ""
+msgstr "مقدار و هزینه برای مقدار کالای تمام‌شده است."
 
 #: erpnext/public/js/bom_creator/design_view.js:99
 msgid "Quantity and cost are per unit of the assembly."
-msgstr ""
+msgstr "مقدار و هزینه به ازای هر واحد مجموعه است."
 
 #: erpnext/stock/doctype/material_request/material_request.py:302
 #, python-brace-format
@@ -56051,17 +56058,17 @@ msgstr "خروجی مراحل را از مواد بردارید. هر مرحله
 #: erpnext/manufacturing/doctype/bom_creator/process_formula.py:361
 #, python-brace-format
 msgid "Remove {0} from the materials of {1}. It is already a packing material of {2}."
-msgstr ""
+msgstr "{0} را از مواد {1} حذف کنید. این آیتم از قبل یک مادهٔ بسته‌بندی برای {2} است."
 
 #: erpnext/manufacturing/doctype/bom_creator/process_formula.py:277
 #, python-brace-format
 msgid "Remove {0} from the materials of {1}. It is made by {2}, which passes it to the next operation."
-msgstr ""
+msgstr "{0} را از مواد {1} حذف کنید. این آیتم توسط {2} ساخته می‌شود که آن را به عملیات بعدی منتقل می‌کند."
 
 #: erpnext/manufacturing/doctype/bom_creator/process_formula.py:270
 #, python-brace-format
 msgid "Remove {0} from the materials of {1}. It is the finished good of this design."
-msgstr ""
+msgstr "{0} را از مواد {1} حذف کنید. این آیتم کالای تمام‌شدهٔ این طراحی است."
 
 #: erpnext/public/js/party_items.js:196
 #, python-brace-format
@@ -58130,7 +58137,7 @@ msgstr "نام مسیریابی"
 #: erpnext/public/js/bom_creator/part_actions.js:169
 #, python-brace-format
 msgid "Routing {0} has no operations."
-msgstr ""
+msgstr "مسیریابی {0} هیچ عملیاتی ندارد."
 
 #: erpnext/manufacturing/doctype/bom/bom.py:1345
 #, python-brace-format
@@ -58192,7 +58199,7 @@ msgstr "ردیف #{0} ({1}) سفارش فروش {2} بسته شده است، ب�
 #: erpnext/accounts/doctype/payment_request/payment_request.py:1520
 #, python-brace-format
 msgid "Row #{0} of the Payment Schedule in {1} {2} is already paid"
-msgstr ""
+msgstr "ردیف #{0} از زمان‌بندی پرداخت در {1} {2} از قبل پرداخت شده است"
 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:1109
 #, python-brace-format, python-format
@@ -58406,7 +58413,7 @@ msgstr "ردیف #{0}: نمی‌توان بیش از {1} را در مقابل م
 #: erpnext/accounts/utils.py:871
 #, python-brace-format
 msgid "Row #{0}: Cannot allocate {1} against {2} {3}, only {4} is remaining"
-msgstr ""
+msgstr "ردیف #{0}: نمی‌توان {1} را بابت {2} {3} تخصیص داد، تنها {4} باقی مانده است"
 
 #: erpnext/controllers/subcontracting_inward_controller.py:774
 #, python-brace-format
@@ -59069,7 +59076,7 @@ msgstr ""
 #: erpnext/stock/doctype/delivery_note/services/billing_status.py:219
 #, python-brace-format
 msgid "Row #{0}: Only {1} {2} of {3} returned in {4} can still be credited. Invoices or credit notes of {5} already cover the rest."
-msgstr ""
+msgstr "ردیف #{0}: از {3} برگشتی در {4}، فقط {1} {2} هنوز می‌تواند بستانکار شود. فاکتورها یا یادداشت‌های اعتباری {5} از قبل بقیه را پوشش داده‌اند."
 
 #: erpnext/assets/doctype/asset/asset.py:766
 #, python-brace-format
@@ -59150,7 +59157,7 @@ msgstr "ردیف #{0}: شناسه طرف حساب الزامی است"
 #: erpnext/accounts/doctype/payment_entry/payment_entry.py:568
 #, python-brace-format
 msgid "Row #{0}: Payment Request {1} is not made against {2} {3} or an order it was billed from."
-msgstr ""
+msgstr "ردیف #{0}: درخواست پرداخت {1} بابت {2} {3} یا سفارشی که از آن صورت‌حساب شده، ایجاد نشده است."
 
 #: erpnext/accounts/doctype/dunning/dunning.py:217
 #, python-brace-format
@@ -59899,7 +59906,7 @@ msgstr "ردیف #{0}: {1} {2} در برابر {3} {4} تخصیص نیافته �
 #: erpnext/stock/doctype/item/item.py:1930
 #, python-brace-format
 msgid "Row #{0}: {1} {2} must be in the company currency {3}."
-msgstr ""
+msgstr "ردیف #{0}: {1} {2} باید به واحد پول شرکت {3} باشد."
 
 #: erpnext/accounts/doctype/payment_order/payment_order.py:110
 #, python-brace-format
@@ -60834,7 +60841,7 @@ msgstr "هنگام ذخیره و پیش از ارسال، یک بررسی پیش
 #. Creator Operation'
 #: erpnext/manufacturing/doctype/bom_creator_operation/bom_creator_operation.json:160
 msgid "Runs at the same time as the operation above it. The next operation starts when both finish. The first operation of an assembly cannot be parallel."
-msgstr ""
+msgstr "هم‌زمان با عملیات بالای خود اجرا می‌شود. عملیات بعدی وقتی هر دو تمام شوند شروع می‌شود. اولین عملیات یک مجموعه نمی‌تواند موازی باشد."
 
 #: erpnext/selling/report/pending_so_items_for_purchase_request/pending_so_items_for_purchase_request.py:33
 msgid "S.O. No."
@@ -62089,7 +62096,7 @@ msgstr "وظایفی را که در هر کار تکرار می‌کنید ذخ�
 
 #: erpnext/accounts/doctype/payment_request/payment_request.js:245
 msgid "Save your changes with Update first, then send."
-msgstr ""
+msgstr "ابتدا تغییرات خود را با «به‌روزرسانی» ذخیره کنید، سپس ارسال کنید."
 
 #: erpnext/public/js/shop_floor/shop_floor.js:967
 msgid "Saving job card..."
@@ -62556,7 +62563,7 @@ msgstr "آیتم‌های ثانویه تولیدشده"
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:58
 #, python-brace-format
 msgid "Secondary Items row #{0}"
-msgstr ""
+msgstr "ردیف #{0} آیتم‌های ثانویه"
 
 #. Label of the secondary_party (Dynamic Link) field in DocType 'Party Link'
 #: erpnext/accounts/doctype/party_link/party_link.json:48
@@ -62976,7 +62983,7 @@ msgstr ""
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:201
 msgid "Select either a Bank Account or a Payment Gateway, not both."
-msgstr ""
+msgstr "یکی از دو گزینهٔ حساب بانکی یا درگاه پرداخت را انتخاب کنید، نه هر دو را."
 
 #: erpnext/controllers/accounts_controller.py:1679
 #, python-brace-format
@@ -63035,15 +63042,15 @@ msgstr "حساب مالیات کسرشده را انتخاب کنید."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:222
 msgid "Select the company Bank Account the customer pays into, or the Payment Gateway they pay through."
-msgstr ""
+msgstr "حساب بانکی شرکت را که مشتری به آن پرداخت می‌کند، یا درگاه پرداختی را که از طریق آن پرداخت می‌کند، انتخاب کنید."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:225
 msgid "Select the company Bank Account the customer pays into."
-msgstr ""
+msgstr "حساب بانکی شرکت را که مشتری به آن پرداخت می‌کند انتخاب کنید."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:473
 msgid "Select the company Bank Account the customer should pay into."
-msgstr ""
+msgstr "حساب بانکی شرکت را که مشتری باید به آن پرداخت کند انتخاب کنید."
 
 #: erpnext/accounts/doctype/bank_guarantee/bank_guarantee.py:47
 msgid "Select the customer or supplier."
@@ -63306,11 +63313,11 @@ msgstr "ارسال ایمیل به تامین کنندگان"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.js:209
 msgid "Send Payment Email"
-msgstr ""
+msgstr "ارسال ایمیل پرداخت"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.js:232
 msgid "Send Payment Prompt"
-msgstr ""
+msgstr "ارسال اعلان پرداخت"
 
 #: erpnext/public/js/sales_order_proforma.js:362
 msgid "Send Proforma Invoice"
@@ -64505,7 +64512,7 @@ msgstr "تاریخ ثبت را تنظیم کنید"
 #: erpnext/public/js/bom_creator/part_actions.js:43
 #: islands/src/plant_builder/components/parts/PartRows.vue:163
 msgid "Set Process Loss"
-msgstr ""
+msgstr "تنظیم هدررفت فرآیند"
 
 #: erpnext/manufacturing/doctype/bom/bom.js:1472
 msgid "Set Process Loss Item Quantity"
@@ -64732,7 +64739,7 @@ msgstr "اهداف را به تفکیک گروه آیتم برای این فرو
 #: erpnext/accounts/doctype/payment_request/payment_request.py:476
 #, python-brace-format
 msgid "Set the Bank Account No or IBAN on Bank Account {0}."
-msgstr ""
+msgstr "شماره حساب بانکی یا IBAN را در حساب بانکی {0} تنظیم کنید."
 
 #: erpnext/manufacturing/doctype/bom_creator/bom_creator.py:192
 msgid "Set the Design Name or the Finished Good."
@@ -64741,7 +64748,7 @@ msgstr ""
 #: erpnext/accounts/doctype/payment_request/payment_request.py:207
 #: erpnext/accounts/doctype/payment_request/payment_request.py:919
 msgid "Set the Phone Number the payment prompt is sent to."
-msgstr ""
+msgstr "شماره تلفنی را که اعلان پرداخت به آن ارسال می‌شود تنظیم کنید."
 
 #: erpnext/manufacturing/doctype/work_order/work_order.js:1606
 msgid "Set the Planned Start Date (an Estimated Date at which you want the Production to begin)"
@@ -64921,7 +64928,7 @@ msgstr "تنظیم {0} الزامی است"
 #: erpnext/accounts/doctype/currency_exchange_settings/currency_exchange_settings.py:105
 #, python-brace-format
 msgid "Settings are saved, but no exchange rate was found for {0} to {1} on {2}: {3}"
-msgstr ""
+msgstr "تنظیمات ذخیره شد، اما برای تبدیل {0} به {1} در تاریخ {2} نرخ ارزی یافت نشد: {3}"
 
 #. Description of a DocType
 #: erpnext/accounts/doctype/pos_profile/pos_profile.json:6
@@ -65017,17 +65024,17 @@ msgstr ""
 #. Item'
 #: erpnext/manufacturing/doctype/bom_creator_item/bom_creator_item.json:344
 msgid "Share of the assembly quantity that is lost in production. It is set on the BOM of the assembly."
-msgstr ""
+msgstr "سهمی از مقدار مجموعه که در تولید هدر می‌رود. این مقدار در BOM مجموعه تنظیم می‌شود."
 
 #. Description of the 'Process Loss %' (Percent) field in DocType 'BOM Creator'
 #: erpnext/manufacturing/doctype/bom_creator/bom_creator.json:451
 msgid "Share of the finished good quantity that is lost in production. It is set on the BOM of the finished good. Set the process loss of an assembly from its row in the design."
-msgstr ""
+msgstr "سهمی از مقدار کالای تمام‌شده که در تولید هدر می‌رود. این مقدار در BOM کالای تمام‌شده تنظیم می‌شود. هدررفت فرآیند هر مجموعه را از ردیف آن در طراحی تنظیم کنید."
 
 #: erpnext/public/js/bom_creator/part_actions.js:39
 #, python-brace-format
 msgid "Share of the quantity of {0} that is lost in production. It is set on its BOM."
-msgstr ""
+msgstr "سهمی از مقدار {0} که در تولید هدر می‌رود. این مقدار در BOM آن تنظیم می‌شود."
 
 #. Description of the 'Yield' (Percent) field in DocType 'BOM Creator
 #. Operation'
@@ -68587,7 +68594,7 @@ msgstr ""
 #. Description of the 'Mute Email' (Check) field in DocType 'Payment Request'
 #: erpnext/accounts/doctype/payment_request/payment_request.json:333
 msgid "Submit without emailing the customer. The email can be sent later from the form."
-msgstr ""
+msgstr "بدون ارسال ایمیل به مشتری ثبت کنید. ایمیل را می‌توان بعداً از فرم ارسال کرد."
 
 #: erpnext/buying/doctype/request_for_quotation/request_for_quotation.py:352
 msgid "Submit your Quotation"
@@ -69041,7 +69048,7 @@ msgstr "آدرس‌ها و مخاطبین تأمین‌کننده"
 #. Label of the bank_account (Link) field in DocType 'Payment Order Reference'
 #: erpnext/accounts/doctype/payment_order_reference/payment_order_reference.json:76
 msgid "Supplier Bank Account"
-msgstr ""
+msgstr "حساب بانکی تأمین‌کننده"
 
 #. Label of the contact_person (Link) field in DocType 'Purchase Order'
 #: erpnext/buying/doctype/purchase_order/purchase_order.json:350
@@ -71230,7 +71237,7 @@ msgstr "لیست انتخاب دارای ورودی های رزرو موجودی
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:52
 #, python-brace-format, python-format
 msgid "The Process Loss % of {0} must be less than 100."
-msgstr ""
+msgstr "درصد هدررفت فرآیند {0} باید کمتر از ۱۰۰ باشد."
 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:2247
 msgid "The Process Loss Qty has been reset as per the job card's Process Loss Qty"
@@ -71372,7 +71379,7 @@ msgstr ""
 #: erpnext/manufacturing/doctype/bom_creator_operation/bom_creator_operation.json:47
 #: erpnext/manufacturing/doctype/bom_creator_secondary_item/bom_creator_secondary_item.json:34
 msgid "The assembly whose BOM has this row. Expand an assembly in the design to add rows to it."
-msgstr ""
+msgstr "مجموعه‌ای که این ردیف در BOM آن قرار دارد. برای افزودن ردیف به یک مجموعه، آن را در طراحی باز کنید."
 
 #: erpnext/selling/doctype/proforma_invoice/proforma_invoice.py:316
 msgid "The attached PDF file could not be found."
@@ -71505,20 +71512,20 @@ msgstr "ثبت افتتاحیه POS فعلی منقضی شده است. لطفا�
 #: erpnext/accounts/doctype/payment_request/payment_request.py:941
 #, python-brace-format
 msgid "The customer can still answer the last prompt. Try again {0} minutes after it was sent."
-msgstr ""
+msgstr "مشتری هنوز می‌تواند به آخرین اعلان پاسخ دهد. {0} دقیقه پس از ارسال آن دوباره تلاش کنید."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:915
 msgid "The customer had already paid. The payment is now recorded."
-msgstr ""
+msgstr "مشتری قبلاً پرداخت کرده بود. اکنون پرداخت ثبت شد."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:623
 msgid "The customer has already paid this request in full."
-msgstr ""
+msgstr "مشتری قبلاً این درخواست را به‌طور کامل پرداخت کرده است."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:1052
 #, python-brace-format
 msgid "The customer has already paid {0} of this request by phone, but it is not recorded yet. Record it before cancelling, or they could be asked to pay it again."
-msgstr ""
+msgstr "مشتری قبلاً {0} از این درخواست را تلفنی پرداخت کرده است، اما هنوز ثبت نشده. پیش از لغو، آن را ثبت کنید وگرنه ممکن است دوباره از او خواسته شود که آن را بپردازد."
 
 #: banking/src/components/features/BankStatementImporter/CSV/StatementDetails.tsx:215
 msgid "The date format detected in the statement file. This is used to parse the date values."
@@ -71534,7 +71541,7 @@ msgstr "BOM پیش‌فرض برای آن مورد توسط سیستم واکش�
 
 #: erpnext/selling/doctype/sales_order/sales_order_calendar.js:15
 msgid "The delivery date comes from the items. To change it, open the order and update its items."
-msgstr ""
+msgstr "تاریخ تحویل از آیتم‌ها می‌آید. برای تغییر آن، سفارش را باز کنید و آیتم‌های آن را به‌روزرسانی کنید."
 
 #. Description of the 'Previous Depreciation Schedule' (Link) field in DocType
 #. 'Asset Shift Allocation'
@@ -71739,7 +71746,7 @@ msgstr ""
 #. Operation'
 #: erpnext/manufacturing/doctype/bom_creator_operation/bom_creator_operation.json:103
 msgid "The item this operation makes. The last operation makes the finished good. With Skip Semi-Finished Goods, the other operations make no item."
-msgstr ""
+msgstr "آیتمی که این عملیات می‌سازد. آخرین عملیات کالای تمام‌شده را می‌سازد. با «نادیده گرفتن کالاهای نیمه‌ساخته»، سایر عملیات‌ها آیتمی نمی‌سازند."
 
 #: erpnext/controllers/buying_controller.py:2138
 #, python-brace-format
@@ -71816,7 +71823,7 @@ msgstr "پایین‌ترین سطح باید حداقل مبلغ خرج‌شد�
 #: erpnext/manufacturing/doctype/work_order/services/plant_run/actions.py:305
 #, python-brace-format
 msgid "The machine of {0} can be changed only before it starts"
-msgstr ""
+msgstr "ماشین مربوط به {0} را فقط پیش از شروع آن می‌توان تغییر داد"
 
 #. Description of the 'Machine Model' (Select) field in DocType 'Workstation
 #. Type'
@@ -71836,7 +71843,7 @@ msgstr ""
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:968
 msgid "The message is empty."
-msgstr ""
+msgstr "متن پیام خالی است."
 
 #. Description of the 'Net Weight' (Float) field in DocType 'Packing Slip'
 #: erpnext/stock/doctype/packing_slip/packing_slip.json:115
@@ -71956,7 +71963,7 @@ msgstr "حساب طرف."
 #: erpnext/accounts/doctype/payment_request/payment_request.py:454
 #, python-brace-format
 msgid "The payment email was not sent. {0}"
-msgstr ""
+msgstr "ایمیل پرداخت ارسال نشد. {0}"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:408
 #, python-brace-format
@@ -71965,7 +71972,7 @@ msgstr "حساب درگاه پرداخت در طرح {0} با حساب درگا�
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:960
 msgid "The payment gateway gave no payment link."
-msgstr ""
+msgstr "درگاه پرداخت هیچ پیوند پرداختی ارائه نکرد."
 
 #. Description of a DocType
 #: erpnext/assets/doctype/asset_maintenance_team/asset_maintenance_team.json:5
@@ -72030,7 +72037,7 @@ msgstr ""
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:122
 #, python-brace-format
 msgid "The process loss of {0} is {1}, but its unit of measure takes only whole numbers."
-msgstr ""
+msgstr "هدررفت فرآیند {0} برابر {1} است، اما واحد اندازه‌گیری آن فقط اعداد صحیح را می‌پذیرد."
 
 #: erpnext/manufacturing/doctype/work_order/work_order.js:391
 #, python-brace-format
@@ -72162,7 +72169,7 @@ msgstr "رکورد اسکن‌شده دیگر در دسترس نیست. لطفا
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:38
 #, python-brace-format, python-format
 msgid "The secondary items of {0} take {1}% of the cost. It cannot be more than 100%."
-msgstr ""
+msgstr "آیتم‌های ثانویهٔ {0} {1}% از هزینه را به خود اختصاص می‌دهند. این مقدار نمی‌تواند بیش از ۱۰۰% باشد."
 
 #: erpnext/manufacturing/doctype/bom_update_log/bom_update_log.py:97
 msgid "The selected BOMs are not for the same item"
@@ -72284,7 +72291,7 @@ msgstr "ارزش موجودی {0} بیشتر از مجموع {1} آن است"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:965
 msgid "The subject is empty."
-msgstr ""
+msgstr "موضوع خالی است."
 
 #: erpnext/erpnext_integrations/doctype/plaid_settings/plaid_settings.js:39
 #, python-brace-format
@@ -72688,7 +72695,7 @@ msgstr "این آیتم‌ها BOM پیش‌فرض ندارند. یکی را ب�
 
 #: islands/src/plant_builder/components/ParallelGroups.vue:27
 msgid "These operations run at the same time. The next operation starts when all of them finish."
-msgstr ""
+msgstr "این عملیات‌ها هم‌زمان اجرا می‌شوند. عملیات بعدی وقتی همهٔ آن‌ها تمام شدند شروع می‌شود."
 
 #: erpnext/manufacturing/doctype/job_card/job_card.js:418
 msgid "These raw materials are short in their source warehouse, so the transfer cannot be submitted yet."
@@ -77499,7 +77506,7 @@ msgstr "نرخ ارزش‌گذاری و مقدار دستی این آیتم را
 #: erpnext/manufacturing/doctype/bom_creator_secondary_item/bom_creator_secondary_item.json:97
 #, python-format
 msgid "Valuation Rate and Manual value this item on its own and deduct that cost from the raw material cost. % of Component Cost gives this item a share of the remaining raw material cost."
-msgstr ""
+msgstr "گزینه‌های Valuation Rate و Manual این آیتم را به‌طور مستقل ارزش‌گذاری می‌کنند و آن هزینه را از هزینهٔ مواد اولیه کسر می‌کنند. گزینهٔ % of Component Cost به این آیتم سهمی از هزینهٔ باقی‌ماندهٔ مواد اولیه می‌دهد."
 
 #: erpnext/stock/doctype/item/item.py:2035
 msgid "Valuation Rate cannot be negative."
@@ -79132,7 +79139,7 @@ msgstr "موجودی از چه چیزی تشکیل شده است"
 #. Operation'
 #: erpnext/manufacturing/doctype/bom_creator_operation/bom_creator_operation.json:119
 msgid "What this operation makes for the Finished Good Quantity."
-msgstr ""
+msgstr "آنچه این عملیات برای مقدار کالای تمام‌شده می‌سازد."
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.js:84
 msgid "What will be deleted:"
@@ -79923,7 +79930,7 @@ msgstr "روز کاری {0} تکرار شده است."
 
 #: islands/src/plant_builder/components/setup/StageMaterials.vue:243
 msgid "Worked out by the formula. Type a quantity to set it yourself."
-msgstr ""
+msgstr "توسط فرمول محاسبه می‌شود. برای تنظیم دستی، مقداری وارد کنید."
 
 #. Option for the 'Status' (Select) field in DocType 'Task'
 #. Option in a Select field in the tasks Web Form
@@ -80280,7 +80287,7 @@ msgstr "بازدهی"
 #: islands/src/plant_builder/components/setup/StageCard.vue:55
 #, python-brace-format
 msgid "Yield {0}%"
-msgstr ""
+msgstr "بازدهی {0}%"
 
 #: erpnext/edi/doctype/code_list/code_list_import.js:30
 msgid "You are importing data for the code list:"
@@ -80517,7 +80524,7 @@ msgstr "شما مجوز کافی برای دسترسی به {0} را نداری�
 #: erpnext/assets/doctype/asset/asset.py:1369
 #, python-brace-format
 msgid "You do not have permission to access Asset Category {0}"
-msgstr ""
+msgstr "شما مجوز دسترسی به دسته دارایی {0} را ندارید"
 
 #: erpnext/selling/page/point_of_sale/pos_controller.js:37
 #, python-brace-format
@@ -80567,7 +80574,7 @@ msgstr "شما مجوز ایجاد آدرس شرکت را ندارید. لطفا
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:948
 msgid "You don't have permission to email this Payment Request."
-msgstr ""
+msgstr "شما مجوز ارسال این درخواست پرداخت را از طریق ایمیل ندارید."
 
 #: erpnext/controllers/accounts_controller.py:2206
 msgid "You don't have permission to update Company details. Please contact your System Manager."
@@ -81089,7 +81096,7 @@ msgstr ""
 #: erpnext/manufacturing/doctype/bom_creator/process_formula.py:385
 #, python-brace-format
 msgid "operation {0}"
-msgstr ""
+msgstr "عملیات {0}"
 
 #: erpnext/support/doctype/service_level_agreement/service_level_agreement.js:50
 msgid "or its descendants"
@@ -81224,7 +81231,7 @@ msgstr "محیط آزمایشی"
 #: erpnext/accounts/doctype/payment_request/payment_request.py:642
 #, python-brace-format
 msgid "sent a payment prompt for {0} to {1}"
-msgstr ""
+msgstr "اعلان پرداخت برای {0} به {1} ارسال شد"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1538
 msgid "serial numbers"
@@ -81677,7 +81684,7 @@ msgstr "{0} نمی‌تواند صفر باشد"
 #: erpnext/manufacturing/doctype/work_order/services/plant_run/actions.py:309
 #, python-brace-format
 msgid "{0} cannot do {1}. Select a machine of the same Workstation Type."
-msgstr ""
+msgstr "{0} نمی‌تواند {1} را انجام دهد. ماشینی از همان نوع ایستگاه کاری انتخاب کنید."
 
 #: erpnext/public/js/templates/shop_floor_template.html:1012
 #, python-brace-format
@@ -81896,7 +81903,7 @@ msgstr "{0} تخصیص مبتنی بر مدت پرداخت را فعال کرد�
 #: erpnext/accounts/doctype/payment_request/payment_request.py:955
 #, python-brace-format
 msgid "{0} has an invalid email address."
-msgstr ""
+msgstr "نشانی ایمیل {0} نامعتبر است."
 
 #: erpnext/accounts/doctype/payment_reconciliation/payment_reconciliation.py:891
 #, python-brace-format
@@ -82036,7 +82043,7 @@ msgstr "{0} هم شماره سریال و هم شماره دسته کالای ت
 #: islands/src/plant_builder/components/run/StageStep.vue:146
 #, python-brace-format
 msgid "{0} is busy with another batch. Select a free machine, or start when it is free."
-msgstr ""
+msgstr "{0} با دستهٔ دیگری مشغول است. یک ماشین آزاد انتخاب کنید، یا وقتی آزاد شد شروع کنید."
 
 #: erpnext/manufacturing/doctype/work_order/services/plant_run/actions.py:294
 #, python-brace-format
@@ -82117,7 +82124,7 @@ msgstr "{0} یک فایل CSV نیست."
 #: erpnext/accounts/report/consolidated_accounts_receivable/consolidated_accounts_receivable.py:126
 #, python-brace-format
 msgid "{0} is not a Party Type with the account type {1}"
-msgstr ""
+msgstr "{0} نوع طرف حسابی با نوع حساب {1} نیست"
 
 #: erpnext/controllers/queries.py:1435
 #, python-brace-format
@@ -82301,7 +82308,7 @@ msgstr "{0} آخرین مرحله است، بنابراین آن را به ان�
 #: islands/src/plant_builder/components/setup/StageMaterials.vue:271
 #, python-brace-format
 msgid "{0} is the balance item. Its quantity is worked out so the batch makes the finished good weight after each operation's yield. Type a quantity to set it yourself."
-msgstr ""
+msgstr "{0} آیتم تعادلی است. مقدار آن طوری محاسبه می‌شود که دسته، پس از اعمال بازدهی هر عملیات، وزن کالای تمام‌شده را بسازد. برای تنظیم دستی، مقداری وارد کنید."
 
 #: erpnext/setup/doctype/company/company.py:968
 #, python-brace-format
@@ -82403,7 +82410,7 @@ msgstr "{0} مورد دیگر هم همین کار را کرد."
 #: erpnext/accounts/report/bank_clearance_summary/bank_clearance_summary.py:37
 #, python-brace-format
 msgid "{0} must be a Bank or Cash account that is not a group"
-msgstr ""
+msgstr "{0} باید یک حساب بانکی یا نقدی باشد که حساب گروهی نباشد"
 
 #: erpnext/setup/doctype/company/company.py:371
 #, python-brace-format
@@ -82429,7 +82436,7 @@ msgstr "{0} باید یک عدد صحیح نامنفی باشد"
 #: erpnext/accounts/report/bank_reconciliation_statement/bank_reconciliation_statement.py:82
 #, python-brace-format
 msgid "{0} must be an enabled Bank or Cash account of Company {1} that is not a group"
-msgstr ""
+msgstr "{0} باید یک حساب بانکی یا نقدیِ فعال از شرکت {1} باشد که حساب گروهی نباشد"
 
 #: erpnext/public/js/utils/sales_common.js:384
 #, python-brace-format
@@ -82613,7 +82620,7 @@ msgstr ""
 #: islands/src/plant_builder/components/setup/FormulaStatus.vue:15
 #, python-brace-format
 msgid "{0} problems"
-msgstr ""
+msgstr "{0} مشکل"
 
 #: islands/src/project_overview/components/ProgressChart.vue:92
 #, python-brace-format
@@ -83395,7 +83402,7 @@ msgstr ""
 #: erpnext/manufacturing/doctype/bom_creator/part_stages.py:128
 #, python-brace-format
 msgid "{0}: clear Parallel Operation on the last operation. It runs on its own, after all other operations."
-msgstr ""
+msgstr "{0}: تیک «عملیات موازی» را در آخرین عملیات بردارید. این عملیات پس از همهٔ عملیات دیگر، به‌تنهایی اجرا می‌شود."
 
 #: erpnext/manufacturing/doctype/bom_creator/operation_plan.py:96
 #, python-brace-format
@@ -83467,17 +83474,17 @@ msgstr ""
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:66
 #, python-brace-format
 msgid "{0}: set the quantity of {1}."
-msgstr ""
+msgstr "{0}: مقدار {1} را تنظیم کنید."
 
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:69
 #, python-brace-format
 msgid "{0}: the Process Loss % must be less than 100."
-msgstr ""
+msgstr "{0}: درصد هدررفت فرآیند باید کمتر از ۱۰۰ باشد."
 
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:81
 #, python-brace-format
 msgid "{0}: the item made by the BOM cannot be its own secondary item."
-msgstr ""
+msgstr "{0}: آیتمی که BOM می‌سازد نمی‌تواند آیتم ثانویهٔ خودش باشد."
 
 #: erpnext/manufacturing/doctype/bom_creator/operation_plan.py:73
 #, python-brace-format
@@ -83522,12 +83529,12 @@ msgstr "{0}: {1} یک حساب گروه است."
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:74
 #, python-brace-format
 msgid "{0}: {1} is already a {2} of this BOM."
-msgstr ""
+msgstr "{0}: {1} از قبل به‌عنوان {2} در این BOM وجود دارد."
 
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:61
 #, python-brace-format
 msgid "{0}: {1} is not made by a BOM of this design."
-msgstr ""
+msgstr "{0}: {1} توسط هیچ‌یک از BOMهای این طراحی ساخته نمی‌شود."
 
 #: erpnext/manufacturing/doctype/job_card/job_card.py:275
 #, python-brace-format

@@ -3,7 +3,7 @@ msgstr ""
 "Project-Id-Version: frappe\n"
 "Report-Msgid-Bugs-To: hello@frappe.io\n"
 "POT-Creation-Date: 2026-12-20 09:34+0000\n"
-"PO-Revision-Date: 2026-12-21 04:06\n"
+"PO-Revision-Date: 2026-12-24 09:22\n"
 "Last-Translator: hello@frappe.io\n"
 "Language-Team: Bosnian\n"
 "MIME-Version: 1.0\n"
@@ -628,7 +628,7 @@ msgstr "1 radna kartica na čekanju"
 
 #: islands/src/plant_builder/components/setup/FormulaStatus.vue:15
 msgid "1 problem"
-msgstr ""
+msgstr "1 problem"
 
 #: erpnext/public/js/customer_overview.js:4
 #: erpnext/public/js/supplier_overview.js:3
@@ -1107,7 +1107,14 @@ msgid "<pre><h5>Message Example</h5>\n\n"
 "When paid into a bank account:\n"
 "{{ bank_details }}\n\n"
 "</pre>\n"
-msgstr ""
+msgstr "<pre><h5>Primjer Poruke</h5>\n\n"
+"&lt;p&gt;Poštovani {{ doc.contact_display }},&lt;/p&gt;\n\n"
+"&lt;p&gt;Zahtjev za isplatu {{ payment_request.get_formatted(\"grand_total\") }} za {{ doc.doctype }} {{ doc.name }}.&lt;/p&gt;\n\n"
+"Kada se plaća putem platnog sistema:\n"
+"&lt;a href=\"{{ payment_url }}\"&gt;Klikni ovdje za plaćanje&lt;/a&gt;\n\n"
+"Kada se plaća na bankovni račun:\n"
+"{{ bank_details }}\n\n"
+"</pre>\n"
 
 #: erpnext/public/js/utils/serial_no_batch_selector.js:870
 #, python-brace-format
@@ -1559,7 +1566,7 @@ msgstr "Došlo je do konflikta imenovanja serije prilikom izrade serijskih broje
 #: islands/src/plant_builder/components/run/RepeatDialog.vue:59
 #, python-brace-format
 msgid "A new Work Order for {0}."
-msgstr ""
+msgstr "Novi Radni Nalog za {0}."
 
 #: erpnext/templates/emails/confirm_appointment.html:1
 #, python-brace-format
@@ -1831,7 +1838,7 @@ msgstr "Podizvođač obavlja ovu radnju. Njegov proizvod se nabavlja putem Podiz
 
 #: erpnext/manufacturing/doctype/bom_creator/bom_creator.py:442
 msgid "A submitted process design cannot be changed. Make a new revision to change it."
-msgstr ""
+msgstr "Podneseni dizajn procesa se ne može mijenjati. Izradi novu reviziju da biste ga promijenili."
 
 #: erpnext/projects/doctype/task/task_kanban.js:8
 msgid "A task becomes Overdue on its own once its Expected End Date passes"
@@ -3799,7 +3806,7 @@ msgstr "Dodaj popust na narudžbu"
 
 #: islands/src/plant_builder/components/setup/StageMaterials.vue:281
 msgid "Add Packing Material"
-msgstr ""
+msgstr "Dodaj Ambalažu"
 
 #: erpnext/stock/doctype/item/item.js:874
 msgid "Add Price"
@@ -3827,7 +3834,7 @@ msgstr "Dodaj Sirovine"
 #: islands/src/plant_builder/components/parts/PartRows.vue:151
 #: islands/src/plant_builder/views/PartDesign.vue:99
 msgid "Add Routing"
-msgstr ""
+msgstr "Dodaj Redosljed"
 
 #: banking/src/components/features/BankReconciliation/BankEntryModalContent.tsx:687
 #: banking/src/components/features/BankReconciliation/RecordPaymentModalContent.tsx:1307
@@ -3856,7 +3863,7 @@ msgstr "Dodaj Raspored"
 
 #: islands/src/plant_builder/components/parts/PartRows.vue:157
 msgid "Add Secondary Item"
-msgstr ""
+msgstr "Dodaj sekundarni Artikal"
 
 #. Label of the add_serial_batch_bundle (Button) field in DocType
 #. 'Subcontracting Receipt Item'
@@ -4004,7 +4011,7 @@ msgstr "Dodaj i spremi"
 
 #: erpnext/manufacturing/doctype/bom_creator/process_formula.py:356
 msgid "Add at least one packing material"
-msgstr "Dodaj barem jedan materijal za pakovanje"
+msgstr "Dodaj najmanje jedanu ambalažu"
 
 #: erpnext/manufacturing/doctype/bom_creator/process_formula.py:350
 msgid "Add at least one process operation before packing"
@@ -4070,7 +4077,7 @@ msgstr "Dodaj artikle svake podsklopne Stavke ispod podsklopa."
 
 #: islands/src/plant_builder/components/setup/StagesSection.vue:41
 msgid "Add the operations in the Operations table above. Their materials show here."
-msgstr ""
+msgstr "Dodaj radenje u tabelu Radnji iznad. Njihovi materijali se ovdje prikazuju."
 
 #. Description of the Onboarding Step 'Invite your team'
 #: erpnext/setup/onboarding_step/invite_users/invite_users.json:5
@@ -4993,7 +5000,7 @@ msgstr "Naspram Verifikata Tipa"
 #: erpnext/accounts/doctype/payment_request/payment_request.py:2143
 #, python-brace-format
 msgid "Against: {0} {1}"
-msgstr ""
+msgstr "Naspram: {0} {1}"
 
 #: erpnext/accounts/report/payment_period_based_on_invoice_date/payment_period_based_on_invoice_date.py:135
 #: erpnext/manufacturing/report/work_order_summary/work_order_summary.js:60
@@ -7352,7 +7359,7 @@ msgstr "Zatražite od dobavljača cijene za artikle koji su vam potrebni."
 #: erpnext/manufacturing/doctype/bom_creator/part_tree_plan.py:137
 #, python-brace-format
 msgid "Assemblies {0} and {1} are mapped to item {2} but have different operations, secondary items or process loss."
-msgstr ""
+msgstr "Sklopovi {0} i {1} su mapirani na artikal {2}, ali imaju različite radnje, sekundarne artikle ili gubitak procesa."
 
 #: erpnext/manufacturing/doctype/bom_creator/part_tree_plan.py:131
 #, python-brace-format
@@ -7364,7 +7371,7 @@ msgstr "Sklopovi {0} i {1} su mapirani na artikal {2} , ali imaju različite sir
 #: erpnext/manufacturing/doctype/bom_creator_operation/bom_creator_operation.json:51
 #: erpnext/manufacturing/doctype/bom_creator_secondary_item/bom_creator_secondary_item.json:38
 msgid "Assembly"
-msgstr ""
+msgstr "Sklop"
 
 #. Label of the po_items (Table) field in DocType 'Production Plan'
 #: erpnext/manufacturing/doctype/production_plan/production_plan.json:218
@@ -8232,7 +8239,7 @@ msgstr "Priloži datoteku prilagođenog kontnog plana"
 #. Label of the print_format (Link) field in DocType 'Payment Request'
 #: erpnext/accounts/doctype/payment_request/payment_request.json:283
 msgid "Attachment Print Format"
-msgstr ""
+msgstr "Prilog Formata Ispisa"
 
 #. Label of the attendance_and_leave_details (Tab Break) field in DocType
 #. 'Employee'
@@ -8970,14 +8977,14 @@ msgstr "Sastavnica izrađena"
 #: erpnext/manufacturing/sidebar/manufacturing/manufacturing.json:50
 #: erpnext/workspace_sidebar/manufacturing.json:213
 msgid "BOM Creator"
-msgstr "Konstruktor Sastavnice"
+msgstr "Izradi Sastavnicu"
 
 #. Label of the bom_creator_item (Data) field in DocType 'BOM'
 #. Name of a DocType
 #: erpnext/manufacturing/doctype/bom/bom.json:628
 #: erpnext/manufacturing/doctype/bom_creator_item/bom_creator_item.json:358
 msgid "BOM Creator Item"
-msgstr "Artikal Sastavnice Konstruktora"
+msgstr "Artikal Sastavnice"
 
 #. Name of a DocType
 #: erpnext/manufacturing/doctype/bom_creator_material/bom_creator_material.json:106
@@ -8992,7 +8999,7 @@ msgstr "Radnja Sastavnice"
 #. Name of a DocType
 #: erpnext/manufacturing/doctype/bom_creator_secondary_item/bom_creator_secondary_item.json:138
 msgid "BOM Creator Secondary Item"
-msgstr ""
+msgstr "Sekundarni Artikal Sastavnice"
 
 #. Label of the bom_detail_no (Data) field in DocType 'Purchase Receipt Item
 #. Supplied'
@@ -9087,7 +9094,7 @@ msgstr "Čvor Sastavnice"
 #: erpnext/manufacturing/doctype/routing/routing.json:32
 #: erpnext/manufacturing/doctype/work_order_operation/work_order_operation.json:81
 msgid "BOM Operation"
-msgstr "Radnji Sastavnice"
+msgstr "Radnje Sastavnice"
 
 #: erpnext/manufacturing/doctype/routing/routing.js:83
 msgid "BOM Operations"
@@ -9494,7 +9501,7 @@ msgstr "Stanje, dopunjuje šaržu"
 
 #: islands/src/plant_builder/components/setup/FormulaStatus.vue:26
 msgid "Balanced"
-msgstr ""
+msgstr "Uravnoteženo"
 
 #: banking/src/components/features/BankReconciliation/BankBalance.tsx:399
 #, python-brace-format
@@ -9634,12 +9641,12 @@ msgstr "Bankovni račun {0} nedostaje ili je onemogućen"
 #: erpnext/accounts/doctype/payment_request/payment_request.py:294
 #, python-brace-format
 msgid "Bank Account {0} is not a bank account of Company {1}"
-msgstr ""
+msgstr "Bankovni Račun {0} nije bankovni račun {1}"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:305
 #, python-brace-format
 msgid "Bank Account {0} is not a bank account of {1} {2}"
-msgstr ""
+msgstr "Bankovni Račun {0} nije bankovni račun od {1} {2}"
 
 #: erpnext/accounts/doctype/payment_order/payment_order.py:178
 #, python-brace-format
@@ -9939,7 +9946,7 @@ msgstr "Bankovne naknade, popusti ili zaokruživanje koji čine razliku između 
 
 #: erpnext/accounts/doctype/payment_request/payment_request.js:70
 msgid "Bank details cleared, as a payment gateway is selected"
-msgstr ""
+msgstr "Bankovni podaci su obrisani, jer je odabran pristupnik plaćanja"
 
 #: erpnext/accounts/doctype/payment_entry/payment_entry.js:604
 msgid "Bank or cash account the money is paid from."
@@ -12488,12 +12495,12 @@ msgstr "Nije moguće promijeniti tip referentnog dokumenta."
 #: erpnext/accounts/doctype/account/account.py:229
 #, python-brace-format
 msgid "Cannot change Report Type of {0} from {1} to {2} because Period Closing Voucher {3} has closed a period with ledger entries of the account or its child accounts. Cancel {3} and the Period Closing Vouchers after it, starting with the latest, and try again."
-msgstr ""
+msgstr "Ne može se promijeniti Tip Izvještaja {0} iz {1} u {2} jer je Verifikat Zatvaranja Perioda {3} zatvorio period s knjižnim unosima računa ili njegovih podračuna. Otkaži {3} i Verifikat Zatvaranja Perioda poslije toga, počevši od najnovijeg, i pokušaj ponovo."
 
 #: erpnext/accounts/doctype/account/account.py:221
 #, python-brace-format
 msgid "Cannot change Report Type of {0} while the GL Entry Processing Status of Period Closing Voucher {1} is {2}. Try again after it is Completed."
-msgstr ""
+msgstr "Ne može se promijeniti Tip Izvještaja {0} dok je Status Obrade Knjigovodstvenog Registra za Verifikat Zatvaranja Prtioda {1} {2}. Pokušaj ponovo nakon što bude završeno."
 
 #: erpnext/accounts/deferred_revenue.py:57
 #, python-brace-format
@@ -13487,7 +13494,7 @@ msgstr "Naknade se ažuriraju u Nabavnom Računu naspram svakog artikla"
 #. Request'
 #: erpnext/accounts/doctype/payment_request/payment_request.json:161
 msgid "Charges the customer automatically every billing period. Untick to collect only this payment. Works with Stripe."
-msgstr ""
+msgstr "Automatski naplaćuje klijentu svaki obračunski period. Poništi odabir da biste naplatili samo ovu uplatu. Radi sa Stripe."
 
 #: erpnext/stock/doctype/landed_cost_voucher/landed_cost_voucher.js:18
 msgid "Charges will be distributed proportionately based on item qty or amount, as per your selection"
@@ -13806,7 +13813,7 @@ msgstr "Za ovo Skladište postoji podređeno Skladište. Ne možete izbrisati ov
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:202
 msgid "Choose One Payment Route"
-msgstr ""
+msgstr "Odaberi Jedan Način Plaćanja"
 
 #: erpnext/accounts/dashboard_chart_source/account_balance_timeline/account_balance_timeline.py:48
 #, python-brace-format
@@ -13883,7 +13890,7 @@ msgstr "Obriši Obavještenja"
 
 #: erpnext/manufacturing/doctype/bom_creator/process_formula.py:405
 msgid "Clear Parallel on the last operation. It runs on its own, after all other operations."
-msgstr ""
+msgstr "Obriši Paralnu radnju na posljednjoj radnji. Izvršava se samostalno, nakon svih ostalih radnji."
 
 #. Label of the clear_table (Button) field in DocType 'Holiday List'
 #: erpnext/setup/doctype/holiday_list/holiday_list.json:108
@@ -14352,7 +14359,7 @@ msgstr "Kombinovani dio Fakture mora biti 100%"
 
 #: islands/src/plant_builder/components/setup/StageMaterials.vue:189
 msgid "Comes from the previous operation. Do not add it again."
-msgstr ""
+msgstr "Dolazi iz prethodne radnje. Nemojte ga ponovo dodavati."
 
 #: erpnext/public/js/sales_order_proforma.js:348
 msgid "Comma separated email addresses"
@@ -18259,7 +18266,7 @@ msgstr "Valuta za {0} mora biti {1}"
 #: erpnext/controllers/sales_and_purchase_return.py:200
 #, python-brace-format
 msgid "Currency must be same as {0} {1} ({2})"
-msgstr ""
+msgstr "Valuta mora biti ista kao {0} {1} ({2})"
 
 #: erpnext/accounts/services/internal_transfer.py:126
 #, python-brace-format
@@ -23442,7 +23449,7 @@ msgstr "Pošaljite upute za plaćanje putem e-pošte na {0}"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.js:218
 msgid "Email queued"
-msgstr ""
+msgstr "E-pošta je u redu čekanja"
 
 #: erpnext/public/js/utils/record_payment_dialog.js:382
 #, python-brace-format
@@ -24261,7 +24268,7 @@ msgstr "Unesi broj za svaku količinu"
 
 #: islands/src/plant_builder/components/run/RepeatDialog.vue:65
 msgid "Enter a quantity above 0"
-msgstr ""
+msgstr "Unesi količinu veću od 0"
 
 #. Title of an Onboarding Step
 #: erpnext/accounts/onboarding_step/create_accounting_purchase_invoice/create_accounting_purchase_invoice.json:20
@@ -24844,7 +24851,7 @@ msgstr "Devizni Kurs"
 
 #: erpnext/accounts/doctype/currency_exchange_settings/currency_exchange_settings.py:108
 msgid "Exchange Rate Check Failed"
-msgstr ""
+msgstr "Provjera Deviznog Kursa nije Uspjela"
 
 #: erpnext/accounts/report/utils.py:131
 #: erpnext/projects/doctype/timesheet/timesheet.py:112
@@ -26194,7 +26201,7 @@ msgstr "Količina Gotovog Proizvoda Prekoračena"
 #: erpnext/stock/doctype/stock_entry/services/material_transfer.py:428
 #, python-brace-format
 msgid "Finished Good Quantity {0} is more than the {1} that the returned components cover. Set it to {1} or less."
-msgstr ""
+msgstr "Količina gotovog proizvoda {0} je veća od {1} koju pokrivaju vraćene komponente. Postavi je na {1} ili manje."
 
 #. Label of the serial_no_and_batch_for_finished_good_section (Section Break)
 #. field in DocType 'Work Order'
@@ -26887,7 +26894,7 @@ msgstr "Za stare serijske brojeve, nemojte preuzimati nabvnu cjenu iz serijskog 
 #. Secondary Item'
 #: erpnext/manufacturing/doctype/bom_creator_secondary_item/bom_creator_secondary_item.json:72
 msgid "For one unit of the assembly in a discrete design. For the Finished Good Quantity in a process design."
-msgstr ""
+msgstr "Za jednu jedinicu sklopa u diskretnom dizajnu. Za količinu gotovog proizvoda u dizajnu procesa."
 
 #: erpnext/manufacturing/doctype/work_order/mapper.py:611
 #, python-brace-format
@@ -27057,7 +27064,7 @@ msgstr "Tolerancija Formule"
 
 #: islands/src/plant_builder/components/setup/StagesSection.vue:24
 msgid "Formula and Materials"
-msgstr ""
+msgstr "Formula i Materijali"
 
 #: erpnext/accounts/doctype/financial_report_template/financial_report_validation.py:403
 msgid "Formula exceeds maximum recursion depth."
@@ -27176,7 +27183,7 @@ msgstr "Besplatni artikal nije postavljen u pravilu cjene {0}"
 #: erpnext/manufacturing/doctype/work_order/services/plant_run/actions.py:353
 #, python-brace-format
 msgid "Free machines of the same type: {0}. Select one in Machine and start again."
-msgstr ""
+msgstr "Slobodne mašine istog tipa: {0}. Odaberi jednu u Mašini i ponovo pokreni."
 
 #: erpnext/stock/doctype/pick_list/pick_list.js:515
 msgid "Free to Pick"
@@ -27868,7 +27875,7 @@ msgstr "Gantt Dijagram svih Zadataka."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.js:60
 msgid "Gateway details cleared, as a bank account is selected"
-msgstr ""
+msgstr "Detalji pristupnika obrisani, jer je odabran bankovni račun."
 
 #. Name of a UOM
 #: erpnext/setup/setup_wizard/data/uom_data.json
@@ -28542,7 +28549,7 @@ msgstr "Ukupni iznos mora odgovarati zbiru referenci plaćanja"
 #: erpnext/accounts/doctype/payment_request/payment_request.py:2144
 #, python-brace-format
 msgid "Grand Total: {0}"
-msgstr ""
+msgstr "Ukupan Iznos: {0}"
 
 #. Label of the grant_commission (Check) field in DocType 'POS Invoice Item'
 #. Label of the grant_commission (Check) field in DocType 'Sales Invoice Item'
@@ -31595,7 +31602,7 @@ msgstr "Troškovi Kamata"
 #. Label of the interest_from (Date) field in DocType 'Overdue Payment'
 #: erpnext/accounts/doctype/overdue_payment/overdue_payment.json:141
 msgid "Interest From"
-msgstr ""
+msgstr "Kamata od"
 
 #: erpnext/accounts/doctype/account/chart_of_accounts/verified/standard_chart_of_accounts.py:151
 #: erpnext/accounts/doctype/account/chart_of_accounts/verified/standard_chart_of_accounts_with_account_number.py:249
@@ -31609,7 +31616,7 @@ msgstr "Kamata i/ili Naknada Opomene"
 #. Description of the 'Interest From' (Date) field in DocType 'Overdue Payment'
 #: erpnext/accounts/doctype/overdue_payment/overdue_payment.json:138
 msgid "Interest is charged from this date: the due date, or the date of the latest earlier dunning that has been paid"
-msgstr ""
+msgstr "Kamata se obračunava od ovog datuma: datuma dospijeća ili datuma posljednje ranije plaćene opomene"
 
 #: erpnext/accounts/doctype/account/chart_of_accounts/verified/standard_chart_of_accounts.py:152
 #: erpnext/accounts/doctype/account/chart_of_accounts/verified/standard_chart_of_accounts_with_account_number.py:250
@@ -31839,7 +31846,7 @@ msgstr "Nevažeća Konfiguracija"
 
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:40
 msgid "Invalid Cost Allocation"
-msgstr ""
+msgstr "Nevažeća Raspodjela Troškova"
 
 #: erpnext/accounts/services/taxes.py:357
 #: erpnext/assets/doctype/asset/asset.py:413
@@ -32007,7 +32014,7 @@ msgstr "Nevažeći Tip Stranke"
 
 #: erpnext/accounts/doctype/payment_entry/payment_entry.py:575
 msgid "Invalid Payment Request"
-msgstr ""
+msgstr "Nevažeći Zahtjev Plaćanja"
 
 #: erpnext/stock/doctype/stock_entry/services/disassemble.py:76
 #: erpnext/stock/doctype/stock_entry/services/material_transfer.py:145
@@ -32040,7 +32047,7 @@ msgstr "Nevažeći Prioritet"
 
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:53
 msgid "Invalid Process Loss"
-msgstr ""
+msgstr "Nevažeći Gubitak Procesa"
 
 #: erpnext/manufacturing/doctype/bom/bom.py:1401
 msgid "Invalid Process Loss Configuration"
@@ -32091,7 +32098,7 @@ msgstr "Nevažeći Raspored"
 
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:62
 msgid "Invalid Secondary Item"
-msgstr ""
+msgstr "Nevažeći Sekundarni Artikal"
 
 #: erpnext/controllers/selling_controller.py:443
 msgid "Invalid Selling Price"
@@ -35401,11 +35408,11 @@ msgstr "Njegova razlika na {0} nije prije datuma usklađivanja."
 #: erpnext/public/js/bom_creator/part_actions.js:199
 #, python-brace-format
 msgid "Its operations are added after the operations of {0}."
-msgstr ""
+msgstr "Njegove radnje se dodaju nakon radnje {0}."
 
 #: erpnext/public/js/bom_creator/part_actions.js:198
 msgid "Its operations are added to the Operations table."
-msgstr ""
+msgstr "Njegove radnje se dodaju u tabelu Radnji."
 
 #. Description of the 'Balance Item' (Check) field in DocType 'BOM Creator
 #. Material'
@@ -35551,7 +35558,7 @@ msgstr "Radna Kartica {0} još nema završenu količinu. Kliknite na Započni Po
 #: erpnext/manufacturing/doctype/job_card/job_card.py:2509
 #, python-brace-format
 msgid "Job Card {0} has no running time log. Start the job, or add a time log with a From Time, then complete it."
-msgstr ""
+msgstr "Radna Kartica {0} nema zapisnik vremena izvođenja. Započni posao ili dodaj zapisnik vremena s vremenom od, a zatim ga završi."
 
 #: erpnext/manufacturing/doctype/job_card/job_card.py:1948
 #, python-brace-format
@@ -36244,7 +36251,7 @@ msgstr "Geografska širina mora biti između -90 i 90"
 #. 'Payment Request'
 #: erpnext/accounts/doctype/payment_request/payment_request.json:280
 msgid "Layout of the invoice or order PDF attached to the email. Leave empty to use its default print format."
-msgstr ""
+msgstr "Izgled PDF-a fakture ili naloga priloženog uz e-poštu. Ostavi prazno da biste koristili standard format ispisa."
 
 #. Label of the section_break_5 (Section Break) field in DocType 'CRM Settings'
 #. Option for the 'Email Campaign For ' (Select) field in DocType 'Email
@@ -36894,7 +36901,7 @@ msgstr "Nezavršeni Poslovi"
 #: islands/src/plant_builder/components/setup/StageCard.vue:75
 #, python-brace-format
 msgid "Loses {0} {1} to the yield"
-msgstr ""
+msgstr "Gubi {0} {1} na prinos"
 
 #: erpnext/public/js/templates/shop_floor_template.html:1071
 msgid "Loss"
@@ -40727,7 +40734,7 @@ msgstr "Za ovu radnju nije konfiguriran nijedan predložak za kontrolu kvalitete
 
 #: erpnext/manufacturing/doctype/job_card/job_card.py:2511
 msgid "No Running Time Log"
-msgstr ""
+msgstr "Nema Zapisnika Vremena Rada"
 
 #: erpnext/public/js/utils/unreconcile.js:148
 msgid "No Selection"
@@ -41164,7 +41171,7 @@ msgstr "Nema radnji u ovoj Sastavnici"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:951
 msgid "No outgoing Email Account is set up."
-msgstr ""
+msgstr "Nije postavljen nijedan račun odlazne e-pošte."
 
 #: erpnext/accounts/bulk_payment.py:138
 msgid "No outstanding amount for the selected invoice(s)."
@@ -41383,7 +41390,7 @@ msgstr "Ovdje nema radnih naloga."
 #: islands/src/plant_builder/components/parts/PartStageCard.vue:32
 #: islands/src/plant_builder/components/setup/StageCard.vue:52
 msgid "No workstation"
-msgstr ""
+msgstr "Nema Radne Stanice"
 
 #: erpnext/accounts/doctype/sales_invoice/mapper.py:172
 #, python-brace-format
@@ -41418,7 +41425,7 @@ msgstr "Čvor sklopa u koji ovaj dio ide. 0 označava gotov proizvod."
 #. Item'
 #: erpnext/manufacturing/doctype/bom_creator_secondary_item/bom_creator_secondary_item.json:26
 msgid "Node of the assembly whose BOM makes this item. 0 means the finished good."
-msgstr ""
+msgstr "Čvor sklopa čija Sastavnica proizvodi ovaj artikal. 0 označava gotov proizvod."
 
 #. Description of the 'BOM Node' (Int) field in DocType 'BOM Creator Material'
 #. Description of the 'BOM Node' (Int) field in DocType 'BOM Creator Operation'
@@ -42412,7 +42419,7 @@ msgstr "Online Aukcije"
 #: erpnext/accounts/doctype/payment_request/payment_request.py:1187
 #, python-brace-format
 msgid "Online payment isn't available for this order. Please contact {0}."
-msgstr ""
+msgstr "Online plaćanje nije dostupno za ovaj nalog. Kontaktiraj {0}."
 
 #. Description of the 'Default Advance Account' (Link) field in DocType
 #. 'Payment Reconciliation'
@@ -42523,7 +42530,7 @@ msgstr "Samo izdata Proforma Faktura može se poslati e-poštom."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:910
 msgid "Only an unpaid phone request can be sent again."
-msgstr ""
+msgstr "Samo neplaćeni telefonski zahtjev može se ponovo poslati."
 
 #. Description of the 'Posting Date inheritance for exchange gain / loss'
 #. (Select) field in DocType 'Accounts Settings'
@@ -43415,7 +43422,7 @@ msgstr "Tajmer Radnje"
 #: islands/src/plant_builder/components/setup/StageMaterials.vue:31
 #, python-brace-format
 msgid "Operation {0}"
-msgstr ""
+msgstr "Radnja {0}"
 
 #: erpnext/manufacturing/doctype/job_card/job_card.py:1923
 #, python-brace-format
@@ -44156,7 +44163,7 @@ msgstr "Izlazna Količina"
 #. Operation'
 #: erpnext/manufacturing/doctype/bom_creator_operation/bom_creator_operation.json:110
 msgid "Output Quantity per Unit"
-msgstr ""
+msgstr "Izlazna Količina po Jedinici"
 
 #. Label of the from_operation_id (Int) field in DocType 'BOM Creator Material'
 #: erpnext/manufacturing/doctype/bom_creator_material/bom_creator_material.json:38
@@ -44231,7 +44238,7 @@ msgstr "Nepodmireni Iznos"
 #: erpnext/accounts/doctype/payment_request/payment_request.py:2145
 #, python-brace-format
 msgid "Outstanding Amount: {0}"
-msgstr ""
+msgstr "Preostali Iznos: {0}"
 
 #: erpnext/selling/report/customer_credit_balance/customer_credit_balance.py:67
 msgid "Outstanding Amt"
@@ -44986,7 +44993,7 @@ msgstr "Lista Pakovanja"
 
 #: islands/src/plant_builder/components/setup/StageMaterials.vue:172
 msgid "Packing Materials"
-msgstr ""
+msgstr "Ambalaža"
 
 #. Name of a DocType
 #. Label of a Sidebar Item
@@ -45159,7 +45166,7 @@ msgstr "Paleta"
 #. Label of the is_parallel (Check) field in DocType 'BOM Creator Operation'
 #: erpnext/manufacturing/doctype/bom_creator_operation/bom_creator_operation.json:165
 msgid "Parallel Operation"
-msgstr ""
+msgstr "Paralelna Radnja"
 
 #. Label of the parameter_group (Link) field in DocType 'Item Quality
 #. Inspection Parameter'
@@ -46053,7 +46060,7 @@ msgstr "Odobreno"
 #: islands/src/plant_builder/components/parts/PartStageCard.vue:64
 #: islands/src/plant_builder/components/setup/StageCard.vue:26
 msgid "Passes to the next operation"
-msgstr ""
+msgstr "Prelazi na sljedeću radnju"
 
 #. Label of the passport_details_section (Section Break) field in DocType
 #. 'Employee'
@@ -46226,7 +46233,7 @@ msgstr "Detalji Plaćanja"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:226
 msgid "Payment Details Missing"
-msgstr ""
+msgstr "Nedostaju Detalji Plaćanja"
 
 #. Label of the payment_document (Link) field in DocType 'Bank Clearance
 #. Detail'
@@ -46262,7 +46269,7 @@ msgstr "Datum Dospijeća Plaćanja"
 #: erpnext/accounts/doctype/payment_request/payment_request.py:455
 #: erpnext/accounts/doctype/payment_request/payment_request.py:889
 msgid "Payment Email Not Sent"
-msgstr ""
+msgstr "E-pošta Plaćanja nije poslana"
 
 #. Label of the payment_entries (Table) field in DocType 'Bank Clearance'
 #. Label of the payment_entries (Table) field in DocType 'Bank Transaction'
@@ -46414,11 +46421,11 @@ msgstr "Način Uplate"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:1188
 msgid "Payment Not Available"
-msgstr ""
+msgstr "Plaćanje nije Dostupno"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:1054
 msgid "Payment Not Recorded"
-msgstr ""
+msgstr "Plaćanje nije Zabilježeno"
 
 #. Label of the payment_options_section (Section Break) field in DocType
 #. 'Accounts Settings'
@@ -46639,7 +46646,7 @@ msgstr "Raspored Plaćanja"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:1200
 msgid "Payment Schedule based Payment Requests cannot be created because a Payment Entry without payment terms already exists for this document."
-msgstr ""
+msgstr "Zahtjevi Plaćanja na osnovu Rasporeda Plaćanja ne mogu se izraditi jer za ovaj dokument već postoji unos plaćanja."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:1514
 #, python-brace-format
@@ -46834,7 +46841,7 @@ msgstr "Uplata od {0} je uspješno primljena. Čeka se da se drugi zahtjevi zavr
 #: erpnext/accounts/doctype/payment_request/payment_request.py:923
 #, python-brace-format
 msgid "Payment prompt sent to {0}"
-msgstr ""
+msgstr "Platni Upit je poslan za{0}"
 
 #: erpnext/accounts/doctype/pos_invoice/pos_invoice.py:418
 #, python-brace-format
@@ -46910,7 +46917,7 @@ msgstr "Primljene Uplate"
 #: erpnext/accounts/doctype/payment_order/payment_order.py:490
 #, python-brace-format
 msgid "Payments are already created for Supplier {0}"
-msgstr ""
+msgstr "Plaćanja su već izrađena za Dobavljača {0}"
 
 #: erpnext/accounts/doctype/pos_invoice/pos_invoice.js:343
 msgid "Payments could not be updated."
@@ -47478,7 +47485,7 @@ msgstr "Broj Telefona"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:207
 msgid "Phone Number Required"
-msgstr ""
+msgstr "Broj Telefona je Obavezan"
 
 #: erpnext/stock/serial_batch_identity.py:60
 msgid "Physical numbers cannot be empty"
@@ -50891,7 +50898,7 @@ msgstr "Količina Gubitka Procesa"
 #: islands/src/plant_builder/components/parts/PartRows.vue:162
 #, python-brace-format
 msgid "Process Loss {0}%"
-msgstr ""
+msgstr "Gubitak Procesa {0}%"
 
 #: erpnext/manufacturing/doctype/bom_creator/bom_creator.py:297
 msgid "Process Manufacturing"
@@ -51871,7 +51878,7 @@ msgstr "Količina"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:943
 msgid "Prompt Still Open"
-msgstr ""
+msgstr "Platni Upit je još uvijek otvoren"
 
 #: erpnext/setup/setup_wizard/operations/install_fixtures.py:274
 msgid "Proposal Writing"
@@ -53801,11 +53808,11 @@ msgstr "Količina i Skladište"
 
 #: erpnext/public/js/bom_creator/design_view.js:98
 msgid "Quantity and cost are for the Finished Good Quantity."
-msgstr ""
+msgstr "Količina i trošak se odnose na Količinu Gotovog Proizvoda."
 
 #: erpnext/public/js/bom_creator/design_view.js:99
 msgid "Quantity and cost are per unit of the assembly."
-msgstr ""
+msgstr "Količina i cijena su po jedinici sklopa."
 
 #: erpnext/stock/doctype/material_request/material_request.py:302
 #, python-brace-format
@@ -56062,17 +56069,17 @@ msgstr "Ukloni izlazne vrijednosti svake faze iz materijala. Svaka faza proslje�
 #: erpnext/manufacturing/doctype/bom_creator/process_formula.py:361
 #, python-brace-format
 msgid "Remove {0} from the materials of {1}. It is already a packing material of {2}."
-msgstr ""
+msgstr "Ukloni {0} iz materijala {1}. Već je ambalaža {2}."
 
 #: erpnext/manufacturing/doctype/bom_creator/process_formula.py:277
 #, python-brace-format
 msgid "Remove {0} from the materials of {1}. It is made by {2}, which passes it to the next operation."
-msgstr ""
+msgstr "Ukloni {0} iz materijala {1}. Proizvodi ga {2}, koji ga prosljeđuje na sljedeću rasnju."
 
 #: erpnext/manufacturing/doctype/bom_creator/process_formula.py:270
 #, python-brace-format
 msgid "Remove {0} from the materials of {1}. It is the finished good of this design."
-msgstr ""
+msgstr "Ukloni {0} iz materijala {1}. To je gotov proizvod ovog dizajna."
 
 #: erpnext/public/js/party_items.js:196
 #, python-brace-format
@@ -58131,7 +58138,7 @@ msgstr "Rutu {0} već koristi drugi prodajni partner. Odaberi drugu rutu."
 #: erpnext/public/js/bom_creator/part_actions.js:158
 #: erpnext/workspace_sidebar/manufacturing.json:489
 msgid "Routing"
-msgstr "Redosllijed Radnji"
+msgstr "Redoslijed Radnji"
 
 #. Label of the routing_name (Data) field in DocType 'Routing'
 #: erpnext/manufacturing/doctype/routing/routing.json:19
@@ -58141,12 +58148,12 @@ msgstr "Naziv Redoslijeda Radnji"
 #: erpnext/public/js/bom_creator/part_actions.js:169
 #, python-brace-format
 msgid "Routing {0} has no operations."
-msgstr ""
+msgstr "Redoslijed {0} nema radnje."
 
 #: erpnext/manufacturing/doctype/bom/bom.py:1345
 #, python-brace-format
 msgid "Routing {0} is disabled"
-msgstr "Usmjeravanje {0} je onemogućeno"
+msgstr "Redoslijed {0} je onemogućeno"
 
 #: erpnext/controllers/sales_and_purchase_return.py:483
 #, python-brace-format
@@ -58203,7 +58210,7 @@ msgstr "Red #{0} ({1}) Prodajnog Naloga {2} je zatvoren, pa se ne može planirat
 #: erpnext/accounts/doctype/payment_request/payment_request.py:1520
 #, python-brace-format
 msgid "Row #{0} of the Payment Schedule in {1} {2} is already paid"
-msgstr ""
+msgstr "Red #{0} rasporeda plaćanja u {1} {2} je već plaćen"
 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:1109
 #, python-brace-format, python-format
@@ -58417,7 +58424,7 @@ msgstr "Red #{0}: Ne može se dodijeliti više od {1} naspram uslova plaćanja {
 #: erpnext/accounts/utils.py:871
 #, python-brace-format
 msgid "Row #{0}: Cannot allocate {1} against {2} {3}, only {4} is remaining"
-msgstr ""
+msgstr "Red #{0}: Nije moguće dodijeliti {1} za {2} {3}, preostalo je samo {4}"
 
 #: erpnext/controllers/subcontracting_inward_controller.py:774
 #, python-brace-format
@@ -59080,7 +59087,7 @@ msgstr "Red #{0}: Samo {1} reference su dozvoljene u ovom Platnom Nalogu."
 #: erpnext/stock/doctype/delivery_note/services/billing_status.py:219
 #, python-brace-format
 msgid "Row #{0}: Only {1} {2} of {3} returned in {4} can still be credited. Invoices or credit notes of {5} already cover the rest."
-msgstr ""
+msgstr "Red #{0}: Samo {1} {2} od {3} vraćeno u {4} se još uvijek može kreditirati. Fakture ili kreditne note od {5} već pokrivaju ostatak."
 
 #: erpnext/assets/doctype/asset/asset.py:766
 #, python-brace-format
@@ -59161,7 +59168,7 @@ msgstr "Red #{0}: ID Stranke je obavezan"
 #: erpnext/accounts/doctype/payment_entry/payment_entry.py:568
 #, python-brace-format
 msgid "Row #{0}: Payment Request {1} is not made against {2} {3} or an order it was billed from."
-msgstr ""
+msgstr "Redak #{0}: Zahtjev Plaćanja {1} nije podnesen naspram {2} {3} ili naloga na kojem je fakturisan."
 
 #: erpnext/accounts/doctype/dunning/dunning.py:217
 #, python-brace-format
@@ -59913,7 +59920,7 @@ msgstr "Red #{0}: {1} {2} nije dodijeljen protiv {3} {4}"
 #: erpnext/stock/doctype/item/item.py:1930
 #, python-brace-format
 msgid "Row #{0}: {1} {2} must be in the company currency {3}."
-msgstr ""
+msgstr "Red #{0}: {1} {2} mora biti u valuti {3}."
 
 #: erpnext/accounts/doctype/payment_order/payment_order.py:110
 #, python-brace-format
@@ -60848,7 +60855,7 @@ msgstr "Pokreće provjeru pregleda prilikom spremanja prije podnošenja bez ikak
 #. Creator Operation'
 #: erpnext/manufacturing/doctype/bom_creator_operation/bom_creator_operation.json:160
 msgid "Runs at the same time as the operation above it. The next operation starts when both finish. The first operation of an assembly cannot be parallel."
-msgstr ""
+msgstr "Izvršava se istovremeno s radnjom iznad nje. Sljedeća radnja počinje kada se obje završe. Prva radnja sklopa ne može biti paralelna."
 
 #: erpnext/selling/report/pending_so_items_for_purchase_request/pending_so_items_for_purchase_request.py:33
 msgid "S.O. No."
@@ -62103,7 +62110,7 @@ msgstr "Spremite zadatke koje ponavljate na svakom poslu i pokrenite sljedeći p
 
 #: erpnext/accounts/doctype/payment_request/payment_request.js:245
 msgid "Save your changes with Update first, then send."
-msgstr ""
+msgstr "Prvo spremi izmjene pomoću Ažuriraj, a zatim pošalji."
 
 #: erpnext/public/js/shop_floor/shop_floor.js:967
 msgid "Saving job card..."
@@ -62570,7 +62577,7 @@ msgstr "Izrađen Sekundarni Artikli"
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:58
 #, python-brace-format
 msgid "Secondary Items row #{0}"
-msgstr ""
+msgstr "Red Sekundarnog Artikla #{0}"
 
 #. Label of the secondary_party (Dynamic Link) field in DocType 'Party Link'
 #: erpnext/accounts/doctype/party_link/party_link.json:48
@@ -62990,7 +62997,7 @@ msgstr "Odaberi ili Artikle ili Grupe Artikala, ne oboje"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:201
 msgid "Select either a Bank Account or a Payment Gateway, not both."
-msgstr ""
+msgstr "Odaberi ili Bankovni Račun ili Platni Pristupnik, ne oboje."
 
 #: erpnext/controllers/accounts_controller.py:1679
 #, python-brace-format
@@ -63049,15 +63056,15 @@ msgstr "Odaberi račun za porez po odbitku."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:222
 msgid "Select the company Bank Account the customer pays into, or the Payment Gateway they pay through."
-msgstr ""
+msgstr "Odaberite Bankovni Račun na koji klijent uplaćuje, ili Platni Pristupnik putem kojeg klijent plaća."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:225
 msgid "Select the company Bank Account the customer pays into."
-msgstr ""
+msgstr "Odaberi Bankovni Račun na koji klijent uplaćuje."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:473
 msgid "Select the company Bank Account the customer should pay into."
-msgstr ""
+msgstr "Odaberi Bankovni Račun na koji klijent treba uplatiti."
 
 #: erpnext/accounts/doctype/bank_guarantee/bank_guarantee.py:47
 msgid "Select the customer or supplier."
@@ -63320,11 +63327,11 @@ msgstr "Pošalji e-poštu Dobavljačima"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.js:209
 msgid "Send Payment Email"
-msgstr ""
+msgstr "Pošalji E-poštu Plaćanja"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.js:232
 msgid "Send Payment Prompt"
-msgstr ""
+msgstr "Pošalji Platni Upit"
 
 #: erpnext/public/js/sales_order_proforma.js:362
 msgid "Send Proforma Invoice"
@@ -64519,7 +64526,7 @@ msgstr "Postavi Datum Knjiženja"
 #: erpnext/public/js/bom_creator/part_actions.js:43
 #: islands/src/plant_builder/components/parts/PartRows.vue:163
 msgid "Set Process Loss"
-msgstr ""
+msgstr "Postavi Gubitak Procesa"
 
 #: erpnext/manufacturing/doctype/bom/bom.js:1472
 msgid "Set Process Loss Item Quantity"
@@ -64746,7 +64753,7 @@ msgstr "Postavi ciljeve Grupno po Artiklu za ovog Prodavača."
 #: erpnext/accounts/doctype/payment_request/payment_request.py:476
 #, python-brace-format
 msgid "Set the Bank Account No or IBAN on Bank Account {0}."
-msgstr ""
+msgstr "Postavi Broj Bankovnog Računa ili IBAN na Bankovni Račun {0}."
 
 #: erpnext/manufacturing/doctype/bom_creator/bom_creator.py:192
 msgid "Set the Design Name or the Finished Good."
@@ -64755,7 +64762,7 @@ msgstr "Postavi Naziv Dizajna ili Gotov Proizvod."
 #: erpnext/accounts/doctype/payment_request/payment_request.py:207
 #: erpnext/accounts/doctype/payment_request/payment_request.py:919
 msgid "Set the Phone Number the payment prompt is sent to."
-msgstr ""
+msgstr "Postavi Broj Telefona na koji se šalje upit plaćanja."
 
 #: erpnext/manufacturing/doctype/work_order/work_order.js:1606
 msgid "Set the Planned Start Date (an Estimated Date at which you want the Production to begin)"
@@ -64935,7 +64942,7 @@ msgstr "Usklađivanje {0} je neophodno"
 #: erpnext/accounts/doctype/currency_exchange_settings/currency_exchange_settings.py:105
 #, python-brace-format
 msgid "Settings are saved, but no exchange rate was found for {0} to {1} on {2}: {3}"
-msgstr ""
+msgstr "Postavke su spremljene, ali nije pronađen kurs za {0} do {1} na {2}: {3}"
 
 #. Description of a DocType
 #: erpnext/accounts/doctype/pos_profile/pos_profile.json:6
@@ -65031,17 +65038,17 @@ msgstr "Stanje dionica može se promijeniti samo putem prijenosa dionica"
 #. Item'
 #: erpnext/manufacturing/doctype/bom_creator_item/bom_creator_item.json:344
 msgid "Share of the assembly quantity that is lost in production. It is set on the BOM of the assembly."
-msgstr ""
+msgstr "Udio količine sklopa koji se gubi u proizvodnji. Postavlja se u Sastavnici sklopa."
 
 #. Description of the 'Process Loss %' (Percent) field in DocType 'BOM Creator'
 #: erpnext/manufacturing/doctype/bom_creator/bom_creator.json:451
 msgid "Share of the finished good quantity that is lost in production. It is set on the BOM of the finished good. Set the process loss of an assembly from its row in the design."
-msgstr ""
+msgstr "Udio količine gotovog proizvoda koji se gubi u proizvodnji. Postavlja se u Sastavnici gotovog proizvoda. Postavite gubitak u procesu sklopa iz njegovog reda u dizajnu."
 
 #: erpnext/public/js/bom_creator/part_actions.js:39
 #, python-brace-format
 msgid "Share of the quantity of {0} that is lost in production. It is set on its BOM."
-msgstr ""
+msgstr "Udio količine od {0} koja se gubi u proizvodnji. Postavljen je u njenoj Sastavnici."
 
 #. Description of the 'Yield' (Percent) field in DocType 'BOM Creator
 #. Operation'
@@ -68603,7 +68610,7 @@ msgstr "Podnesi ovaj dizajn prije nego što izradite novu reviziju."
 #. Description of the 'Mute Email' (Check) field in DocType 'Payment Request'
 #: erpnext/accounts/doctype/payment_request/payment_request.json:333
 msgid "Submit without emailing the customer. The email can be sent later from the form."
-msgstr ""
+msgstr "Podnesi bez slanja e-pošte klijentu. E-poštu možete poslati kasnije putem obrasca."
 
 #: erpnext/buying/doctype/request_for_quotation/request_for_quotation.py:352
 msgid "Submit your Quotation"
@@ -69057,7 +69064,7 @@ msgstr "Adrese i Kontakti Dobavljača"
 #. Label of the bank_account (Link) field in DocType 'Payment Order Reference'
 #: erpnext/accounts/doctype/payment_order_reference/payment_order_reference.json:76
 msgid "Supplier Bank Account"
-msgstr ""
+msgstr "Bankovni Račun Dobavljača"
 
 #. Label of the contact_person (Link) field in DocType 'Purchase Order'
 #: erpnext/buying/doctype/purchase_order/purchase_order.json:350
@@ -71246,7 +71253,7 @@ msgstr "Lista Odabira koja ima Unose Rezervacije Zaliha ne može se ažurirati. 
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:52
 #, python-brace-format, python-format
 msgid "The Process Loss % of {0} must be less than 100."
-msgstr ""
+msgstr "Postotak gubitka procesa {0} mora biti manji od 100."
 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:2247
 msgid "The Process Loss Qty has been reset as per the job card's Process Loss Qty"
@@ -71388,7 +71395,7 @@ msgstr "Vrijeme zakazanog termina je prošlo. Ponovo zakaži termin."
 #: erpnext/manufacturing/doctype/bom_creator_operation/bom_creator_operation.json:47
 #: erpnext/manufacturing/doctype/bom_creator_secondary_item/bom_creator_secondary_item.json:34
 msgid "The assembly whose BOM has this row. Expand an assembly in the design to add rows to it."
-msgstr ""
+msgstr "Sklop čija Sastavnica sadrži ovaj red. Proširite sklop u dizajnu da biste mu dodali redove."
 
 #: erpnext/selling/doctype/proforma_invoice/proforma_invoice.py:316
 msgid "The attached PDF file could not be found."
@@ -71521,20 +71528,20 @@ msgstr "Trenutni Unos Otvaranje Kase je zastario. Zatvori ga i izradi novi."
 #: erpnext/accounts/doctype/payment_request/payment_request.py:941
 #, python-brace-format
 msgid "The customer can still answer the last prompt. Try again {0} minutes after it was sent."
-msgstr ""
+msgstr "Klijent još uvijek može odgovoriti na posljednji upit. Pokušaj ponovo {0} minuta nakon što je poslano."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:915
 msgid "The customer had already paid. The payment is now recorded."
-msgstr ""
+msgstr "Klijent je već platio. Plaćanje je sada zabilježeno."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:623
 msgid "The customer has already paid this request in full."
-msgstr ""
+msgstr "Klijent je već u potpunosti platio ovaj zahtjev."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:1052
 #, python-brace-format
 msgid "The customer has already paid {0} of this request by phone, but it is not recorded yet. Record it before cancelling, or they could be asked to pay it again."
-msgstr ""
+msgstr "Klijent je već platio {0} za ovaj zahtjev telefonom, ali to još nije zabilježeno. Zabilježi to prije otkazivanja, inače bi ga mogli ponovo tražiti da plati."
 
 #: banking/src/components/features/BankStatementImporter/CSV/StatementDetails.tsx:215
 msgid "The date format detected in the statement file. This is used to parse the date values."
@@ -71550,7 +71557,7 @@ msgstr "Sistem će preuzeti standard Sastavnicu za Artikal. Također možete pro
 
 #: erpnext/selling/doctype/sales_order/sales_order_calendar.js:15
 msgid "The delivery date comes from the items. To change it, open the order and update its items."
-msgstr ""
+msgstr "Datum isporuke preuzima se iz artikala. Da biste ga promijenili, otvori nalog i ažuriraj njegove artikle."
 
 #. Description of the 'Previous Depreciation Schedule' (Link) field in DocType
 #. 'Asset Shift Allocation'
@@ -71755,7 +71762,7 @@ msgstr "Slika artikla nije mogla biti otpremljena."
 #. Operation'
 #: erpnext/manufacturing/doctype/bom_creator_operation/bom_creator_operation.json:103
 msgid "The item this operation makes. The last operation makes the finished good. With Skip Semi-Finished Goods, the other operations make no item."
-msgstr ""
+msgstr "Artikal koji ova radnja proizvodi. Posljednja radnja proizvodi gotov proizvod. Kod Preskoči Polugotov Proizvod, ostale radnje ne proizvode nikakav artikal."
 
 #: erpnext/controllers/buying_controller.py:2138
 #, python-brace-format
@@ -71832,7 +71839,7 @@ msgstr "Najniži nivo mora imati minimalni potrošeni iznos od 0. Korisnici mora
 #: erpnext/manufacturing/doctype/work_order/services/plant_run/actions.py:305
 #, python-brace-format
 msgid "The machine of {0} can be changed only before it starts"
-msgstr ""
+msgstr "Mašina od {0} se može promijeniti samo prije pokretanja"
 
 #. Description of the 'Machine Model' (Select) field in DocType 'Workstation
 #. Type'
@@ -71852,7 +71859,7 @@ msgstr "Materijali i radnje potrebni za izradu artikla."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:968
 msgid "The message is empty."
-msgstr ""
+msgstr "Poruka je prazna."
 
 #. Description of the 'Net Weight' (Float) field in DocType 'Packing Slip'
 #: erpnext/stock/doctype/packing_slip/packing_slip.json:115
@@ -71972,7 +71979,7 @@ msgstr "Račun stranke."
 #: erpnext/accounts/doctype/payment_request/payment_request.py:454
 #, python-brace-format
 msgid "The payment email was not sent. {0}"
-msgstr ""
+msgstr "E-pošta plaćanja nije poslana. {0}"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:408
 #, python-brace-format
@@ -71981,7 +71988,7 @@ msgstr "Račun Platnog Pristupnika u planu {0} razlikuje se od računa pristupa 
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:960
 msgid "The payment gateway gave no payment link."
-msgstr ""
+msgstr "Platni Pristupnik nije dao link za plaćanje."
 
 #. Description of a DocType
 #: erpnext/assets/doctype/asset_maintenance_team/asset_maintenance_team.json:5
@@ -72046,7 +72053,7 @@ msgstr "Cijena artikla u cjenovniku."
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:122
 #, python-brace-format
 msgid "The process loss of {0} is {1}, but its unit of measure takes only whole numbers."
-msgstr ""
+msgstr "Gubitak procesa od {0} je {1}, ali njegova jedinica mjere prihvata samo cijele brojeve."
 
 #: erpnext/manufacturing/doctype/work_order/work_order.js:391
 #, python-brace-format
@@ -72178,7 +72185,7 @@ msgstr "Skenirani zapis više nije dostupan. Molimo skenirajte ponovo."
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:38
 #, python-brace-format, python-format
 msgid "The secondary items of {0} take {1}% of the cost. It cannot be more than 100%."
-msgstr ""
+msgstr "Sekundarni artikli {0} čine {1}% troškova. Ne može biti više od 100%."
 
 #: erpnext/manufacturing/doctype/bom_update_log/bom_update_log.py:97
 msgid "The selected BOMs are not for the same item"
@@ -72300,7 +72307,7 @@ msgstr "Vrijednost zaliha je {0} veća od njenog zbirnog iznosa {1}"
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:965
 msgid "The subject is empty."
-msgstr ""
+msgstr "Predmet je prazan."
 
 #: erpnext/erpnext_integrations/doctype/plaid_settings/plaid_settings.js:39
 #, python-brace-format
@@ -72704,7 +72711,7 @@ msgstr "Ovi artikli nemaju standard Sastavnicu. Odaberi jednu za izradu Radnih N
 
 #: islands/src/plant_builder/components/ParallelGroups.vue:27
 msgid "These operations run at the same time. The next operation starts when all of them finish."
-msgstr ""
+msgstr "Ove radnje se izvršavaju istovremeno. Sljedeća radnja počinje kada se sve završe."
 
 #: erpnext/manufacturing/doctype/job_card/job_card.js:418
 msgid "These raw materials are short in their source warehouse, so the transfer cannot be submitted yet."
@@ -77515,7 +77522,7 @@ msgstr "Stopa Vrednovanja i Ručna procijena vrednuju ovaj artikal samostalno i 
 #: erpnext/manufacturing/doctype/bom_creator_secondary_item/bom_creator_secondary_item.json:97
 #, python-format
 msgid "Valuation Rate and Manual value this item on its own and deduct that cost from the raw material cost. % of Component Cost gives this item a share of the remaining raw material cost."
-msgstr ""
+msgstr "Stopa Vrednovanja i Ručno vrijednuje ovaj artikal zasebno i odbijaja trošak od troška sirovine. % troška komponente daje ovom artiklu udio u preostalom trošku sirovine."
 
 #: erpnext/stock/doctype/item/item.py:2035
 msgid "Valuation Rate cannot be negative."
@@ -79148,7 +79155,7 @@ msgstr "Od čega se sastoji zaliha"
 #. Operation'
 #: erpnext/manufacturing/doctype/bom_creator_operation/bom_creator_operation.json:119
 msgid "What this operation makes for the Finished Good Quantity."
-msgstr ""
+msgstr "Šta ova operacija radi za Količinu Gotovog Proizvoda."
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.js:84
 msgid "What will be deleted:"
@@ -79939,7 +79946,7 @@ msgstr "Radni Dan {0} je ponovljen."
 
 #: islands/src/plant_builder/components/setup/StageMaterials.vue:243
 msgid "Worked out by the formula. Type a quantity to set it yourself."
-msgstr ""
+msgstr "Izračunato po formuli. Upiši količinu da biste je sami postavili."
 
 #. Option for the 'Status' (Select) field in DocType 'Task'
 #. Option in a Select field in the tasks Web Form
@@ -80296,7 +80303,7 @@ msgstr "Prinos"
 #: islands/src/plant_builder/components/setup/StageCard.vue:55
 #, python-brace-format
 msgid "Yield {0}%"
-msgstr ""
+msgstr "Prinos {0}%"
 
 #: erpnext/edi/doctype/code_list/code_list_import.js:30
 msgid "You are importing data for the code list:"
@@ -80533,7 +80540,7 @@ msgstr "Nemate dovoljno dozvola za pristup {0}: {1}"
 #: erpnext/assets/doctype/asset/asset.py:1369
 #, python-brace-format
 msgid "You do not have permission to access Asset Category {0}"
-msgstr ""
+msgstr "Nemate dozvolu za pristup Kategoriji Imovine {0}"
 
 #: erpnext/selling/page/point_of_sale/pos_controller.js:37
 #, python-brace-format
@@ -80583,7 +80590,7 @@ msgstr "Nemate dozvolu za izradu adrese poduzeća. Kontaktiraj Odgovornog Sistem
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:948
 msgid "You don't have permission to email this Payment Request."
-msgstr ""
+msgstr "Nemate dozvolu da pošaljete ovaj Zahtjev Plaćanja putem e-pošte."
 
 #: erpnext/controllers/accounts_controller.py:2206
 msgid "You don't have permission to update Company details. Please contact your System Manager."
@@ -81105,7 +81112,7 @@ msgstr "najstariji {0} dana kasni"
 #: erpnext/manufacturing/doctype/bom_creator/process_formula.py:385
 #, python-brace-format
 msgid "operation {0}"
-msgstr ""
+msgstr "radnja {0}"
 
 #: erpnext/support/doctype/service_level_agreement/service_level_agreement.js:50
 msgid "or its descendants"
@@ -81240,7 +81247,7 @@ msgstr "sandbox"
 #: erpnext/accounts/doctype/payment_request/payment_request.py:642
 #, python-brace-format
 msgid "sent a payment prompt for {0} to {1}"
-msgstr ""
+msgstr "poslan je upit za plaćanje za {0} na {1}"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1538
 msgid "serial numbers"
@@ -81693,7 +81700,7 @@ msgstr "{0} ne može biti nula"
 #: erpnext/manufacturing/doctype/work_order/services/plant_run/actions.py:309
 #, python-brace-format
 msgid "{0} cannot do {1}. Select a machine of the same Workstation Type."
-msgstr ""
+msgstr "{0} ne može izvršiti {1}. Odaberi mašinu istog tipa Radne Stanice."
 
 #: erpnext/public/js/templates/shop_floor_template.html:1012
 #, python-brace-format
@@ -81912,7 +81919,7 @@ msgstr "{0} ima omogućenu dodjelu na osnovu uslova plaćanja. Odaberi rok plać
 #: erpnext/accounts/doctype/payment_request/payment_request.py:955
 #, python-brace-format
 msgid "{0} has an invalid email address."
-msgstr ""
+msgstr "{0} ima nevažeću adresu e-pošte."
 
 #: erpnext/accounts/doctype/payment_reconciliation/payment_reconciliation.py:891
 #, python-brace-format
@@ -82052,7 +82059,7 @@ msgstr "{0} je istovremeno serijski broj i šarža gotovog proizvoda u {1}. Moli
 #: islands/src/plant_builder/components/run/StageStep.vue:146
 #, python-brace-format
 msgid "{0} is busy with another batch. Select a free machine, or start when it is free."
-msgstr ""
+msgstr "{0} je zauzet/a drugom šaržom. Odaberi slobodnu mašinu ili započni kada bude slobodna."
 
 #: erpnext/manufacturing/doctype/work_order/services/plant_run/actions.py:294
 #, python-brace-format
@@ -82133,7 +82140,7 @@ msgstr "{0} nije CSV datoteka."
 #: erpnext/accounts/report/consolidated_accounts_receivable/consolidated_accounts_receivable.py:126
 #, python-brace-format
 msgid "{0} is not a Party Type with the account type {1}"
-msgstr ""
+msgstr "{0} nije Tip Stranke sa tipom računa {1}"
 
 #: erpnext/controllers/queries.py:1435
 #, python-brace-format
@@ -82317,7 +82324,7 @@ msgstr "{0} je Posljednji Korak, pa ga pomakni na kraj. Kod preskakanja Polugoto
 #: islands/src/plant_builder/components/setup/StageMaterials.vue:271
 #, python-brace-format
 msgid "{0} is the balance item. Its quantity is worked out so the batch makes the finished good weight after each operation's yield. Type a quantity to set it yourself."
-msgstr ""
+msgstr "{0} je artikal stanja. Njena količina se izračunava tako da šarža dosegne težinu gotovog proizvoda nakon prinosa svake radnje. Unesi količinu da biste je sami postavili."
 
 #: erpnext/setup/doctype/company/company.py:968
 #, python-brace-format
@@ -82419,7 +82426,7 @@ msgstr "{0} više je uradilo isto."
 #: erpnext/accounts/report/bank_clearance_summary/bank_clearance_summary.py:37
 #, python-brace-format
 msgid "{0} must be a Bank or Cash account that is not a group"
-msgstr ""
+msgstr "{0} mora biti Bankovni ili Gotovinski račun koji nije grupni"
 
 #: erpnext/setup/doctype/company/company.py:371
 #, python-brace-format
@@ -82445,7 +82452,7 @@ msgstr "{0} mora biti pozitivan cijeli broj"
 #: erpnext/accounts/report/bank_reconciliation_statement/bank_reconciliation_statement.py:82
 #, python-brace-format
 msgid "{0} must be an enabled Bank or Cash account of Company {1} that is not a group"
-msgstr ""
+msgstr "{0} mora biti omogućeni Bankovni ili Gotovinski račun {1} koja nije grupni"
 
 #: erpnext/public/js/utils/sales_common.js:384
 #, python-brace-format
@@ -82629,7 +82636,7 @@ msgstr "{0} po {1}"
 #: islands/src/plant_builder/components/setup/FormulaStatus.vue:15
 #, python-brace-format
 msgid "{0} problems"
-msgstr ""
+msgstr "{0} problema"
 
 #: islands/src/project_overview/components/ProgressChart.vue:92
 #, python-brace-format
@@ -83411,7 +83418,7 @@ msgstr "{0}: odaberi artikal koju će ovaj korak proizvesti."
 #: erpnext/manufacturing/doctype/bom_creator/part_stages.py:128
 #, python-brace-format
 msgid "{0}: clear Parallel Operation on the last operation. It runs on its own, after all other operations."
-msgstr ""
+msgstr "{0}: obriši Paralelnu Radnju na posljednjoj radnji. Izvršava se samostalno, nakon svih ostalih radnji."
 
 #: erpnext/manufacturing/doctype/bom_creator/operation_plan.py:96
 #, python-brace-format
@@ -83483,17 +83490,17 @@ msgstr "{0}: postavi vrijeme radnje."
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:66
 #, python-brace-format
 msgid "{0}: set the quantity of {1}."
-msgstr ""
+msgstr "{0}: postavi količinu za {1}."
 
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:69
 #, python-brace-format
 msgid "{0}: the Process Loss % must be less than 100."
-msgstr ""
+msgstr "{0}: % gubitka procesa mora biti manji od 100."
 
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:81
 #, python-brace-format
 msgid "{0}: the item made by the BOM cannot be its own secondary item."
-msgstr ""
+msgstr "{0}: artikal koju je napravila Sastavnica ne može biti vlastiti sekundarni artikal."
 
 #: erpnext/manufacturing/doctype/bom_creator/operation_plan.py:73
 #, python-brace-format
@@ -83538,12 +83545,12 @@ msgstr "{0}: {1} je grupni račun."
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:74
 #, python-brace-format
 msgid "{0}: {1} is already a {2} of this BOM."
-msgstr ""
+msgstr "{0}: {1} je već {2} ove Sastavnice."
 
 #: erpnext/manufacturing/doctype/bom_creator/secondary_items.py:61
 #, python-brace-format
 msgid "{0}: {1} is not made by a BOM of this design."
-msgstr ""
+msgstr "{0}: {1} nije napravljen od strane Sastavnice ovog dizajna."
 
 #: erpnext/manufacturing/doctype/job_card/job_card.py:275
 #, python-brace-format
