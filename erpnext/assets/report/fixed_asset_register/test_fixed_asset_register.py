@@ -2,6 +2,7 @@
 # License: GNU General Public License v3. See license.txt
 
 import frappe
+from frappe.utils import getdate
 
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.assets.doctype.asset.depreciation import (
@@ -10,7 +11,10 @@ from erpnext.assets.doctype.asset.depreciation import (
 	scrap_asset,
 )
 from erpnext.assets.doctype.asset.test_asset import AssetSetup, create_asset
-from erpnext.assets.report.fixed_asset_register.fixed_asset_register import execute
+from erpnext.assets.report.fixed_asset_register.fixed_asset_register import (
+	execute,
+	prepare_chart_data,
+)
 
 
 class TestFixedAssetRegister(AssetSetup):
@@ -114,3 +118,34 @@ class TestFixedAssetRegister(AssetSetup):
 		self.assertEqual(self.report_row(asset.name, **period)["asset_value"], 100000)
 		self.assertEqual(self.run_report(group_by="Asset Category", **period)[0]["asset_value"], group_value)
 		self.assertEqual(self.report_row(asset.name, **dict(period, to_date="2021-12-31"))["asset_value"], 0)
+
+	def test_chart_of_a_fiscal_year_starting_mid_month(self):
+		fiscal_year = frappe.get_doc(
+			doctype="Fiscal Year",
+			year="_Test Mid Month Fiscal Year",
+			year_start_date="2061-07-17",
+			year_end_date="2062-07-16",
+			companies=[{"company": "_Test Company"}],
+		).insert()
+		filters = frappe._dict(
+			company="_Test Company",
+			filter_based_on="Fiscal Year",
+			from_fiscal_year=fiscal_year.name,
+			to_fiscal_year=fiscal_year.name,
+			date_based_on="Purchase Date",
+		)
+		data = [
+			{"purchase_date": getdate("2061-07-20"), "asset_value": 100, "depreciated_amount": 0},
+			{"purchase_date": getdate("2061-08-16"), "asset_value": 10, "depreciated_amount": 0},
+			{"purchase_date": getdate("2061-08-17"), "asset_value": 20, "depreciated_amount": 0},
+			{"purchase_date": getdate("2061-10-20"), "asset_value": 50, "depreciated_amount": 0},
+		]
+
+		chart = prepare_chart_data(data, filters)
+
+		# Periods run from the 17th to the 16th and are labelled by the month they end in
+		values = dict(zip(chart["data"]["labels"], chart["data"]["datasets"][0]["values"], strict=True))
+		self.assertEqual(values["Aug 2061"], 110)
+		self.assertEqual(values["Sep 2061"], 20)
+		self.assertEqual(values["Oct 2061"], 0)
+		self.assertEqual(values["Nov 2061"], 50)
