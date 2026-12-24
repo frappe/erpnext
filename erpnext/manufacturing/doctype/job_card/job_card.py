@@ -1644,9 +1644,9 @@ def get_job_details(start: str, end: str, filters: str | None = None):
 		"Work In Progress": "#D3D3D3",
 	}
 
-	from frappe.desk.reportview import get_filters_cond, get_match_cond
-
-	conditions = get_filters_cond("Job Card", filters, []) + get_match_cond("Job Card")
+	permitted_job_cards = frappe.get_list(
+		"Job Card", filters=filters, fields=["name"], order_by="", limit_page_length=0, run=0
+	)
 
 	job_cards = frappe.db.sql(
 		f""" SELECT `tabJob Card`.name, `tabJob Card`.work_order,
@@ -1655,7 +1655,8 @@ def get_job_details(start: str, end: str, filters: str | None = None):
 			max(`tabJob Card Time Log`.to_time) as to_time
 		FROM `tabJob Card` , `tabJob Card Time Log`
 		WHERE
-			`tabJob Card`.name = `tabJob Card Time Log`.parent {conditions}
+			`tabJob Card`.name = `tabJob Card Time Log`.parent
+			and `tabJob Card`.name in ({permitted_job_cards})
 			group by `tabJob Card`.name""",
 		as_dict=1,
 	)
