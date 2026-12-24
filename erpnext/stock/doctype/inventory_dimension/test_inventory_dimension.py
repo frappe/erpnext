@@ -1152,6 +1152,104 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 			self.assertEqual(transfer.docstatus, 1)
 
+	def test_packed_items_take_inventory_dimension_of_bundle_row(self):
+		from erpnext.stock.doctype.packed_item.test_packed_item import create_product_bundle
+
+		dimension = create_inventory_dimension(
+			apply_to_all_doctypes=1,
+			dimension_name="Inv Site",
+			reference_document="Inv Site",
+			document_type="Inv Site",
+		)
+		dimension.db_set("validate_negative_stock", 1)
+		frappe.clear_cache(doctype="Inventory Dimension")
+
+		warehouse = create_warehouse("Bundle Dimension Warehouse")
+		bundle, components = create_product_bundle(quantities=[2])
+		for site, qty in (("Site 1", 4), ("Site 2", 10)):
+			receipt = make_stock_entry(item_code=components[0], target=warehouse, qty=qty, do_not_submit=True)
+			receipt.items[0].to_inv_site = site
+			receipt.submit()
+
+		delivery = create_delivery_note(item_code=bundle, qty=1, warehouse=warehouse, do_not_save=True)
+		delivery.items[0].inv_site = "Site 2"
+		delivery.save()
+		self.assertEqual(delivery.packed_items[0].inv_site, "Site 2")
+
+		delivery.items[0].inv_site = "Site 1"
+		delivery.save()
+		self.assertEqual(delivery.packed_items[0].inv_site, "Site 1")
+
+		delivery.submit()
+		self.assertEqual(get_voucher_sl_entries(delivery.name, ["inv_site"])[0].inv_site, "Site 1")
+
+		# Site 1 has 2 left, the bundle needs 4
+		delivery = create_delivery_note(item_code=bundle, qty=2, warehouse=warehouse, do_not_save=True)
+		delivery.items[0].inv_site = "Site 1"
+		self.assertRaises(InventoryDimensionNegativeStockError, delivery.submit)
+
+	def test_packed_items_of_internal_transfer_take_target_dimension_of_bundle_row(self):
+		from erpnext.stock.doctype.packed_item.test_packed_item import create_product_bundle
+
+		create_inventory_dimension(
+			apply_to_all_doctypes=1,
+			dimension_name="Inv Site",
+			reference_document="Inv Site",
+			document_type="Inv Site",
+		)
+		data = prepare_data_for_internal_transfer()
+		bundle, components = create_product_bundle(quantities=[2])
+		receipt = make_purchase_receipt(
+			company=data.company,
+			item_code=components[0],
+			warehouse=data.from_warehouse,
+			qty=10,
+			rate=100,
+			do_not_submit=True,
+		)
+		receipt.items[0].inv_site = "Site 1"
+		receipt.submit()
+
+		delivery = create_delivery_note(
+			customer=data.customer,
+			company=data.company,
+			warehouse=data.from_warehouse,
+			target_warehouse=data.to_warehouse,
+			item_code=bundle,
+			qty=1,
+			cost_center=data.cost_center,
+			expense_account=data.expense_account,
+			do_not_save=True,
+		)
+		delivery.items[0].inv_site = "Site 1"
+		delivery.items[0].to_inv_site = "Site 2"
+		delivery.submit()
+
+		entries = get_voucher_sl_entries(delivery.name, ["inv_site", "actual_qty"])
+		self.assertEqual(
+			{(d.actual_qty > 0, d.inv_site) for d in entries}, {(False, "Site 1"), (True, "Site 2")}
+		)
+
+	def test_packed_item_keeps_its_own_inventory_dimension(self):
+		from erpnext.stock.doctype.packed_item.test_packed_item import create_product_bundle
+
+		create_inventory_dimension(
+			apply_to_all_doctypes=1,
+			dimension_name="Inv Site",
+			reference_document="Inv Site",
+			document_type="Inv Site",
+		)
+		warehouse = create_warehouse("Bundle Dimension Warehouse")
+		bundle, components = create_product_bundle(quantities=[2], warehouse=warehouse)
+
+		delivery = create_delivery_note(item_code=bundle, qty=1, warehouse=warehouse, do_not_save=True)
+		delivery.items[0].inv_site = "Site 1"
+		delivery.save()
+		delivery.packed_items[0].inv_site = "Site 2"
+		delivery.save()
+
+		self.assertEqual(delivery.packed_items[0].inv_site, "Site 2")
+
 	def test_validate_negative_stock_with_multiple_dimension(self):
 		item_code = "Test Negative Multi Inventory Dimension Item"
 		create_item(item_code)
