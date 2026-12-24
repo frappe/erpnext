@@ -11,8 +11,8 @@ from pypika.queries import QueryBuilder
 
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 	get_qty_in_source_uom_query,
-	is_rejected_qty_billed,
 	round_billed_amount,
+	set_qty_and_amount_net_of_returns,
 )
 
 
@@ -181,7 +181,6 @@ class OrderBillingAsOn:
 				child.name,
 				child[self.links.order_link].as_("order_detail"),
 				child.amount,
-				child.billed_amt,
 				child.qty,
 				parent.currency,
 				IfNull(parent.conversion_rate, 1).as_("conversion_rate"),
@@ -204,16 +203,11 @@ class OrderBillingAsOn:
 					self.invoice.name.as_("invoice_as_on_date"),
 				)
 			)
-		if self.doctype == "Purchase Receipt" and is_rejected_qty_billed():
-			return self.add_rejected_qty(query.select(child.rejected_qty, child.rate).run(as_dict=True))
+		if self.doctype != "Purchase Receipt":
+			return query.run(as_dict=True)
 
-		return query.run(as_dict=True)
-
-	def add_rejected_qty(self, rows: list[frappe._dict]) -> list[frappe._dict]:
-		"""Billable rejected qty takes its share of the order billing too."""
-		for row in rows:
-			row.qty = flt(row.qty) + flt(row.rejected_qty)
-			row.amount = flt(row.amount) + flt(row.rejected_qty) * flt(row.rate)
+		rows = query.select(child.rejected_qty, child.rate, child.billed_amt).run(as_dict=True)
+		set_qty_and_amount_net_of_returns(rows, self.as_on_date)
 		return rows
 
 
@@ -244,13 +238,13 @@ class OrderBillingPool:
 	def take_for_receipt(self, row: frappe._dict, billed: float) -> float:
 		"""Same fill as update_billed_amount_based_on_po: by qty at the billed average rate for an
 		unbilled receipt smaller than the qty left, else first in, first out by amount."""
-		if not self.amount or billed >= flt(row.amount):
+		if not self.amount or billed >= row.net_amount:
 			return 0
-		if not billed and self.qty > flt(row.qty):
-			share = self.amount * flt(row.qty) / self.qty
-			self.qty -= flt(row.qty)
+		if not billed and self.qty > row.net_qty:
+			share = self.amount * row.net_qty / self.qty
+			self.qty -= row.net_qty
 		else:
-			share = min(flt(row.amount) - billed, self.amount)
+			share = min(row.net_amount - billed, self.amount)
 			self.qty *= 1 - share / self.amount
 		self.amount -= share
 		return round_billed_amount(billed + share, row.currency) - billed

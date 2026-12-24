@@ -142,11 +142,13 @@ def round_billed_amount(amount: float, currency: str) -> float:
 	return flt(amount, frappe.get_precision("Purchase Receipt Item", "billed_amt", currency=currency))
 
 
-def set_qty_and_amount_net_of_returns(pr_details: list) -> None:
+def set_qty_and_amount_net_of_returns(pr_details: list, as_on_date: str | None = None) -> None:
 	bill_for_rejected = is_rejected_qty_billed()
 	returned_qty_map = {}
 	if not bill_for_rejected:
-		returned_qty_map = get_item_wise_returned_qty([pr_detail.name for pr_detail in pr_details])
+		returned_qty_map = get_item_wise_returned_qty(
+			[pr_detail.name for pr_detail in pr_details], as_on_date
+		)
 
 	for pr_detail in pr_details:
 		if bill_for_rejected:
@@ -764,8 +766,8 @@ def adjust_incoming_rate_for_scr(scr) -> None:
 	scr.repost_future_sle_and_gle(force=True)
 
 
-def get_item_wise_returned_qty(items: list) -> dict:
-	"""Qty returned per Purchase Receipt Item, in the receipt row's UOM."""
+def get_item_wise_returned_qty(items: list, as_on_date: str | None = None) -> dict:
+	"""Qty returned per Purchase Receipt Item, in the receipt row's UOM, up to the date if given."""
 	if not items:
 		return frappe._dict()
 
@@ -773,7 +775,7 @@ def get_item_wise_returned_qty(items: list) -> dict:
 	return_item = frappe.qb.DocType("Purchase Receipt Item")
 	receipt_item = frappe.qb.DocType("Purchase Receipt Item").as_("receipt_item")
 
-	return frappe._dict(
+	query = (
 		frappe.qb.from_(return_item)
 		.inner_join(receipt)
 		.on(receipt.name == return_item.parent)
@@ -790,5 +792,8 @@ def get_item_wise_returned_qty(items: list) -> dict:
 			& (return_item.return_qty_from_rejected_warehouse == 0)
 		)
 		.groupby(return_item.purchase_receipt_item, receipt_item.conversion_factor)
-		.run()
 	)
+	if as_on_date:
+		query = query.where(receipt.posting_date <= as_on_date)
+
+	return frappe._dict(query.run())
