@@ -234,10 +234,14 @@ class BundleValuation:
 				"type_of_transaction": "Outward",
 				"is_cancelled": 0,
 			},
-			pluck="name",
+			fields=["name", "docstatus"],
 		)
 		if not outward_bundles:
 			return {}
+
+		# the row may have left an unused draft behind, so drafts count only until one is submitted
+		submitted_bundles = [d.name for d in outward_bundles if d.docstatus == 1]
+		outward_bundles = submitted_bundles or [d.name for d in outward_bundles]
 
 		added_cost_per_unit = self.get_transfer_added_cost_per_unit()
 		if added_cost_per_unit is None:
