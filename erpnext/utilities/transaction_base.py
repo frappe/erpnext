@@ -199,10 +199,12 @@ class TransactionBase(StatusUpdater):
 			for d in self.get("items"):
 				if d.get(ref_link_field):
 					ref_row = reference_rows.get(d.get(ref_link_field))
-					# rows can share a reference row, so do not convert the shared one
-					ref_row = frappe._dict(
-						ref_row, rate=flt(ref_row.rate * get_uom_factor(d, ref_row), d.precision("rate"))
-					)
+					uom_factor = get_uom_factor(d, ref_row)
+					if uom_factor != 1:
+						# rows can share a reference row, so do not convert the shared one
+						ref_row = frappe._dict(
+							ref_row, rate=flt(ref_row.rate * uom_factor, d.precision("rate"))
+						)
 
 					if abs(flt(d.rate - ref_row.rate, d.precision("rate"))) >= 0.01:
 						if action == "Stop":
