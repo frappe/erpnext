@@ -221,7 +221,11 @@ class TestBilledItemsToBeReceived(ERPNextTestSuite):
 
 	def test_receipt_in_another_uom_is_counted_in_invoice_uom(self):
 		item_code = make_item(
-			properties={"is_stock_item": 1, "uoms": [{"uom": "_Test UOM 1", "conversion_factor": 12}]}
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"uoms": [{"uom": "_Test UOM 1", "conversion_factor": 12}],
+			}
 		).name
 		pi = make_purchase_invoice(
 			supplier="_Test Supplier", item_code=item_code, qty=2, update_stock=0, do_not_save=True
