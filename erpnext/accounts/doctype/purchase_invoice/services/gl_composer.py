@@ -491,7 +491,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 		pr_items = frappe.get_all(
 			"Purchase Receipt Item",
 			filters={"parent": ("in", linked_purchase_receipts)},
-			fields=["name", "provisional_expense_account", "qty", "base_rate", "rate"],
+			fields=["name", "provisional_expense_account", "qty", "conversion_factor", "base_rate", "rate"],
 		)
 		default_provisional_account = get_default_account(doc.company, PROVISIONAL, required=True)
 		provisional_accounts = {
@@ -514,12 +514,14 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 			self.provisional_accounts[item.name] = {
 				"provisional_account": item.provisional_expense_account or default_provisional_account,
 				"qty": item.qty,
+				"conversion_factor": item.conversion_factor,
 				"base_rate": item.base_rate,
 				"rate": item.rate,
 				"has_provisional_entry": item.name in rows_with_provisional_entries,
 			}
 
 	def make_provisional_gl_entry(self, gl_entries, item):
+		from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_qty_in_source_uom
 		from erpnext.stock.doctype.purchase_receipt.services.provisional_accounting import (
 			ProvisionalAccountingService,
 		)
@@ -531,6 +533,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 				conversion_rate = frappe.get_cached_value(
 					"Purchase Receipt", item.purchase_receipt, "conversion_rate"
 				)
+				qty = min(get_qty_in_source_uom(item, pr_item.get("conversion_factor")), pr_item.get("qty"))
 
 				service.add_provisional_gl_entry(
 					item,
@@ -538,7 +541,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 					self.doc.posting_date,
 					pr_item.get("provisional_account"),
 					reverse=1,
-					item_amount=(min(item.qty, pr_item.get("qty")) * pr_item.get("rate")) * conversion_rate,
+					item_amount=qty * pr_item.get("rate") * conversion_rate,
 				)
 			return
 

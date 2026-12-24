@@ -9,6 +9,8 @@ from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import flt
 from pypika.queries import QueryBuilder
 
+from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_qty_in_source_uom
+
 
 class OrderBillingAsOn:
 	"""Rebuilds how billing made straight against an order line (no delivery / receipt row on the
@@ -113,9 +115,13 @@ class OrderBillingAsOn:
 	def get_billed_against_order_lines(self, order_lines: list[str]) -> dict[str, frappe._dict]:
 		invoice_item = self.invoice_item
 		order_link = invoice_item[self.links.invoice_order_link]
+		order_item = frappe.qb.DocType(self.links.order + " Item")
+		qty = get_qty_in_source_uom(invoice_item, order_item.conversion_factor)
 		query = (
 			self.get_billed_query(order_link)
-			.select(Sum(invoice_item.qty).as_("qty"), self.sum_till_date(invoice_item.qty).as_("qty_then"))
+			.inner_join(order_item)
+			.on(order_item.name == order_link)
+			.select(Sum(qty).as_("qty"), self.sum_till_date(qty).as_("qty_then"))
 			.where(self.invoice.update_stock == 0)
 			.where(order_link.isin(order_lines))
 			.where(IfNull(invoice_item[self.links.invoice_link], "") == "")
