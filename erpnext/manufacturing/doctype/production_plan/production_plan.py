@@ -40,6 +40,7 @@ from erpnext.manufacturing.doctype.production_plan.work_order_quantities import 
 from erpnext.manufacturing.doctype.work_order.work_order import get_item_details
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock.doctype.item.item import get_item_defaults, get_uom_conv_factor
+from erpnext.stock.doctype.item_lead_time.item_lead_time import get_purchase_lead_days
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 	StockReservation,
 	clear_reserve_stock_if_disabled,
@@ -1239,6 +1240,7 @@ class ProductionPlan(Document):
 		material_request_list = []
 		material_request_map = {}
 		draft_qty = self.get_draft_requested_qty()
+		lead_days = get_purchase_lead_days(item.item_code for item in self.mr_items)
 
 		for item in self.mr_items:
 			qty_to_request = get_qty_to_request(item, draft_qty)
@@ -1259,7 +1261,7 @@ class ProductionPlan(Document):
 
 			# key for Sales Order:Material Request Type:Customer
 			key = "{}:{}:{}".format(item.sales_order, material_request_type, "")
-			schedule_date = item.schedule_date or add_days(nowdate(), cint(item_doc.lead_time_days))
+			schedule_date = item.schedule_date or add_days(nowdate(), lead_days[item.item_code])
 
 			if key not in material_request_map:
 				# make a new MR for the combination
