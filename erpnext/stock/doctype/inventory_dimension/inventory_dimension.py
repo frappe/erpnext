@@ -65,6 +65,28 @@ class InventoryDimension(Document):
 	def validate(self):
 		self.validate_reference_document()
 		self.validate_fetch_from_parent()
+		self.validate_conditions()
+
+	def validate_conditions(self):
+		"""Conditions run through `frappe.safe_eval`, so each must compile as one complete expression."""
+		conditions_in_use = (
+			("condition", not self.apply_to_all_doctypes),
+			("mandatory_depends_on_backend", not self.reqd),
+		)
+		for fieldname, is_used in conditions_in_use:
+			condition = (self.get(fieldname) or "").strip()
+			if not is_used or not condition:
+				continue
+
+			# safe_eval reads the stored value, and a leading space fails there
+			self.set(fieldname, condition)
+			try:
+				compile(condition, fieldname, "eval")
+			except SyntaxError as error:
+				frappe.throw(
+					_("{0}: Invalid python code. {1}").format(_(self.meta.get_label(fieldname)), error.msg),
+					title=_("Syntax Error"),
+				)
 
 	def validate_fetch_from_parent(self):
 		if not self.fetch_from_parent:
@@ -440,6 +462,8 @@ def get_document_wise_inventory_dimensions(doctype) -> dict:
 # rows of these doctypes need the source field only when this holds
 MANDATORY_SOURCE_CONDITIONS = {
 	"Stock Entry Detail": "doc.s_warehouse",
+	"Purchase Receipt Item": "doc.qty",
+	"Purchase Invoice Item": "doc.qty",
 	"Subcontracting Receipt Supplied Item": "doc.reference_name",
 	"Packed Item": "doc.parent_detail_docname and parent.doctype in ('Delivery Note', 'Sales Invoice', 'POS Invoice')",
 }
@@ -474,7 +498,7 @@ def get_mandatory_dimension_fields(doctype, dimension) -> list:
 	fields = [(fieldname, condition)]
 
 	if doctype in ("Purchase Receipt Item", "Purchase Invoice Item"):
-		fields.append((f"rejected_{fieldname}", join_conditions(condition, "doc.rejected_qty > 0")))
+		fields.append((f"rejected_{fieldname}", join_conditions("doc.rejected_qty > 0", backend_condition)))
 
 	if transfer_field := TRANSFER_DIMENSION_FIELDS.get(doctype):
 		prefix, display_condition = transfer_field
