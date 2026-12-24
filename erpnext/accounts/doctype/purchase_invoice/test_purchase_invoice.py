@@ -1260,6 +1260,27 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			gle_filters={"account": "Stock In Hand - TCP1"},
 		)
 
+	def test_update_stock_sent_as_a_string(self):
+		item = self.make_item().name
+		for update_stock, qty_moved in (("1", 1), ("0", 0)):
+			pi = make_purchase_invoice(
+				item=item,
+				qty=1,
+				rate=100,
+				company="_Test Company with perpetual inventory",
+				warehouse="Stores - TCP1",
+				cost_center="Main - TCP1",
+				expense_account="_Test Account Cost for Goods Sold - TCP1",
+				do_not_save=True,
+			)
+			pi.update_stock = update_stock
+			pi.submit()
+
+			sle = {"voucher_no": pi.name, "is_cancelled": 0}
+			stock_gle = {"voucher_no": pi.name, "account": "Stock In Hand - TCP1"}
+			self.assertEqual(sum(frappe.get_all("Stock Ledger Entry", sle, pluck="actual_qty")), qty_moved)
+			self.assertEqual(sum(frappe.get_all("GL Entry", stock_gle, pluck="debit")), qty_moved * 100)
+
 	def test_return_with_lcv(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
 		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
