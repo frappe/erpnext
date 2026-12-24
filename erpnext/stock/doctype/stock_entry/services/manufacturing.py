@@ -1918,7 +1918,35 @@ def get_previous_operation_output_sn_batch(work_order, item_code, warehouse):
 		if available > 0:
 			result.batches[batch_no] = available
 
+	_limit_pool_to_stock(result, item_code, warehouse)
 	return result
+
+
+def _limit_pool_to_stock(pool, item_code, warehouse):
+	"""Leave out what left ``warehouse`` through a voucher that is not linked to the work order."""
+	if pool.serial_nos:
+		in_stock = set(
+			frappe.get_all(
+				"Serial No", filters={"name": ("in", pool.serial_nos), "warehouse": warehouse}, pluck="name"
+			)
+		)
+		pool.serial_nos = [serial_no for serial_no in pool.serial_nos if serial_no in in_stock]
+	elif pool.batches:
+		stock = get_auto_batch_nos(
+			frappe._dict(
+				item_code=item_code,
+				warehouse=warehouse,
+				batch_no=list(pool.batches),
+				for_stock_levels=True,
+				ignore_reserved_stock=True,
+			)
+		)
+		in_stock = {row.batch_no: row.qty for row in stock}
+		pool.batches = {
+			batch_no: min(qty, in_stock[batch_no])
+			for batch_no, qty in pool.batches.items()
+			if batch_no in in_stock
+		}
 
 
 def _get_operation_sn_batch(work_order, item_code, warehouse, produced=True):
