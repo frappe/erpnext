@@ -111,14 +111,17 @@ def get_billed_amounts(pr_details, po_billed_amt_details, pr_items_billed_amount
 				and billed_qty_against_po
 				and billed_qty_against_po > pr_item.net_qty
 			):
-				billed_amt_against_pr = flt(flt(billed_amt_against_po) * flt(pr_item.net_qty)) / flt(
+				consumed_amt_against_po = flt(flt(billed_amt_against_po) * flt(pr_item.net_qty)) / flt(
 					billed_qty_against_po
+				)
+				billed_amt_against_pr = drop_rate_rounding(
+					consumed_amt_against_po, pr_item.net_amount, pr_item
 				)
 
 				# Deduct the amount and qty consumed by this PR so that the next PR
 				# against the same PO Item does not get billed for the same amount again.
 				po_billed_amt_details[pr_item.purchase_order_item]["billed_amt"] = (
-					billed_amt_against_po - billed_amt_against_pr
+					billed_amt_against_po - consumed_amt_against_po
 				)
 				po_billed_amt_details[pr_item.purchase_order_item]["billed_qty"] = (
 					billed_qty_against_po - pr_item.net_qty
@@ -126,7 +129,9 @@ def get_billed_amounts(pr_details, po_billed_amt_details, pr_items_billed_amount
 			else:
 				pending_to_bill = flt(pr_item.net_amount) - billed_amt_against_pr
 				consumed_amt_against_po = min(pending_to_bill, billed_amt_against_po)
-				billed_amt_against_pr += consumed_amt_against_po
+				billed_amt_against_pr = drop_rate_rounding(
+					billed_amt_against_pr + consumed_amt_against_po, pr_item.net_amount, pr_item
+				)
 
 				po_billed_amt_details[pr_item.purchase_order_item]["billed_amt"] = (
 					billed_amt_against_po - consumed_amt_against_po
@@ -138,6 +143,17 @@ def get_billed_amounts(pr_details, po_billed_amt_details, pr_items_billed_amount
 		billed_amounts[pr_item.name] = billed_amt_against_pr
 
 	return billed_amounts
+
+
+def drop_rate_rounding(billed_amount: float, amount: float, pr_item) -> float:
+	"""A rate rounded for another UOM than the order's must not leave the row under or over billed."""
+	if pr_item.order_uom_factor == 1:
+		return billed_amount
+
+	rate_rounding = 0.5 / 10 ** frappe.get_precision("Purchase Receipt Item", "rate")
+	max_difference = abs(flt(pr_item.qty)) * rate_rounding
+	is_rounding = flt(abs(billed_amount - amount) - max_difference, 9) <= 0
+	return amount if is_rounding else billed_amount
 
 
 def set_qty_and_amount_net_of_returns(pr_details: list) -> None:
@@ -189,18 +205,18 @@ def get_purchase_receipts_against_po_details(po_details: list) -> list[dict]:
 	return rows
 
 
-def set_order_uom_factor(receipt_rows: list[dict]) -> None:
+def set_order_uom_factor(receipt_rows: list[dict], order_link: str = "purchase_order_item") -> None:
 	"""Set the factor that converts each receipt row's qty to the UOM of its Purchase Order row."""
 	order_rows = {
 		row.name: row
 		for row in frappe.get_all(
 			"Purchase Order Item",
-			filters={"name": ("in", {row.purchase_order_item for row in receipt_rows})},
+			filters={"name": ("in", {row[order_link] for row in receipt_rows})},
 			fields=["name", "uom", "conversion_factor"],
 		)
 	}
 	for row in receipt_rows:
-		row.order_uom_factor = get_uom_factor(row, order_rows.get(row.purchase_order_item) or row)
+		row.order_uom_factor = get_uom_factor(row, order_rows.get(row[order_link]) or row)
 
 
 def get_billed_amount_against_pr(pr_items: list) -> dict:
