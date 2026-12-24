@@ -4147,8 +4147,8 @@ class TestStockEntry(ERPNextTestSuite):
 
 		self.assertRaises(BatchExpiredError, se.save)
 
-	def test_auto_picked_batch_of_blank_serial_batch_fields_is_checked(self):
-		"""The batch of a row using the serial / batch fields is picked only while posting."""
+	def test_batch_of_bundle_made_on_submit_is_checked(self):
+		"""Without a batch no, a row using the serial / batch fields gets its batch only on submit."""
 		item_code = make_item(
 			"Test Auto Picked Disabled Batch Item",
 			{
@@ -4160,20 +4160,25 @@ class TestStockEntry(ERPNextTestSuite):
 				"serial_no_series": "TAPDS-.#####",
 			},
 		).name
-		receipt = make_stock_entry(
-			item_code=item_code, qty=1, basic_rate=100, to_warehouse="_Test Warehouse - _TC"
-		)
-		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
-		frappe.db.set_value("Batch", batch_no, "disabled", 1)
-
-		issue = make_stock_entry(
-			item_code=item_code,
-			qty=1,
-			from_warehouse="_Test Warehouse - _TC",
-			use_serial_batch_fields=1,
-			do_not_submit=True,
-		)
-		self.assertRaisesRegex(frappe.ValidationError, "is disabled", issue.submit)
+		for enter_serial_no in (False, True):
+			with self.subTest(enter_serial_no=enter_serial_no):
+				receipt = make_stock_entry(
+					item_code=item_code, qty=1, basic_rate=100, to_warehouse="_Test Warehouse - _TC"
+				)
+				bundle = receipt.items[0].serial_and_batch_bundle
+				frappe.db.set_value("Batch", get_batch_from_bundle(bundle), "disabled", 1)
+				serial_no = get_serial_nos_from_bundle(bundle)[0]
+				issue = make_stock_entry(
+					item_code=item_code,
+					qty=1,
+					from_warehouse="_Test Warehouse - _TC",
+					serial_no=frappe.db.get_value("Serial No", serial_no, "serial_no")
+					if enter_serial_no
+					else None,
+					use_serial_batch_fields=1,
+					do_not_submit=True,
+				)
+				self.assertRaisesRegex(frappe.ValidationError, "is disabled", issue.submit)
 
 	def test_transfer_of_blank_serial_batch_fields_without_numbering_series(self):
 		from erpnext.stock.doctype.batch.batch import make_batch
