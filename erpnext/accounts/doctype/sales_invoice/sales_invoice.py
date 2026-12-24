@@ -40,6 +40,7 @@ from erpnext.accounts.utils import (
 )
 from erpnext.controllers.accounts_controller import validate_account_head
 from erpnext.controllers.selling_controller import SellingController
+from erpnext.projects.doctype.project.project import update_consumed_material_cost_for_vouchers
 from erpnext.setup.doctype.company.company import update_company_current_month_sales
 from erpnext.stock.doctype.delivery_note.services.billing_status import (
 	update_billed_amount_based_on_so,
@@ -616,7 +617,8 @@ class SalesInvoice(SellingController):
 			self.update_stock_reservation_entries()
 			self.repost_future_sle_and_gle()
 			self.update_pick_list_status()
-			self.update_project_consumed_material_cost()
+			# the stock ledger keeps the project the invoice had on submit
+			update_consumed_material_cost_for_vouchers([(self.doctype, self.name)])
 
 		self.db_set("status", "Cancelled")
 

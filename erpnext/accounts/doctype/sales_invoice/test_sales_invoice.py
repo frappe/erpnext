@@ -7132,6 +7132,27 @@ class TestSalesInvoice(ERPNextTestSuite):
 		si.cancel()
 		self.assertEqual(billed_amounts(), [0, 0, 0, 0])
 
+	def test_consumed_material_cost_is_reset_on_cancel_after_project_change(self):
+		from erpnext.projects.doctype.project.test_project import make_project
+
+		old_project, new_project = (
+			make_project({"project_name": f"_Test Consumed Project Move {frappe.generate_hash(length=6)}"})
+			for _ in range(2)
+		)
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=1, basic_rate=100)
+		si = create_sales_invoice(update_stock=1, qty=1, do_not_save=True)
+		si.project = old_project.name
+		si.submit()
+		self.assertGreater(old_project.reload().total_consumed_material_cost, 0)
+
+		si.reload()
+		si.project = new_project.name
+		si.save()
+		si.reload()
+		si.cancel()
+		self.assertEqual(old_project.reload().total_consumed_material_cost, 0)
+		self.assertEqual(new_project.reload().total_consumed_material_cost, 0)
+
 	def test_pos_returns_with_party_account_currency(self):
 		from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
 
