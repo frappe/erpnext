@@ -50,7 +50,7 @@ class SubcontractingReceiptGLComposer(BaseStockGLComposer):
 			)
 
 		received_qty_ratios = doc.get_received_qty_ratios_for_return(doc.get_rejected_return_rows())
-		invoice_differences = doc.get_invoice_differences()
+		invoice_differences = doc.get_invoice_differences() or doc.get_returned_invoice_differences()
 		stock_value_diffs = self._get_stock_value_differences()
 		for item in doc.items:
 			if flt(item.rate) and flt(item.qty):
