@@ -12,6 +12,7 @@ from pypika.queries import QueryBuilder
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 	get_qty_in_source_uom,
 	is_rejected_qty_billed,
+	round_billed_amount,
 )
 
 
@@ -171,6 +172,7 @@ class OrderBillingAsOn:
 				child[self.links.order_link].as_("order_detail"),
 				child.amount,
 				child.qty,
+				parent.currency,
 				IfNull(parent.conversion_rate, 1).as_("conversion_rate"),
 			)
 			.where((parent.docstatus == 1) & (parent.is_return == 0))
@@ -240,7 +242,7 @@ class OrderBillingPool:
 			share = min(flt(row.amount) - billed, self.amount)
 			self.qty *= 1 - share / self.amount
 		self.amount -= share
-		return share
+		return round_billed_amount(share, row.currency)
 
 
 def group_by_order_line(rows: list[frappe._dict]) -> dict[str, list[frappe._dict]]:
