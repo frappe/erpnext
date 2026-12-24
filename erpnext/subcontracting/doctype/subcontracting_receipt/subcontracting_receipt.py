@@ -1365,19 +1365,7 @@ class SubcontractingReceipt(SubcontractingController):
 		if self.is_return or self.is_new():
 			return {}
 
-		line_differences = defaultdict(float)
-		for line, difference in frappe.get_all(
-			"Purchase Receipt Item",
-			filters={
-				"docstatus": 1,
-				"subcontracting_receipt_item": ("in", [row.name for row in self.items]),
-				"amount_difference_with_purchase_invoice": ("!=", 0),
-			},
-			fields=["purchase_order_item", "amount_difference_with_purchase_invoice"],
-			as_list=True,
-		):
-			# a service row split over several Purchase Receipt rows has a difference on each
-			line_differences[line] += flt(difference)
+		line_differences = self.get_service_line_differences()
 		if not line_differences:
 			return {}
 
@@ -1408,6 +1396,62 @@ class SubcontractingReceipt(SubcontractingController):
 			differences[row.name] = row_cost - service_cost
 
 		return differences
+
+	def get_service_line_differences(self) -> dict[str, float]:
+		"""Service difference with its Purchase Invoice by order line, for the whole qty received."""
+		differences, billable_qty = defaultdict(float), defaultdict(float)
+		for row in frappe.get_all(
+			"Purchase Receipt Item",
+			filters={
+				"docstatus": 1,
+				"subcontracting_receipt_item": ("in", [row.name for row in self.items]),
+			},
+			fields=["purchase_order_item", "qty", "amount_difference_with_purchase_invoice"],
+		):
+			# a service row split over several Purchase Receipt rows has a difference on each
+			differences[row.purchase_order_item] += flt(row.amount_difference_with_purchase_invoice)
+			billable_qty[row.purchase_order_item] += flt(row.qty)
+
+		differences = {line: difference for line, difference in differences.items() if difference}
+		if not differences:
+			return {}
+
+		received_qty = defaultdict(float)
+		for row in self.items:
+			received_qty[row.purchase_order_item] += flt(row.qty) + flt(row.process_loss_qty)
+
+		# the Purchase Receipt leaves out returned qty, which went out at the same rate as the qty kept
+		precision = frappe.get_precision("Purchase Receipt Item", "qty")
+		for line in frappe.get_all(
+			"Purchase Order Item",
+			filters={"name": ("in", list(differences))},
+			fields=["name", "qty", "fg_item_qty"],
+		):
+			if billable_qty[line.name] and flt(line.fg_item_qty):
+				service_qty = flt(received_qty[line.name] * line.qty / line.fg_item_qty, precision)
+				differences[line.name] *= service_qty / billable_qty[line.name]
+
+		return differences
+
+	def get_returned_invoice_differences(self) -> dict[str, float]:
+		"""Share of the returned receipt's service difference that each return row takes back."""
+		if not (self.is_return and self.return_against):
+			return {}
+
+		receipt = frappe.get_doc("Subcontracting Receipt", self.return_against)
+		differences = receipt.get_invoice_differences()
+		if not differences:
+			return {}
+
+		accepted_qty = {row.name: flt(row.qty) for row in receipt.items}
+		rejected_return_rows = self.get_rejected_return_rows()
+		return {
+			row.name: differences[row.subcontracting_receipt_item]
+			* flt(row.qty)
+			/ accepted_qty[row.subcontracting_receipt_item]
+			for row in self.items
+			if row.subcontracting_receipt_item in differences and row.name not in rejected_return_rows
+		}
 
 	def get_returned_costs(self) -> dict[str, frappe._dict]:
 		"""Service and secondary items cost per qty of the returned receipt row, for each return row."""

@@ -142,7 +142,7 @@ def make_purchase_receipt(
 	target_doc.calculate_taxes_and_totals()
 
 	if not target_doc.get("items"):
-		add_po_items_to_pr(source_doc, target_doc)
+		add_po_items_to_pr(po_sr_items, qty_left, target_doc)
 
 	if (save or submit) and frappe.has_permission(target_doc.doctype, "create"):
 		target_doc.save()
@@ -342,8 +342,12 @@ def validate_single_purchase_receipt(subcontracting_receipt, purchase_receipt=No
 		)
 
 
-def add_po_items_to_pr(scr_doc, target_doc):
-	fg_items = {(item.item_code, item.purchase_order): item.qty for item in scr_doc.items}
+def add_po_items_to_pr(po_sr_items, qty_left, target_doc):
+	fg_items = defaultdict(float)
+	for sr_items in po_sr_items.values():
+		for item in sr_items:
+			fg_items[(item.item_code, item.purchase_order)] += qty_left[item.name].qty
+
 	po_docs = {po_name: frappe.get_doc("Purchase Order", po_name) for _item_code, po_name in fg_items}
 
 	for (item_code, po_name), fg_qty in fg_items.items():
