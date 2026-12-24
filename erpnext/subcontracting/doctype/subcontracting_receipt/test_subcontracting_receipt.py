@@ -4880,6 +4880,43 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr.calculate_items_qty_and_amount()
 		self.assertEqual(scr.items[0].rate, 220)
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_return_at_service_invoice_rate_posts_no_stock_adjustment(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_invoice
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		set_service_expense_account("Subcontracted Service Item 10")
+		stock_adjustment = frappe.get_cached_value(
+			"Company", "_Test Company with perpetual inventory", "stock_adjustment_account"
+		)
+		for process_loss_qty in (0, 2):
+			with self.subTest(process_loss_qty=process_loss_qty):
+				scr = make_service_receipt(
+					"Subcontracted Service Item 10",
+					"Subcontracted Item SA10",
+					10,
+					100,
+					10,
+					fg_row_values={"qty": 10 - process_loss_qty, "process_loss_qty": process_loss_qty},
+				)
+				before_invoice = make_return_subcontracting_receipt(scr_name=scr.name, qty=-4)
+				pr = make_purchase_receipt(scr.name)
+				pr.submit()
+				pi = make_purchase_invoice(pr.name)
+				pi.items[0].rate = 110
+				pi.submit()
+				after_invoice = make_return_subcontracting_receipt(scr_name=scr.name, qty=-1)
+
+				for scr_return in (before_invoice, after_invoice):
+					self.assertFalse(
+						frappe.db.exists(
+							"GL Entry",
+							{"voucher_no": scr_return.name, "account": stock_adjustment, "is_cancelled": 0},
+						)
+					)
+
 	def test_purchase_receipt_leaves_out_returned_rejected_qty(self):
 		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
 
