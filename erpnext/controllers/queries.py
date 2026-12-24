@@ -1165,11 +1165,12 @@ def warehouse_query(doctype: str, txt: str, searchfield: str, start: int, page_l
 		actual_qty = Concat("Actual Qty", " : ", IfNull(Round(bin_dt.actual_qty, 2), 0))
 
 		# The link field may ignore user permissions, so hide the stock of warehouses the user can't see
-		warehouse_permissions = get_user_permissions(frappe.session.user).get("Warehouse", [])
-		if permitted_warehouses := get_allowed_docs_for_doctype(warehouse_permissions, "Bin"):
-			is_permitted = wh.name.isin(permitted_warehouses)
-			join_condition &= is_permitted
-			actual_qty = Case().when(is_permitted, actual_qty)
+		user_permissions = get_user_permissions(frappe.session.user)
+		for field, link_doctype in ((wh.name, "Warehouse"), (wh.company, "Company")):
+			if allowed := get_allowed_docs_for_doctype(user_permissions.get(link_doctype, []), "Bin"):
+				is_permitted = field.isin(allowed)
+				join_condition &= is_permitted
+				actual_qty = Case().when(is_permitted, actual_qty)
 
 		query = (
 			query.left_join(bin_dt)
