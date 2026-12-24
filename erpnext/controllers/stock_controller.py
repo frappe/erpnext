@@ -1327,9 +1327,13 @@ class StockController(AccountsController):
 		return sl_dict
 
 	def update_inventory_dimensions(self, row, sl_dict) -> None:
+		# a packed item has no transfer fields, so it reads them from its bundle row
+		transfer_row = row.get("bundle_row")
 		# To handle delivery note and sales invoice
 		if row.get("item_row"):
 			row = row.get("item_row")
+
+		transfer_row = transfer_row or row
 
 		dimensions = get_evaluated_inventory_dimension(row, sl_dict, parent_doc=self)
 		for dimension in dimensions:
@@ -1385,7 +1389,7 @@ class StockController(AccountsController):
 						fieldname_start_with = "from"
 
 					fieldname = f"{fieldname_start_with}_{dimension.source_fieldname}"
-					sl_dict[dimension.target_fieldname] = row.get(fieldname)
+					sl_dict[dimension.target_fieldname] = transfer_row.get(fieldname)
 
 					if not sl_dict.get(dimension.target_fieldname):
 						sl_dict[dimension.target_fieldname] = row.get(dimension.source_fieldname)
