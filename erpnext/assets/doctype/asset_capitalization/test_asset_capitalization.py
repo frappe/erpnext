@@ -534,6 +534,21 @@ class TestAssetCapitalization(ERPNextTestSuite):
 			[(component_cwip, 0, 10000), (component_fixed_asset, 10000, 0)],
 		)
 
+	def test_daily_cwip_job_books_components_when_it_will_not_book_their_composite(self):
+		from erpnext.assets.doctype.asset.asset import make_post_gl_entry
+
+		composite, component, component_cwip, component_fixed_asset = self.make_composite_with_component(
+			composite_cwip=0, available_for_use_date=add_days(today(), 1)
+		)
+		composite.submit()
+
+		make_post_gl_entry()
+
+		self.assertEqual(
+			self.get_asset_gle(component.name),
+			[(component_cwip, 0, 10000), (component_fixed_asset, 10000, 0)],
+		)
+
 	def test_composite_asset_credits_a_booked_component_from_its_fixed_asset(self):
 		from erpnext.accounts.doctype.account.test_account import create_account
 
