@@ -16,18 +16,19 @@ jobs:
   stable-release:
     name: Release
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
         version: ["15", "16"]
 
     steps:
-      - name: Get Frappe Release Bot token
+      - name: Get ERPNext Release Bot token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.FRAPPE_BOT_CLIENT_ID }}
-          private-key: ${{ secrets.FRAPPE_BOT_PRIVATE_KEY }}
+          client-id: ${{ vars.ERPNEXT_BOT_CLIENT_ID }}
           permission-pull-requests: write
       - uses: octokit/request-action@02f5e7c637a73a3b12ed81015fa7fb5f11cc5d7d # v2.x
         with:
