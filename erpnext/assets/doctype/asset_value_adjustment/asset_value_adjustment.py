@@ -8,6 +8,7 @@ from frappe.model.document import Document
 from frappe.utils import cint, cstr, flt, formatdate, get_link_to_form, getdate
 
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
+	get_accounting_dimensions,
 	get_checks_for_pl_and_bs_accounts,
 )
 from erpnext.assets.doctype.asset.asset import _get_asset_value_after_depreciation
@@ -53,6 +54,7 @@ class AssetValueAdjustment(Document):
 		self.validate_due_depreciation_is_posted()
 		self.validate_new_asset_value()
 		self.validate_finance_book()
+		self.set_missing_accounting_dimensions()
 		self.set_current_asset_value()
 		self.set_difference_amount()
 		self.validate_difference_amount()
@@ -186,6 +188,13 @@ class AssetValueAdjustment(Document):
 			for row in schedule.depreciation_schedule
 			if not row.journal_entry and getdate(row.schedule_date) <= getdate(self.date)
 		]
+
+	def set_missing_accounting_dimensions(self):
+		fieldnames = ["cost_center", *get_accounting_dimensions()]
+		asset_values = frappe.db.get_value("Asset", self.asset, fieldnames, as_dict=True)
+		for fieldname, value in asset_values.items():
+			if not self.get(fieldname):
+				self.set(fieldname, value)
 
 	def on_submit(self):
 		self.post_due_depreciation()
