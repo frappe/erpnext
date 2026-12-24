@@ -58,7 +58,6 @@ class SubcontractingController(StockController):
 			)
 
 	def before_validate(self):
-		super().before_validate()
 		if self.doctype in [
 			"Subcontracting Order",
 			"Subcontracting Inward Order",
