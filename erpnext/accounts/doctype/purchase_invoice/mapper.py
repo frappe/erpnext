@@ -103,6 +103,9 @@ def make_purchase_receipt(
 		if not obj.po_detail and not fits_in_uom(target, pending_stock_qty):
 			map_in_stock_uom(target)
 			pending_qty = pending_stock_qty
+			# received_qty is stored rounded in the invoice UOM
+			if frappe.get_cached_value("UOM", target.uom, "must_be_whole_number"):
+				pending_qty = round(pending_qty)
 
 		pending_qty = max(flt(pending_qty, target.precision("qty")), 0)
 		target.qty = target.received_qty = pending_qty
