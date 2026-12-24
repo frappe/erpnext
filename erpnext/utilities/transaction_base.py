@@ -200,7 +200,9 @@ class TransactionBase(StatusUpdater):
 				if d.get(ref_link_field):
 					ref_row = reference_rows.get(d.get(ref_link_field))
 					# rows can share a reference row, so do not convert the shared one
-					ref_row = frappe._dict(ref_row, rate=ref_row.rate * get_uom_factor(d, ref_row))
+					ref_row = frappe._dict(
+						ref_row, rate=flt(ref_row.rate * get_uom_factor(d, ref_row), d.precision("rate"))
+					)
 
 					if abs(flt(d.rate - ref_row.rate, d.precision("rate"))) >= 0.01:
 						if action == "Stop":
@@ -221,7 +223,7 @@ class TransactionBase(StatusUpdater):
 		# the rate comes from ref_row, so check the document that holds it
 		if has_source_doc_permission(ref_dt, ref_row.parent, frappe.session.user):
 			return _("Row #{0}: Rate must be same as {1}: {2} ({3} / {4})").format(
-				row.idx, ref_dt, ref_dn, row.rate, flt(ref_row.rate, row.precision("rate"))
+				row.idx, ref_dt, ref_dn, row.rate, ref_row.rate
 			)
 		return _("Row #{0}: Rate must be same as {1}: {2}").format(row.idx, ref_dt, ref_dn)
 
