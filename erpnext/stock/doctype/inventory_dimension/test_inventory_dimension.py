@@ -532,6 +532,15 @@ class TestInventoryDimension(ERPNextTestSuite):
 			self.assertFalse(entry.reco_cost_center)
 			self.assertEqual(entry.qty_after_transaction, 8)
 
+		# an entry that only writes off a stranded value sets no balance, so it keeps the dimension
+		receipt = make_stock_entry(item_code=new_item, target="Stores - _TC", qty=5, rate=100)
+		make_stock_entry(item_code=new_item, source="Stores - _TC", qty=5)
+		frappe.db.set_value("Stock Ledger Entry", {"voucher_no": receipt.name}, "stock_value_difference", 600)
+		write_off = create_stock_reconciliation(item_code=new_item, warehouse="Stores - _TC", qty=0, rate=0)
+		entry = get_voucher_sl_entries(write_off.name, ["reco_cost_center", "stock_value_difference"])[0]
+		self.assertEqual(entry.reco_cost_center, write_off.cost_center)
+		self.assertEqual(entry.stock_value_difference, -100)
+
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
 		module = "erpnext.stock.doctype.inventory_dimension.inventory_dimension"
