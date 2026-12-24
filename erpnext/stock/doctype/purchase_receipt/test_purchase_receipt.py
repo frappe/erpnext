@@ -10541,7 +10541,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		invoice.cancel()
 		self.assertEqual(self.get_provisional_balance(receipt.name, invoice.name), -1000)
 
-	def make_provisional_purchase_order(self):
+	def make_provisional_purchase_order(self, **row):
 		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
 			setup_provisional_accounting,
 			toggle_provisional_accounting_setting,
@@ -10550,7 +10550,12 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		setup_provisional_accounting()
 		self.addCleanup(toggle_provisional_accounting_setting)
-		return create_purchase_order(item_code="_Test Non Stock Item", qty=10, rate=200)
+		purchase_order = create_purchase_order(
+			item_code="_Test Non Stock Item", qty=10, rate=200, do_not_save=True
+		)
+		purchase_order.items[0].update(row)
+		purchase_order.submit()
+		return purchase_order
 
 	def test_order_invoice_skips_receipt_qty_billed_directly(self):
 		purchase_order = self.make_provisional_purchase_order()
@@ -10581,6 +10586,82 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		for qty, balance in ((7, -600), (3, 0)):
 			vouchers.append(make_invoice_against_order(purchase_order.name, qty=qty, rate=200).name)
 			self.assertEqual(self.get_provisional_balance(*vouchers), balance)
+
+	def test_order_invoice_reverses_the_provision_left_after_a_return_in_stock_uom(self):
+		purchase_order = self.make_provisional_purchase_order(uom="Box", conversion_factor=12, rate=240)
+		(receipt,) = make_receipts_against_order(purchase_order.name, ((10, "08:00"),))
+		receipt_return = submit_return_in_stock_uom(receipt, qty=12, rate=20)
+		invoice = make_invoice_against_order(purchase_order.name, qty=9, rate=240)
+
+		self.assertEqual(self.get_provisional_balance(receipt.name, receipt_return.name, invoice.name), 0)
+
+	def test_debit_note_in_stock_uom_restores_the_provision_of_its_qty(self):
+		for invoice_from_receipt in (True, False):
+			with self.subTest(invoice_from_receipt=invoice_from_receipt):
+				purchase_order = self.make_provisional_purchase_order(
+					uom="Box", conversion_factor=12, rate=240
+				)
+				(receipt,) = make_receipts_against_order(purchase_order.name, ((10, "08:00"),))
+				if invoice_from_receipt:
+					invoice = make_purchase_invoice(receipt.name)
+					invoice.submit()
+				else:
+					invoice = make_invoice_against_order(purchase_order.name, qty=10, rate=240)
+				debit_note = submit_return_in_stock_uom(invoice, qty=12, rate=20)
+
+				self.assertEqual(
+					self.get_provisional_balance(receipt.name, invoice.name, debit_note.name), -240
+				)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_debit_note_in_stock_uom_unbills_only_its_qty(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		item = make_item(uoms=[{"uom": "Box", "conversion_factor": 12}])
+		purchase_order = create_purchase_order(item_code=item.name, qty=2, rate=1200, do_not_save=True)
+		purchase_order.items[0].update({"uom": "Box", "conversion_factor": 12})
+		purchase_order.submit()
+		(receipt,) = make_receipts_against_order(purchase_order.name, ((2, "08:00"),))
+		invoice = make_invoice_against_order(purchase_order.name, qty=2, rate=1200)
+		submit_return_in_stock_uom(invoice, qty=6, rate=100)
+
+		self.assertEqual(frappe.db.get_value("Purchase Receipt", receipt.name, "per_billed"), 75)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"set_landed_cost_based_on_purchase_invoice_rate": 0,
+			"bill_for_rejected_quantity_in_purchase_invoice": 1,
+		},
+	)
+	def test_order_invoice_bills_the_rejected_qty_of_its_receipts(self):
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_receipt_from_order,
+		)
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		purchase_order = create_purchase_order(qty=4, rate=100)
+		receipts = []
+		for qty, rejected_qty, posting_time in ((1, 1, "08:00"), (2, 0, "10:00")):
+			receipt = make_receipt_from_order(purchase_order.name)
+			receipt.update({"set_posting_time": 1, "posting_time": posting_time})
+			receipt.items[0].update(
+				{
+					"qty": qty,
+					"rejected_qty": rejected_qty,
+					"received_qty": qty + rejected_qty,
+					"rejected_warehouse": "_Test Rejected Warehouse - _TC",
+				}
+			)
+			receipt.submit()
+			receipts.append(receipt)
+		make_invoice_against_order(purchase_order.name, qty=4, rate=100)
+
+		self.assertEqual(
+			[frappe.db.get_value("Purchase Receipt", pr.name, "per_billed") for pr in receipts], [100, 100]
+		)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", {"set_valuation_rate_for_rejected_materials": 1})
 	def test_rejected_material_is_valued_without_the_valuation_charges(self):
@@ -11591,6 +11672,26 @@ def make_receipts_against_order(purchase_order: str, receipts: tuple) -> list:
 		receipt_docs.append(pr)
 
 	return receipt_docs
+
+
+def submit_return_in_stock_uom(doc, qty: float, rate: float):
+	from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+	return_doc = make_return_doc(doc.doctype, doc.name)
+	return_doc.items[0].update(
+		{
+			"uom": return_doc.items[0].stock_uom,
+			"conversion_factor": 1,
+			"qty": -qty,
+			"received_qty": -qty,
+			"rate": rate,
+			"price_list_rate": 0,
+		}
+	)
+	if doc.doctype == "Purchase Invoice":
+		return_doc.update_billed_amount_in_purchase_receipt = 1
+	return_doc.submit()
+	return return_doc
 
 
 def get_amount_differences(receipts: list) -> list:
