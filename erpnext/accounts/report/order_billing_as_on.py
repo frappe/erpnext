@@ -9,10 +9,7 @@ from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import flt
 from pypika.queries import QueryBuilder
 
-from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
-	drop_rate_rounding,
-	set_order_uom_factor,
-)
+from erpnext.stock.doctype.purchase_receipt.services.billing_status import set_order_factors
 
 
 class OrderBillingAsOn:
@@ -169,6 +166,8 @@ class OrderBillingAsOn:
 				child.qty,
 				child.uom,
 				child.conversion_factor,
+				child.rate,
+				parent.currency,
 				IfNull(parent.conversion_rate, 1).as_("conversion_rate"),
 			)
 			.where((parent.docstatus == 1) & (parent.is_return == 0))
@@ -191,7 +190,7 @@ class OrderBillingAsOn:
 			)
 		rows = query.run(as_dict=True)
 		if self.doctype == "Purchase Receipt":
-			set_order_uom_factor(rows, "order_detail")
+			set_order_factors(rows, "order_detail")
 		return rows
 
 
@@ -229,10 +228,10 @@ class OrderBillingPool:
 			share = self.amount * qty / self.qty
 			self.qty -= qty
 		else:
-			share = min(flt(row.amount) - billed, self.amount)
+			share = min((flt(row.amount) - billed) / row.rate_rounding_factor, self.amount)
 			self.qty *= 1 - share / self.amount
 		self.amount -= share
-		return drop_rate_rounding(billed + share, flt(row.amount), row) - billed
+		return share * row.rate_rounding_factor
 
 
 def group_by_order_line(rows: list[frappe._dict]) -> dict[str, list[frappe._dict]]:

@@ -10,7 +10,7 @@ from frappe.utils import cint, flt
 
 from erpnext.accounts.default_accounts import PROVISIONAL, get_default_account
 from erpnext.accounts.utils import get_account_currency
-from erpnext.stock.doctype.purchase_receipt.services.billing_status import set_order_uom_factor
+from erpnext.stock.doctype.purchase_receipt.services.billing_status import set_order_factors
 
 
 class ProvisionalAccountingService:
@@ -257,6 +257,7 @@ def get_provisional_receipt_rows(company, po_details) -> dict:
 			pr_item.rate,
 			pr_item.provisional_expense_account,
 			pr.conversion_rate,
+			pr.currency,
 		)
 		.where((pr_item.purchase_order_item.isin(po_details)) & (pr.docstatus == 1) & (pr.is_return == 0))
 		.orderby(pr.posting_date)
@@ -264,7 +265,7 @@ def get_provisional_receipt_rows(company, po_details) -> dict:
 		.orderby(pr.creation)
 	).run(as_dict=True)
 
-	set_order_uom_factor(rows)
+	set_order_factors(rows)
 	default_account = get_default_account(company, PROVISIONAL)
 	for row in rows:
 		row.provisional_expense_account = row.provisional_expense_account or default_account
