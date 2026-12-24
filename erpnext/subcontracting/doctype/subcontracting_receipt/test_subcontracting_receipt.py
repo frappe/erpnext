@@ -4830,6 +4830,56 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		make_purchase_receipt(replacement.name).submit()
 		self.assertEqual(frappe.db.get_value("Purchase Order", sco.purchase_order, "per_received"), 100)
 
+	def test_purchase_receipt_without_order_line_leaves_out_returned_qty(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr = make_service_receipt(
+			"Subcontracted Service Item 10",
+			"Subcontracted Item SA10",
+			10,
+			100,
+			10,
+			rows=[{"qty": 6}, {"qty": 4}],
+		)
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		scr_return.items = scr_return.items[1:]
+		scr_return.submit()
+		# receipts made before the order line was stored on the row
+		for row in scr.items:
+			row.db_set("purchase_order_item", None)
+
+		self.assertEqual([row.qty for row in make_purchase_receipt(scr.name).items], [6])
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_service_invoice_rate_after_subcontract_return(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_invoice
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		service_expense_account = set_service_expense_account("Subcontracted Service Item 10")
+		# 2 service units for each finished good
+		scr = make_service_receipt("Subcontracted Service Item 10", "Subcontracted Item SA10", 20, 50, 10)
+		scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-4)
+		pr = make_purchase_receipt(scr.name)
+		self.assertEqual(pr.items[0].qty, 12)
+		pr.submit()
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].rate = 60
+		pi.submit()
+
+		# raw material 100 and service 120 for each finished good
+		self.assertEqual(get_receipt_stock_value(scr), 2200)
+		self.assertEqual(
+			get_account_balance(service_expense_account, [scr.name, scr_return.name, pi.name]), 0
+		)
+
+		# a return after the invoice does not change the rate
+		make_return_subcontracting_receipt(scr_name=scr.name, qty=-1)
+		scr.reload()
+		scr.calculate_items_qty_and_amount()
+		self.assertEqual(scr.items[0].rate, 220)
+
 	def test_purchase_receipt_leaves_out_returned_rejected_qty(self):
 		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
 
