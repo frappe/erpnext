@@ -3766,11 +3766,14 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pi.submit()
 
 		draft = make_purchase_receipt_from_invoice(pi.name)
-		draft.items[0].update({"uom": item.stock_uom, "conversion_factor": 1, "qty": 5, "stock_qty": 5})
+		# a rejected unit counts as received
+		draft.items[0].update(
+			{"uom": item.stock_uom, "conversion_factor": 1, "qty": 4, "rejected_qty": 1, "received_qty": 5}
+		)
 		draft = make_purchase_receipt_from_invoice(pi.name, draft)
 		# 19 Nos do not fit in a Box of 12
 		self.assertEqual(
-			[(row.qty, row.uom) for row in draft.items], [(5, item.stock_uom), (19, item.stock_uom)]
+			[(row.qty, row.uom) for row in draft.items], [(4, item.stock_uom), (19, item.stock_uom)]
 		)
 
 		for qty, received_qty, per_received in ((6, 0.5, 25), (18, 2, 100)):
