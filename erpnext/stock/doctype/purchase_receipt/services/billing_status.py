@@ -14,6 +14,8 @@ from frappe.query_builder.functions import CombineDatetime
 from frappe.utils import flt
 from pypika import functions as fn
 
+from erpnext.controllers.mapper import get_uom_factor
+
 
 class BillingStatusService:
 	def __init__(self, doc):
@@ -145,7 +147,8 @@ def set_qty_and_amount_net_of_returns(pr_details: list) -> None:
 
 	for pr_detail in pr_details:
 		returned_qty = flt(returned_qty_map.get(pr_detail.name))
-		pr_detail.net_qty = flt(pr_detail.qty) - returned_qty
+		# compared with the billed qty of the order, so in the order's UOM
+		pr_detail.net_qty = (flt(pr_detail.qty) - returned_qty) * pr_detail.order_uom_factor
 		pr_detail.net_amount = flt(pr_detail.amount) - returned_qty * flt(pr_detail.rate)
 
 
@@ -168,6 +171,8 @@ def get_purchase_receipts_against_po_details(po_details: list) -> list[dict]:
 			purchase_receipt_item.rate,
 			purchase_receipt_item.billed_amt,
 			purchase_receipt_item.purchase_order_item,
+			purchase_receipt_item.uom,
+			purchase_receipt_item.conversion_factor,
 		)
 		.where(
 			(purchase_receipt_item.purchase_order_item.isin(po_details))
@@ -179,7 +184,23 @@ def get_purchase_receipts_against_po_details(po_details: list) -> list[dict]:
 		.orderby(purchase_receipt_item.idx)
 	)
 
-	return query.run(as_dict=True)
+	rows = query.run(as_dict=True)
+	set_order_uom_factor(rows)
+	return rows
+
+
+def set_order_uom_factor(receipt_rows: list[dict]) -> None:
+	"""Set the factor that converts each receipt row's qty to the UOM of its Purchase Order row."""
+	order_rows = {
+		row.name: row
+		for row in frappe.get_all(
+			"Purchase Order Item",
+			filters={"name": ("in", {row.purchase_order_item for row in receipt_rows})},
+			fields=["name", "uom", "conversion_factor"],
+		)
+	}
+	for row in receipt_rows:
+		row.order_uom_factor = get_uom_factor(row, order_rows.get(row.purchase_order_item) or row)
 
 
 def get_billed_amount_against_pr(pr_items: list) -> dict:
@@ -438,7 +459,10 @@ def get_po_invoice_share(po_details: list, bill_for_rejected: bool) -> dict:
 		direct_qty = flt(billed_against_pr.get(pr_item.name, {}).get("qty"))
 		billable_qty = get_billable_qty(pr_item, returned_qty.get(pr_item.name), bill_for_rejected)
 		invoices = po_invoices.get(pr_item.purchase_order_item, [])
-		share[pr_item.name] = take_from_invoices(invoices, billable_qty - direct_qty)
+		uom_factor = pr_item.order_uom_factor
+		taken = take_from_invoices(invoices, (billable_qty - direct_qty) * uom_factor)
+		taken.qty /= uom_factor
+		share[pr_item.name] = taken
 
 	return share
 
