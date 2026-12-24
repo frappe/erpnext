@@ -24,6 +24,12 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 0
+    # Skip releases younger than a week, in case one is compromised
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns:
+          - "*"
     assignees:
       - mihir-kandoi
