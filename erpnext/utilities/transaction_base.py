@@ -14,6 +14,7 @@ from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
 	validate_pricing_context,
 )
 from erpnext.accounts.party import complete_contact_details, get_default_contact, render_address
+from erpnext.controllers.mapper import get_uom_factor
 from erpnext.controllers.status_updater import StatusUpdater
 from erpnext.manufacturing.doctype.blanket_order.blanket_order_pricing import get_effective_base_rate
 from erpnext.setup.doctype.uom.uom import validate_uoms_are_enabled
@@ -198,6 +199,12 @@ class TransactionBase(StatusUpdater):
 			for d in self.get("items"):
 				if d.get(ref_link_field):
 					ref_row = reference_rows.get(d.get(ref_link_field))
+					uom_factor = get_uom_factor(d, ref_row)
+					if uom_factor != 1:
+						# rows can share a reference row, so do not convert the shared one
+						ref_row = frappe._dict(
+							ref_row, rate=flt(ref_row.rate * uom_factor, d.precision("rate"))
+						)
 
 					if abs(flt(d.rate - ref_row.rate, d.precision("rate"))) >= 0.01:
 						if action == "Stop":
@@ -226,7 +233,7 @@ class TransactionBase(StatusUpdater):
 		rows = frappe.get_all(
 			reference_doctype,
 			filters={"name": ("in", reference_names)},
-			fields=["name", "rate", "parent"],
+			fields=["name", "rate", "uom", "conversion_factor", "parent"],
 		)
 		return {row.name: row for row in rows}
 
