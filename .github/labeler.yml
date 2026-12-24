@@ -1,42 +1,66 @@
 accounts:
-- erpnext/accounts/**
-- erpnext/controllers/accounts_controller.py
-- erpnext/controllers/taxes_and_totals.py
+- changed-files:
+  - any-glob-to-any-file:
+    - erpnext/accounts/**
+    - erpnext/controllers/accounts_controller.py
+    - erpnext/controllers/taxes_and_totals.py
 
 stock:
-- erpnext/stock/**
-- erpnext/controllers/stock_controller.py
-- erpnext/controllers/item_variant.py
+- changed-files:
+  - any-glob-to-any-file:
+    - erpnext/stock/**
+    - erpnext/controllers/stock_controller.py
+    - erpnext/controllers/item_variant.py
 
 assets:
-- erpnext/assets/**
+- changed-files:
+  - any-glob-to-any-file:
+    - erpnext/assets/**
 
 regional:
-- erpnext/regional/**
+- changed-files:
+  - any-glob-to-any-file:
+    - erpnext/regional/**
 
 selling:
-- erpnext/selling/**
-- erpnext/controllers/selling_controller.py
+- changed-files:
+  - any-glob-to-any-file:
+    - erpnext/selling/**
+    - erpnext/controllers/selling_controller.py
 
 buying:
-- erpnext/buying/**
-- erpnext/controllers/buying_controller.py
+- changed-files:
+  - any-glob-to-any-file:
+    - erpnext/buying/**
+    - erpnext/controllers/buying_controller.py
 
 support:
-- erpnext/support/**
+- changed-files:
+  - any-glob-to-any-file:
+    - erpnext/support/**
 
 POS:
-- erpnext/accounts/doctype/pos*/**
-- erpnext/selling/page/point_of_sale/**
+- changed-files:
+  - any-glob-to-any-file:
+    - erpnext/accounts/doctype/pos*/**
+    - erpnext/selling/page/point_of_sale/**
 
 maintenance:
-- erpnext/maintenance/**
+- changed-files:
+  - any-glob-to-any-file:
+    - erpnext/maintenance/**
 
 manufacturing:
-- erpnext/manufacturing/**
+- changed-files:
+  - any-glob-to-any-file:
+    - erpnext/manufacturing/**
 
 crm:
-- erpnext/crm/**
+- changed-files:
+  - any-glob-to-any-file:
+    - erpnext/crm/**
 
 projects:
-- erpnext/projects/**
+- changed-files:
+  - any-glob-to-any-file:
+    - erpnext/projects/**
