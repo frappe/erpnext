@@ -339,6 +339,9 @@ class SubcontractingReceipt(SubcontractingController):
 		self.create_raw_materials_supplied()
 
 	def validate_closed_subcontracting_order(self):
+		if self.is_return:
+			return
+
 		if reference := self.get_on_hold_or_closed_reference("Subcontracting Order", "subcontracting_order"):
 			check_on_hold_or_closed_status("Subcontracting Order", reference[0])
 
