@@ -1617,7 +1617,7 @@ class StockReconciliation(StockController):
 		if missing:
 			frappe.throw(
 				_(
-					"Row #{0}: {1} cannot be used for this row, because of the condition or the transaction type of the Inventory Dimension. Clear it to count the stock without it."
+					"Row #{0}: {1} cannot be used for this row, because of the condition or the transaction type of the Inventory Dimension. Clear it to count the stock without it, or change the Inventory Dimension."
 				).format(row.idx, frappe.bold(", ".join(missing)))
 			)
 
