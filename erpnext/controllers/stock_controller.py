@@ -699,10 +699,20 @@ class StockController(AccountsController):
 	def run_before_save_methods(self):
 		from erpnext.stock.utils import lock_bins
 
+		if self.meta.has_field("update_stock"):
+			self.normalize_update_stock()
+
 		if self._action in ("submit", "cancel") and self.has_stock_update:
 			lock_bins(self.get_item_warehouses())
 
 		super().run_before_save_methods()
+
+	def normalize_update_stock(self):
+		"""The REST API can send any value: read it as a checkbox, and on cancel use the submitted one."""
+		if self._action == "cancel":
+			self.update_stock = self.get_doc_before_save().update_stock
+		else:
+			self.update_stock = 1 if cint(self.update_stock) else 0
 
 	@property
 	def has_stock_update(self):
