@@ -22,7 +22,19 @@ jobs:
       # The action reads the template from the workspace, not from the GitHub API.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Vouch itself only lets write access through.
+      - name: Get the author's role
+        id: author
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTHOR: ${{ github.event.pull_request.user.login || github.event.issue.user.login }}
+        # A failed lookup must stop the job, or Vouch could close a team member's pull request.
+        run: |
+          role=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$AUTHOR/permission" --jq .role_name)
+          echo "role=$role" >> "$GITHUB_OUTPUT"
+
       - uses: mitchellh/vouch/action/check-pr@d66fa29a64600490892131ad87597c30c91fcac4 # v1.5.0
+        if: steps.author.outputs.role != 'triage'
         with:
           pr-number: ${{ github.event.pull_request.number || github.event.issue.number }}
           auto-close: true
