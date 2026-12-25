@@ -1420,6 +1420,8 @@ class StockReconciliation(StockController):
 					frappe.db.get_single_value("Stock Settings", "allow_negative_stock")
 				)
 
+			# an entry that sets the balance would overwrite the qty added before it
+			sl_entries.sort(key=lambda entry: bool(entry.actual_qty))
 			self.make_sl_entries(sl_entries, allow_negative_stock=allow_negative_stock)
 		elif self.docstatus == 1:
 			frappe.throw(
