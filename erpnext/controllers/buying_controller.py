@@ -1926,14 +1926,15 @@ class BuyingController(SubcontractingController):
 					# If asset has to be auto created
 					# Check for asset naming series
 					if item_data.get("asset_naming_series"):
+						asset_quantities = [d.qty] if item_data.get("is_grouped_asset") else [1] * cint(d.qty)
+						unit_amount = flt(d.valuation_rate) * flt(d.conversion_factor or 1)
+						purchase_amounts = get_asset_purchase_amounts(unit_amount, asset_quantities)
 						created_assets = []
-						if item_data.get("is_grouped_asset"):
-							asset = self.make_asset(d, accounting_dimensions, is_grouped_asset=True)
+						for asset_quantity, purchase_amount in zip(
+							asset_quantities, purchase_amounts, strict=True
+						):
+							asset = self.make_asset(d, accounting_dimensions, asset_quantity, purchase_amount)
 							created_assets.append(asset)
-						else:
-							for _qty in range(cint(d.qty)):
-								asset = self.make_asset(d, accounting_dimensions)
-								created_assets.append(asset)
 
 						if len(created_assets) > 5:
 							# dont show asset form links if more than 5 assets are created
@@ -1976,7 +1977,7 @@ class BuyingController(SubcontractingController):
 		for message in messages:
 			frappe.msgprint(message, title=_("Success"), indicator="green", alert=alert)
 
-	def make_asset(self, row, accounting_dimensions, is_grouped_asset=False):
+	def make_asset(self, row, accounting_dimensions, asset_quantity, purchase_amount):
 		if not row.asset_location:
 			frappe.throw(
 				_("Row #{idx}: Please enter a location for the asset item {item_code}.").format(
@@ -1988,8 +1989,6 @@ class BuyingController(SubcontractingController):
 		item_data = frappe.get_cached_value(
 			"Item", row.item_code, ["asset_naming_series", "asset_category"], as_dict=1
 		)
-		asset_quantity = row.qty if is_grouped_asset else 1
-		purchase_amount = flt(row.valuation_rate) * flt(row.conversion_factor or 1) * asset_quantity
 
 		asset = frappe.get_doc(
 			{
@@ -2293,3 +2292,14 @@ def get_field_by_name(doctype, names, fieldname) -> dict:
 	return dict(
 		frappe.get_all(doctype, filters={"name": ("in", names)}, fields=["name", fieldname], as_list=True)
 	)
+
+
+def get_asset_purchase_amounts(unit_amount, asset_quantities):
+	# The last asset takes the rounding remainder so the assets add up to the row's capitalised value.
+	if not asset_quantities:
+		return []
+
+	precision = frappe.get_precision("Asset", "net_purchase_amount")
+	row_amount = flt(unit_amount * sum(asset_quantities), precision)
+	amounts = [flt(unit_amount * qty, precision) for qty in asset_quantities[:-1]]
+	return [*amounts, flt(row_amount - sum(amounts), precision)]
