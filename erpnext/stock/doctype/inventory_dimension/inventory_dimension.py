@@ -465,8 +465,6 @@ MANDATORY_SOURCE_CONDITIONS = {
 	"Stock Entry Detail": "doc.s_warehouse",
 	"Purchase Receipt Item": "doc.qty",
 	"Purchase Invoice Item": "doc.qty",
-	# StockReconciliation.counts_existing_stock: such a row takes no dimension
-	"Stock Reconciliation Item": "doc.batch_no or not doc.current_qty",
 	"Subcontracting Receipt Supplied Item": "doc.reference_name",
 	"Packed Item": "doc.parent_detail_docname and parent.doctype in ('Delivery Note', 'Sales Invoice', 'POS Invoice')",
 }
@@ -486,13 +484,7 @@ def get_mandatory_inventory_dimensions(doctype) -> list:
 	"""Return the mandatory or conditionally mandatory dimensions of the child `doctype`."""
 	dimensions = frappe.get_all(
 		"Inventory Dimension",
-		fields=[
-			"name",
-			"source_fieldname",
-			"reqd",
-			"mandatory_depends_on_backend",
-			"apply_to_all_doctypes",
-		],
+		fields=["name", "source_fieldname", "reqd", "mandatory_depends_on_backend"],
 		or_filters={"document_type": doctype, "apply_to_all_doctypes": 1},
 	)
 
@@ -503,12 +495,7 @@ def get_mandatory_dimension_fields(doctype, dimension) -> list:
 	"""Return (fieldname, condition) pairs a row of `doctype` must fill. A `None` condition means always."""
 	fieldname = dimension.source_fieldname
 	backend_condition = None if dimension.reqd else dimension.mandatory_depends_on_backend.strip()
-	source_condition = MANDATORY_SOURCE_CONDITIONS.get(doctype)
-	# the stock of any other dimension is not checked, so its count may not leave the dimension blank
-	if doctype == "Stock Reconciliation Item" and not dimension.apply_to_all_doctypes:
-		source_condition = None
-
-	condition = join_conditions(source_condition, backend_condition)
+	condition = join_conditions(MANDATORY_SOURCE_CONDITIONS.get(doctype), backend_condition)
 	fields = [(fieldname, condition)]
 
 	if doctype in ("Purchase Receipt Item", "Purchase Invoice Item"):
