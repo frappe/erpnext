@@ -5622,6 +5622,404 @@ class TestStockEntry(ERPNextTestSuite):
 
 		self.assertEqual(self.get_row_bundle(disassembly, fg_item, get_serial_nos_from_bundle), [serial_no])
 
+	def test_disassembly_follows_the_finished_good_mapping(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+		from erpnext.stock.doctype.stock_entry.services.serial_batch import (
+			get_raw_material_entries,
+			set_fg_mapping,
+		)
+
+		warehouse = "_Test Warehouse - _TC"
+		# one Manufacture takes the source entry path, two the work order path
+		for qty_per_entry in ((2,), (2, 1)):
+			with self.subTest(qty_per_entry=qty_per_entry):
+				rm_item = make_item(
+					properties={
+						"is_stock_item": 1,
+						"has_batch_no": 1,
+						"create_new_batch": 1,
+						"batch_number_series": "DMRM-.#####",
+					}
+				).name
+				fg_item = make_item(
+					properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "DMFG-.#####"}
+				).name
+				make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=warehouse, rate=100)
+				wo = make_wo_order_test_record(
+					item=fg_item, qty=sum(qty_per_entry), skip_transfer=1, source_warehouse=warehouse
+				)
+				for _ in range(sum(qty_per_entry)):
+					make_stock_entry(item_code=rm_item, target=warehouse, qty=1, basic_rate=100)
+
+				expected = []
+				for qty in qty_per_entry:
+					manufacture = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", qty)).insert()
+					manufacture.submit()
+					manufacture.reload()
+					serial_nos = self.get_row_bundle(manufacture, fg_item, get_serial_nos_from_bundle)
+					rm_entries = get_raw_material_entries(manufacture.name)
+					if qty > 1:
+						# map the raw material batches to the finished goods in reverse order
+						rm_entries.reverse()
+						mapping = {
+							row.name: serial_no for row, serial_no in zip(rm_entries, serial_nos, strict=True)
+						}
+						set_fg_mapping(manufacture.name, mapping)
+					expected += [
+						{"batch_no": row.batch_no, "fg_serial_no": serial_no}
+						for serial_no, row in zip(serial_nos, rm_entries, strict=True)
+					]
+
+				# every finished good in one disassembly: each part is mapped to its own, the part of the
+				# second Manufacture because that entry made only one finished good
+				disassembly = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", len(expected)))
+				fg_row = next(row for row in disassembly.items if row.item_code == fg_item)
+				fg_row.use_serial_batch_fields = 1
+				fg_row.serial_no = "\n".join(
+					frappe.db.get_value("Serial No", row["fg_serial_no"], "serial_no") for row in expected
+				)
+				disassembly.insert().submit()
+
+				rm_row = next(row for row in disassembly.items if row.item_code == rm_item)
+				self.assertCountEqual(
+					frappe.get_all(
+						"Serial and Batch Entry",
+						filters={"parent": rm_row.serial_and_batch_bundle},
+						fields=["batch_no", "fg_serial_no"],
+					),
+					expected,
+				)
+
+	def make_component_return_order(self, properties, qty, rate, units=1):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+
+		warehouse = "_Test Warehouse - _TC"
+		raw = make_item(properties={"is_stock_item": 1, **properties}).name
+		fg = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "DRCO-.#####",
+			}
+		).name
+		make_bom(item=fg, raw_materials=[raw], rm_qty=qty, source_warehouse=warehouse, rate=rate)
+		make_stock_entry(item_code=raw, target=warehouse, qty=qty * units, basic_rate=rate)
+		return make_wo_order_test_record(item=fg, qty=units, skip_transfer=1, source_warehouse=warehouse), raw
+
+	@ERPNextTestSuite.change_settings("System Settings", {"currency_precision": "2"})
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
+	)
+	def test_disassembly_returns_the_full_consumption_value(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+
+		serial = {
+			"has_serial_no": 1,
+			"serial_no_series": "DRCS-.#####",
+			"valuation_method": "Moving Average",
+			"use_serial_no_wise_valuation": 0,
+		}
+		batch = {"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DRCB-.#####"}
+		for properties, qty, rate, value in ((serial, 1, 100, 100), (batch, 1000, 0.014, 14)):
+			wo, raw = self.make_component_return_order(properties, qty, rate)
+			production = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 1)).insert().submit()
+			disassembly = (
+				frappe.get_doc(
+					make_wo_stock_entry(wo.name, "Disassemble", 1, source_stock_entry=production.name)
+				)
+				.insert()
+				.submit()
+			)
+			self.assertCountEqual(
+				frappe.get_all(
+					"Stock Ledger Entry",
+					filters={"item_code": raw, "voucher_no": ["in", [production.name, disassembly.name]]},
+					pluck="stock_value_difference",
+				),
+				[-value, value],
+			)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{"auto_create_serial_and_batch_bundle_for_outward": 1, "auto_map_raw_materials_to_finished_goods": 1},
+	)
+	def test_shared_batch_can_be_reversed_by_work_order_then_by_source(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+
+		batch = {"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DRSH-.#####"}
+		wo, raw = self.make_component_return_order(batch, 1, 100, units=2)
+		first = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 1)).insert().submit()
+		finished_batch = self.get_row_bundle(first.reload(), wo.production_item, get_batch_from_bundle)
+		second = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 1))
+		output = next(row for row in second.items if row.is_finished_item)
+		output.update({"use_serial_batch_fields": 1, "batch_no": finished_batch})
+		second.insert().submit()
+
+		for source in (None, first.name):
+			recovery = (
+				frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 1, source_stock_entry=source))
+				.insert()
+				.submit()
+			)
+			self.assertEqual(
+				self.get_row_bundle(recovery, raw, get_batch_from_bundle),
+				self.get_row_bundle(first, raw, get_batch_from_bundle),
+			)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{"auto_create_serial_and_batch_bundle_for_outward": 1, "auto_map_raw_materials_to_finished_goods": 1},
+	)
+	def test_recoveries_follow_the_allocation_order_for_backdated_manufacture(self):
+		from frappe.utils import now_datetime
+
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.stock.doctype.stock_entry.services.disassembly_components import get_remaining_components
+
+		batch = {"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DRBD-.#####"}
+		wo, raw = self.make_component_return_order(batch, 1, 100, units=3)
+		earlier = now_datetime()
+		first = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 2)).insert().submit()
+		finished = self.get_row_bundle(first.reload(), wo.production_item, get_batch_from_bundle)
+		second = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 1))
+		second.update({"set_posting_time": 1, "posting_date": earlier.date(), "posting_time": earlier.time()})
+		output = next(row for row in second.items if row.is_finished_item)
+		output.update({"use_serial_batch_fields": 1, "batch_no": finished})
+		second.insert().submit()
+		frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 1)).insert().submit()
+
+		remaining = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 2)).insert()
+		sources = {(entry.name, ("fg_batch_no", finished)): 1 for entry in (first, second)}
+		parts = get_remaining_components(remaining, sources)[raw]
+		self.assertEqual({part.name: part.qty for part in parts}, {first.name: 1, second.name: 1})
+
+	def test_recovery_cannot_use_a_later_manufacture_of_the_same_batch(self):
+		from erpnext.stock.doctype.stock_entry.services.disassembly_components import remaining_by_item
+
+		def movement(entry, batch, time, purpose="Manufacture"):
+			return frappe._dict(
+				name=entry,
+				purpose=purpose,
+				item_code="Component",
+				qty=1,
+				batch_no=batch,
+				fg_batch_no="F",
+				creation=time,
+				posting_datetime=time,
+			)
+
+		rows = [
+			movement("A", "X", 1),
+			movement("A", "Y", 1),
+			movement("Return", "X", 2, "Disassemble"),
+			movement("B", "X", 3),
+		]
+		parts = remaining_by_item(rows, selected_source="A")["Component"]
+		self.assertEqual([part.batch_no for part in parts if part.qty], ["Y"])
+
+	def make_mapped_disassembly(self, quantities, rates):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+		from erpnext.stock.doctype.stock_entry.services.serial_batch import (
+			get_raw_material_entries,
+			set_fg_mapping,
+		)
+
+		warehouse = "_Test Warehouse - _TC"
+		raw = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "DMRC-.#####",
+			}
+		).name
+		fg = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "DMFC-.#####"}
+		).name
+		make_bom(item=fg, raw_materials=[raw], rm_qty=2, source_warehouse=warehouse, rate=100)
+		wo = make_wo_order_test_record(item=fg, qty=2, skip_transfer=1, source_warehouse=warehouse)
+		production = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 2))
+		raw_row = next(row for row in production.items if row.item_code == raw)
+		batches = []
+		for idx, (qty, rate) in enumerate(zip(quantities, rates, strict=True)):
+			receipt = make_stock_entry(item_code=raw, target=warehouse, qty=qty, basic_rate=rate)
+			batch = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+			batches.append(batch)
+			if quantities[0] != quantities[1]:
+				continue
+			row = production.append("items", raw_row.as_dict(no_default_fields=True)) if idx else raw_row
+			row.update({"qty": qty, "use_serial_batch_fields": 1, "batch_no": batch})
+		production.insert().submit()
+		production.reload()
+		serials = self.get_row_bundle(production, fg, get_serial_nos_from_bundle)
+		set_fg_mapping(
+			production.name,
+			{
+				row.name: serials[batches.index(row.batch_no)]
+				for row in get_raw_material_entries(production.name)
+			},
+		)
+
+		disassembly = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 1))
+		fg_row = next(row for row in disassembly.items if row.is_finished_item)
+		fg_row.use_serial_batch_fields = 1
+		fg_row.serial_no = frappe.db.get_value("Serial No", serials[1], "serial_no")
+		return disassembly, raw, batches[1]
+
+	def test_disassembly_values_each_row_at_the_rate_of_the_returned_batch(self):
+		disassembly, raw, batch = self.make_mapped_disassembly((2, 2), (10, 30))
+		disassembly.insert().submit()
+		disassembly.reload()
+		self.assertEqual(
+			[
+				get_batch_from_bundle(row.serial_and_batch_bundle)
+				for row in disassembly.items
+				if row.item_code == raw
+			],
+			[batch, batch],
+		)
+		self.assertEqual(
+			frappe.get_all(
+				"Stock Ledger Entry",
+				filters={"voucher_no": disassembly.name, "item_code": raw},
+				pluck="stock_value_difference",
+			),
+			[30, 30],
+		)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
+	)
+	def test_disassembly_never_takes_parts_mapped_to_another_serial(self):
+		disassembly, _, _batch = self.make_mapped_disassembly((3, 1), (100, 100))
+		with self.assertRaisesRegex(frappe.ValidationError, "mapped to another finished good"):
+			disassembly.insert().submit()
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{"auto_create_serial_and_batch_bundle_for_outward": 1, "auto_map_raw_materials_to_finished_goods": 0},
+	)
+	def test_previous_work_order_does_not_exhaust_a_reused_batch(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+		from erpnext.stock.doctype.stock_entry.services.serial_batch import (
+			get_raw_material_entries,
+			set_fg_mapping,
+		)
+
+		first, raw, fg, entries = self.make_disassembly_work_order(
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DRFG-.#####"},
+			qty_per_entry=(1,),
+		)
+		finished_batch = self.get_row_bundle(entries[0], fg, get_batch_from_bundle)
+		reused_batch = self.get_row_bundle(entries[0], raw, get_batch_from_bundle)
+		frappe.get_doc(make_wo_stock_entry(first.name, "Disassemble", 1)).insert().submit()
+
+		warehouse = "_Test Warehouse - _TC"
+		make_stock_entry(item_code=raw, target=warehouse, qty=1, basic_rate=100)
+		second = make_wo_order_test_record(item=fg, qty=2, skip_transfer=1, source_warehouse=warehouse)
+		production = frappe.get_doc(make_wo_stock_entry(second.name, "Manufacture", 2))
+		output = next(row for row in production.items if row.is_finished_item)
+		output.update({"use_serial_batch_fields": 1, "batch_no": finished_batch})
+		production.insert().submit()
+		reused = next(
+			row for row in get_raw_material_entries(production.name) if row.batch_no == reused_batch
+		)
+		set_fg_mapping(production.name, {reused.name: finished_batch})
+
+		recovery = frappe.get_doc(make_wo_stock_entry(second.name, "Disassemble", 1)).insert().submit()
+		self.assertEqual(self.get_row_bundle(recovery, raw, get_batch_from_bundle), reused_batch)
+
+	def test_disassemblies_of_a_finished_good_give_back_each_part_mapped_to_it_once(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+		from erpnext.stock.doctype.stock_entry.services.serial_batch import (
+			get_raw_material_entries,
+			set_voucher_fg_mapping,
+		)
+
+		warehouse = "_Test Warehouse - _TC"
+		rm_item, fg_item = (
+			make_item(
+				properties={
+					"is_stock_item": 1,
+					"has_batch_no": 1,
+					"create_new_batch": 1,
+					"batch_number_series": f"{prefix}-.#####",
+				}
+			).name
+			for prefix in ("DPRM", "DPFG")
+		)
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=warehouse, rate=100)
+		wo = make_wo_order_test_record(item=fg_item, qty=3, skip_transfer=1, source_warehouse=warehouse)
+		rm_x, rm_y = (
+			get_batch_from_bundle(
+				make_stock_entry(item_code=rm_item, target=warehouse, qty=qty, basic_rate=100)
+				.items[0]
+				.serial_and_batch_bundle
+			)
+			for qty in (2, 1)
+		)
+		fg_a, fg_b = (
+			frappe.get_doc({"doctype": "Batch", "item": fg_item, "batch_id": frappe.generate_hash(length=10)})
+			.insert()
+			.name
+			for _ in range(2)
+		)
+
+		manufacture = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 3))
+		for item_code, batches, sign in ((rm_item, {rm_x: 2, rm_y: 1}, -1), (fg_item, {fg_a: 2, fg_b: 1}, 1)):
+			row = next(row for row in manufacture.items if row.item_code == item_code)
+			row.serial_and_batch_bundle = make_serial_batch_bundle(
+				frappe._dict(
+					{
+						"item_code": item_code,
+						"warehouse": row.s_warehouse or row.t_warehouse,
+						"qty": sign * 3,
+						"batches": frappe._dict(batches),
+						"voucher_type": "Stock Entry",
+						"type_of_transaction": "Outward" if sign < 0 else "Inward",
+						"do_not_submit": True,
+					}
+				)
+			).name
+		manufacture.insert()
+		x_entry, y_entry = sorted(get_raw_material_entries(manufacture.name), key=lambda row: row.qty)
+		# a unit of X and the unit of Y went into A, the other unit of X into B
+		set_voucher_fg_mapping(
+			"Stock Entry",
+			manufacture.name,
+			{
+				x_entry.name: [{"target": fg_a, "qty": 1}, {"target": fg_b, "qty": 1}],
+				y_entry.name: fg_a,
+			},
+		)
+		manufacture.reload()
+		manufacture.submit()
+
+		given_back = []
+		for _ in range(2):
+			disassembly = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 1)).insert()
+			self.pick_in_draft(disassembly, fg_item, batches=frappe._dict({fg_a: 1}))
+			disassembly.submit()
+			rm_row = next(row for row in disassembly.items if row.item_code == rm_item)
+			given_back += frappe.get_all(
+				"Serial and Batch Entry",
+				filters={"parent": rm_row.serial_and_batch_bundle},
+				fields=["batch_no", "fg_batch_no"],
+			)
+
+		self.assertCountEqual(
+			given_back, [{"batch_no": rm_x, "fg_batch_no": fg_a}, {"batch_no": rm_y, "fg_batch_no": fg_a}]
+		)
+
 	def test_disassembly_after_material_transfer_returns_consumed_batches(self):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
