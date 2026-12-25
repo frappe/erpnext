@@ -22,7 +22,6 @@ from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle 
 )
 from erpnext.stock.doctype.stock_reconciliation.stock_reconciliation import (
 	EmptyStockReconciliationItemsError,
-	StockReconciliation,
 	get_difference_account,
 	get_items,
 	get_stock_balance_for,
@@ -3434,7 +3433,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual((sr.items[0].qty, sr.items[0].valuation_rate), (10, 120))
 		self.assertEqual(get_stock_value_on("_Test Warehouse - _TC", nowdate(), item.name), 1200)
 
-	def test_queued_submit_saves_the_current_version(self):
+	def test_queued_submit_leaves_the_draft_unchanged(self):
 		items = [self.make_item(properties={"is_stock_item": 1}).name for _ in range(11)]
 		warehouses = [create_warehouse(f"_Test Queued Reco Warehouse {i}") for i in range(10)]
 		sr = create_stock_reconciliation(item_code=items[0], warehouse=warehouses[0], do_not_save=True)
@@ -3446,17 +3445,19 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 				for warehouse in warehouses
 			],
 		)
-		# the desk sets docstatus before it calls submit
+		sr.insert()
+
+		# apply_workflow and the desk change the document before they call submit
 		sr.docstatus = 1
-
-		with patch.object(StockReconciliation, "queue_action") as queue_action:
+		sr.items[0].qty = 20
+		with patch(
+			"erpnext.stock.doctype.stock_reconciliation.stock_reconciliation.queue_submission"
+		) as queue_submission:
 			sr.submit()
-			sr.items[0].qty = 20
-			sr.submit()
 
-		self.assertEqual(queue_action.call_count, 2)
+		queue_submission.assert_called_once_with(sr, "_submit")
 		self.assertEqual(frappe.db.get_value("Stock Reconciliation", sr.name, "docstatus"), 0)
-		self.assertEqual(frappe.db.get_value("Stock Reconciliation Item", sr.items[0].name, "qty"), 20)
+		self.assertEqual(frappe.db.get_value("Stock Reconciliation Item", sr.items[0].name, "qty"), 10)
 
 	def test_quantity_difference_is_rounded_for_fractional_qty(self):
 		item_code = self.make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
