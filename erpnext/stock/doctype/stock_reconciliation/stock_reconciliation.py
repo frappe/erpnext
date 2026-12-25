@@ -19,7 +19,10 @@ from erpnext import _refuse
 from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
 from erpnext.controllers.stock_controller import StockController
 from erpnext.stock.doctype.batch.batch import get_available_batches
-from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
+from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
+	get_document_wise_inventory_dimensions,
+	get_inventory_dimensions,
+)
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.doctype.stock_reconciliation_item.stock_reconciliation_item import StockReconciliationItem
 from erpnext.stock.get_item_details import get_conversion_factor
@@ -1514,11 +1517,9 @@ class StockReconciliation(StockController):
 		if not row.batch_no:
 			data.qty_after_transaction = flt(row.qty, row.precision("qty"))
 
-		dimensions = get_inventory_dimensions()
-		has_dimensions = False
-		for dimension in dimensions:
-			if row.get(dimension.get("source_fieldname")):
-				has_dimensions = True
+		# the entry can only get the dimensions that apply to the row
+		dimensions = get_document_wise_inventory_dimensions(row.doctype)
+		has_dimensions = any(row.get(dimension.source_fieldname) for dimension in dimensions)
 
 		if self.docstatus == 2:
 			if self.is_adjustment_row(row):
@@ -1561,7 +1562,7 @@ class StockReconciliation(StockController):
 			self.docstatus == 1
 			and not has_dimensions
 			and not row.current_qty
-			and any(data.get(dimension.fieldname) for dimension in dimensions)
+			and any(data.get(dimension.target_fieldname) for dimension in dimensions)
 		):
 			self.validate_no_new_stock_entry(row)
 			self.set_qty_of_dimension(row, data)
@@ -1611,12 +1612,8 @@ class StockReconciliation(StockController):
 	@staticmethod
 	def validate_dimensions_of_entry(row, data, dimensions):
 		"""The row was validated with all its dimensions, so the entry must have them too."""
-		# a dimension of another document can use the same field of the row
-		posted = {d.source_fieldname for d in dimensions if data.get(d.fieldname)}
 		missing = [
-			_(d.dimension_name)
-			for d in dimensions
-			if row.get(d.source_fieldname) and d.source_fieldname not in posted
+			_(d.name) for d in dimensions if row.get(d.source_fieldname) and not data.get(d.target_fieldname)
 		]
 		if missing:
 			frappe.throw(
