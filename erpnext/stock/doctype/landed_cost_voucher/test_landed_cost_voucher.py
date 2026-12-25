@@ -1121,6 +1121,48 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 			self.assertEqual(entry.credit, amounts[0])
 			self.assertEqual(entry.credit_in_account_currency, amounts[1])
 
+	def test_charges_split_over_receipts_post_rounded_credits(self):
+		company = "_Test Company with perpetual inventory"
+		charges = {
+			"Expenses Included In Valuation - TCP1": 33.33,
+			"_Test Account Shipping Charges - TCP1": 66.67,
+		}
+		receipts = [make_receipt_with_equal_rows(company, rows=1) for _ in range(3)]
+		make_lcv_with_charges(receipts, charges)
+
+		gl_entries = get_charge_gl_entries(receipts, list(charges))
+		for row in gl_entries:
+			self.assertEqual(row.credit_in_account_currency, row.credit)
+
+		for receipt in receipts:
+			receipt.reload()
+			credit = sum(row.credit for row in gl_entries if row.voucher_no == receipt.name)
+			self.assertEqual(flt(credit, 2), receipt.items[0].landed_cost_voucher_amount)
+
+		self.assertEqual(
+			get_charge_totals(gl_entries), {account: (amount, amount) for account, amount in charges.items()}
+		)
+
+	def test_charges_split_over_item_rows_keep_charge_totals(self):
+		from erpnext.setup.doctype.currency_exchange.test_currency_exchange import save_new_records
+
+		save_new_records(self.globalTestRecords["Currency Exchange"])
+		company = "_Test Company with perpetual inventory"
+		usd_shipping = create_account(
+			account_name="Shipping Charges USD",
+			parent_account="Duties and Taxes - TCP1",
+			company=company,
+			account_currency="USD",
+		)
+		receipt = make_receipt_with_equal_rows(company, rows=3)
+		charges = {"Expenses Included In Valuation - TCP1": 66.67, usd_shipping: 1}
+		make_lcv_with_charges([receipt], charges)
+
+		self.assertEqual(
+			get_charge_totals(get_charge_gl_entries([receipt], list(charges))),
+			{"Expenses Included In Valuation - TCP1": (66.67, 66.67), usd_shipping: (62.9, 1.0)},
+		)
+
 	def test_landed_cost_charge_in_transaction_currency(self):
 		from erpnext.setup.doctype.currency_exchange.test_currency_exchange import save_new_records
 
@@ -1926,6 +1968,60 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 		create_landed_cost_voucher("Purchase Receipt", receipt.name, company)
 
 		self.assertEqual(closing_balance(), balance_before)
+
+
+def make_receipt_with_equal_rows(company, rows):
+	pr = make_purchase_receipt(company=company, warehouse="Stores - TCP1", qty=1, rate=10, do_not_save=True)
+	for _ in range(rows - 1):
+		pr.append("items", copy.deepcopy(pr.items[0]).as_dict(no_default_fields=True))
+	pr.insert()
+	pr.submit()
+	return pr
+
+
+def make_lcv_with_charges(receipts, charges):
+	lcv = frappe.new_doc("Landed Cost Voucher")
+	lcv.company = receipts[0].company
+	lcv.distribute_charges_based_on = "Amount"
+	for receipt in receipts:
+		lcv.append(
+			"purchase_receipts",
+			{
+				"receipt_document_type": receipt.doctype,
+				"receipt_document": receipt.name,
+				"supplier": receipt.supplier,
+				"posting_date": receipt.posting_date,
+				"grand_total": receipt.base_grand_total,
+			},
+		)
+	for account, amount in charges.items():
+		lcv.append("taxes", {"description": account, "expense_account": account, "amount": amount})
+	lcv.insert()
+	lcv.submit()
+	return lcv
+
+
+def get_charge_gl_entries(receipts, accounts):
+	return frappe.get_all(
+		"GL Entry",
+		filters={
+			"voucher_no": ("in", [receipt.name for receipt in receipts]),
+			"account": ("in", accounts),
+			"is_cancelled": 0,
+		},
+		fields=["voucher_no", "account", "credit", "credit_in_account_currency"],
+	)
+
+
+def get_charge_totals(gl_entries):
+	totals = {}
+	for row in gl_entries:
+		credit, credit_in_account_currency = totals.get(row.account, (0.0, 0.0))
+		totals[row.account] = (
+			flt(credit + row.credit, 2),
+			flt(credit_in_account_currency + row.credit_in_account_currency, 2),
+		)
+	return totals
 
 
 def make_landed_cost_voucher(**args):
