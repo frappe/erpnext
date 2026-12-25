@@ -1335,6 +1335,8 @@ class StockReconciliation(StockController):
 			return
 
 		if self.docstatus == 2:
+			# recreating the entries needs it after they are cancelled
+			self.load_posted_qty()
 			self.make_sle_on_cancel(allow_negative_stock)
 			return
 
@@ -1381,8 +1383,7 @@ class StockReconciliation(StockController):
 
 				if (
 					previous_sle
-					# a count with a dimension adds its qty, whatever the total is
-					and not (row.qty and self.get_dimensions_of_row(row))
+					and not self.adds_qty_of_dimension(row)
 					and row.qty == previous_sle.get("qty_after_transaction")
 					and (row.valuation_rate == previous_sle.get("valuation_rate") or row.qty == 0)
 				) or (not previous_sle and not row.qty):
@@ -1581,6 +1582,14 @@ class StockReconciliation(StockController):
 		"""Return only the dimensions that apply to the row, because its entry cannot get the others."""
 		return [d for d in get_document_wise_inventory_dimensions(row.doctype) if row.get(d.source_fieldname)]
 
+	def adds_qty_of_dimension(self, row) -> bool:
+		"""Whether the row adds its qty, even if it equals the total.
+		A recreated row that had posted nothing is still skipped if it equals the total."""
+		if not row.qty or not self.get_dimensions_of_row(row):
+			return False
+
+		return not frappe.flags.recreating_stock_ledger or bool(self.get_posted_qty(row))
+
 	def validate_no_new_stock_entry(self, row):
 		"""Stock posted since the row was validated would be added to the count."""
 		# a bundle counts only its own batches and serial numbers
@@ -1602,24 +1611,28 @@ class StockReconciliation(StockController):
 		)
 
 	def get_posted_qty(self, row) -> float | None:
-		"""Return the qty the entry of a row without a batch or serial number moved, read once for the voucher."""
+		"""Return the qty the entry of a row without a batch or serial number moved."""
 		if self.flags.posted_qty is None:
-			self.flags.posted_qty = dict(
-				frappe.get_all(
-					"Stock Ledger Entry",
-					filters={
-						"voucher_type": self.doctype,
-						"voucher_no": self.name,
-						"is_cancelled": 0,
-						"serial_and_batch_bundle": ("is", "not set"),
-						"batch_no": ("is", "not set"),
-					},
-					fields=["voucher_detail_no", "actual_qty"],
-					as_list=True,
-				)
-			)
+			self.load_posted_qty()
 
 		return self.flags.posted_qty.get(row.name)
+
+	def load_posted_qty(self):
+		"""Read the posted qty of all rows once for the voucher."""
+		self.flags.posted_qty = dict(
+			frappe.get_all(
+				"Stock Ledger Entry",
+				filters={
+					"voucher_type": self.doctype,
+					"voucher_no": self.name,
+					"is_cancelled": 0,
+					"serial_and_batch_bundle": ("is", "not set"),
+					"batch_no": ("is", "not set"),
+				},
+				fields=["voucher_detail_no", "actual_qty"],
+				as_list=True,
+			)
+		)
 
 	@staticmethod
 	def validate_dimensions_of_entry(row, data, dimensions):
