@@ -1925,6 +1925,63 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 		self.assertEqual(stock_value_difference, 1500.00 * -1)
 
+	def test_batches_whose_stock_adds_up_to_zero_are_refused(self):
+		from erpnext.stock.doctype.serial_and_batch_bundle.services.batch_stock import BatchNegativeStockError
+		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
+
+		frappe.db.set_single_value("Stock Settings", "allow_negative_stock_for_batch", 1)
+		warehouse = "_Test Warehouse - _TC"
+		item_code = self.make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TEST-BATCH-NZ-.###",
+			}
+		).name
+
+		def move(qty, days, **args):
+			entry = make_stock_entry(
+				item_code=item_code,
+				qty=qty,
+				rate=100,
+				posting_date=add_days(nowdate(), days),
+				use_serial_batch_fields=1,
+				**args,
+			)
+			entry.reload()
+			return entry
+
+		first, second = (move(3, -3, target=warehouse) for _ in range(2))
+		batches = [get_batch_from_bundle(entry.items[0].serial_and_batch_bundle) for entry in (first, second)]
+		move(3, -2, source=warehouse, batch_no=batches[1])
+		move(6, 0, target=warehouse, batch_no=batches[1])
+		# leaves -3 of the second batch on the date of the count
+		second.cancel()
+
+		bundle = make_serial_batch_bundle(
+			frappe._dict(
+				item_code=item_code,
+				warehouse=warehouse,
+				qty=7,
+				rate=100,
+				batches=frappe._dict(zip(batches, (5, 2), strict=True)),
+				voucher_type="Stock Reconciliation",
+				posting_date=add_days(nowdate(), -1),
+				do_not_submit=True,
+			)
+		)
+		reconciliation = create_stock_reconciliation(
+			item_code=item_code,
+			qty=7,
+			rate=100,
+			posting_date=add_days(nowdate(), -1),
+			reconcile_all_serial_batch=0,
+			do_not_save=True,
+		)
+		reconciliation.items[0].serial_and_batch_bundle = bundle.name
+		self.assertRaises(BatchNegativeStockError, reconciliation.insert)
+
 	def test_stock_reco_for_negative_batch(self):
 		from erpnext.stock.doctype.batch.batch import get_batch_qty
 		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
