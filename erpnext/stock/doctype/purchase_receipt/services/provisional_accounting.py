@@ -10,6 +10,10 @@ from frappe.utils import cint, flt
 
 from erpnext.accounts.default_accounts import PROVISIONAL, get_default_account
 from erpnext.accounts.utils import get_account_currency
+from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+	get_qty_in_source_uom,
+	get_qty_in_source_uom_query,
+)
 
 
 class ProvisionalAccountingService:
@@ -98,11 +102,12 @@ def get_order_billing_provisional_reversals(invoice) -> dict:
 		if not rows:
 			continue
 
-		if flt(item.qty) < 0:
-			allocations = release_receipt_rows(rows, unreversed_qty, -flt(item.qty))
-			factor = get_restore_factor(item, allocations, posted, factors[item.po_detail])
+		qty = get_qty_in_source_uom(item, rows[0].order_uom, rows[0].order_conversion_factor)
+		if qty < 0:
+			allocations = release_receipt_rows(rows, unreversed_qty, -qty)
+			factor = get_restore_factor(item, qty, allocations, posted, factors[item.po_detail])
 		else:
-			allocations = allocate_receipt_rows(rows, unreversed_qty, flt(item.qty))
+			allocations = allocate_receipt_rows(rows, unreversed_qty, qty)
 			factor = factors[item.po_detail].open
 
 		reversals[item.name] = [(row, qty * factor) for row, qty in allocations if flt(qty * factor, 9)]
@@ -126,12 +131,12 @@ def get_posted_to_replayed_factors(receipt_rows, unreversed_qty, posted) -> dict
 	return factors
 
 
-def get_restore_factor(item, allocations, posted, factors) -> float:
+def get_restore_factor(item, qty, allocations, posted, factors) -> float:
 	original = posted.invoice_rows.get(item.purchase_invoice_item)
 	if not original or not flt(original.qty):
 		return factors.reversed
 
-	returned_share = min(1, -flt(item.qty) / flt(original.qty))
+	returned_share = min(1, -qty / flt(original.qty))
 	return get_ratio(original.reversed * returned_share, -get_reversal_amount(allocations))
 
 
@@ -184,7 +189,8 @@ def get_own_receipt_row_reversals(invoice, receipt_rows) -> dict:
 			continue
 
 		po_detail, row = rows[item.pr_detail]
-		amount = min(flt(item.qty), flt(row.qty)) * get_unit_amount(row)
+		qty = min(get_qty_in_source_uom(item, row.uom, row.conversion_factor), flt(row.qty))
+		amount = qty * get_unit_amount(row)
 		reversals[po_detail] = flt(reversals.get(po_detail)) + amount
 
 	return reversals
@@ -242,17 +248,24 @@ def get_provisional_balances(names, accounts, invoice) -> dict:
 def get_provisional_receipt_rows(company, po_details) -> dict:
 	pr = frappe.qb.DocType("Purchase Receipt")
 	pr_item = frappe.qb.DocType("Purchase Receipt Item")
+	order_item = frappe.qb.DocType("Purchase Order Item")
 	rows = (
 		frappe.qb.from_(pr_item)
 		.join(pr)
 		.on(pr.name == pr_item.parent)
+		.join(order_item)
+		.on(order_item.name == pr_item.purchase_order_item)
 		.select(
 			pr_item.name,
 			pr_item.purchase_order_item,
 			pr_item.qty,
+			pr_item.uom,
+			pr_item.conversion_factor,
 			pr_item.rate,
 			pr_item.provisional_expense_account,
 			pr.conversion_rate,
+			order_item.uom.as_("order_uom"),
+			order_item.conversion_factor.as_("order_conversion_factor"),
 		)
 		.where((pr_item.purchase_order_item.isin(po_details)) & (pr.docstatus == 1) & (pr.is_return == 0))
 		.orderby(pr.posting_date)
@@ -313,11 +326,14 @@ def get_unreversed_receipt_qty(receipt_rows, invoice) -> dict:
 def get_returned_receipt_qty(names) -> dict:
 	pr = frappe.qb.DocType("Purchase Receipt")
 	pr_item = frappe.qb.DocType("Purchase Receipt Item")
+	receipt_item = frappe.qb.DocType("Purchase Receipt Item").as_("receipt_item")
 	return frappe._dict(
 		frappe.qb.from_(pr_item)
 		.join(pr)
 		.on(pr.name == pr_item.parent)
-		.select(pr_item.purchase_receipt_item, Sum(pr_item.qty))
+		.join(receipt_item)
+		.on(receipt_item.name == pr_item.purchase_receipt_item)
+		.select(pr_item.purchase_receipt_item, Sum(get_qty_in_source_uom_query(pr_item, receipt_item)))
 		.where((pr_item.purchase_receipt_item.isin(names)) & (pr.docstatus == 1) & (pr.is_return == 1))
 		.groupby(pr_item.purchase_receipt_item)
 		.run()
@@ -327,11 +343,16 @@ def get_returned_receipt_qty(names) -> dict:
 def get_invoiced_qty(fieldname, names, invoice=None) -> dict:
 	pi = frappe.qb.DocType("Purchase Invoice")
 	pi_item = frappe.qb.DocType("Purchase Invoice Item")
+	source_item = frappe.qb.DocType(
+		"Purchase Receipt Item" if fieldname == "pr_detail" else "Purchase Order Item"
+	)
 	query = (
 		frappe.qb.from_(pi_item)
 		.join(pi)
 		.on(pi.name == pi_item.parent)
-		.select(pi_item[fieldname], Sum(pi_item.qty))
+		.join(source_item)
+		.on(source_item.name == pi_item[fieldname])
+		.select(pi_item[fieldname], Sum(get_qty_in_source_uom_query(pi_item, source_item)))
 		.where((pi_item[fieldname].isin(names)) & (pi.docstatus == 1))
 		.groupby(pi_item[fieldname])
 	)

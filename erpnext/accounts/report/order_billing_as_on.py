@@ -9,6 +9,12 @@ from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import flt
 from pypika.queries import QueryBuilder
 
+from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+	get_qty_in_source_uom_query,
+	round_billed_amount,
+	set_qty_and_amount_net_of_returns,
+)
+
 
 class OrderBillingAsOn:
 	"""Rebuilds how billing made straight against an order line (no delivery / receipt row on the
@@ -56,7 +62,10 @@ class OrderBillingAsOn:
 	def get_line_billed_later(
 		self, rows: list[frappe._dict], billed: frappe._dict, billed_against_rows: dict
 	) -> dict[str, float]:
-		today = self.spread(rows, billed.amount, billed.qty, billed_against_rows, "amount")
+		if self.doctype == "Purchase Receipt":
+			today = self.get_stored_share(rows, billed_against_rows)
+		else:
+			today = self.spread(rows, billed.amount, billed.qty, billed_against_rows, "amount")
 		then = self.spread(rows, billed.amount_then, billed.qty_then, billed_against_rows, "amount_then")
 		billed_later = {}
 		for row in rows:
@@ -64,6 +73,13 @@ class OrderBillingAsOn:
 			if difference:
 				billed_later[row.name] = difference
 		return billed_later
+
+	def get_stored_share(self, rows: list[frappe._dict], billed_against_rows: dict) -> dict[str, float]:
+		"""Order-level part of each receipt row's billed_amt, however it was spread when it was stored."""
+		return {
+			row.name: flt(row.billed_amt) - flt(billed_against_rows.get(row.name, {}).get("amount"))
+			for row in rows
+		}
 
 	def spread(
 		self, rows: list, amount: float, qty: float, billed_against_rows: dict, billed_field: str
@@ -113,9 +129,13 @@ class OrderBillingAsOn:
 	def get_billed_against_order_lines(self, order_lines: list[str]) -> dict[str, frappe._dict]:
 		invoice_item = self.invoice_item
 		order_link = invoice_item[self.links.invoice_order_link]
+		order_item = frappe.qb.DocType(self.links.order + " Item")
+		qty = get_qty_in_source_uom_query(invoice_item, order_item)
 		query = (
 			self.get_billed_query(order_link)
-			.select(Sum(invoice_item.qty).as_("qty"), self.sum_till_date(invoice_item.qty).as_("qty_then"))
+			.inner_join(order_item)
+			.on(order_item.name == order_link)
+			.select(Sum(qty).as_("qty"), self.sum_till_date(qty).as_("qty_then"))
 			.where(self.invoice.update_stock == 0)
 			.where(order_link.isin(order_lines))
 			.where(IfNull(invoice_item[self.links.invoice_link], "") == "")
@@ -162,6 +182,7 @@ class OrderBillingAsOn:
 				child[self.links.order_link].as_("order_detail"),
 				child.amount,
 				child.qty,
+				parent.currency,
 				IfNull(parent.conversion_rate, 1).as_("conversion_rate"),
 			)
 			.where((parent.docstatus == 1) & (parent.is_return == 0))
@@ -182,7 +203,12 @@ class OrderBillingAsOn:
 					self.invoice.name.as_("invoice_as_on_date"),
 				)
 			)
-		return query.run(as_dict=True)
+		if self.doctype != "Purchase Receipt":
+			return query.run(as_dict=True)
+
+		rows = query.select(child.rejected_qty, child.rate, child.billed_amt).run(as_dict=True)
+		set_qty_and_amount_net_of_returns(rows, self.as_on_date)
+		return rows
 
 
 class OrderBillingPool:
@@ -212,16 +238,16 @@ class OrderBillingPool:
 	def take_for_receipt(self, row: frappe._dict, billed: float) -> float:
 		"""Same fill as update_billed_amount_based_on_po: by qty at the billed average rate for an
 		unbilled receipt smaller than the qty left, else first in, first out by amount."""
-		if not self.amount or billed >= flt(row.amount):
+		if not self.amount or billed >= row.net_amount:
 			return 0
-		if not billed and self.qty > flt(row.qty):
-			share = self.amount * flt(row.qty) / self.qty
-			self.qty -= flt(row.qty)
+		if not billed and self.qty > row.net_qty:
+			share = self.amount * row.net_qty / self.qty
+			self.qty -= row.net_qty
 		else:
-			share = min(flt(row.amount) - billed, self.amount)
+			share = min(row.net_amount - billed, self.amount)
 			self.qty *= 1 - share / self.amount
 		self.amount -= share
-		return share
+		return round_billed_amount(billed + share, row.currency) - billed
 
 
 def group_by_order_line(rows: list[frappe._dict]) -> dict[str, list[frappe._dict]]:
