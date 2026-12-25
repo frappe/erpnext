@@ -291,10 +291,10 @@ class StockReconciliation(StockController):
 		rows_with_new_stock = []
 		for row in rows:
 			counted, current = (numbers[row.get(field)] for field in bundle_fields)
-			if row.use_serial_batch_fields:
+			if row.use_serial_batch_fields and not row.serial_and_batch_bundle:
 				# a serial number can be typed in another case
 				counted, current = (
-					set(get_serial_nos(cstr(row.get(field)).casefold()))
+					set(get_serial_nos(cstr(row.get(field)).lower()))
 					for field in ("serial_no", "current_serial_no")
 				)
 
