@@ -284,7 +284,12 @@ class ReportData:
 
 		self.backward_trace_path.add(sabb_data.reference_name)
 		try:
-			for material in self.get_materials(sabb_data):
+			materials = [
+				material
+				for material in self.get_materials(sabb_data)
+				if not is_mapped_to_another_good(material, sabb_data)
+			]
+			for material in merge_split_parts(materials):
 				self.add_backward_material(sabb_data, material)
 		finally:
 			self.backward_trace_path.discard(sabb_data.reference_name)
@@ -292,13 +297,6 @@ class ReportData:
 		return sabb_data
 
 	def add_backward_material(self, sabb_data, material):
-		# raw material mapped to a different finished good serial / batch of the same entry
-		if material.fg_serial_no and material.fg_serial_no != sabb_data.serial_no:
-			return
-
-		if material.fg_batch_no and material.fg_batch_no != sabb_data.batch_no:
-			return
-
 		# a share of an estimated qty is an estimate too
 		material.is_estimated = material.is_estimated or sabb_data.get("is_estimated")
 
@@ -476,20 +474,34 @@ class ReportData:
 		if not made_qty:
 			return []
 
-		materials = self.get_supplied_material_rows(sabb_data.reference_name, list(rows))
-		for material in materials:
-			row = rows[material.receipt_row]
+		materials = {}
+		for material in self.get_supplied_material_rows(sabb_data.reference_name, list(rows)):
 			# a secondary item comes from every supplied item of its row, whichever finished good it maps to
-			if row.is_secondary:
+			if rows[material.receipt_row].is_secondary:
 				material.fg_serial_no = material.fg_batch_no = None
 
+			# parts of a batch split between finished goods, which a secondary item takes together
+			key = (
+				material.name,
+				material.serial_no,
+				material.batch_no,
+				material.fg_serial_no,
+				material.fg_batch_no,
+			)
+			if key in materials:
+				materials[key].quantity = flt(materials[key].quantity) + flt(material.quantity)
+			else:
+				materials[key] = material
+
+		for material in materials.values():
+			row = rows[material.receipt_row]
 			material.fg_completed_qty = row.received_qty
 			material.qty = get_material_qty(
 				material, flt(sabb_data.qty) * row.made_qty / made_qty, row.made_qty
 			)
 			material.is_estimated = row.makes_other_goods and not is_mapped(material)
 
-		return materials
+		return list(materials.values())
 
 	def get_receipt_rows(self, sabb_data):
 		"""Received qty of the serial / batch per receipt row, keyed by the row whose supplied items made it."""
@@ -1255,6 +1267,37 @@ class ReportData:
 			)
 
 		return columns
+
+
+def is_mapped_to_another_good(material, good):
+	"""Whether the material is mapped to another finished good serial / batch of the same entry."""
+	if material.fg_serial_no:
+		return material.fg_serial_no != good.serial_no
+	return bool(material.fg_batch_no) and material.fg_batch_no != good.batch_no
+
+
+def merge_split_parts(materials):
+	"""One material per row and serial / batch no: the parts of a batch split between finished goods that
+	went into the same good add up."""
+	merged = {}
+	for material in materials:
+		key = (
+			material.item_code,
+			material.reference_name,
+			material.name,
+			material.serial_no,
+			material.batch_no,
+		)
+		if key not in merged:
+			merged[key] = material
+			continue
+
+		part = merged[key]
+		part.qty = flt(part.qty) + flt(material.qty)
+		part.quantity = flt(part.quantity) + flt(material.quantity)
+		part.is_estimated = part.is_estimated or material.is_estimated
+
+	return list(merged.values())
 
 
 def is_mapped(material):

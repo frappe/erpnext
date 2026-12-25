@@ -1305,6 +1305,24 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		).name
 		return batches
 
+	def pick_supplied_batch(self, receipt):
+		"""Pick the supplied batch in a bundle, so the draft receipt can be mapped."""
+		row = receipt.supplied_items[0]
+		row.use_serial_batch_fields = 0
+		row.serial_and_batch_bundle = make_serial_batch_bundle(
+			frappe._dict(
+				{
+					"item_code": row.rm_item_code,
+					"warehouse": receipt.supplier_warehouse,
+					"qty": -row.consumed_qty,
+					"batches": frappe._dict({row.batch_no: row.consumed_qty}),
+					"voucher_type": "Subcontracting Receipt",
+					"type_of_transaction": "Outward",
+					"do_not_submit": True,
+				}
+			)
+		).name
+
 	def submit_receipt(self, receipt):
 		receipt.submit()
 		receipt.reload()
@@ -1630,3 +1648,184 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			item_code=raw, serial_nos=[entries[0].serial_no], traceability_direction="Forward"
 		)
 		self.assertEqual([row["batch_no"] for row in rows if row.get("indent") == 0], [batches[0]])
+
+	def make_split_receipt(
+		self, prefix, raw, raw_batch=None, quantities=(6, 4), scrap_item=None, fg_quantities=None
+	):
+		"""Draft receipt whose supplied batch is split between finished good batches of the given quantities.
+
+		fg_quantities: quantities of the finished good batches, when there are more than the split parts
+		"""
+		finished_good = self.make_subcontracted_batch_item(f"{prefix}F", raw, scrap_item=scrap_item)
+		receipt = self.make_receipt(finished_good, raw, raw_batch=raw_batch)
+		batches = self.receive_in_batches(receipt, prefix, fg_quantities or quantities)
+		receipt.save()
+		receipt.get_secondary_items()
+		receipt.save()
+		self.pick_supplied_batch(receipt)
+		receipt.save()
+		raw_entry = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": receipt.supplied_items[0].serial_and_batch_bundle},
+			fields=["name", "batch_no"],
+		)[0]
+
+		set_voucher_fg_mapping(
+			"Subcontracting Receipt",
+			receipt.name,
+			{
+				raw_entry.name: [
+					{"target": batch, "qty": qty} for batch, qty in zip(batches, quantities, strict=False)
+				]
+			},
+		)
+		receipt.reload()
+		return receipt, batches, raw_entry
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_batch_split_between_finished_goods_traces_exactly(self):
+		raw = self.make_batch_item("TRXR")
+		receipt, batches, raw_entry = self.make_split_receipt("TRX", raw)
+		finished_good = receipt.items[0].item_code
+		receipt.submit()
+
+		for batch, qty in zip(batches, (6, 4), strict=True):
+			rows = self.get_traced_rows(finished_good, batch, "Backward")
+			self.assertEqual(
+				[
+					(row["batch_no"], row["qty"], bool(row["is_estimated"]))
+					for row in rows
+					if row["indent"] == 1
+				],
+				[(raw_entry.batch_no, qty, False)],
+			)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_secondary_item_traces_every_part_of_a_split_batch(self):
+		raw, scrap = self.make_batch_item("TRZR"), self.make_batch_item("TRZS")
+		receipt, _batches, raw_entry = self.make_split_receipt("TRZ", raw, scrap_item=scrap)
+		receipt.submit()
+		receipt.reload()
+		scrap_row = next(row for row in receipt.items if row.secondary_item_type)
+
+		rows = self.get_traced_rows(
+			scrap, get_batch_from_bundle(scrap_row.serial_and_batch_bundle), "Backward"
+		)
+		self.assertEqual(
+			[(row["batch_no"], row["qty"]) for row in rows if row["indent"] == 1], [(raw_entry.batch_no, 10)]
+		)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_split_part_can_be_split_again_while_another_part_moves(self):
+		raw = self.make_batch_item("TRVR")
+		receipt, batches, _raw_entry = self.make_split_receipt("TRV", raw, fg_quantities=(3, 3, 2, 2))
+		bundle = receipt.supplied_items[0].serial_and_batch_bundle
+		first, second = frappe.get_all(
+			"Serial and Batch Entry", filters={"parent": bundle}, pluck="name", order_by="idx"
+		)
+
+		# the part of the first finished good is split into both, and the other part moves to the third
+		set_voucher_fg_mapping(
+			"Subcontracting Receipt",
+			receipt.name,
+			{
+				first: [{"target": batches[0], "qty": 3}, {"target": batches[1], "qty": 3}],
+				second: batches[2],
+			},
+		)
+
+		self.assertEqual(
+			self.get_bundle_parts(bundle), sorted([(-3, batches[0]), (-3, batches[1]), (-4, batches[2])])
+		)
+
+		# two parts split again in one save, each taking the other's finished good
+		part_by_fg = dict(
+			frappe.get_all(
+				"Serial and Batch Entry",
+				filters={"parent": bundle},
+				fields=["fg_batch_no", "name"],
+				as_list=True,
+			)
+		)
+		set_voucher_fg_mapping(
+			"Subcontracting Receipt",
+			receipt.name,
+			{
+				part_by_fg[batches[0]]: [{"target": batches[1], "qty": 1}, {"target": batches[3], "qty": 2}],
+				part_by_fg[batches[1]]: [{"target": batches[0], "qty": 3}],
+			},
+		)
+
+		self.assertEqual(
+			self.get_bundle_parts(bundle),
+			sorted([(-1, batches[1]), (-2, batches[3]), (-3, batches[0]), (-4, batches[2])]),
+		)
+
+	def get_bundle_parts(self, bundle):
+		parts = frappe.get_all(
+			"Serial and Batch Entry", filters={"parent": bundle}, fields=["qty", "fg_batch_no"]
+		)
+		return sorted((part.qty, part.fg_batch_no) for part in parts)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_batch_split_must_add_up_and_go_into_different_finished_goods(self):
+		raw = self.make_batch_item("TRYR")
+		receipt, batches, raw_entry = self.make_split_receipt("TRY", raw)
+		parts = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": receipt.supplied_items[0].serial_and_batch_bundle},
+			fields=["name", "qty"],
+			order_by="idx",
+		)
+		self.assertEqual([part.qty for part in parts], [-6, -4])
+
+		# both parts mapped to one finished good
+		self.assertRaises(
+			frappe.ValidationError,
+			set_voucher_fg_mapping,
+			"Subcontracting Receipt",
+			receipt.name,
+			{parts[1].name: batches[0]},
+		)
+
+		# parts that do not add up to the entry
+		self.assertRaises(
+			frappe.ValidationError,
+			set_voucher_fg_mapping,
+			"Subcontracting Receipt",
+			receipt.name,
+			{raw_entry.name: [{"target": batches[0], "qty": 1}, {"target": batches[1], "qty": 1}]},
+		)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	def test_parts_of_a_split_batch_add_up_in_the_backward_trace(self):
+		raw = self.make_batch_item("TRYR")
+		finished_good = self.make_subcontracted_batch_item("TRYF", raw)
+		receipt = self.make_receipt(finished_good, raw)
+		(batch,) = self.receive_in_batches(receipt, "TRY", (10,))
+		receipt.save()
+		self.pick_supplied_batch(receipt)
+		receipt.save()
+		raw_entry = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": receipt.supplied_items[0].serial_and_batch_bundle},
+			fields=["name", "batch_no"],
+		)[0]
+		# one part is left unmapped
+		set_voucher_fg_mapping(
+			"Subcontracting Receipt",
+			receipt.name,
+			{raw_entry.name: [{"target": batch, "qty": 6}, {"target": None, "qty": 4}]},
+		)
+		receipt.reload()
+		receipt.submit()
+		self.assertCountEqual(
+			self.get_bundle_parts(receipt.supplied_items[0].serial_and_batch_bundle),
+			[(-6, batch), (-4, None)],
+		)
+
+		rows = self.get_traced_rows(finished_good, batch, "Backward")
+		self.assertEqual(
+			[(row["batch_no"], row["qty"]) for row in rows if row["indent"] == 1], [(raw_entry.batch_no, 10)]
+		)

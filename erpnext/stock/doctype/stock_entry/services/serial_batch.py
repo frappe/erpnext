@@ -519,6 +519,7 @@ def set_voucher_fg_mapping(voucher_type: str, voucher_no: str, mapping: str | di
 	}
 
 	entries_by_fg_target = defaultdict(list)
+	splits = {}
 	for entry_name, target in mapping.items():
 		row = raw_materials.get(entry_name)
 		if not row:
@@ -527,6 +528,10 @@ def set_voucher_fg_mapping(voucher_type: str, voucher_no: str, mapping: str | di
 					frappe.bold(escape_html(cstr(entry_name))), doc.name
 				)
 			)
+
+		if isinstance(target, list):
+			splits[entry_name] = target
+			continue
 
 		# a supplied material of a subcontracting receipt goes into the finished goods of its own row
 		fg_target = get_fg_target(target, fg_targets.get(row.group, ()), doc.name)
@@ -543,6 +548,8 @@ def set_voucher_fg_mapping(voucher_type: str, voucher_no: str, mapping: str | di
 
 		entries_by_fg_target[fg_target].append(entry_name)
 
+	validate_split_batches(doc, entries_by_fg_target, draft_only=not is_submitted, skip=splits)
+
 	sabe = frappe.qb.DocType("Serial and Batch Entry")
 	for (fg_field, fg_value), entry_names in entries_by_fg_target.items():
 		query = (
@@ -558,6 +565,17 @@ def set_voucher_fg_mapping(voucher_type: str, voucher_no: str, mapping: str | di
 			)
 
 		query.run()
+
+	# split after the other entries are remapped, as saving a bundle checks the parts against them
+	parts_by_bundle = defaultdict(dict)
+	for entry_name, target in splits.items():
+		row = raw_materials[entry_name]
+		parts_by_bundle[row.parent][entry_name] = get_split_parts(
+			doc, row, target, fg_targets.get(row.group, ()), is_submitted
+		)
+
+	for bundle_name, parts_by_entry in parts_by_bundle.items():
+		split_bundle_entries(bundle_name, parts_by_entry)
 
 
 def set_fg_mapping_on_submit(doc):
@@ -603,12 +621,18 @@ def set_fg_mapping_on_submit(doc):
 
 		per_fg = -(-len(rows) // len(fg_targets))
 		mapped_count = defaultdict(int)
+		mapped_batches = set()
 		for row in rows:
 			if row.fg_target:
 				mapped_count[row.fg_target] += 1
+				if not row.serial_no:
+					mapped_batches.add((row.parent, row.batch_no))
 
 		for row in rows:
-			if row.fg_target or (len(fg_targets) > 1 and not row.serial_no):
+			# A split can have one blank part. Do not duplicate its sibling's target.
+			if row.fg_target or (
+				not row.serial_no and (len(fg_targets) > 1 or (row.parent, row.batch_no) in mapped_batches)
+			):
 				continue
 
 			target = next((t for t in fg_targets if mapped_count[t] < per_fg), None)
@@ -647,6 +671,86 @@ def get_fg_target(target, fg_targets, stock_entry):
 		)
 
 	return matches[0]
+
+
+def validate_split_batches(doc, entries_by_fg_target, draft_only, skip=()):
+	"""Each part of a batch split between finished goods must go into a different finished good.
+
+	Entries in skip are split again, and the bundle checks their parts when it is saved.
+	"""
+	new_targets = {name: target for target, names in entries_by_fg_target.items() for name in names}
+	seen = set()
+	for row in get_voucher_raw_materials(doc, draft_only=draft_only):
+		if row.serial_no or not row.batch_no or row.name in skip:
+			continue
+
+		target = new_targets.get(row.name) or get_entry_target(row)
+		key = (row.parent, row.batch_no, target if target[1] else None)
+		if key in seen:
+			frappe.throw(
+				_("Batch {0} is split between finished goods, so map each part to a different one").format(
+					frappe.bold(row.batch_no)
+				)
+			)
+
+		seen.add(key)
+
+
+def get_entry_target(row):
+	return ("fg_serial_no", row.fg_serial_no) if row.fg_serial_no else ("fg_batch_no", row.fg_batch_no)
+
+
+def get_split_parts(doc, row, splits, fg_targets, is_submitted):
+	"""(fg target, qty) of each part a draft batch entry is split into, one part per finished good.
+
+	splits: [{"target": target as in set_voucher_fg_mapping, "qty": qty}]
+	"""
+	if is_submitted or row.serial_no or not row.batch_no:
+		frappe.throw(_("Only a batch of a draft entry can be split between finished goods"))
+
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	splits = [
+		(get_fg_target(split.get("target"), fg_targets, doc.name), flt(split.get("qty"), precision))
+		for split in splits
+	]
+	if any(qty <= 0 for _target, qty in splits) or flt(sum(qty for _target, qty in splits), precision) != flt(
+		abs(row.qty), precision
+	):
+		frappe.throw(
+			_("The split quantities of batch {0} must add up to {1}").format(
+				frappe.bold(row.batch_no), abs(flt(row.qty))
+			)
+		)
+
+	return splits
+
+
+def split_bundle_entries(bundle_name, parts_by_entry):
+	"""Replace each split batch entry of the bundle with one entry per part, and save the bundle once."""
+	bundle = frappe.get_doc("Serial and Batch Bundle", bundle_name)
+	entries = []
+	for entry in list(bundle.entries):
+		entries.append(entry)
+		sign = -1 if flt(entry.qty) < 0 else 1
+		for idx, ((fg_field, fg_value), qty) in enumerate(parts_by_entry.get(entry.name, ())):
+			part = entry if idx == 0 else bundle.append("entries", {"batch_no": entry.batch_no})
+			if idx:
+				entries.append(part)
+			part.update(
+				{
+					"warehouse": entry.warehouse,
+					"qty": sign * qty,
+					"fg_serial_no": fg_value if fg_field == "fg_serial_no" else None,
+					"fg_batch_no": fg_value if fg_field == "fg_batch_no" else None,
+				}
+			)
+
+	# parts follow the entry they were split from: entries are valued in order
+	bundle.entries = entries
+	for idx, entry in enumerate(entries, 1):
+		entry.idx = idx
+
+	bundle.save()
 
 
 def get_fg_targets_by_group(fg_values):
@@ -774,6 +878,7 @@ def get_raw_material_entries(stock_entry, draft_only=False, for_update=False):
 		.on(sabb.name == sabe.parent)
 		.select(
 			sabe.name,
+			sabe.parent,
 			sed.item_code,
 			sed.item_name,
 			sabe.serial_no,
