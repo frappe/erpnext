@@ -6,7 +6,7 @@ frappe.ui.form.on("Sales Order", {
 		erpnext.proforma.toggle_tab(frm, false);
 		if (frm.doc.docstatus === 0 || !frm.doc.__onload?.enable_proforma_invoice) return;
 
-		if (frm.doc.docstatus === 1) {
+		if (frm.doc.docstatus === 1 && erpnext.proforma.can_create()) {
 			// Defer so the button lands after the standard Create options, not before them.
 			setTimeout(() => {
 				frm.add_custom_button(
@@ -16,13 +16,20 @@ frappe.ui.form.on("Sales Order", {
 				);
 			}, 0);
 		}
-		erpnext.proforma.render_list(frm);
+		if (frappe.model.can_read("Proforma Invoice")) {
+			erpnext.proforma.render_list(frm);
+		}
 	},
 });
 
 frappe.provide("erpnext.proforma");
 
 Object.assign(erpnext.proforma, {
+	can_create() {
+		// Proforma Invoice is an in_create doctype, so it is never in boot.user.can_create.
+		return frappe.boot.user.in_create.includes("Proforma Invoice");
+	},
+
 	toggle_tab(frm, show) {
 		// Toggle the Tab Break itself: set_df_property refreshes the field control but not the
 		// tab link, so drive the Tab object directly to actually show/hide the tab.
@@ -321,7 +328,7 @@ Object.assign(erpnext.proforma, {
 			],
 		});
 		list.refresh();
-		if (frm.doc.docstatus !== 1) return;
+		if (frm.doc.docstatus !== 1 || !this.can_create()) return;
 
 		frappe.ui
 			.button({
