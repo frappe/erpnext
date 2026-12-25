@@ -1707,6 +1707,10 @@ class TestDepreciationMethods(AssetSetup):
 		)
 
 		self.assertEqual(asset.status, "Draft")
+		self.assertEqual(
+			frappe.db.get_value("Asset Finance Book", asset.finance_books[0].name, "rate_of_depreciation"),
+			66.67,
+		)
 
 		expected_schedules = [
 			["2030-12-31", 66670.0, 66670.0],
@@ -1814,7 +1818,10 @@ class TestDepreciationMethods(AssetSetup):
 			frequency_of_depreciation=12,
 		)
 
-		self.assertEqual(asset.finance_books[0].rate_of_depreciation, 50.0)
+		self.assertEqual(
+			frappe.db.get_value("Asset Finance Book", asset.finance_books[0].name, "rate_of_depreciation"),
+			50.0,
+		)
 
 		expected_schedules = [
 			["2030-12-31", 50000.0, 50000.0],
