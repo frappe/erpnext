@@ -276,8 +276,8 @@ class TestMasterProductionSchedule(ERPNextTestSuite):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 
-		rm_a = make_item("_Test MPS Supplier Lead RM A", {"is_stock_item": 1, "lead_time_days": 4}).name
-		rm_b = make_item("_Test MPS Supplier Lead RM B", {"is_stock_item": 1, "lead_time_days": 9}).name
+		rm_a = make_item("_Test MPS Supplier Lead RM A", {"is_stock_item": 1}).name
+		rm_b = make_item("_Test MPS Supplier Lead RM B", {"is_stock_item": 1}).name
 		fg_item = make_item("_Test MPS Supplier Lead FG", {"is_stock_item": 1}).name
 		make_bom(item=fg_item, raw_materials=[rm_a, rm_b])
 		make_lead_time(
@@ -286,6 +286,7 @@ class TestMasterProductionSchedule(ERPNextTestSuite):
 				{"supplier": "_Test Supplier", "purchase_time": 20, "buffer_time": 1, "is_default": 1}
 			],
 		)
+		make_lead_time(rm_b, purchase_time=9)
 
 		order = make_sales_order(item_code=fg_item, qty=1)
 		mps = make_mps(to_date=add_days(today(), 30), sales_orders=[order.name])

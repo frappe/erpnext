@@ -127,7 +127,6 @@ class Item(Document):
 		item_group: DF.Link
 		item_name: DF.Data | None
 		last_purchase_rate: DF.Float
-		lead_time_days: DF.Int
 		max_discount: DF.Float
 		min_order_qty: DF.Float
 		naming_series: DF.Literal["STO-ITEM-.YYYY.-"]

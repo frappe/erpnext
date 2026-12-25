@@ -40,6 +40,7 @@ from erpnext.setup.doctype.brand.brand import get_brand_defaults
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.item.item import get_item_defaults, get_uom_conv_factor
+from erpnext.stock.doctype.item_lead_time.item_lead_time import get_item_purchase_lead_days
 from erpnext.stock.doctype.item_manufacturer.item_manufacturer import _get_item_manufacturer_part_no
 from erpnext.stock.doctype.price_list.price_list import get_price_list_details
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
@@ -56,6 +57,12 @@ purchase_doctypes = [
 ]
 
 NOT_APPLICABLE_TAX = "N/A"
+PURCHASE_LEAD_TIME_DOCTYPES = (
+	"Material Request",
+	"Purchase Order",
+	"Request for Quotation",
+	"Subcontracting Order",
+)
 
 # For each transaction, the child-row link field(s) that point to the source
 # document item, mapped to that source item doctype. When "maintain same rate" is
@@ -223,8 +230,9 @@ def _get_item_details(
 	):
 		update_stock(ctx, out, doc, has_locked_rate=bool(source_row))
 
-	if ctx.transaction_date and item.lead_time_days:
-		out.schedule_date = out.lead_time_date = add_days(ctx.transaction_date, item.lead_time_days)
+	if ctx.transaction_date and ctx.doctype in PURCHASE_LEAD_TIME_DOCTYPES:
+		if lead_time_days := get_item_purchase_lead_days(item.name, ctx.supplier):
+			out.schedule_date = out.lead_time_date = add_days(ctx.transaction_date, lead_time_days)
 
 	if ctx.is_subcontracted:
 		out.bom = ctx.bom or get_default_bom(ctx.item_code)

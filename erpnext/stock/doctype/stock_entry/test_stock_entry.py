@@ -4356,9 +4356,13 @@ class TestStockEntry(ERPNextTestSuite):
 
 		item_doc = make_item(
 			"Test Auto Reorder Item - 002",
-			properties={"stock_uom": "Kg", "purchase_uom": "Nos", "is_stock_item": 1, "lead_time_days": 2},
+			properties={"stock_uom": "Kg", "purchase_uom": "Nos", "is_stock_item": 1},
 			uoms=[{"uom": "Nos", "conversion_factor": 5}],
 		)
+		if not frappe.db.exists("Item Lead Time", {"item_code": item_doc.name}):
+			frappe.get_doc(
+				{"doctype": "Item Lead Time", "item_code": item_doc.name, "purchase_time": 2}
+			).insert()
 
 		if not frappe.db.exists("Item Reorder", {"parent": item_doc.name}):
 			item_doc.append(
