@@ -1249,6 +1249,27 @@ class TestInventoryDimension(ERPNextTestSuite):
 		reconciliation.items[0].store = create_store("Reconciliation Store")
 		self.assertRaisesRegex(frappe.ValidationError, "to count as 0", reconciliation.insert)
 
+	def test_standard_cost_zero_count_with_a_dimension_of_another_doctype(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+		from erpnext.stock.utils import get_stock_balance
+
+		item_code = make_item(properties={"valuation_method": "Standard Cost"}).name
+		create_stock_reconciliation(
+			item_code=item_code, qty=8, rate=100, posting_date=add_days(nowdate(), -1)
+		)
+		# the rows of a Stock Reconciliation have a standard field with the same name
+		create_inventory_dimension(
+			reference_document="Item Group",
+			dimension_name="Item Group",
+			apply_to_all_doctypes=0,
+			document_type="Stock Entry Detail",
+			istable=1,
+		)
+		create_stock_reconciliation(item_code=item_code, qty=0, rate=120)
+		self.assertEqual(get_stock_balance(item_code, "_Test Warehouse - _TC"), 0)
+
 	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
