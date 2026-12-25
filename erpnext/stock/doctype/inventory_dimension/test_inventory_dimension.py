@@ -1306,6 +1306,29 @@ class TestInventoryDimension(ERPNextTestSuite):
 		create_stock_reconciliation(item_code=item_code, qty=0, rate=120)
 		self.assertEqual(get_stock_balance(item_code, "_Test Warehouse - _TC"), 0)
 
+	def test_count_with_a_dimension_before_a_row_without_one(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+		from erpnext.stock.utils import get_stock_balance
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		item_code = make_item().name
+		make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=8, rate=100)
+		reconciliation = create_stock_reconciliation(item_code=item_code, qty=9, rate=100, do_not_save=True)
+		reconciliation.items[0].store = create_store("Reconciliation Store")
+		reconciliation.append(
+			"items",
+			{"item_code": item_code, "warehouse": "_Test Warehouse - _TC", "qty": 3, "valuation_rate": 100},
+		)
+		reconciliation.submit()
+		self.assertEqual(get_stock_balance(item_code, "_Test Warehouse - _TC"), 12)
+
+		reconciliation.cancel()
+		self.assertEqual(get_stock_balance(item_code, "_Test Warehouse - _TC"), 8)
+
 	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
