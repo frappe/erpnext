@@ -678,6 +678,40 @@ class TestInventoryDimension(ERPNextTestSuite):
 			self.assertEqual({entry.reco_cost_center or None for entry in entries}, {expected})
 			self.assertEqual(entries[-1].qty_after_transaction, 8)
 
+	def test_recreated_ledger_of_a_count_without_the_dimension_of_the_parent(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		dimension = create_inventory_dimension(
+			reference_document="Cost Center", dimension_name="Reco Cost Center", apply_to_all_doctypes=1
+		)
+		item_code = make_item().name
+		make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=5, rate=100)
+
+		# set in the database only, so that the rollback keeps it out of other tests
+		dimension.db_set("fetch_from_parent", "Cost Center")
+		frappe.local.request_cache.clear()
+		reconciliation = create_stock_reconciliation(
+			item_code=item_code, qty=8, rate=100, cost_center="_Test Cost Center - _TC"
+		)
+		# as the repost leaves it once the receipt is cancelled
+		reconciliation.items[0].db_set("current_qty", 0)
+
+		frappe.get_doc(
+			{
+				"doctype": "Repost Item Valuation",
+				"based_on": "Transaction",
+				"voucher_type": reconciliation.doctype,
+				"voucher_no": reconciliation.name,
+				"recreate_stock_ledgers": 1,
+			}
+		).recreate_stock_ledger_entries()
+
+		entry = get_voucher_sl_entries(reconciliation.name, ["reco_cost_center", "qty_after_transaction"])[-1]
+		self.assertFalse(entry.reco_cost_center)
+		self.assertEqual(entry.qty_after_transaction, 8)
+
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
 		module = "erpnext.stock.doctype.inventory_dimension.inventory_dimension"
