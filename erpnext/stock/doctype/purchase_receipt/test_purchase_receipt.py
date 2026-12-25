@@ -3220,7 +3220,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		expected_gle = [
 			["Stock In Hand - TCP1", 250.0, 0.0],
-			["Cost of Goods Sold - TCP1", 22.5, 0.0],
+			["Stock Adjustment - TCP1", 22.5, 0.0],
 			["_Test Account Stock In Hand - TCP1", 0.0, 250.0],
 			["_Test Account Shipping Charges - TCP1", 0.0, 22.5],
 		]
@@ -4859,7 +4859,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertFalse(
 			frappe.db.exists(
 				"GL Entry",
-				{"voucher_no": pr.name, "account": "Cost of Goods Sold - TCP1", "is_cancelled": 0},
+				{"voucher_no": pr.name, "account": "Stock Adjustment - TCP1", "is_cancelled": 0},
 			)
 		)
 
@@ -5028,7 +5028,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			booked[entry.account] += flt(entry.debit) - flt(entry.credit)
 
 		self.assertEqual(flt(sum(booked.values()), 2), 0)
-		self.assertNotIn("Cost of Goods Sold - TCP1", booked)
+		self.assertNotIn("Stock Adjustment - TCP1", booked)
 
 	def test_return_of_a_fully_rejected_receipt(self):
 		"""A receipt that rejected every unit can be sent back."""
@@ -5198,11 +5198,32 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 				"GL Entry",
 				{
 					"voucher_no": partial_return.name,
-					"account": "Cost of Goods Sold - TCP1",
+					"account": ["in", ["Cost of Goods Sold - TCP1", "Stock Adjustment - TCP1"]],
 					"is_cancelled": 0,
 				},
 			)
 		)
+
+	def test_return_at_a_lower_rate_books_the_loss_to_stock_adjustment(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+
+		pr = make_purchase_receipt(
+			company="_Test Company with perpetual inventory",
+			warehouse="Stores - TCP1",
+			supplier_warehouse="Work In Progress - TCP1",
+			qty=10,
+			rate=100,
+		)
+		pr_return = make_purchase_return(pr.name)
+		pr_return.items[0].update({"qty": -5, "received_qty": -5, "rate": 80})
+		pr_return.submit()
+
+		loss = frappe.db.get_value(
+			"GL Entry",
+			{"voucher_no": pr_return.name, "account": "Stock Adjustment - TCP1", "is_cancelled": 0},
+			"debit",
+		)
+		self.assertEqual(loss, 100)
 
 	def test_return_of_a_fully_rejected_batch_receipt(self):
 		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
@@ -11230,7 +11251,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			{
 				"Stock In Hand - TCP1": (0, 1000),
 				"Stock Received But Not Billed - TCP1": (1200, 0),
-				"Cost of Goods Sold - TCP1": (0, 200),
+				"Stock Adjustment - TCP1": (0, 200),
 			},
 		)
 
@@ -11275,7 +11296,11 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(stock_value_difference, -300)
 		self.assertFalse(
 			frappe.db.exists(
-				"GL Entry", {"voucher_no": purchase_return.name, "account": "Cost of Goods Sold - TCP1"}
+				"GL Entry",
+				{
+					"voucher_no": purchase_return.name,
+					"account": ["in", ["Cost of Goods Sold - TCP1", "Stock Adjustment - TCP1"]],
+				},
 			)
 		)
 
@@ -11359,7 +11384,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertFalse(
 			frappe.db.exists(
 				"GL Entry",
-				{"voucher_no": pr.name, "account": "Cost of Goods Sold - TCP1", "is_cancelled": 0},
+				{"voucher_no": pr.name, "account": "Stock Adjustment - TCP1", "is_cancelled": 0},
 			)
 		)
 

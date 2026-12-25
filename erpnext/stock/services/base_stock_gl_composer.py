@@ -6,7 +6,6 @@ from frappe import _
 from frappe.utils import cint, flt
 
 from erpnext.accounts.default_accounts import (
-	COST_OF_GOODS_SOLD,
 	EXPENSES_ADDED_TO_STOCK,
 	EXPENSES_ADDED_TO_STOCK_CONTRA,
 	get_default_account,
@@ -114,11 +113,13 @@ class BaseStockGLComposer(BaseGLComposer):
 					_inv_dict = doc.get_inventory_account_dict(item_row, inventory_account_map)
 					warehouse_asset_account = _inv_dict.get("account") if _inv_dict else None
 
-				expense_account = get_default_account(doc.company, COST_OF_GOODS_SOLD)
+				from erpnext.stock.utils import get_stock_difference_account
+
+				expense_account = get_stock_difference_account(doc.company)
 				if not expense_account:
 					frappe.throw(
 						_(
-							"Please set default cost of goods sold account in company {0} for booking rounding gain and loss during stock transfer"
+							"Please set Stock Adjustment Account in company {0} for booking rounding gain and loss during stock transfer"
 						).format(frappe.bold(doc.company))
 					)
 
