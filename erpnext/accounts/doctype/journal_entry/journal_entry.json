@@ -331,6 +331,7 @@
    "fieldname": "inter_company_journal_entry_reference",
    "fieldtype": "Link",
    "label": "Inter Company Journal Entry Reference",
+   "no_copy": 1,
    "options": "Journal Entry",
    "read_only": 1,
    "search_index": 1
@@ -685,7 +686,7 @@
    "table_fieldname": "payment_entries"
   }
  ],
- "modified": "2026-12-18 15:27:02.419376",
+ "modified": "2026-12-20 16:40:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Journal Entry",
