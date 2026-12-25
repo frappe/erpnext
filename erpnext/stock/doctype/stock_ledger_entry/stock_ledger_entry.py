@@ -202,7 +202,7 @@ class StockLedgerEntry(Document):
 			.run()
 		)
 
-		return flt(qty[0][0], cint(frappe.db.get_default("float_precision")) or 2)
+		return flt(qty[0][0], self.precision("actual_qty"))
 
 	def validate_future_dimension_balance_after_voucher(self):
 		if self.actual_qty >= 0 or (self.is_cancelled and self.is_repost_entry):
