@@ -2897,6 +2897,8 @@ def create_gain_loss_journal(
 		journal_account.update(dimensions)
 	journal_entry.append("accounts", journal_account)
 
+	# system-generated entry: do not check the user's Journal Entry permissions
+	journal_entry.flags.ignore_permissions = True
 	journal_entry.save()
 	journal_entry.submit()
 	return journal_entry.name
