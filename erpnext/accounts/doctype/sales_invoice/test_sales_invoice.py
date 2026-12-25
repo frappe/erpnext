@@ -2811,10 +2811,22 @@ class TestSalesInvoice(ERPNextTestSuite):
 			debit_to="Debtors - _TC",
 			currency="USD",
 			conversion_rate=50,
-			do_not_submit=True,
+			do_not_save=True,
 		)
 
-		self.assertRaises(InvalidAccountCurrency, si4.submit)
+		self.assertRaises(InvalidAccountCurrency, si4.insert)
+
+		with self.change_settings(
+			"Accounts Settings", {"allow_multi_currency_invoices_against_single_party_account": 1}
+		):
+			si4 = create_sales_invoice(
+				customer="_Test Customer USD",
+				debit_to="Debtors - _TC",
+				currency="USD",
+				conversion_rate=50,
+				do_not_submit=True,
+			)
+			self.assertRaises(InvalidAccountCurrency, si4.submit)
 
 		# Party Account currency must be in USD, force customer currency as there is no GLE
 
@@ -2824,10 +2836,10 @@ class TestSalesInvoice(ERPNextTestSuite):
 			debit_to="Debtors - _TC",
 			currency="USD",
 			conversion_rate=50,
-			do_not_submit=True,
+			do_not_save=True,
 		)
 
-		self.assertRaises(InvalidAccountCurrency, si5.submit)
+		self.assertRaises(InvalidAccountCurrency, si5.insert)
 
 	def test_create_so_with_margin(self):
 		si = create_sales_invoice(item_code="_Test Item", qty=1, do_not_submit=True)
