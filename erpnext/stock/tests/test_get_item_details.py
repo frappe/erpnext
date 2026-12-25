@@ -836,6 +836,197 @@ class TestGetItemDetail(ERPNextTestSuite):
 		pr_doc["represents_company"] = po.company
 		self.assertIsNone(get_rate_locked_source_row(ctx.copy(), pr_doc))
 
+	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 0})
+	def test_mapped_row_keeps_source_rate_the_user_cannot_write(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		user = self.make_user_without_rate_access("Delivery Note Item")
+		first_so = make_sales_order(price_list_rate=2000, discount_percentage=10)
+		second_so = make_sales_order(price_list_rate=2000, discount_percentage=10)
+
+		with as_user(user):
+			dn = make_delivery_note(first_so.name).insert()
+			dn = make_delivery_note(second_so.name, target_doc=dn).save()
+
+		self.assertEqual([row.rate for row in dn.items], [1800, 1800])
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 0})
+	def test_mapped_row_keeps_the_rate_of_the_document_it_was_mapped_from(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_invoice
+
+		user = self.make_user_without_rate_access("Sales Invoice Item")
+		dns = []
+		for _ in range(2):
+			dn = make_delivery_note(make_sales_order(rate=1800).name)
+			dn.items[0].rate = 1700
+			dns.append(dn.insert().submit())
+
+		with as_user(user):
+			si = make_sales_invoice(dns[0].name).insert()
+			si = make_sales_invoice(dns[1].name, target_doc=si).save()
+
+		self.assertEqual([row.rate for row in si.items], [1700, 1700])
+
+	def test_return_row_keeps_source_rate_the_user_cannot_write(self):
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		user = self.make_user_without_rate_access("Delivery Note Item")
+		dn = create_delivery_note(rate=1800)
+
+		with as_user(user):
+			return_dn = make_sales_return(dn.name).insert()
+			return_dn.process_item_selection(item_idx=1)
+
+		self.assertEqual(return_dn.items[0].rate, 1800)
+
+	def test_return_row_in_another_uom_converts_the_source_rate(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.get_item_details import get_rate_locked_source_row
+
+		user = self.make_user_without_rate_access("Delivery Note Item")
+		item = make_item(properties={"is_stock_item": 0, "uoms": [{"uom": "Box", "conversion_factor": 12}]})
+		dn = create_delivery_note(item_code=item.name, qty=1, rate=2400, do_not_save=True)
+		dn.items[0].update({"uom": "Box", "conversion_factor": 12})
+		dn.submit()
+		ctx = frappe._dict(
+			doctype="Delivery Note",
+			item_code=item.name,
+			is_return=1,
+			dn_detail=dn.items[0].name,
+			uom="Nos",
+			conversion_factor=1,
+		)
+		return_doc = {"doctype": "Delivery Note", "is_return": 1, "return_against": dn.name}
+
+		with as_user(user):
+			self.assertEqual(get_rate_locked_source_row(ctx, return_doc).rate, 200)
+
+			ctx.update({"uom": "Box", "conversion_factor": 10})
+			self.assertEqual(get_rate_locked_source_row(ctx, return_doc).rate, 2000)
+
+			return_doc["return_against"] = None
+			self.assertIsNone(get_rate_locked_source_row(ctx, return_doc))
+
+	def test_receipt_in_another_uom_converts_the_invoice_rate(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.get_item_details import get_rate_locked_source_row
+
+		user = self.make_user_without_rate_access("Purchase Receipt Item")
+		item = make_item(properties={"is_stock_item": 1, "uoms": [{"uom": "Box", "conversion_factor": 12}]})
+		pi = make_purchase_invoice(item_code=item.name, qty=1, rate=2400, do_not_save=True)
+		pi.items[0].update({"uom": "Box", "conversion_factor": 12})
+		pi.submit()
+		ctx = frappe._dict(
+			doctype="Purchase Receipt", item_code=item.name, purchase_invoice_item=pi.items[0].name
+		)
+
+		for same_rate in (0, 1):
+			with self.change_settings("Buying Settings", {"maintain_same_rate": same_rate}), as_user(user):
+				ctx.update({"uom": "Nos", "conversion_factor": 1})
+				self.assertEqual(get_rate_locked_source_row(ctx, {"doctype": "Purchase Receipt"}).rate, 200)
+
+				ctx.update({"uom": "Box", "conversion_factor": 10})
+				self.assertEqual(get_rate_locked_source_row(ctx, {"doctype": "Purchase Receipt"}).rate, 2400)
+
+				changed_item = frappe._dict(ctx, item_code="_Test Item")
+				self.assertIsNone(get_rate_locked_source_row(changed_item, {"doctype": "Purchase Receipt"}))
+
+	def test_maintain_same_rate_takes_the_order_rate_before_the_invoice_rate(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+		from erpnext.stock.get_item_details import get_rate_locked_source_row
+
+		user = self.make_user_without_rate_access("Purchase Receipt Item")
+		pi = make_purchase_invoice(rate=1600)
+		po = create_purchase_order(rate=2000)
+		pr = {"doctype": "Purchase Receipt"}
+		ctx = frappe._dict(pr, item_code="_Test Item", purchase_invoice_item=pi.items[0].name)
+
+		with self.change_settings("Buying Settings", {"maintain_same_rate": 1}):
+			# only a user who cannot write the rate needs the invoice rate
+			self.assertIsNone(get_rate_locked_source_row(ctx, pr))
+			with as_user(user):
+				invoice_row = get_rate_locked_source_row(ctx, pr)
+			self.assertEqual(invoice_row.rate, 1600)
+			self.assertFalse(invoice_row.skip_pricing_rules)
+
+			ctx.purchase_order_item = po.items[0].name
+			with as_user(user):
+				self.assertEqual(get_rate_locked_source_row(ctx, pr).rate, 2000)
+
+		with self.change_settings("Buying Settings", {"maintain_same_rate": 0}), as_user(user):
+			self.assertEqual(get_rate_locked_source_row(ctx, pr).rate, 1600)
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 0})
+	def test_order_in_another_currency_converts_the_quotation_rate(self):
+		from erpnext.selling.doctype.quotation.test_quotation import make_quotation
+		from erpnext.stock.get_item_details import get_rate_locked_source_row
+
+		user = self.make_user_without_rate_access("Sales Order Item")
+		quotation = make_quotation(rate=20, currency="USD", do_not_save=True)
+		quotation.conversion_rate = 80
+		quotation.submit()
+		ctx = frappe._dict(
+			doctype="Sales Order",
+			item_code=quotation.items[0].item_code,
+			company=quotation.company,
+			quotation_item=quotation.items[0].name,
+			prevdoc_docname=quotation.name,
+			currency="INR",
+			conversion_rate=1,
+		)
+		order = {"doctype": "Sales Order", "customer": quotation.party_name}
+
+		with as_user(user):
+			self.assertEqual(get_rate_locked_source_row(ctx, order).rate, 1600)
+
+			ctx.update({"currency": "EUR", "conversion_rate": 0})
+			with self.assertRaises(frappe.ValidationError):
+				get_rate_locked_source_row(ctx, order)
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 0})
+	def test_only_the_submitted_quotation_of_the_row_sets_the_rate(self):
+		from erpnext.selling.doctype.quotation.test_quotation import make_quotation
+		from erpnext.stock.get_item_details import get_rate_locked_source_row
+
+		user = self.make_user_without_rate_access("Sales Order Item")
+		quotation = make_quotation(rate=20, do_not_submit=True)
+		ctx = frappe._dict(
+			doctype="Sales Order",
+			item_code=quotation.items[0].item_code,
+			quotation_item=quotation.items[0].name,
+			prevdoc_docname=quotation.name,
+		)
+		order = {"doctype": "Sales Order", "customer": quotation.party_name}
+
+		with as_user(user):
+			self.assertIsNone(get_rate_locked_source_row(ctx, order))
+
+		quotation.submit()
+		with as_user(user):
+			self.assertEqual(get_rate_locked_source_row(ctx, order).rate, 20)
+
+			self.assertIsNone(get_rate_locked_source_row(ctx, {**order, "customer": "_Test Customer 1"}))
+
+			ctx.prevdoc_docname = None
+			self.assertIsNone(get_rate_locked_source_row(ctx, order))
+
+	def make_user_without_rate_access(self, item_doctype):
+		from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+		for fieldname in ("price_list_rate", "discount_percentage", "discount_amount", "rate"):
+			make_property_setter(item_doctype, fieldname, "permlevel", 1, "Int")
+		self.addCleanup(frappe.clear_cache, doctype=item_doctype)
+		return make_fenced_user(
+			"_test_rate_permlevel_user@example.com", ["Stock User", "Sales User", "Accounts User"]
+		)
+
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 1})
 	def test_delivery_note_to_sales_invoice_keeps_item_rates(self):
 		from erpnext.stock.doctype.delivery_note.mapper import make_sales_invoice
