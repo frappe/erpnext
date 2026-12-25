@@ -164,8 +164,12 @@ class StockReconciliation(StockController):
 				str(row.idx)
 				for row in rows
 				if counted_stock[row.idx] & stock_with_dimension
-				# a batch row changes the qty of the dimension it has
-				and not (row.batch_no and row.get(dimension.source_fieldname))
+				# a row of one batch changes the qty of the dimension it has
+				and not (
+					row.batch_no
+					and row.get(dimension.source_fieldname)
+					and counted_stock[row.idx] == {(row.item_code, row.warehouse, row.batch_no)}
+				)
 			]
 			if refused:
 				frappe.throw(
@@ -178,7 +182,7 @@ class StockReconciliation(StockController):
 	def get_counted_stock(self, rows) -> dict[int, set[tuple[str, str, str | None]]]:
 		"""Return the (item, warehouse, batch) each row counts, by row index.
 		The batch is None for a row that selects no batch."""
-		bundles = [row.current_serial_and_batch_bundle for row in rows if not row.batch_no]
+		bundles = [row.current_serial_and_batch_bundle for row in rows]
 		bundle_batches = defaultdict(set)
 		for entry in frappe.get_all(
 			"Serial and Batch Entry",
@@ -189,10 +193,13 @@ class StockReconciliation(StockController):
 
 		counted_stock = {}
 		for row in rows:
-			batches = bundle_batches.get(row.current_serial_and_batch_bundle) or {None}
-			if row.batch_no:
-				batches = {row.batch_no}
-			counted_stock[row.idx] = {(row.item_code, row.warehouse, batch_no) for batch_no in batches}
+			batches = bundle_batches[row.current_serial_and_batch_bundle]
+			# otherwise the batch is a leftover that the entries do not use
+			if row.use_serial_batch_fields and row.batch_no:
+				batches = batches | {row.batch_no}
+			counted_stock[row.idx] = {
+				(row.item_code, row.warehouse, batch_no) for batch_no in batches or {None}
+			}
 
 		return counted_stock
 
