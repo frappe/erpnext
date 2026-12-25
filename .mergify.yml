@@ -1,6 +1,6 @@
 shared:
   pr_checks: &pr_checks
-    - base~=^(develop|version-15-hotfix|version-16-hotfix)$
+    - base~=^(develop|version-14-hotfix|version-15-hotfix|version-16-hotfix)$
     - label!=dont-merge
     - check-success=@github-actions/linters
     # Same types as commitlint.config.js; rechecked on every title edit
@@ -14,7 +14,10 @@ shared:
             - check-success=@github-actions/Python Unit Tests (1)
             - check-success=@github-actions/Python Unit Tests (2)
             - check-success=@github-actions/Python Unit Tests (3)
-            - check-success=@github-actions/Python Unit Tests (4)
+            - or:
+                - check-success=@github-actions/Python Unit Tests (4)
+                # v14 runs only three test jobs
+                - base=version-14-hotfix
         # Only the translation template changed: the test workflows skip it via paths-ignore
         - -files~=^(?!erpnext/locale/main\.pot$)
 
