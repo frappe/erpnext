@@ -1925,11 +1925,11 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 		self.assertEqual(stock_value_difference, 1500.00 * -1)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_negative_stock_for_batch": 1})
 	def test_batches_whose_stock_adds_up_to_zero_are_refused(self):
 		from erpnext.stock.doctype.serial_and_batch_bundle.services.batch_stock import BatchNegativeStockError
 		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
 
-		frappe.db.set_single_value("Stock Settings", "allow_negative_stock_for_batch", 1)
 		warehouse = "_Test Warehouse - _TC"
 		item_code = self.make_item(
 			properties={
