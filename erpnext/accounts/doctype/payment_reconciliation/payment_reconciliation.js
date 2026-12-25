@@ -114,7 +114,6 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 
 		this.frm.trigger("set_query_for_dimension_filters");
 		this.update_totals();
-		this.bind_totals_on_row_select();
 
 		// check for any running reconciliation jobs
 		if (this.frm.doc.receivable_payable_account) {
@@ -258,12 +257,12 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 		});
 	}
 
-	bind_totals_on_row_select() {
-		["invoices", "payments"].forEach((fieldname) => {
-			this.frm.fields_dict[fieldname].grid.wrapper
-				.off("click.pr_totals")
-				.on("click.pr_totals", ".grid-row-check", () => this.update_totals());
-		});
+	invoices_selection_change() {
+		this.update_totals();
+	}
+
+	payments_selection_change() {
+		this.update_totals();
 	}
 
 	get_unreconciled_entries() {
