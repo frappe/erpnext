@@ -50,7 +50,8 @@ class SubcontractingReceiptGLComposer(BaseStockGLComposer):
 			)
 
 		received_qty_ratios = doc.get_received_qty_ratios_for_return(doc.get_rejected_return_rows())
-		invoice_differences = doc.get_invoice_differences()
+		invoice_differences = doc.get_invoice_differences() or doc.get_returned_invoice_differences()
+		co_product_share = doc.get_returned_allocated_per() if doc.is_return and invoice_differences else {}
 		stock_value_diffs = self._get_stock_value_differences()
 		for item in doc.items:
 			if flt(item.rate) and flt(item.qty):
@@ -79,9 +80,9 @@ class SubcontractingReceiptGLComposer(BaseStockGLComposer):
 						service_qty = doc.get_qty_for_costing(item)
 
 					# the service's difference with its Purchase Invoice moves from the service account into stock
+					invoice_difference = flt(invoice_differences.get(item.name))
 					service_cost = flt(
-						flt(item.service_cost_per_qty) * service_qty
-						+ flt(invoice_differences.get(item.name)),
+						flt(item.service_cost_per_qty) * service_qty + invoice_difference,
 						item.precision("amount"),
 					)
 
@@ -112,7 +113,13 @@ class SubcontractingReceiptGLComposer(BaseStockGLComposer):
 						item=item,
 					)
 
-					if divisional_loss := flt(item.amount - stock_value_diff, item.precision("amount")):
+					receipt_amount = flt(item.amount)
+					if doc.is_return:
+						# the amount leaves out the invoice difference, and the co-products hold their share of it
+						receipt_amount += (
+							invoice_difference * (100 - flt(co_product_share.get(item.name))) / 100
+						)
+					if divisional_loss := flt(receipt_amount - stock_value_diff, item.precision("amount")):
 						loss_account = get_default_account(doc.company, STOCK_ADJUSTMENT)
 
 						# the receipt amount the ledger did not take into stock is a loss
