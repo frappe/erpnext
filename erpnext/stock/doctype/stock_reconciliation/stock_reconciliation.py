@@ -201,8 +201,12 @@ class StockReconciliation(StockController):
 			return True
 
 		# a total of zero can hide stock with a dimension, if an entry without it took the stock out
+		if has_batch_no:
+			has_batch = row.serial_and_batch_bundle or (row.use_serial_batch_fields and row.batch_no)
+			return bool(row.qty and has_batch)
+
 		has_dimension = any(row.get(d.source_fieldname) for d in get_inventory_dimensions())
-		return bool(row.qty and not has_batch_no and not has_dimension)
+		return bool(row.qty and not has_dimension)
 
 	def get_dimension_of_batch_from_parent(self, row, dimension) -> str | None:
 		from erpnext.stock.services.stock_ledger_service import StockLedgerService
@@ -315,18 +319,65 @@ class StockReconciliation(StockController):
 
 	def validate_inventory_dimension(self):
 		dimensions = get_inventory_dimensions()
+		rows_with_hidden_stock = self.get_rows_with_hidden_stock(dimensions)
 		for dimension in dimensions:
 			for row in self.items:
 				# the dimension of these batches is checked against the ledger
 				if dimension.apply_to_all_doctypes and self.has_only_batch_no(row):
 					continue
 
-				if not row.batch_no and row.current_qty and row.get(dimension.get("source_fieldname")):
+				has_stock = row.current_qty or row.idx in rows_with_hidden_stock
+				if not row.batch_no and has_stock and row.get(dimension.get("source_fieldname")):
 					frappe.throw(
 						_(
 							"Row #{0}: You cannot use the inventory dimension '{1}' in Stock Reconciliation to modify the quantity or valuation rate. Stock reconciliation with inventory dimensions is intended solely for performing opening entries."
 						).format(row.idx, bold(dimension.get("doctype")))
 					)
+
+	def get_rows_with_hidden_stock(self, dimensions) -> set[int]:
+		"""Return the indexes of the rows whose dimensions have stock although their current qty is zero.
+		The current qty is the total of the warehouse after the last entry with these dimensions."""
+		selected = {}
+		for row in self.items:
+			row_dimensions = [d for d in dimensions if row.get(d.source_fieldname)]
+			has_serial_no, has_batch_no = frappe.get_cached_value(
+				"Item", row.item_code, ["has_serial_no", "has_batch_no"]
+			)
+			if row.current_qty or has_serial_no or has_batch_no or not row_dimensions:
+				continue
+
+			# the qty of a dimension is known only when every stock document records it
+			if all(d.apply_to_all_doctypes for d in row_dimensions):
+				selected[row] = {d.fieldname: row.get(d.source_fieldname) for d in row_dimensions}
+
+		if not selected:
+			return set()
+
+		entries = self.get_qty_by_dimensions(selected, [d.fieldname for d in dimensions])
+		rows_with_stock = set()
+		for row, values in selected.items():
+			key = {"item_code": row.item_code, "warehouse": row.warehouse, **values}
+			qty = sum(entry.qty for entry in entries if key.items() <= entry.items())
+			if flt(qty, row.precision("qty")):
+				rows_with_stock.add(row.idx)
+
+		return rows_with_stock
+
+	def get_qty_by_dimensions(self, rows, fieldnames) -> list[dict]:
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		group_by = [sle.item_code, sle.warehouse, *[sle[fieldname] for fieldname in fieldnames]]
+		return (
+			frappe.qb.from_(sle)
+			.select(*group_by, Sum(sle.actual_qty).as_("qty"))
+			.where(
+				sle.item_code.isin({row.item_code for row in rows})
+				& sle.warehouse.isin({row.warehouse for row in rows})
+				& (sle.is_cancelled == 0)
+				& (sle.posting_datetime <= get_combine_datetime(self.posting_date, self.posting_time))
+			)
+			.groupby(*group_by)
+			.run(as_dict=True)
+		)
 
 	def on_submit(self):
 		if self.purpose == ADJUSTMENT_ENTRY:
