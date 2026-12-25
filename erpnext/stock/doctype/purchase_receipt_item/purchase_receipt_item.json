@@ -967,6 +967,7 @@
    "fieldname": "purchase_invoice",
    "fieldtype": "Link",
    "label": "Purchase Invoice",
+   "no_copy": 1,
    "options": "Purchase Invoice",
    "read_only": 1,
    "search_index": 1
@@ -1180,7 +1181,7 @@
  "idx": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-11 13:30:40.014118",
+ "modified": "2026-12-23 21:45:12.318406",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Purchase Receipt Item",

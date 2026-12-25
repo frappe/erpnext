@@ -830,7 +830,7 @@ def fits_in_uom(row, stock_qty) -> bool:
 
 
 def map_in_stock_uom(row):
-	"""Move the return row to its stock UOM, with its per unit prices."""
+	"""Move the row to its stock UOM, with its per unit prices."""
 	fieldnames = ["rate", "price_list_rate", "discount_amount", "rate_with_margin"]
 	if row.margin_type == "Amount":
 		fieldnames.append("margin_rate_or_amount")
@@ -1000,6 +1000,7 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 			else:
 				target_doc.purchase_order = source_doc.purchase_order
 				target_doc.purchase_order_item = source_doc.purchase_order_item
+				target_doc.purchase_invoice = source_doc.purchase_invoice
 				target_doc.rejected_warehouse = source_doc.rejected_warehouse
 				target_doc.purchase_receipt_item = source_doc.name
 				target_doc.delivery_note_item = source_doc.delivery_note_item

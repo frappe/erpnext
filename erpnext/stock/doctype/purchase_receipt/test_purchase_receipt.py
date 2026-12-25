@@ -3729,6 +3729,115 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(pr.status, "Partly Billed")
 		self.assertAlmostEqual(pr.per_billed, 50.0, places=2)
 
+	def test_receipt_must_match_its_linked_purchase_invoice(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import (
+			make_purchase_receipt as make_purchase_receipt_from_invoice,
+		)
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+
+		item = make_item(properties={"is_stock_item": 1})
+		other_item = make_item(properties={"is_stock_item": 1})
+		pi = make_purchase_invoice(item_code=item.name, qty=2)
+
+		pr = make_purchase_receipt_from_invoice(pi.name)
+		pr.supplier = "_Test Supplier 1"
+		self.assertRaisesRegex(
+			frappe.ValidationError, "Supplier must be equal to", pr.validate_with_previous_doc
+		)
+
+		pr = make_purchase_receipt_from_invoice(pi.name)
+		pr.items[0].item_code = other_item.name
+		self.assertRaisesRegex(
+			frappe.ValidationError, "Item Code must be equal to", pr.validate_with_previous_doc
+		)
+
+		make_purchase_receipt_from_invoice(pi.name).submit()
+		self.assertEqual(frappe.db.get_value("Purchase Invoice", pi.name, "per_received"), 100)
+
+	def test_receipt_in_another_uom_is_counted_in_the_invoice_uom(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import (
+			make_purchase_receipt as make_purchase_receipt_from_invoice,
+		)
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+
+		item = make_item(properties={"is_stock_item": 1, "uoms": [{"uom": "Box", "conversion_factor": 12}]})
+		pi = make_purchase_invoice(item_code=item.name, qty=2, do_not_save=True)
+		pi.items[0].update({"uom": "Box", "conversion_factor": 12})
+		pi.submit()
+
+		draft = make_purchase_receipt_from_invoice(pi.name)
+		# a rejected unit counts as received
+		draft.items[0].update(
+			{"uom": item.stock_uom, "conversion_factor": 1, "qty": 4, "rejected_qty": 1, "received_qty": 5}
+		)
+		draft = make_purchase_receipt_from_invoice(pi.name, draft)
+		# 19 Nos do not fit in a Box of 12
+		self.assertEqual(
+			[(row.qty, row.uom) for row in draft.items], [(4, item.stock_uom), (19, item.stock_uom)]
+		)
+
+		for qty, received_qty, per_received in ((6, 0.5, 25), (18, 2, 100)):
+			pr = make_purchase_receipt_from_invoice(pi.name)
+			pr.items[0].update(
+				{"uom": item.stock_uom, "conversion_factor": 1, "qty": qty, "received_qty": qty}
+			)
+			pr.submit()
+
+			pi.reload()
+			self.assertEqual((pi.items[0].received_qty, pi.per_received), (received_qty, per_received))
+
+	def test_fully_rejected_receipt_row_is_kept_when_its_invoice_is_mapped_again(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import (
+			make_purchase_receipt as make_purchase_receipt_from_invoice,
+		)
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+
+		pi = make_purchase_invoice(item_code=make_item(properties={"is_stock_item": 1}).name, qty=10)
+		draft = make_purchase_receipt_from_invoice(pi.name)
+		draft.items[0].update({"qty": 0, "rejected_qty": 4, "received_qty": 4})
+		draft = make_purchase_receipt_from_invoice(pi.name, draft)
+		self.assertEqual([(row.qty, row.rejected_qty) for row in draft.items], [(0, 4), (6, 0)])
+
+	def test_invoice_in_a_small_uom_is_mapped_once_into_a_saved_receipt(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import (
+			make_purchase_receipt as make_purchase_receipt_from_invoice,
+		)
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+
+		ounce = {"uom": "Ounce", "conversion_factor": 0.0283495}
+		item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg", "uoms": [ounce]})
+		pi = make_purchase_invoice(item_code=item.name, qty=10, do_not_save=True)
+		pi.items[0].update(ounce)
+		pi.submit()
+
+		# saving rounds the stock qty of the row
+		draft = make_purchase_receipt_from_invoice(pi.name).save()
+		draft = make_purchase_receipt_from_invoice(pi.name, draft)
+		self.assertEqual([(row.qty, row.uom) for row in draft.items], [(10, "Ounce")])
+
+	def test_duplicated_receipt_drops_its_purchase_invoice(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import (
+			make_purchase_receipt as make_purchase_receipt_from_invoice,
+		)
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		pi = make_purchase_invoice(item_code=make_item(properties={"is_stock_item": 1}).name, qty=2)
+		pr = make_purchase_receipt_from_invoice(pi.name).submit()
+
+		duplicate = frappe.copy_doc(pr, ignore_no_copy=False)
+		duplicate.supplier = "_Test Supplier 1"
+		duplicate.submit()
+		self.assertFalse(duplicate.items[0].purchase_invoice)
+
+		return_pr = make_return_doc("Purchase Receipt", pr.name).submit()
+		self.assertEqual(return_pr.items[0].purchase_invoice, pi.name)
+
+		# receipts duplicated earlier kept the invoice
+		duplicate.items[0].db_set("purchase_invoice", pi.name)
+		return_pr = make_return_doc("Purchase Receipt", duplicate.name).submit()
+		self.assertEqual(return_pr.items[0].purchase_invoice, pi.name)
+
 	def test_purchase_receipt_with_exchange_rate_difference(self):
 		from erpnext.accounts.doctype.purchase_invoice.mapper import (
 			make_purchase_receipt as create_purchase_receipt,
@@ -11152,7 +11261,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		receipt.submit()
 		return receipt
 
-	def make_receipt_from_usd_invoice(self, receipt_conversion_rate):
+	def make_receipt_from_usd_invoice(self, receipt_conversion_rate, receipt_row=None):
 		"""Receipt at another exchange rate from a USD invoice of 3 @ 10.33 at 85.37."""
 		from erpnext.accounts.doctype.purchase_invoice.mapper import make_purchase_receipt as make_receipt
 		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
@@ -11167,7 +11276,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			warehouse="Stores - TCP1",
 			cost_center="Main - TCP1",
 			expense_account="Stock Received But Not Billed - TCP1",
-			item_code=make_item(properties={"is_stock_item": 1}).name,
+			item_code=make_item(
+				properties={"is_stock_item": 1, "uoms": [{"uom": "Box", "conversion_factor": 3}]}
+			).name,
 			do_not_save=True,
 		)
 		pi.credit_to = "_Test Payable USD - TCP1"
@@ -11175,6 +11286,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		pr = frappe.get_doc(make_receipt(pi.name))
 		pr.conversion_rate = receipt_conversion_rate
+		pr.items[0].update(receipt_row or {})
 		pr.submit()
 		return pr
 
@@ -11194,6 +11306,17 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		for entry in gl_entries:
 			self.assertEqual(entry.debit, entry.debit_in_account_currency)
 			self.assertEqual(entry.credit, entry.credit_in_account_currency)
+
+	def test_receipt_in_another_uom_than_its_invoice_books_exchange_difference(self):
+		pr = self.make_receipt_from_usd_invoice(
+			83.11, {"uom": "Box", "conversion_factor": 3, "qty": 1, "received_qty": 1, "rate": 30.99}
+		)
+
+		gain_loss_account = get_default_account(pr.company, EXCHANGE_GAIN_LOSS)
+		difference = frappe.db.get_value(
+			"GL Entry", {"voucher_no": pr.name, "account": gain_loss_account, "is_cancelled": 0}, "debit"
+		)
+		self.assertEqual(difference, 70.04)
 
 	def test_moving_average_purchase_return_leaves_no_negative_stock_value(self):
 		"""A purchase return at a rate above the moving average takes out at most what is in stock."""
@@ -11293,13 +11416,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		pr = self.make_receipt_from_usd_invoice(83.11)
 		pr_return = make_purchase_return(pr.name)
-		if return_row:
-			item = frappe.get_doc("Item", pr.items[0].item_code)
-			item.append(
-				"uoms", {"uom": return_row["uom"], "conversion_factor": return_row["conversion_factor"]}
-			)
-			item.save()
-			pr_return.items[0].update(return_row)
+		pr_return.items[0].update(return_row or {})
 		pr_return.submit()
 
 		gain_loss_account = get_default_account(pr.company, EXCHANGE_GAIN_LOSS)

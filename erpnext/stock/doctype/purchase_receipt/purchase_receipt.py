@@ -206,7 +206,8 @@ class PurchaseReceipt(BuyingController):
 				"target_parent_dt": "Purchase Invoice",
 				"target_parent_field": "per_received",
 				"target_ref_field": "qty",
-				"source_field": "received_qty",
+				"source_field": "received_qty * conversion_factor",
+				"target_conversion_factor": "conversion_factor",
 				"percent_join_field": "purchase_invoice",
 				"overflow_type": "receipt",
 			},
@@ -338,6 +339,23 @@ class PurchaseReceipt(BuyingController):
 				},
 			}
 		)
+
+		# a return is checked against its receipt, which may differ from the invoice
+		if not self.is_return:
+			super().validate_with_previous_doc(
+				{
+					"Purchase Invoice": {
+						"ref_dn_field": "purchase_invoice",
+						"compare_fields": [["supplier", "="], ["company", "="], ["currency", "="]],
+					},
+					"Purchase Invoice Item": {
+						"ref_dn_field": "purchase_invoice_item",
+						"compare_fields": [["item_code", "="]],
+						"is_child_table": True,
+						"allow_duplicate_prev_row_id": True,
+					},
+				}
+			)
 
 		if cint(frappe.db.get_single_value("Buying Settings", "maintain_same_rate")) and not self.is_return:
 			self.validate_rate_with_reference_doc(
