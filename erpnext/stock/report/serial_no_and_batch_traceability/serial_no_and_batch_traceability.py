@@ -5,6 +5,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Coalesce, CombineDatetime
 from frappe.utils import flt
 from pypika.terms import ExistsCriterion
 
@@ -13,6 +14,7 @@ from erpnext.stock.doctype.company_restriction.company_restriction import (
 	get_allowed_masters_condition,
 )
 from erpnext.stock.report.utils import prepare_serial_batch_report
+from erpnext.stock.utils import get_combine_datetime
 
 
 def execute(filters: dict | None = None):
@@ -48,6 +50,8 @@ PARTY_FIELDS = {
 	"Delivery Note": "customer",
 	"Sales Invoice": "customer",
 }
+
+CONSUMPTION = "Material Consumption for Manufacture"
 
 # the batch moves within stock, so the trace goes on from its next outward entry
 TRANSFER_PURPOSES = ("Material Transfer", "Material Transfer for Manufacture", "Send to Subcontractor")
@@ -432,6 +436,90 @@ class ReportData:
 
 	def get_materials(self, sabb_data):
 		stock_entry = frappe.qb.DocType("Stock Entry")
+		materials = self.get_material_rows(
+			stock_entry.purpose.isin(["Manufacture", "Repack"])
+			& (stock_entry.name == sabb_data.reference_name)
+		)
+		for material in materials:
+			material.qty = get_material_qty(material, sabb_data.qty, self.get_mapped_fg_batch_qty(material))
+
+		return materials + self.get_consumed_materials(sabb_data)
+
+	def get_consumed_materials(self, sabb_data):
+		"""Materials of the work order's consumption entries up to the Manufacture, shared by every finished
+		good made since: a consumption entry consumes for the finished goods still to be made."""
+		work_order = self.get_work_order_of_finished_good(sabb_data)
+		if not work_order:
+			return []
+
+		stock_entry = frappe.qb.DocType("Stock Entry")
+		materials = self.get_material_rows(
+			(stock_entry.purpose == CONSUMPTION)
+			& (stock_entry.work_order == work_order.name)
+			& (CombineDatetime(stock_entry.posting_date, stock_entry.posting_time) <= work_order.made_on)
+		)
+		if not materials:
+			return []
+
+		goods = self.get_work_order_finished_goods(
+			work_order.name, min(row.entry_datetime for row in materials)
+		)
+		operations = self.get_job_card_operations({row.job_card for row in materials if row.job_card})
+		# Count a consumption once per operation and item, even if it used several batches.
+		consumptions = defaultdict(dict)
+		for row in materials:
+			key = (operations.get(row.job_card), row.item_code)
+			consumptions[key][row.reference_name] = row
+
+		for material in materials:
+			key = (operations.get(material.job_card), material.item_code)
+			eligible = [good for good in goods if good.made_on >= material.entry_datetime]
+			produced = sum(flt(good.qty) for good in eligible)
+			covered = sum(
+				flt(row.fg_completed_qty)
+				for row in consumptions[key].values()
+				if row.entry_datetime >= material.entry_datetime
+			)
+			material.fg_completed_qty = max(covered, produced)
+			material.qty = get_material_qty(material, sabb_data.qty)
+
+		return materials
+
+	def get_job_card_operations(self, job_cards):
+		if not job_cards:
+			return {}
+
+		return dict(
+			frappe.get_all(
+				"Job Card",
+				filters={"name": ("in", list(job_cards))},
+				fields=["name", "operation_id"],
+				as_list=True,
+			)
+		)
+
+	def get_work_order_of_finished_good(self, sabb_data):
+		if sabb_data.reference_doctype != "Stock Entry":
+			return
+
+		manufacture = frappe.db.get_value(
+			"Stock Entry",
+			{"name": sabb_data.reference_name, "purpose": "Manufacture"},
+			["work_order", "posting_date", "posting_time"],
+			as_dict=True,
+		)
+		if not manufacture or not manufacture.work_order:
+			return
+
+		work_order = frappe.db.get_value(
+			"Work Order", manufacture.work_order, ["name", "production_item"], as_dict=True
+		)
+		if work_order.production_item == sabb_data.item_code:
+			work_order.made_on = get_combine_datetime(manufacture.posting_date, manufacture.posting_time)
+			return work_order
+
+	def get_material_rows(self, condition):
+		stock_entry = frappe.qb.DocType("Stock Entry")
 		stock_entry_detail = frappe.qb.DocType("Stock Entry Detail")
 		sabb_entry = frappe.qb.DocType("Serial and Batch Entry")
 
@@ -453,28 +541,21 @@ class ReportData:
 				stock_entry.name.as_("reference_name"),
 				stock_entry_detail.qty.as_("row_qty"),
 				stock_entry.fg_completed_qty,
+				stock_entry.job_card,
+				CombineDatetime(stock_entry.posting_date, stock_entry.posting_time).as_("entry_datetime"),
 				sabb_entry.batch_no,
 				sabb_entry.serial_no,
 				sabb_entry.qty.as_("quantity"),
 				sabb_entry.fg_serial_no,
 				sabb_entry.fg_batch_no,
 			)
-			.where(
-				(stock_entry.docstatus == 1)
-				& (stock_entry.purpose.isin(["Manufacture", "Repack"]))
-				& (stock_entry.name == sabb_data.reference_name)
-				& (stock_entry_detail.s_warehouse.isnotnull())
-			)
+			.where((stock_entry.docstatus == 1) & condition & (stock_entry_detail.s_warehouse.isnotnull()))
 		)
 
-		if condition := get_allowed_companies_condition(stock_entry.company, "Stock Entry"):
-			query = query.where(condition)
+		if company_condition := get_allowed_companies_condition(stock_entry.company, "Stock Entry"):
+			query = query.where(company_condition)
 
-		materials = query.run(as_dict=True)
-		for material in materials:
-			material.qty = get_material_qty(material, sabb_data.qty, self.get_mapped_fg_batch_qty(material))
-
-		return materials
+		return query.run(as_dict=True)
 
 	def get_mapped_fg_batch_qty(self, material):
 		if not material.fg_batch_no or material.fg_serial_no:
@@ -507,6 +588,8 @@ class ReportData:
 				ste = stock_entries.get(row.reference_name)
 				if ste.purpose in ("Manufacture", "Repack"):
 					self.process_manufacture_or_repack_entry(row, sabb_data, ste)
+				elif ste.purpose == CONSUMPTION:
+					self.add_consumed_material(row, sabb_data, ste.work_order)
 				elif ste.purpose not in TRANSFER_PURPOSES:
 					# issued, disassembled or sent to a customer
 					self.add_direct_outward_entry(row, sabb_data)
@@ -524,6 +607,79 @@ class ReportData:
 				"Stock Entry", filters={"name": ("in", list(names))}, fields=["name", "purpose", "work_order"]
 			)
 		}
+
+	def add_consumed_material(self, row, batch_details, work_order):
+		"""Link a material consumed for a work order to every finished good the work order made since: a
+		consumption entry consumes for the finished goods still to be made."""
+		finished_goods = self.get_work_order_finished_goods(work_order, row.posting_datetime)
+		if not finished_goods:
+			self.add_direct_outward_entry(row, batch_details)
+			return
+
+		raw_key = (row.item_code, row.reference_name, row.serial_no, row.batch_no)
+		for fg_item in finished_goods:
+			value = fg_item.serial_no or fg_item.batch_no
+			key = (fg_item.item_code, fg_item.reference_name, value)
+			if key in batch_details:
+				batch_details[key].raw_materials[raw_key] = row
+				continue
+
+			fg_item.update(
+				{
+					"work_order": work_order,
+					"indent": 0,
+					"raw_materials": frappe._dict({raw_key: row}),
+				}
+			)
+			batch_details[key] = fg_item
+			if value:
+				self.set_forward_data(value, fg_item.raw_materials)
+
+	def get_work_order_finished_goods(self, work_order, since):
+		if not work_order:
+			return []
+
+		stock_entry = frappe.qb.DocType("Stock Entry")
+		stock_entry_detail = frappe.qb.DocType("Stock Entry Detail")
+		sabb = frappe.qb.DocType("Serial and Batch Bundle")
+		sabe = frappe.qb.DocType("Serial and Batch Entry")
+		production_item = frappe.db.get_value("Work Order", work_order, "production_item")
+
+		query = (
+			frappe.qb.from_(stock_entry)
+			.inner_join(stock_entry_detail)
+			.on(stock_entry.name == stock_entry_detail.parent)
+			.left_join(sabb)
+			.on(sabb.name == stock_entry_detail.serial_and_batch_bundle)
+			.left_join(sabe)
+			.on((sabe.parent == sabb.name) & (sabe.docstatus == 1))
+			.select(
+				stock_entry_detail.name,
+				stock_entry_detail.item_code,
+				stock_entry_detail.item_name,
+				sabe.serial_no,
+				sabe.batch_no,
+				Coalesce(sabe.qty, stock_entry_detail.transfer_qty).as_("qty"),
+				CombineDatetime(stock_entry.posting_date, stock_entry.posting_time).as_("made_on"),
+				stock_entry_detail.parenttype.as_("reference_doctype"),
+				stock_entry_detail.parent.as_("reference_name"),
+				stock_entry_detail.t_warehouse.as_("warehouse"),
+				sabb.posting_datetime,
+			)
+			.where(
+				(stock_entry.docstatus == 1)
+				& (stock_entry.purpose == "Manufacture")
+				& (stock_entry.work_order == work_order)
+				& (stock_entry_detail.is_finished_item == 1)
+				& (stock_entry_detail.item_code == production_item)
+				& (CombineDatetime(stock_entry.posting_date, stock_entry.posting_time) >= since)
+			)
+		)
+
+		if condition := get_allowed_companies_condition(stock_entry.company, "Stock Entry"):
+			query = query.where(condition)
+
+		return query.run(as_dict=True)
 
 	def get_reconciled_qty(self, value, rows):
 		"""Qty of the serial / batch no each Stock Reconciliation in rows put back, by voucher, warehouse and serial no."""
@@ -622,10 +778,12 @@ class ReportData:
 						row.reference_name, fg_entries[0].detail_name
 					)
 
-			key = (fg_item.item_code, row.reference_name, fg_value)
+			serial_no, batch_no = self.get_serial_batch_no(fg_item.serial_and_batch_bundle)
+			# Consumption entries and the Manufacture can both use the same batch.
+			output = fg_value if mapped_fg_entries else serial_no or batch_no
+			key = (fg_item.item_code, row.reference_name, output)
 
 			if key not in batch_details:
-				serial_no, batch_no = self.get_serial_batch_no(fg_item.serial_and_batch_bundle)
 				if fg_value:
 					serial_no, batch_no = row.fg_serial_no, row.fg_batch_no
 					fg_item.qty = sum(abs(entry.qty) for entry in fg_entries) or fg_item.qty
