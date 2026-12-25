@@ -3767,6 +3767,128 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		)
 		self.assertRaises(frappe.ValidationError, sr_changed_rate.insert)
 
+	def test_removing_serial_no_from_saved_bundle_updates_current_bundle(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		item = self.make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRSB-.####"}
+		)
+		warehouse = "_Test Warehouse - _TC"
+		se = make_stock_entry(
+			item_code=item.name,
+			target=warehouse,
+			qty=2,
+			basic_rate=100,
+		)
+		sn1, sn2 = get_serial_nos_from_bundle(se.items[0].serial_and_batch_bundle)
+
+		bundle = make_serial_batch_bundle(
+			{
+				"item_code": item.name,
+				"warehouse": warehouse,
+				"company": "_Test Company",
+				"qty": 2,
+				"rate": 120,
+				"type_of_transaction": "Inward",
+				"voucher_type": "Stock Reconciliation",
+				"serial_nos": [sn1, sn2],
+				"do_not_submit": True,
+			}
+		)
+		sr = frappe.get_doc(
+			{
+				"doctype": "Stock Reconciliation",
+				"company": "_Test Company",
+				"purpose": "Stock Reconciliation",
+				"items": [
+					{
+						"item_code": item.name,
+						"warehouse": warehouse,
+						"qty": 2,
+						"valuation_rate": 120,
+						"serial_and_batch_bundle": bundle.name,
+					}
+				],
+			}
+		).insert()
+		self.assertEqual(sr.items[0].current_qty, 2)
+
+		bundle.reload()
+		bundle.set("entries", [bundle.entries[0]])
+		bundle.save()
+
+		sr.items[0].qty = 1
+		sr.save()
+		self.assertEqual(sr.items[0].current_qty, 1)
+		self.assertEqual(
+			get_serial_nos_from_bundle(sr.items[0].current_serial_and_batch_bundle),
+			[sn1],
+		)
+
+		sr.submit()
+		self.assertEqual(sr.difference_amount, 20)
+		self.assertEqual(frappe.db.get_value("Serial No", sn2, "status"), "Active")
+		self.assertEqual(frappe.db.get_value("Serial No", sn2, "warehouse"), warehouse)
+
+	def test_removing_batch_from_saved_bundle_updates_current_bundle(self):
+		from erpnext.stock.doctype.batch.batch import get_batch_qty
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		item = self.make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRBREM-.####",
+			}
+		)
+		warehouse = "_Test Warehouse - _TC"
+		batches = {}
+		for qty in (2, 3):
+			receipt = make_stock_entry(item_code=item.name, target=warehouse, qty=qty, basic_rate=100)
+			batches[get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)] = qty
+		kept_batch, removed_batch = batches
+
+		bundle = make_serial_batch_bundle(
+			{
+				"item_code": item.name,
+				"warehouse": warehouse,
+				"company": "_Test Company",
+				"qty": 5,
+				"rate": 120,
+				"voucher_type": "Stock Reconciliation",
+				"batches": batches,
+				"do_not_submit": True,
+			}
+		)
+		sr = create_stock_reconciliation(
+			item_code=item.name,
+			warehouse=warehouse,
+			qty=5,
+			rate=120,
+			reconcile_all_serial_batch=0,
+			do_not_save=True,
+		)
+		row = sr.items[0]
+		row.serial_and_batch_bundle = bundle.name
+		sr.insert()
+		self.assertEqual(row.current_qty, 5)
+
+		bundle.reload()
+		bundle.set("entries", [entry for entry in bundle.entries if entry.batch_no == kept_batch])
+		bundle.save()
+		row.qty = 2
+		sr.save()
+		self.assertEqual(row.current_qty, 2)
+		current_bundle = frappe.get_doc("Serial and Batch Bundle", row.current_serial_and_batch_bundle)
+		self.assertEqual(
+			[(entry.batch_no, entry.qty) for entry in current_bundle.entries], [(kept_batch, -2)]
+		)
+
+		sr.submit()
+		self.assertEqual(sr.difference_amount, 40)
+		self.assertEqual(get_batch_qty(removed_batch, warehouse, item.name), 3)
+
 	def test_specific_serial_no_without_serial_no_wise_valuation_moves_stock(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 

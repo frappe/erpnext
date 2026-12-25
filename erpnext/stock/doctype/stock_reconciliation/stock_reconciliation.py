@@ -674,7 +674,7 @@ class StockReconciliation(StockController):
 		for d in data:
 			bundles[d.parent].append(d.serial_no or d.batch_no)
 
-		diff = set(bundles[row.serial_and_batch_bundle]) - set(bundles[row.current_serial_and_batch_bundle])
+		diff = set(bundles[row.serial_and_batch_bundle]) ^ set(bundles[row.current_serial_and_batch_bundle])
 
 		if diff:
 			bundle = row.current_serial_and_batch_bundle
