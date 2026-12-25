@@ -700,14 +700,22 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 		this.frm.refresh_field("base_paid_amount");
 	}
 
-	currency() {
+	async currency() {
 		var me = this;
 		super.currency();
 		if (this.frm.doc.timesheets) {
-			this.frm.doc.timesheets.forEach((d) => {
-				let row = frappe.get_doc(d.doctype, d.name);
-				set_timesheet_detail_rate(row.doctype, row.name, me.frm.doc.currency, row.timesheet_detail);
-			});
+			await Promise.all(
+				this.frm.doc.timesheets.map((d) => {
+					let row = frappe.get_doc(d.doctype, d.name);
+					return set_timesheet_detail_rate(
+						row.doctype,
+						row.name,
+						me.frm.doc.currency,
+						row.timesheet_detail,
+						me.frm
+					);
+				})
+			);
 			this.frm.trigger("calculate_timesheet_totals");
 		}
 	}
@@ -1138,20 +1146,48 @@ frappe.ui.form.on("Sales Invoice", {
 			});
 	},
 
-	set_timesheet_data: function (frm, timesheets) {
+	set_timesheet_data: async function (frm, timesheets) {
 		frm.clear_table("timesheets");
-		timesheets.forEach(async (timesheet) => {
-			if (frm.doc.currency != timesheet.currency) {
-				const exchange_rate = await frm.events.get_exchange_rate(
-					frm,
-					timesheet.currency,
-					frm.doc.currency
-				);
-				frm.events.append_time_log(frm, timesheet, exchange_rate);
-			} else {
-				frm.events.append_time_log(frm, timesheet, 1.0);
+
+		const request = (frm._timesheet_data_request = (frm._timesheet_data_request || 0) + 1);
+		const invoice_currency = frm.doc.currency;
+
+		const exchange_rates = await Promise.all(
+			timesheets.map((timesheet) =>
+				invoice_currency != timesheet.currency
+					? frm.events
+							.get_exchange_rate(frm, timesheet.currency, invoice_currency)
+							.catch(() => null)
+					: Promise.resolve(1.0)
+			)
+		);
+
+		if (request !== frm._timesheet_data_request) return;
+
+		if (frm.doc.currency !== invoice_currency) {
+			return frm.events.set_timesheet_data(frm, timesheets);
+		}
+
+		const skipped_currencies = [];
+		timesheets.forEach((timesheet, idx) => {
+			if (!exchange_rates[idx]) {
+				skipped_currencies.push(timesheet.currency);
+				return;
 			}
+			frm.events.append_time_log(frm, timesheet, exchange_rates[idx]);
 		});
+
+		if (skipped_currencies.length) {
+			frappe.msgprint({
+				title: __("Missing Exchange Rate"),
+				indicator: "orange",
+				message: __(
+					"No exchange rate from {0} to {1} is available, so some timesheets were skipped. Please set up a Currency Exchange rate and try again.",
+					[frappe.utils.unique(skipped_currencies).join(", "), invoice_currency]
+				),
+			});
+		}
+
 		frm.trigger("calculate_timesheet_totals");
 		frm.refresh();
 	},
@@ -1165,22 +1201,23 @@ frappe.ui.form.on("Sales Invoice", {
 			return frm.exchange_rates[from_currency][to_currency];
 		}
 
-		return frappe.call({
+		const { message: exchange_rate } = await frappe.call({
 			method: "erpnext.setup.utils.get_exchange_rate",
 			type: "GET",
 			args: {
 				from_currency,
 				to_currency,
 			},
-			callback: function (r) {
-				if (r.message) {
-					// cache exchange rates
-					frm.exchange_rates = frm.exchange_rates || {};
-					frm.exchange_rates[from_currency] = frm.exchange_rates[from_currency] || {};
-					frm.exchange_rates[from_currency][to_currency] = r.message;
-				}
-			},
 		});
+
+		if (exchange_rate) {
+			// cache exchange rates
+			frm.exchange_rates = frm.exchange_rates || {};
+			frm.exchange_rates[from_currency] = frm.exchange_rates[from_currency] || {};
+			frm.exchange_rates[from_currency][to_currency] = exchange_rate;
+		}
+
+		return exchange_rate;
 	},
 
 	append_time_log: function (frm, time_log, exchange_rate) {
@@ -1242,8 +1279,8 @@ frappe.ui.form.on("Sales Invoice Payment", {
 	},
 });
 
-var set_timesheet_detail_rate = function (cdt, cdn, currency, timelog) {
-	frappe.call({
+var set_timesheet_detail_rate = function (cdt, cdn, currency, timelog, frm) {
+	return frappe.call({
 		method: "erpnext.projects.doctype.timesheet.timesheet.get_timesheet_detail_rate",
 		type: "GET",
 		args: {
@@ -1251,7 +1288,7 @@ var set_timesheet_detail_rate = function (cdt, cdn, currency, timelog) {
 			currency: currency,
 		},
 		callback: function (r) {
-			if (!r.exc && r.message) {
+			if (!r.exc && r.message && currency === frm.doc.currency) {
 				frappe.model.set_value(cdt, cdn, "billing_amount", r.message);
 			}
 		},
