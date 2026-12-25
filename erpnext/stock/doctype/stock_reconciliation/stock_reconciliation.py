@@ -243,9 +243,10 @@ class StockReconciliation(StockController):
 		"""Return the values of the dimension that hold a qty of each (item, warehouse, batch).
 		The value is "" for stock without the dimension, the batch is None for the stock of all batches."""
 		qty_by_stock = defaultdict(float)
-		for item_code, warehouse, batch_no, value, qty in self.get_qty_by_dimension(rows, fieldname):
-			for batch in {batch_no or None, None}:
-				qty_by_stock[(item_code, warehouse, batch), value] += qty
+		for entry in self.get_qty_by_dimensions(rows, [fieldname]):
+			for batch in {entry.batch_no or None, None}:
+				stock = (entry.item_code, entry.warehouse, batch)
+				qty_by_stock[stock, entry[fieldname] or ""] += entry.qty
 
 		values = defaultdict(set)
 		precision = rows[0].precision("qty")
@@ -255,12 +256,12 @@ class StockReconciliation(StockController):
 
 		return values
 
-	def get_qty_by_dimension(self, rows, fieldname) -> list[tuple]:
+	def get_qty_by_dimensions(self, rows, fieldnames) -> list[dict]:
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 		entry = frappe.qb.DocType("Serial and Batch Entry")
 		# entries older than the bundles hold the batch themselves
 		batch_no = Coalesce(entry.batch_no, sle.batch_no)
-		value = IfNull(sle[fieldname], "")
+		dimensions = [sle[fieldname] for fieldname in fieldnames]
 		return (
 			frappe.qb.from_(sle)
 			.left_join(entry)
@@ -268,9 +269,9 @@ class StockReconciliation(StockController):
 			.select(
 				sle.item_code,
 				sle.warehouse,
-				batch_no,
-				value,
-				Sum(Coalesce(entry.qty, sle.actual_qty)),
+				batch_no.as_("batch_no"),
+				*dimensions,
+				Sum(Coalesce(entry.qty, sle.actual_qty)).as_("qty"),
 			)
 			.where(
 				sle.item_code.isin({row.item_code for row in rows})
@@ -278,8 +279,8 @@ class StockReconciliation(StockController):
 				& (sle.is_cancelled == 0)
 				& (sle.posting_datetime <= get_combine_datetime(self.posting_date, self.posting_time))
 			)
-			.groupby(sle.item_code, sle.warehouse, batch_no, value)
-			.run()
+			.groupby(sle.item_code, sle.warehouse, batch_no, *dimensions)
+			.run(as_dict=True)
 		)
 
 	def get_rows_needing_dimension(self, rows, dimension) -> list:
@@ -362,22 +363,6 @@ class StockReconciliation(StockController):
 				rows_with_stock.add(row.idx)
 
 		return rows_with_stock
-
-	def get_qty_by_dimensions(self, rows, fieldnames) -> list[dict]:
-		sle = frappe.qb.DocType("Stock Ledger Entry")
-		group_by = [sle.item_code, sle.warehouse, *[sle[fieldname] for fieldname in fieldnames]]
-		return (
-			frappe.qb.from_(sle)
-			.select(*group_by, Sum(sle.actual_qty).as_("qty"))
-			.where(
-				sle.item_code.isin({row.item_code for row in rows})
-				& sle.warehouse.isin({row.warehouse for row in rows})
-				& (sle.is_cancelled == 0)
-				& (sle.posting_datetime <= get_combine_datetime(self.posting_date, self.posting_time))
-			)
-			.groupby(*group_by)
-			.run(as_dict=True)
-		)
 
 	def on_submit(self):
 		if self.purpose == ADJUSTMENT_ENTRY:
