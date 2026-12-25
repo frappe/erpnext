@@ -214,11 +214,8 @@ class StockLedgerService:
 		if self.doc.flags.via_item_standard_cost:
 			return False
 
-		# only a dimension of all documents is checked against the ledger, but a batch can move any other
-		return bool(
-			dimension.apply_to_all_doctypes
-			or not frappe.get_cached_value("Item", row.item_code, "has_batch_no")
-		)
+		# only a dimension of all documents is checked against the ledger
+		return bool(dimension.apply_to_all_doctypes)
 
 	def make_sl_entries(self, sl_entries, allow_negative_stock=False, via_landed_cost_voucher=False):
 		from erpnext.stock.serial_batch_bundle import update_batch_qty
