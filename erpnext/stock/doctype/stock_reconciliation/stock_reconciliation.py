@@ -1527,8 +1527,8 @@ class StockReconciliation(StockController):
 				data.valuation_rate = flt(row.current_valuation_rate)
 				data.stock_value = flt(row.current_amount)
 				data.stock_value_difference = -1 * flt(row.amount_difference)
-			# a repost sets the current qty of a count that has added its qty under a dimension
-			elif row.current_qty and current_bundle and not (has_dimensions and self.get_posted_qty(row)):
+			# an older repost has set the current qty of a count that added its qty
+			elif row.current_qty and current_bundle and not self.has_added_qty(row):
 				data.actual_qty = -1 * row.current_qty
 				data.qty_after_transaction = flt(row.current_qty)
 				data.previous_qty_after_transaction = flt(row.qty)
@@ -1874,11 +1874,19 @@ class StockReconciliation(StockController):
 			# none of the selected serial and batch nos were in stock
 			return 0.0
 
+		if self.has_added_qty(row):
+			return 0.0
+
 		previous_sle = self.get_previous_ledger_entry(row)
 		if previous_sle is None:
 			return flt(row.current_qty, row.precision("current_qty"))
 
 		return flt(previous_sle.get("qty_after_transaction"), row.precision("current_qty"))
+
+	def has_added_qty(self, row: StockReconciliationItem) -> bool:
+		"""Whether the posted entry of the row added its qty under a dimension."""
+		has_dimension = any(row.get(dimension.source_fieldname) for dimension in get_inventory_dimensions())
+		return bool(has_dimension and self.get_posted_qty(row))
 
 	def get_previous_ledger_entry(self, row: StockReconciliationItem):
 		"""Balance, rate and value carried just before this row's own entries, or None if it has none."""
