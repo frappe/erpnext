@@ -479,8 +479,14 @@ class ReportData:
 		materials = self.get_supplied_material_rows(sabb_data.reference_name, list(rows))
 		for material in materials:
 			row = rows[material.receipt_row]
+			# a secondary item comes from every supplied item of its row, whichever finished good it maps to
+			if row.is_secondary:
+				material.fg_serial_no = material.fg_batch_no = None
+
 			material.fg_completed_qty = row.received_qty
-			material.qty = get_material_qty(material, flt(sabb_data.qty) * row.made_qty / made_qty)
+			material.qty = get_material_qty(
+				material, flt(sabb_data.qty) * row.made_qty / made_qty, row.made_qty
+			)
 			material.is_estimated = row.makes_other_goods and not is_mapped(material)
 
 		return materials
@@ -522,7 +528,10 @@ class ReportData:
 			if not main_row:
 				continue
 
-			row = rows.setdefault(main_row, frappe._dict(made_qty=0, received_qty=0))
+			row = rows.setdefault(
+				main_row,
+				frappe._dict(made_qty=0, received_qty=0, is_secondary=bool(entry.secondary_item_type)),
+			)
 			row.made_qty += abs(flt(entry.made_qty))
 			# a receipt row comes once for each of its accepted and rejected entries
 			if entry.name not in counted:
@@ -563,6 +572,8 @@ class ReportData:
 				sabb_entry.batch_no,
 				sabb_entry.serial_no,
 				sabb_entry.qty.as_("quantity"),
+				sabb_entry.fg_serial_no,
+				sabb_entry.fg_batch_no,
 			)
 			.where((supplied_item.parent == receipt_name) & supplied_item.reference_name.isin(receipt_rows))
 		).run(as_dict=True)
@@ -816,6 +827,10 @@ class ReportData:
 			self.add_direct_outward_entry(row, batch_details)
 			return
 
+		# a mapped material went into that finished good only, and into the row's secondary items
+		if is_mapped(row):
+			goods = [good for good in goods if good.secondary_item_type or is_mapped_to(row, good)]
+
 		raw_key = (row.item_code, row.reference_name, row.serial_no, row.batch_no)
 		new_goods = []
 		for good in goods:
@@ -874,6 +889,7 @@ class ReportData:
 				item.reference_name.as_("main_row"),
 				item.item_code,
 				item.item_name,
+				item.secondary_item_type,
 				item.parenttype.as_("reference_doctype"),
 				item.parent.as_("reference_name"),
 				Coalesce(sabe.warehouse, item.warehouse).as_("warehouse"),
@@ -1243,6 +1259,13 @@ class ReportData:
 
 def is_mapped(material):
 	return bool(material.fg_serial_no or material.fg_batch_no)
+
+
+def is_mapped_to(material, good):
+	"""Whether the material is mapped to the good: by its serial no, or by its batch no when it has none."""
+	if material.fg_serial_no:
+		return material.fg_serial_no == good.serial_no
+	return not good.serial_no and material.fg_batch_no == good.batch_no
 
 
 def get_material_qty(material, fg_qty, mapped_fg_qty=0):
