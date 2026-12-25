@@ -3308,7 +3308,7 @@ def update_qty_in_future_sle(args, allow_negative_stock=False):
 	)
 
 	# find the next nearest stock reco so that we only recalculate SLEs till that point
-	next_stock_reco_detail = get_next_stock_reco(args)
+	next_stock_reco_detail = get_next_stock_reco(args, sets_balance=True)
 	if next_stock_reco_detail:
 		query = query.where(get_datetime_limit_condition(sle, next_stock_reco_detail[0]))
 
@@ -3444,8 +3444,10 @@ def get_next_reco_datetime_condition(sle, kwargs):
 	)
 
 
-def get_next_stock_reco(kwargs):
-	"""Returns next nearest stock reconciliaton's details."""
+def get_next_stock_reco(kwargs, sets_balance=False):
+	"""Returns next nearest stock reconciliaton's details.
+
+	With `sets_balance`, skip a count that only adds its qty under a dimension."""
 
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 
@@ -3476,8 +3478,7 @@ def get_next_stock_reco(kwargs):
 		.limit(1)
 	)
 
-	if dimensions := get_inventory_dimensions():
-		# a count that adds its qty under a dimension does not set the balance
+	if sets_balance and (dimensions := get_inventory_dimensions()):
 		has_no_dimension = Criterion.all(Coalesce(sle[d.fieldname], "") == "" for d in dimensions)
 		query = query.where(
 			(sle.actual_qty == 0) | (sle.has_batch_no == 1) | (sle.has_serial_no == 1) | has_no_dimension
