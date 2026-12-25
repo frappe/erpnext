@@ -147,8 +147,9 @@ class FIFOValuation(BinWiseValuation):
 				if not self.queue and qty:
 					# stock finished, qty still remains to be withdrawn
 					# negative stock, keep in as a negative bin
-					self.queue.append([-qty, outgoing_rate or fifo_bin[RATE]])
-					consumed_bins.append([qty, outgoing_rate or fifo_bin[RATE]])
+					rate = get_shortfall_rate(fifo_bin, outgoing_rate)
+					self.queue.append([-qty, rate])
+					consumed_bins.append([qty, rate])
 					break
 			else:
 				# qty found in current bin consume it and exit
@@ -254,8 +255,9 @@ class LIFOValuation(BinWiseValuation):
 				if not self.stack and qty:
 					# stock finished, qty still remains to be withdrawn
 					# negative stock, keep in as a negative bin
-					self.stack.append([-qty, outgoing_rate or stock_bin[RATE]])
-					consumed_bins.append([qty, outgoing_rate or stock_bin[RATE]])
+					rate = get_shortfall_rate(stock_bin, outgoing_rate)
+					self.stack.append([-qty, rate])
+					consumed_bins.append([qty, rate])
 					break
 			else:
 				# qty found in current bin consume it and exit
@@ -264,6 +266,13 @@ class LIFOValuation(BinWiseValuation):
 				qty = 0
 
 		return consumed_bins
+
+
+def get_shortfall_rate(last_bin: StockBin, outgoing_rate: float) -> float:
+	if last_bin[QTY] < 0:
+		return last_bin[RATE]
+
+	return outgoing_rate or last_bin[RATE]
 
 
 def round_rate(rate: float) -> float:
