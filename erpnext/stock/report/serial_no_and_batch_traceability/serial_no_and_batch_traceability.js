@@ -63,6 +63,13 @@ frappe.query_reports["Serial No and Batch Traceability"] = {
 		}
 
 		value = erpnext.utils.format_serial_batch_number(value, row, column, data, default_formatter);
+		if (column.fieldname === "qty" && data.is_estimated) {
+			const tooltip = __(
+				"Estimated: a raw material in this trace is not mapped to its finished good, so this quantity may not be exact"
+			);
+			return `<span class="text-warning" title="${frappe.utils.escape_html(tooltip)}">${value}</span>`;
+		}
+
 		if (!column.serial_batch || !value) {
 			return value;
 		}
