@@ -10,7 +10,7 @@ from frappe import _, bold, json, msgprint
 from frappe.model.docstatus import DocStatus
 from frappe.permissions import get_allowed_docs_for_doctype, get_user_permissions
 from frappe.query_builder import Criterion
-from frappe.query_builder.functions import IfNull, Round, Sum
+from frappe.query_builder.functions import Coalesce, IfNull, Sum
 from frappe.utils import add_to_date, cint, cstr, flt, get_link_to_form, now
 from frappe.utils.data import DateTimeLikeObject
 
@@ -153,6 +153,7 @@ class StockReconciliation(StockController):
 		if not rows:
 			return
 
+		counted_stock = self.get_counted_stock(rows)
 		for dimension in get_inventory_dimensions():
 			# the qty of a dimension is known only when every stock document records it
 			if not dimension.apply_to_all_doctypes:
@@ -162,7 +163,7 @@ class StockReconciliation(StockController):
 			refused = [
 				str(row.idx)
 				for row in rows
-				if (row.item_code, row.warehouse) in stock_with_dimension
+				if counted_stock[row.idx] & stock_with_dimension
 				# a batch row changes the qty of the dimension it has
 				and not (row.batch_no and row.get(dimension.source_fieldname))
 			]
@@ -174,12 +175,54 @@ class StockReconciliation(StockController):
 					title=_("Stock with Inventory Dimension"),
 				)
 
-	def get_stock_with_dimension(self, rows, fieldname) -> set[tuple[str, str]]:
-		"""Return each (item, warehouse) that holds a qty under any value of the dimension."""
+	def get_counted_stock(self, rows) -> dict[int, set[tuple[str, str, str | None]]]:
+		"""Return the (item, warehouse, batch) each row counts, by row index.
+		The batch is None for a row that selects no batch."""
+		bundles = [row.current_serial_and_batch_bundle for row in rows if not row.batch_no]
+		bundle_batches = defaultdict(set)
+		for entry in frappe.get_all(
+			"Serial and Batch Entry",
+			fields=["parent", "batch_no"],
+			filters={"parent": ("in", [bundle for bundle in bundles if bundle]), "batch_no": ("is", "set")},
+		):
+			bundle_batches[entry.parent].add(entry.batch_no)
+
+		counted_stock = {}
+		for row in rows:
+			batches = bundle_batches.get(row.current_serial_and_batch_bundle) or {None}
+			if row.batch_no:
+				batches = {row.batch_no}
+			counted_stock[row.idx] = {(row.item_code, row.warehouse, batch_no) for batch_no in batches}
+
+		return counted_stock
+
+	def get_stock_with_dimension(self, rows, fieldname) -> set[tuple[str, str, str | None]]:
+		"""Return each (item, warehouse, batch) that holds a qty under any value of the dimension.
+		The batch is None for the stock of all batches."""
+		qty_by_stock = defaultdict(float)
+		for item_code, warehouse, batch_no, value, qty in self.get_qty_by_dimension(rows, fieldname):
+			for batch in {batch_no or None, None}:
+				qty_by_stock[item_code, warehouse, batch, value] += qty
+
+		precision = rows[0].precision("qty")
+		return {stock[:3] for stock, qty in qty_by_stock.items() if flt(qty, precision)}
+
+	def get_qty_by_dimension(self, rows, fieldname) -> list[tuple]:
 		sle = frappe.qb.DocType("Stock Ledger Entry")
-		return set(
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+		# entries older than the bundles hold the batch themselves
+		batch_no = Coalesce(entry.batch_no, sle.batch_no)
+		return (
 			frappe.qb.from_(sle)
-			.select(sle.item_code, sle.warehouse)
+			.left_join(entry)
+			.on(entry.parent == sle.serial_and_batch_bundle)
+			.select(
+				sle.item_code,
+				sle.warehouse,
+				batch_no,
+				sle[fieldname],
+				Sum(Coalesce(entry.qty, sle.actual_qty)),
+			)
 			.where(
 				sle.item_code.isin({row.item_code for row in rows})
 				& sle.warehouse.isin({row.warehouse for row in rows})
@@ -187,8 +230,7 @@ class StockReconciliation(StockController):
 				& (sle.posting_datetime <= get_combine_datetime(self.posting_date, self.posting_time))
 				& (IfNull(sle[fieldname], "") != "")
 			)
-			.groupby(sle.item_code, sle.warehouse, sle[fieldname])
-			.having(Round(Sum(sle.actual_qty), rows[0].precision("qty")) != 0)
+			.groupby(sle.item_code, sle.warehouse, batch_no, sle[fieldname])
 			.run()
 		)
 
