@@ -143,6 +143,8 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 		)
 		from erpnext.stock.doctype.landed_cost_voucher.landed_cost_voucher import (
 			get_custom_dimension_overrides,
+			get_returned_lcv_entries,
+			get_row_landed_cost,
 		)
 
 		doc = self.doc
@@ -151,7 +153,8 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 		if doc.update_stock and doc.auto_accounting_for_stock:
 			inventory_account_map = doc.get_inventory_account_map()
 
-		landed_cost_entries = doc.get_item_account_wise_lcv_entries()
+		returned_lcv_entries = get_returned_lcv_entries(doc)
+		landed_cost_entries = doc.get_item_account_wise_lcv_entries() or returned_lcv_entries
 
 		voucher_wise_stock_value = {}
 		if doc.update_stock:
@@ -204,8 +207,9 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 					and (item.item_code in stock_items or item.is_fixed_asset)
 				):
 					account_currency = get_account_currency(item.expense_account)
+					returned_landed_cost = get_row_landed_cost(returned_lcv_entries, item)
 					warehouse_debit_amount = self.make_stock_adjustment_entry(
-						gl_entries, item, voucher_wise_stock_value, account_currency
+						gl_entries, item, voucher_wise_stock_value, account_currency, returned_landed_cost
 					)
 
 					if item.from_warehouse:
@@ -662,12 +666,15 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 		stock_value = voucher_wise_stock_value.get((item.name, item.from_warehouse))
 		return None if stock_value is None else -flt(stock_value)
 
-	def make_stock_adjustment_entry(self, gl_entries, item, voucher_wise_stock_value, account_currency):
+	def make_stock_adjustment_entry(
+		self, gl_entries, item, voucher_wise_stock_value, account_currency, returned_landed_cost
+	):
+		"""`returned_landed_cost` is the landed cost a return row sends back with its stock."""
 		doc = self.doc
 		net_amt_precision = item.precision("base_net_amount")
 
 		warehouse_debit_amount = flt(
-			flt(item.valuation_rate) * get_stock_qty(item, item.qty),
+			flt(item.valuation_rate) * get_stock_qty(item, item.qty) + returned_landed_cost,
 			net_amt_precision,
 		)
 
@@ -679,7 +686,8 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 			warehouse_debit_amount = flt(
 				flt(transit_stock_value, net_amt_precision)
 				- flt(rejected_stock_value, net_amt_precision)
-				+ flt(item.landed_cost_voucher_amount),
+				+ flt(item.landed_cost_voucher_amount)
+				+ returned_landed_cost,
 				net_amt_precision,
 			)
 
@@ -695,7 +703,9 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 				# material along with the accepted.
 				net_rate = get_transit_amount(item, item.qty) + get_transit_amount(item, item.rejected_qty)
 
-			stock_amount = net_rate + item.item_tax_amount + flt(item.landed_cost_voucher_amount)
+			stock_amount = (
+				net_rate + item.item_tax_amount + flt(item.landed_cost_voucher_amount) + returned_landed_cost
+			)
 			warehouse_debit_amount = flt(
 				voucher_wise_stock_value.get((item.name, item.warehouse)), net_amt_precision
 			)
