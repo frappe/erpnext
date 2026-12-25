@@ -1092,6 +1092,9 @@ class TestInventoryDimension(ERPNextTestSuite):
 		self.assertRaises(NegativeStockError, counts[0].cancel)
 
 	def test_recreate_ledger_of_a_standard_cost_revaluation_with_the_dimension_of_the_parent(self):
+		from erpnext.stock.doctype.item_standard_cost.test_item_standard_cost import (
+			create_item_standard_cost,
+		)
 		from erpnext.stock.utils import get_stock_balance
 
 		dimension = create_inventory_dimension(
@@ -1102,25 +1105,14 @@ class TestInventoryDimension(ERPNextTestSuite):
 		frappe.local.request_cache.clear()
 
 		item_code = make_item(properties={"valuation_method": "Standard Cost"}).name
-		for days, rate in ((-5, 100), (0, 120)):
-			standard_cost = frappe.get_doc(
-				{
-					"doctype": "Item Standard Cost",
-					"item_code": item_code,
-					"company": "_Test Company",
-					"effective_date": add_days(nowdate(), days),
-					"standard_rate": rate,
-				}
-			).submit()
-			if not days:
-				break
-
-			make_stock_entry(
-				item_code=item_code,
-				target="_Test Warehouse - _TC",
-				qty=10,
-				posting_date=add_days(nowdate(), -3),
-			)
+		create_item_standard_cost(item_code, 100, effective_date=add_days(nowdate(), -5))
+		make_stock_entry(
+			item_code=item_code,
+			target="_Test Warehouse - _TC",
+			qty=10,
+			posting_date=add_days(nowdate(), -3),
+		)
+		standard_cost = create_item_standard_cost(item_code, 120, effective_date=nowdate())
 
 		frappe.get_doc(
 			{
