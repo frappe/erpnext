@@ -484,7 +484,13 @@ def get_mandatory_inventory_dimensions(doctype) -> list:
 	"""Return the mandatory or conditionally mandatory dimensions of the child `doctype`."""
 	dimensions = frappe.get_all(
 		"Inventory Dimension",
-		fields=["name", "source_fieldname", "reqd", "mandatory_depends_on_backend"],
+		fields=[
+			"name",
+			"source_fieldname",
+			"reqd",
+			"mandatory_depends_on_backend",
+			"apply_to_all_doctypes",
+		],
 		or_filters={"document_type": doctype, "apply_to_all_doctypes": 1},
 	)
 
@@ -495,7 +501,12 @@ def get_mandatory_dimension_fields(doctype, dimension) -> list:
 	"""Return (fieldname, condition) pairs a row of `doctype` must fill. A `None` condition means always."""
 	fieldname = dimension.source_fieldname
 	backend_condition = None if dimension.reqd else dimension.mandatory_depends_on_backend.strip()
-	condition = join_conditions(MANDATORY_SOURCE_CONDITIONS.get(doctype), backend_condition)
+	source_condition = MANDATORY_SOURCE_CONDITIONS.get(doctype)
+	# StockReconciliation refuses a blank dimension if the counted stock has it, so what is left has none
+	if doctype == "Stock Reconciliation Item" and dimension.apply_to_all_doctypes:
+		source_condition = "not doc.current_qty"
+
+	condition = join_conditions(source_condition, backend_condition)
 	fields = [(fieldname, condition)]
 
 	if doctype in ("Purchase Receipt Item", "Purchase Invoice Item"):
