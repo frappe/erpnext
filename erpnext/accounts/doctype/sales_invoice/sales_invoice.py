@@ -40,6 +40,7 @@ from erpnext.accounts.utils import (
 )
 from erpnext.controllers.accounts_controller import validate_account_head
 from erpnext.controllers.selling_controller import SellingController
+from erpnext.projects.doctype.project.project import update_consumed_material_cost_for_vouchers
 from erpnext.setup.doctype.company.company import update_company_current_month_sales
 from erpnext.stock.doctype.delivery_note.services.billing_status import (
 	update_billed_amount_based_on_so,
@@ -616,7 +617,8 @@ class SalesInvoice(SellingController):
 			self.update_stock_reservation_entries()
 			self.repost_future_sle_and_gle()
 			self.update_pick_list_status()
-			self.update_project_consumed_material_cost()
+			# the stock ledger keeps the project the invoice had on submit
+			update_consumed_material_cost_for_vouchers([(self.doctype, self.name)])
 
 		self.db_set("status", "Cancelled")
 
@@ -1380,16 +1382,15 @@ class SalesInvoice(SellingController):
 		self.due_date = None
 		self.shift_service_dates(reference_doc, auto_repeat_doc)
 
-	def update_project(self):
-		unique_projects = list(set([d.project for d in self.get("items") if d.project]))
-		if self.project and self.project not in unique_projects:
-			unique_projects.append(self.project)
-
-		for p in unique_projects:
-			project = frappe.get_doc("Project", p)
+	def update_project(self, previous_projects: set[str] | None = None):
+		for name in self.get_projects() | (previous_projects or set()):
+			project = frappe.get_doc("Project", name)
 			project.update_billed_amount()
 			project.calculate_gross_margin()
 			project.db_update()
+
+	def get_projects(self) -> set[str]:
+		return {project for project in (self.project, *(row.project for row in self.items)) if project}
 
 	def update_billed_qty_in_scio(self):
 		table = frappe.qb.DocType("Subcontracting Inward Order Received Item")
@@ -1430,6 +1431,10 @@ class SalesInvoice(SellingController):
 		if needs_repost:
 			self.validate_for_repost()
 			self.repost_accounting_entries()
+
+		if frappe.get_single_value("Selling Settings", "sales_update_frequency") == "Each Transaction":
+			# the project of the invoice or of a row can change after submit
+			self.update_project(self.get_doc_before_save().get_projects())
 
 	def counts_coupon_use(self):
 		# Returns, rate adjustments and POS consolidation do not redeem the coupon again.

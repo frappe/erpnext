@@ -882,6 +882,10 @@ class PurchaseInvoice(BuyingController):
 			self.validate_for_repost()
 			self.repost_accounting_entries()
 
+		if frappe.db.get_single_value("Buying Settings", "project_update_frequency") == "Each Transaction":
+			# the project of the invoice or of a row can change after submit
+			self.update_project(self.get_doc_before_save().get_projects())
+
 	def refresh_subscription_status(self):
 		if self.get("subscription"):
 			refresh_subscription_status(self.subscription)
@@ -1004,9 +1008,11 @@ class PurchaseInvoice(BuyingController):
 
 		self.refresh_subscription_status()
 
-	def update_project(self):
-		projects = {row.project or self.project for row in self.items}
-		update_purchase_cost(projects - {None, ""})
+	def update_project(self, previous_projects: set[str] | None = None):
+		update_purchase_cost(self.get_projects() | (previous_projects or set()))
+
+	def get_projects(self) -> set[str]:
+		return {row.project or self.project for row in self.items} - {None, ""}
 
 	def validate_supplier_invoice(self):
 		if self.bill_no:
