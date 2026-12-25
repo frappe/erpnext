@@ -14,7 +14,7 @@ from itertools import count
 import frappe
 from frappe import _, bold, scrub
 from frappe.model.meta import get_field_precision
-from frappe.query_builder import Case, Order
+from frappe.query_builder import Case, Criterion, Order
 from frappe.query_builder.functions import Coalesce, CombineDatetime, Concat, Lower, NullIf, Sum
 from frappe.utils import (
 	cint,
@@ -3475,6 +3475,13 @@ def get_next_stock_reco(kwargs):
 		.orderby(sle.creation)
 		.limit(1)
 	)
+
+	if dimensions := get_inventory_dimensions():
+		# a count that adds its qty under a dimension does not set the balance
+		has_no_dimension = Criterion.all(Coalesce(sle[d.fieldname], "") == "" for d in dimensions)
+		query = query.where(
+			(sle.actual_qty == 0) | (sle.has_batch_no == 1) | (sle.has_serial_no == 1) | has_no_dimension
+		)
 
 	if frappe.db.db_type == "mariadb":
 		query = query.force_index("item_code_warehouse_posting_datetime_creation_index").for_update()
