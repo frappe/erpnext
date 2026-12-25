@@ -678,7 +678,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 			self.assertEqual({entry.reco_cost_center or None for entry in entries}, {expected})
 			self.assertEqual(entries[-1].qty_after_transaction, 8)
 
-	def test_recreated_ledger_of_a_count_without_the_dimension_of_the_parent(self):
+	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
 		)
@@ -711,6 +711,11 @@ class TestInventoryDimension(ERPNextTestSuite):
 		entry = get_voucher_sl_entries(reconciliation.name, ["reco_cost_center", "qty_after_transaction"])[-1]
 		self.assertFalse(entry.reco_cost_center)
 		self.assertEqual(entry.qty_after_transaction, 8)
+
+		reconciliation.reload()
+		reconciliation.cancel()
+		entries = get_voucher_sl_entries(reconciliation.name, ["reco_cost_center"])
+		self.assertFalse(any(entry.reco_cost_center for entry in entries))
 
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
