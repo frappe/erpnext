@@ -249,12 +249,16 @@ class StockReconciliation(StockController):
 			for batch in {entry.batch_no or None, None}:
 				qty_by_stock[(entry.item_code, entry.warehouse, batch), combination] += entry.qty
 
+		qty_by_value = defaultdict(float)
+		for (stock, combination), qty in qty_by_stock.items():
+			for fieldname, value in zip(fieldnames, combination, strict=True):
+				qty_by_value[(stock, fieldname), value] += abs(qty)
+
 		values = defaultdict(set)
 		precision = rows[0].precision("qty")
-		for (stock, combination), qty in qty_by_stock.items():
+		for (stock_dimension, value), qty in qty_by_value.items():
 			if flt(qty, precision):
-				for fieldname, value in zip(fieldnames, combination, strict=True):
-					values[stock, fieldname].add(value)
+				values[stock_dimension].add(value)
 
 		return values
 
@@ -362,8 +366,9 @@ class StockReconciliation(StockController):
 		rows_with_stock = set()
 		for row, values in selected.items():
 			key = {"item_code": row.item_code, "warehouse": row.warehouse, **values}
-			# not the total, which can be zero although a value of another dimension has stock
-			if any(flt(e.qty, row.precision("qty")) for e in entries if key.items() <= e.items()):
+			# without the sign, because opposite quantities of another dimension can cancel out
+			qty = sum(abs(entry.qty) for entry in entries if key.items() <= entry.items())
+			if flt(qty, row.precision("qty")):
 				rows_with_stock.add(row.idx)
 
 		return rows_with_stock
