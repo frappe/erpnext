@@ -1975,3 +1975,109 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		self.assertEqual(
 			self.get_bundle_parts(supplied.serial_and_batch_bundle), [(-6, batches[0]), (-4, batches[1])]
 		)
+
+	def get_item_batch(self, entry, item_code):
+		bundle = frappe.db.get_value(
+			"Stock Entry Detail", {"parent": entry.name, "item_code": item_code}, "serial_and_batch_bundle"
+		)
+		return frappe.db.get_value("Serial and Batch Entry", {"parent": bundle}, "batch_no")
+
+	def get_trace(self, item_code, batch, direction):
+		return [
+			(row["indent"], row["batch_no"], row["reference_name"], row["qty"])
+			for row in self.get_traced_rows(item_code, batch, direction)
+		]
+
+	def test_forward_trace_follows_a_finished_good_into_its_disassembled_parts(self):
+		raw, finished_good = self.make_batch_item("TRDR"), self.make_batch_item("TRDF")
+		raw_batch = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=8, rate=100), 0
+		)
+		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=4)
+		production = self.make_work_order_entry(work_order, "Manufacture", 4)
+		fg_batch = self.get_fg_batch(production)
+		# The issue bundle predates recovery, but its ledger entry follows recovery at the same time.
+		issue = make_stock_entry(
+			item_code=raw,
+			from_warehouse="Stores - _TC",
+			qty=1,
+			batch_no=raw_batch,
+			posting_date=production.posting_date,
+			posting_time=production.posting_time,
+			do_not_submit=True,
+		)
+		disassembly = self.make_work_order_entry(
+			work_order, "Disassemble", 2, posting_date=issue.posting_date, posting_time=issue.posting_time
+		)
+		issue.submit()
+
+		# The later recovery cannot be a source for this Manufacture.
+		sources = self.get_trace(finished_good, fg_batch, "Backward")
+		self.assertEqual(
+			[(batch, qty) for depth, batch, _ref, qty in sources if depth == 1], [(raw_batch, 4)]
+		)
+		backward = self.get_trace(raw, raw_batch, "Backward")
+		self.assertIn((0, raw_batch, disassembly.name, 2), backward)
+		self.assertIn((2, raw_batch, issue.name, -1), self.get_trace(raw, raw_batch, "Forward"))
+
+		# the part given back keeps its batch, whose consumption in the Manufacture entry is left out
+		self.assertEqual(
+			self.get_trace(finished_good, fg_batch, "Forward"),
+			[
+				(0, raw_batch, disassembly.name, 2),
+				(1, fg_batch, disassembly.name, -2),
+				(1, raw_batch, issue.name, -1),
+			],
+		)
+
+	def make_bom_disassembly(self):
+		"""A Disassemble entry from a BOM taking apart one unit of each of two finished good batches."""
+		part, finished_good = self.make_batch_item("TRDP"), self.make_batch_item("TRDG")
+		scrap = self.make_batch_item("TRDS")
+		make_stock_entry(item_code=scrap, target="_Test Warehouse - _TC", qty=50, basic_rate=10)
+		fg_batches = [
+			self.get_batch(
+				make_stock_entry(
+					item_code=finished_good, target="_Test Warehouse - _TC", qty=qty, basic_rate=100
+				),
+				0,
+			)
+			for qty in (1, 2)
+		]
+		bom = make_bom(item=finished_good, raw_materials=[part], rm_qty=2, scrap_items=[scrap], scrap_qty=10)
+		disassembly = make_stock_entry(
+			item_code=finished_good, qty=2, purpose="Disassemble", do_not_save=True
+		)
+		disassembly.update(
+			{
+				"company": "_Test Company",
+				"from_bom": 1,
+				"bom_no": bom.name,
+				"use_multi_level_bom": 0,
+				"fg_completed_qty": 2,
+				"from_warehouse": "_Test Warehouse - _TC",
+				"to_warehouse": "_Test Warehouse - _TC",
+			}
+		)
+		disassembly.get_items()
+		disassembly.insert().submit()
+		return part, self.get_item_batch(disassembly, part), fg_batches, disassembly
+
+	def test_backward_trace_of_a_part_batch_made_by_a_disassemble(self):
+		part, part_batch, fg_batches, _disassembly = self.make_bom_disassembly()
+
+		# one unit of each finished good batch was taken apart, the scrap given up is no source
+		rows = self.get_traced_rows(part, part_batch, "Backward")
+		self.assertCountEqual(
+			[(row["indent"], row["batch_no"], row["qty"], bool(row["is_estimated"])) for row in rows],
+			[(0, part_batch, 4, False), (1, fg_batches[0], 1, True), (1, fg_batches[1], 1, True)],
+		)
+
+	def test_forward_trace_ends_at_a_secondary_item_given_up_by_a_disassemble(self):
+		_part, _part_batch, _fg_batches, disassembly = self.make_bom_disassembly()
+		scrap = next(
+			row.item_code for row in disassembly.items if row.s_warehouse and not row.is_finished_item
+		)
+
+		rows = self.get_traced_rows(scrap, self.get_item_batch(disassembly, scrap), "Forward")
+		self.assertEqual([(row["indent"], row["reference_name"]) for row in rows], [(0, disassembly.name)])
