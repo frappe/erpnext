@@ -139,7 +139,9 @@ class StockLedgerEntry(Document):
 	def validate_no_later_count_without_dimension(self):
 		"""A later count without dimensions keeps its total, so no dimension may have stock before it."""
 		# the count of a batch or serial number is checked with its bundle
-		if self.is_repost_entry or self.has_batch_no or self.has_serial_no:
+		if self.is_repost_entry or any(
+			frappe.get_cached_value("Item", self.item_code, ["has_serial_no", "has_batch_no"])
+		):
 			return
 
 		dimensions = get_inventory_dimensions()
