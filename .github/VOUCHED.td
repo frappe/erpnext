@@ -3,7 +3,7 @@
 # See https://github.com/mitchellh/vouch for details.
 #
 # Only vouched users may open pull requests. Maintainers and users with
-# write access are automatically allowed. Denounced users are blocked.
+# triage or write access are automatically allowed. Denounced users are blocked.
 #
 # Syntax:
 #   - One handle per line (without @), sorted alphabetically.
