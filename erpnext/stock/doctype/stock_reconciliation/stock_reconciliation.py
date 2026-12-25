@@ -349,7 +349,8 @@ class StockReconciliation(StockController):
 
 			# the qty of a dimension is known only when every stock document records it
 			if all(d.apply_to_all_doctypes for d in row_dimensions):
-				selected[row] = {d.fieldname: row.get(d.source_fieldname) for d in row_dimensions}
+				# the ledger holds an autoincrement name as text
+				selected[row] = {d.fieldname: cstr(row.get(d.source_fieldname)) for d in row_dimensions}
 
 		if not selected:
 			return set()
