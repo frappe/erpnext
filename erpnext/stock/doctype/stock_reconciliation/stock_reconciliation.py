@@ -145,8 +145,10 @@ class StockReconciliation(StockController):
 
 	def validate_stock_with_inventory_dimension(self):
 		"""Refuse to count stock that has a dimension: the total would change, but no dimension's qty."""
+		# the qty of a dimension is known only when every stock document records it
+		dimensions = [d for d in get_inventory_dimensions() if d.apply_to_all_doctypes]
 		# an Item Standard Cost changes only the rate of the stock
-		if self.flags.via_item_standard_cost:
+		if not dimensions or self.flags.via_item_standard_cost:
 			return
 
 		# the ledger checks the dimension of each serial number itself
@@ -159,11 +161,7 @@ class StockReconciliation(StockController):
 			return
 
 		counted_stock = self.get_counted_stock(rows)
-		for dimension in get_inventory_dimensions():
-			# the qty of a dimension is known only when every stock document records it
-			if not dimension.apply_to_all_doctypes:
-				continue
-
+		for dimension in dimensions:
 			stock_with_dimension = self.get_stock_with_dimension(rows, dimension.fieldname)
 			refused = [
 				str(row.idx)
