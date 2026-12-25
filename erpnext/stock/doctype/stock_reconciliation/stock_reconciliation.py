@@ -1546,21 +1546,23 @@ class StockReconciliation(StockController):
 			# the ledger sets the balance of these items to the count
 			and not is_standard_cost_item(row.item_code, self.company)
 		):
-			self.validate_warehouse_is_still_empty(row)
+			self.validate_no_new_stock_entry(row)
 			self.set_qty_of_dimension(row, data)
 			# later entries move by this balance, there was no stock before
 			data.qty_after_transaction = flt(row.qty, row.precision("qty"))
 
 		return data
 
-	def validate_warehouse_is_still_empty(self, row):
+	def validate_no_new_stock_entry(self, row):
 		"""Stock posted since the row was validated would be added to the count."""
 		# a bundle counts only its own batches and serial numbers
 		if row.serial_and_batch_bundle:
 			return
 
-		balance = self.get_balance_before_reconciliation(row, for_update=True)
-		if flt(balance.get("qty_after_transaction"), row.precision("qty")):
+		# a plain read sees the ledger as the validation did, a locking read sees it as it is now
+		validated = self.get_balance_before_reconciliation(row)
+		current = self.get_balance_before_reconciliation(row, for_update=True)
+		if any(validated.get(field) != current.get(field) for field in ("name", "qty_after_transaction")):
 			frappe.throw(
 				_(
 					"Row #{0}: stock of Item {1} was posted in {2} in the meantime. Submit the Stock Reconciliation again."
