@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Optional
 import frappe
 import frappe.defaults
 from frappe import _, qb, throw
+from frappe.database.schema import DEFAULT_DECIMAL_PRECISION
 from frappe.desk.reportview import build_match_conditions
 from frappe.model.meta import get_field_precision
 from frappe.model.naming import determine_consecutive_week_number
@@ -567,7 +568,7 @@ def reconcile_against_document(
 					dimensions_dict=dimensions_dict,
 				)
 				if referenced_row.get("outstanding_amount") and entry.get("outstanding_amount") is None:
-					referenced_row.outstanding_amount -= flt(entry.allocated_amount)
+					referenced_row.outstanding_amount -= flt(referenced_row.allocated_amount)
 
 				reposting_rows.append(referenced_row)
 
@@ -799,10 +800,24 @@ def update_reference_in_payment_entry(
 		reference_details.update({"reconcile_effect_on": reconcile_on})
 
 	if d.voucher_detail_no:
-		existing_row = payment_entry.get("references", {"name": d["voucher_detail_no"]})[0]
-		existing_row.allocated_amount = get_remaining_reference_amount(
-			existing_row, d.allocated_amount, payment_entry.party_account_currency
+		existing_rows = payment_entry.get("references", {"name": d["voucher_detail_no"]})
+		if not existing_rows:
+			frappe.throw(
+				_(
+					"Reference row {0} not found in {1} {2}. Please refresh the reconciliation to fetch latest entries."
+				).format(d["voucher_detail_no"], payment_entry.doctype, payment_entry.name)
+			)
+		existing_row = existing_rows[0]
+
+		remaining_amount = get_remaining_reference_amount(
+			existing_row,
+			d.allocated_amount,
+			payment_entry.get("party_account_currency"),
+			precision=d.get("precision"),
 		)
+		# A difference below the allocation precision must not create a negative advance balance.
+		reference_details["allocated_amount"] = min(d.allocated_amount, existing_row.allocated_amount)
+		existing_row.allocated_amount = remaining_amount
 
 		new_row = payment_entry.append("references", {"idx": next_idx})
 		new_row.docstatus = 1
@@ -861,21 +876,25 @@ def update_reference_in_payment_entry(
 	return row
 
 
-def get_remaining_reference_amount(reference_row, allocated_amount, currency):
-	remaining_amount = flt(
-		reference_row.allocated_amount - flt(allocated_amount), reference_row.precision("allocated_amount")
-	)
-	if remaining_amount < 0:
+def get_remaining_reference_amount(reference_row, allocated_amount, currency, precision=None):
+	if precision is None:
+		precision = DEFAULT_DECIMAL_PRECISION
+	excess_amount = flt(allocated_amount) - reference_row.allocated_amount
+	if flt(excess_amount, precision) > 0:
 		frappe.throw(
-			_("Row #{0}: Cannot allocate {1} against {2} {3}, only {4} is remaining").format(
+			_(
+				"Row #{0}: Cannot allocate {1} against {2} {3}, only {4} is remaining. "
+				"Please refresh the unreconciled entries and allocate again."
+			).format(
 				reference_row.idx,
 				fmt_money(allocated_amount, currency=currency),
 				_(reference_row.reference_doctype),
 				reference_row.reference_name,
 				fmt_money(reference_row.allocated_amount, currency=currency),
-			)
+			),
+			title=_("Over Allocation"),
 		)
-	return remaining_amount
+	return max(0, flt(-excess_amount, DEFAULT_DECIMAL_PRECISION))
 
 
 def get_reconciliation_effect_date(against_voucher_type, against_voucher, company, posting_date):
