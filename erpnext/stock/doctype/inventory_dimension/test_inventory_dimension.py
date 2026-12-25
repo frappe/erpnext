@@ -715,6 +715,15 @@ class TestInventoryDimension(ERPNextTestSuite):
 		fields = dict(get_mandatory_dimension_fields("Stock Entry Detail", dimension))
 		self.assertEqual(fields["pallet"], "(doc.s_warehouse) and (doc.qty > 0)")
 
+	def test_reconciliation_row_needs_a_mandatory_dimension_of_its_own_doctype(self):
+		dimension = frappe._dict(source_fieldname="pallet", reqd=1, apply_to_all_doctypes=0)
+		fields = dict(get_mandatory_dimension_fields("Stock Reconciliation Item", dimension))
+		self.assertIsNone(fields["pallet"])
+
+		dimension.apply_to_all_doctypes = 1
+		fields = dict(get_mandatory_dimension_fields("Stock Reconciliation Item", dimension))
+		self.assertEqual(fields["pallet"], "(doc.batch_no or not doc.current_qty)")
+
 	def test_for_purchase_sales_and_stock_transaction(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
 
@@ -1686,7 +1695,11 @@ def create_store(store_name):
 
 def patch_mandatory_store_dimension():
 	dimension = frappe._dict(
-		name="Store", source_fieldname="store", reqd=1, mandatory_depends_on_backend=None
+		name="Store",
+		source_fieldname="store",
+		reqd=1,
+		mandatory_depends_on_backend=None,
+		apply_to_all_doctypes=1,
 	)
 	return patch(
 		"erpnext.controllers.stock_controller.get_mandatory_inventory_dimensions", return_value=[dimension]
