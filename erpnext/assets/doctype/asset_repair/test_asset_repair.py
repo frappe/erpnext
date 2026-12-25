@@ -649,6 +649,18 @@ class TestAssetRepair(ERPNextTestSuite):
 		asset_repair.cancel()
 		self.assertEqual(stock_entry.db_get("docstatus"), 2)
 
+	def test_difference_account_of_stock_entry_is_fixed(self):
+		asset_repair = create_asset_repair(
+			stock_consumption=1,
+			warehouse="Stores - TCP1",
+			company="_Test Company with perpetual inventory",
+			submit=1,
+		)
+		stock_entry = frappe.get_doc("Stock Entry", {"asset_repair": asset_repair.name})
+
+		stock_entry.items[0].expense_account = "Miscellaneous Expenses - TCP1"
+		self.assertRaisesRegex(frappe.ValidationError, asset_repair.name, stock_entry.save)
+
 	def test_stock_entry_is_posted_on_the_completion_date(self):
 		asset_repair = create_asset_repair(stock_consumption=1, failure_date=add_days(nowdate(), -5))
 		frappe.get_doc(

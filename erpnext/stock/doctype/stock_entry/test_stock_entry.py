@@ -720,6 +720,35 @@ class TestStockEntry(ERPNextTestSuite):
 
 		self.assertTrue(frappe.db.exists("GL Entry", {"voucher_type": "Stock Entry", "voucher_no": mr.name}))
 
+	def make_submitted_issue(self):
+		make_stock_entry(item_code="_Test Item", target="Stores - TCP1", qty=5, basic_rate=100)
+		return make_stock_entry(
+			item_code="_Test Item",
+			source="Stores - TCP1",
+			qty=5,
+			expense_account="Miscellaneous Expenses - TCP1",
+		).reload()
+
+	def test_change_of_difference_account_after_submit_reposts_ledger(self):
+		entry = self.make_submitted_issue()
+		entry.items[0].expense_account = "Stock Adjustment - TCP1"
+		entry.save()
+
+		active_entries = {"voucher_no": entry.name, "is_cancelled": 0}
+		debits = frappe.get_all("GL Entry", {**active_entries, "debit": (">", 0)}, ["account", "debit"])
+		self.assertEqual(debits, [{"account": "Stock Adjustment - TCP1", "debit": entry.items[0].amount}])
+
+		entry.reload()
+		entry.cancel()
+		self.assertFalse(frappe.db.exists("GL Entry", active_entries))
+
+	def test_invalid_difference_account_is_rejected_after_submit(self):
+		entry = self.make_submitted_issue()
+		for account in (None, "Stock Adjustment - _TC", "Debtors - TCP1"):
+			entry.reload()
+			entry.items[0].expense_account = account
+			self.assertRaises(frappe.ValidationError, entry.save)
+
 	def test_material_issue_gl_entry(self):
 		company = frappe.db.get_value("Warehouse", "Stores - TCP1", "company")
 		make_stock_entry(
@@ -3896,8 +3925,27 @@ class TestStockEntry(ERPNextTestSuite):
 		self.assertEqual(se.value_difference, 0.0)
 		self.assertEqual(se.total_incoming_value, se.total_outgoing_value)
 
+		self.assertEqual(se.items[0].expense_account, "Stock Adjustment - _TC")
+		self.assertEqual(se.items[1].expense_account, "Stock Adjustment - _TC")
+
+		se.items[0].expense_account = "_Test Account Cost for Goods Sold - _TC"
+		se.save()
 		self.assertEqual(se.items[0].expense_account, "_Test Account Cost for Goods Sold - _TC")
-		self.assertEqual(se.items[1].expense_account, "_Test Account Cost for Goods Sold - _TC")
+
+	def test_get_items_for_manufacture_sets_stock_adjustment_account(self):
+		set_default_account("_Test Company", STOCK_ADJUSTMENT, "Stock Adjustment - _TC")
+		entry = frappe.new_doc(
+			"Stock Entry",
+			purpose="Manufacture",
+			company="_Test Company",
+			from_bom=1,
+			bom_no=frappe.db.get_value("BOM", {"item": "_Test FG Item", "is_default": 1, "docstatus": 1}),
+			fg_completed_qty=1,
+			from_warehouse="_Test Warehouse - _TC",
+			to_warehouse="_Test Warehouse - _TC",
+		)
+		entry.get_items()
+		self.assertEqual({row.expense_account for row in entry.items}, {"Stock Adjustment - _TC"})
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_negative_stock": 0})
 	def test_future_negative_sle(self):
