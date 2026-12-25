@@ -4,6 +4,7 @@
 from unittest.mock import patch
 
 import frappe
+from frappe.utils import flt
 
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
 from erpnext.patches.v15_0.migrate_old_item_wise_tax_detail_data_to_table import (
@@ -61,6 +62,64 @@ class TestMigrateOldItemWiseTaxDetailData(ERPNextTestSuite):
 		self.assertEqual(amounts[("tds-row", second_item)], 0.0)
 		self.assertEqual(amounts[("freight-row", first_item)], 5.0)
 		self.assertEqual(amounts[("freight-row", second_item)], 15.0)
+
+	def test_item_amounts_add_up_to_the_posted_tax_after_rounding(self):
+		"""Per-item rounding must not leave the item-wise total off from the posted tax row."""
+		cases = [
+			([33.33, 33.33, 33.34], 5.0),
+			([-33.33, -33.33, -33.34], -5.0),  # credit note
+			([0.3] * 7, 0.11),
+			([0.3] * 100, 1.5),
+		]
+		for net_amounts, posted_tax in cases:
+			with self.subTest(net_amounts=net_amounts[:3], lines=len(net_amounts)):
+				details = ItemTax().get_item_wise_tax_details(self.make_rate_doc(net_amounts, posted_tax))
+				amounts = [row.amount for row in details]
+
+				self.assertEqual(flt(sum(amounts), 2), posted_tax)
+				self.assertTrue(all(amount == flt(amount, 2) for amount in amounts))
+				# no item takes a tax of the opposite sign to absorb the rounding
+				self.assertTrue(all(amount * posted_tax >= 0 for amount in amounts))
+
+	def test_exempt_items_keep_zero_tax_when_rounding_is_adjusted(self):
+		"""Rounding differences stay on the taxable items, never on an exempt one."""
+		item_tax_rates = [{"_Test Account VAT - _TC": 5}] * 2 + [{"_Test Account VAT - _TC": 0}]
+		doc = self.make_rate_doc([10.1, 10.1, 50], 1.01, item_tax_rates=item_tax_rates)
+		amounts = [row.amount for row in ItemTax().get_item_wise_tax_details(doc)]
+
+		self.assertEqual(flt(sum(amounts), 2), 1.01)
+		self.assertEqual(amounts[2], 0.0)
+		self.assertTrue(all(amount > 0 for amount in amounts[:2]))
+
+	def make_rate_doc(self, net_amounts, posted_tax, item_tax_rates=None):
+		items = [
+			frappe._dict(
+				name=f"item-{idx}",
+				item_code=f"_Test Item {idx}",
+				base_net_amount=net_amount,
+				item_tax_rate=frappe.as_json(item_tax_rates[idx]) if item_tax_rates else None,
+			)
+			for idx, net_amount in enumerate(net_amounts)
+		]
+		tax_row = frappe._dict(
+			name="vat-row",
+			parent="_Test Invoice",
+			parenttype="Sales Invoice",
+			docstatus=1,
+			charge_type="On Net Total",
+			account_head="_Test Account VAT - _TC",
+			rate=5,
+			base_tax_amount_after_discount_amount=posted_tax,
+			item_wise_tax_detail=frappe.as_json({"_Test Item": [5, posted_tax]}),
+			add_deduct_tax="Add",
+		)
+		return frappe._dict(
+			company="_Test Company",
+			tax_doctype="Sales Taxes and Charges",
+			taxes=[tax_row],
+			items=items,
+			base_net_total=sum(net_amounts),
+		)
 
 	def make_invoice(self):
 		invoice = make_purchase_invoice(qty=1, rate=100, do_not_submit=True)
