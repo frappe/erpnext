@@ -552,6 +552,10 @@ class TestInventoryDimension(ERPNextTestSuite):
 			frappe.ValidationError, "have stock with the inventory dimension", reconciliation.insert
 		)
 
+		# the store has 10, although the total after its last entry is zero
+		reconciliation.items[0].store = store
+		self.assertRaisesRegex(frappe.ValidationError, "performing opening entries", reconciliation.insert)
+
 		# an entry with a dimension adds to it
 		reconciliation.items[0].store = create_store("Other Reconciliation Store")
 		reconciliation.insert()
