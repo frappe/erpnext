@@ -540,7 +540,8 @@ class SerialBatchBundleService:
 	def set_use_serial_batch_fields(self):
 		if frappe.get_single_value("Stock Settings", "use_serial_batch_fields"):
 			for row in self.doc.items:
-				row.use_serial_batch_fields = 1
+				if not row.get("serial_and_batch_bundle"):
+					row.use_serial_batch_fields = 1
 
 	def delete_auto_created_batches(self):
 		bundles = []

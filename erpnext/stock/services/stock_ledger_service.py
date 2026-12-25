@@ -120,6 +120,7 @@ class StockLedgerService:
 			row = row.get("item_row")
 
 		dimensions = get_evaluated_inventory_dimension(row, sl_dict, parent_doc=self.doc)
+		sl_dict.applicable_dimensions = [dimension.target_fieldname for dimension in dimensions]
 		for dimension in dimensions:
 			if not dimension:
 				continue

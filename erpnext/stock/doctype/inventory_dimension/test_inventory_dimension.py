@@ -950,6 +950,79 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 		self.assertRaises(SerialNoInventoryDimensionError, issue.submit)
 
+	def test_auto_picked_serial_no_cannot_be_issued_from_incorrect_inventory_dimension(self):
+		item = make_item(properties={"has_serial_no": 1, "is_stock_item": 1})
+		warehouse = create_warehouse("Auto Picked Serial Inventory Dimension Warehouse")
+
+		create_inventory_dimension(
+			apply_to_all_doctypes=0,
+			document_type="Stock Entry Detail",
+			dimension_name="Serial Rack",
+			reference_document="Rack",
+			validate_negative_stock=0,
+		)
+
+		receipt = make_stock_entry(
+			item_code=item.name,
+			to_warehouse=warehouse,
+			qty=2,
+			serial_no=f"{frappe.generate_hash()}\n{frappe.generate_hash()}",
+			use_serial_batch_fields=1,
+			do_not_submit=True,
+		)
+		receipt.items[0].to_serial_rack = "Rack 1"
+		receipt.submit()
+
+		def make_issue(rack):
+			issue = make_stock_entry(
+				item_code=item.name,
+				from_warehouse=warehouse,
+				qty=1,
+				use_serial_batch_fields=1,
+				do_not_submit=True,
+			)
+			issue.items[0].serial_rack = rack
+			return issue
+
+		make_issue("Rack 1").submit()
+		self.assertRaises(SerialNoInventoryDimensionError, make_issue("Rack 2").submit)
+
+	def test_serial_no_can_be_issued_when_inventory_dimension_is_inward_only(self):
+		item = make_item(properties={"has_serial_no": 1, "is_stock_item": 1})
+		serial_nos = [frappe.generate_hash(), frappe.generate_hash()]
+		warehouse = create_warehouse("Inward Serial Inventory Dimension Warehouse")
+
+		create_inventory_dimension(
+			apply_to_all_doctypes=0,
+			document_type="Stock Entry Detail",
+			dimension_name="Inward Serial Rack",
+			reference_document="Rack",
+			type_of_transaction="Inward",
+			validate_negative_stock=0,
+		)
+
+		receipt = make_stock_entry(
+			item_code=item.name,
+			to_warehouse=warehouse,
+			qty=2,
+			serial_no="\n".join(serial_nos),
+			use_serial_batch_fields=1,
+			do_not_submit=True,
+		)
+		receipt.items[0].to_inward_serial_rack = "Rack 1"
+		receipt.submit()
+
+		for serial_no in (serial_nos[0], None):
+			with self.subTest(serial_no=serial_no):
+				issue = make_stock_entry(
+					item_code=item.name,
+					from_warehouse=warehouse,
+					qty=1,
+					serial_no=serial_no,
+					use_serial_batch_fields=1,
+				)
+				self.assertEqual(issue.docstatus, 1)
+
 	def test_serial_no_cannot_be_issued_without_inventory_dimension(self):
 		item = make_item(
 			"Test Serialized Required Inventory Dimension Item",
