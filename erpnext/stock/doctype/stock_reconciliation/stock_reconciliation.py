@@ -1546,7 +1546,7 @@ class StockReconciliation(StockController):
 				data.valuation_rate = flt(row.valuation_rate)
 				data.stock_value_difference = -1 * flt(row.amount_difference)
 
-		elif self.docstatus == 1 and has_dimensions and not self.is_revaluation_to_recreate(row):
+		elif self.docstatus == 1 and has_dimensions and not self.is_recreated_without_qty(row):
 			self.set_qty_of_dimension(row, data)
 
 		from erpnext.stock.services.stock_ledger_service import StockLedgerService
@@ -1578,13 +1578,10 @@ class StockReconciliation(StockController):
 				).format(row.idx, bold(row.item_code), bold(row.warehouse))
 			)
 
-	def is_revaluation_to_recreate(self, row) -> bool:
-		"""Whether the entry to recreate set the balance of a Standard Cost item, whose row has a dimension."""
+	def is_recreated_without_qty(self, row) -> bool:
+		"""Whether the entry to recreate added no qty, although its row has a dimension."""
 		return bool(
-			frappe.flags.recreating_stock_ledger
-			and row.current_qty
-			and self.get_posted_qty(row) == 0
-			and is_standard_cost_item(row.item_code, self.company)
+			frappe.flags.recreating_stock_ledger and row.current_qty and self.get_posted_qty(row) == 0
 		)
 
 	def get_posted_qty(self, row) -> float | None:
