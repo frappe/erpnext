@@ -1517,7 +1517,7 @@ class StockReconciliation(StockController):
 		dimensions = get_inventory_dimensions()
 		has_dimensions = False
 		for dimension in dimensions:
-			if row.get(dimension.get("fieldname")):
+			if row.get(dimension.get("source_fieldname")):
 				has_dimensions = True
 
 		if self.docstatus == 2:
@@ -1611,8 +1611,12 @@ class StockReconciliation(StockController):
 	@staticmethod
 	def validate_dimensions_of_entry(row, data, dimensions):
 		"""The row was validated with all its dimensions, so the entry must have them too."""
+		# a dimension of another document can use the same field of the row
+		posted = {d.source_fieldname for d in dimensions if data.get(d.fieldname)}
 		missing = [
-			_(d.dimension_name) for d in dimensions if row.get(d.fieldname) and not data.get(d.fieldname)
+			_(d.dimension_name)
+			for d in dimensions
+			if row.get(d.source_fieldname) and d.source_fieldname not in posted
 		]
 		if missing:
 			frappe.throw(
