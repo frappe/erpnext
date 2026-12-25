@@ -151,25 +151,29 @@ class StockLedgerEntry(Document):
 			for dimension in dimensions
 			if dimension.apply_to_all_doctypes and self.get(dimension.fieldname)
 		}
-		if not values or not (count := self.get_later_count_without_dimension(dimensions)):
+		if not values:
 			return
 
-		for fieldname, dimension in values.items():
-			if self.get_dimension_qty_before(count, {fieldname: dimension}):
-				frappe.throw(
-					_(
-						"{0} counts the stock of Item {1} in {2} without the inventory dimension {3}, so an earlier entry cannot change the stock of {4}. Cancel the Stock Reconciliation first."
-					).format(
-						get_link_to_form("Stock Reconciliation", count.voucher_no),
-						frappe.bold(self.item_code),
-						frappe.bold(self.warehouse),
-						frappe.bold(dimension["name"]),
-						frappe.bold(dimension["value"]),
-					),
-					title=_("Stock Reconciliation Exists for a Later Date"),
-				)
+		for count in self.get_later_counts_without_dimension(dimensions):
+			for fieldname, dimension in values.items():
+				if self.get_dimension_qty_before(count, {fieldname: dimension}):
+					self.throw_later_count_error(count, dimension)
 
-	def get_later_count_without_dimension(self, dimensions):
+	def throw_later_count_error(self, count, dimension):
+		frappe.throw(
+			_(
+				"{0} counts the stock of Item {1} in {2} without the inventory dimension {3}, so an earlier entry cannot change the stock of {4}. Cancel the Stock Reconciliation first."
+			).format(
+				get_link_to_form("Stock Reconciliation", count.voucher_no),
+				frappe.bold(self.item_code),
+				frappe.bold(self.warehouse),
+				frappe.bold(dimension["name"]),
+				frappe.bold(dimension["value"]),
+			),
+			title=_("Stock Reconciliation Exists for a Later Date"),
+		)
+
+	def get_later_counts_without_dimension(self, dimensions) -> list[dict]:
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 		query = (
 			frappe.qb.from_(sle)
@@ -184,14 +188,12 @@ class StockLedgerEntry(Document):
 			)
 			.orderby(sle.posting_datetime)
 			.orderby(sle.creation)
-			.limit(1)
 		)
 		# a count with a dimension adds to the balance instead of setting it
 		for dimension in dimensions:
 			query = query.where(IfNull(sle[dimension.fieldname], "") == "")
 
-		counts = query.run(as_dict=True)
-		return counts[0] if counts else None
+		return query.run(as_dict=True)
 
 	def get_dimension_qty_before(self, count, dimension) -> float:
 		sle = frappe.qb.DocType("Stock Ledger Entry")
