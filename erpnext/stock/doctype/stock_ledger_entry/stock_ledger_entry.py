@@ -188,14 +188,12 @@ class StockLedgerEntry(Document):
 			)
 			.orderby(sle.posting_datetime)
 			.orderby(sle.creation)
-			# a plain read would miss a count submitted since this transaction started
-			.for_update()
 		)
 		# a count with a dimension adds to the balance instead of setting it
 		for dimension in dimensions:
 			query = query.where(IfNull(sle[dimension.fieldname], "") == "")
 
-		return query.run(as_dict=True)
+		return self.with_current_read(query).run(as_dict=True)
 
 	def get_dimension_qty_before(self, count, dimension) -> float:
 		sle = frappe.qb.DocType("Stock Ledger Entry")
@@ -204,11 +202,15 @@ class StockLedgerEntry(Document):
 			.select(Sum(sle.actual_qty))
 			.where(get_datetime_limit_condition(sle, count))
 		)
-		# read what the count read, but PostgreSQL cannot lock an aggregate
-		if frappe.db.db_type == "mariadb":
-			query = query.for_update()
+		return flt(self.with_current_read(query).run()[0][0], self.precision("actual_qty"))
 
-		return flt(query.run()[0][0], self.precision("actual_qty"))
+	@staticmethod
+	def with_current_read(query):
+		"""See what was committed since this transaction started, locking only the item and warehouse."""
+		if frappe.db.db_type != "mariadb":
+			return query
+
+		return query.force_index("item_code_warehouse_posting_datetime_creation_index").for_update()
 
 	def validate_future_dimension_balance_after_voucher(self):
 		if self.actual_qty >= 0 or (self.is_cancelled and self.is_repost_entry):
