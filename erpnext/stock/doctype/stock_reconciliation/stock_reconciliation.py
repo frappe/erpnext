@@ -144,7 +144,7 @@ class StockReconciliation(StockController):
 		self.set_serial_and_batch_bundle(ignore_validate=True)
 
 	def validate_stock_with_inventory_dimension(self):
-		"""Refuse to count stock that has a dimension: the total would change, but no dimension's qty."""
+		"""Refuse a count that would change the total, but not the qty of the dimension the stock has."""
 		# the qty of a dimension is known only when every stock document records it
 		dimensions = [d for d in get_inventory_dimensions() if d.apply_to_all_doctypes]
 		# an Item Standard Cost changes only the rate of the stock
@@ -1062,9 +1062,11 @@ class StockReconciliation(StockController):
 				if row.get(field):
 					key.append(row.get(field))
 
-			for dimension in get_inventory_dimensions():
-				if row.get(dimension.get("fieldname")):
-					key.append(row.get(dimension.get("fieldname")))
+			# a batch with stock can be counted only once, whatever its dimension
+			if not (row.batch_no and row.current_qty):
+				for dimension in get_inventory_dimensions():
+					if row.get(dimension.get("fieldname")):
+						key.append(row.get(dimension.get("fieldname")))
 
 			if key in item_warehouse_combinations:
 				self.validation_messages.append(
