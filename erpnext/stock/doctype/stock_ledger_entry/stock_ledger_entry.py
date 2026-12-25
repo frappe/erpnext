@@ -9,7 +9,7 @@ from frappe import _
 from frappe.core.doctype.role.role import get_users
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname
-from frappe.query_builder.functions import Max, Min, Sum
+from frappe.query_builder.functions import IfNull, Max, Min, Sum
 from frappe.utils import (
 	add_days,
 	cint,
@@ -135,6 +135,70 @@ class StockLedgerEntry(Document):
 
 		if not self.flags.defer_future_dimension_check:
 			self.validate_future_inventory_dimension_balance(diff, dimensions, flt_precision)
+
+	def validate_no_later_count_without_dimension(self):
+		"""A later count without dimensions keeps its total, so no dimension may have stock before it."""
+		# the count of a batch or serial number is checked with its bundle
+		if self.is_repost_entry or self.has_batch_no or self.has_serial_no:
+			return
+
+		dimensions = get_inventory_dimensions()
+		values = {
+			dimension.fieldname: {"value": self.get(dimension.fieldname), "name": dimension.dimension_name}
+			for dimension in dimensions
+			if dimension.apply_to_all_doctypes and self.get(dimension.fieldname)
+		}
+		if not values or not (count := self.get_later_count_without_dimension(dimensions)):
+			return
+
+		for fieldname, dimension in values.items():
+			if self.get_dimension_qty_before(count, {fieldname: dimension}):
+				frappe.throw(
+					_(
+						"{0} counts the stock of Item {1} in {2} without the inventory dimension {3}, so an earlier entry cannot change the stock of {4}. Cancel the Stock Reconciliation first."
+					).format(
+						get_link_to_form("Stock Reconciliation", count.voucher_no),
+						frappe.bold(self.item_code),
+						frappe.bold(self.warehouse),
+						frappe.bold(dimension["name"]),
+						frappe.bold(dimension["value"]),
+					),
+					title=_("Stock Reconciliation Exists for a Later Date"),
+				)
+
+	def get_later_count_without_dimension(self, dimensions):
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		query = (
+			frappe.qb.from_(sle)
+			.select(sle.voucher_no, sle.posting_datetime)
+			.where(
+				(sle.item_code == self.item_code)
+				& (sle.warehouse == self.warehouse)
+				& (sle.voucher_type == "Stock Reconciliation")
+				& (sle.is_cancelled == 0)
+				& (sle.is_adjustment_entry == 0)
+				& (sle.posting_datetime > self.posting_datetime)
+			)
+			.orderby(sle.posting_datetime)
+			.limit(1)
+		)
+		# a count with a dimension adds to the balance instead of setting it
+		for dimension in dimensions:
+			query = query.where(IfNull(sle[dimension.fieldname], "") == "")
+
+		counts = query.run(as_dict=True)
+		return counts[0] if counts else None
+
+	def get_dimension_qty_before(self, count, dimension) -> float:
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		qty = (
+			self.get_dimension_sle_query(sle, dimension)
+			.select(Sum(sle.actual_qty))
+			.where(sle.posting_datetime < count.posting_datetime)
+			.run()
+		)
+
+		return flt(qty[0][0], cint(frappe.db.get_default("float_precision")) or 2)
 
 	def validate_future_dimension_balance_after_voucher(self):
 		if self.actual_qty >= 0 or (self.is_cancelled and self.is_repost_entry):
