@@ -164,8 +164,7 @@ class StockReconciliation(StockController):
 				str(row.idx)
 				for row in rows
 				if counted_stock[row.idx] & stock_with_dimension
-				# a batch row changes the qty of the dimension it has
-				and not (row.batch_no and row.get(dimension.source_fieldname))
+				and not self.changes_qty_of_dimension(row, dimension)
 			]
 			if refused:
 				frappe.throw(
@@ -174,6 +173,24 @@ class StockReconciliation(StockController):
 					).format(", ".join(refused), bold(dimension.dimension_name)),
 					title=_("Stock with Inventory Dimension"),
 				)
+
+	def changes_qty_of_dimension(self, row, dimension) -> bool:
+		"""A row of a batch or serial numbers changes the qty of its dimension, or of the parent's."""
+		from erpnext.stock.services.stock_ledger_service import StockLedgerService
+
+		if row.get(dimension.source_fieldname):
+			return bool(row.batch_no)
+
+		return bool(
+			dimension.fetch_from_parent
+			and not self.sets_balance(row)
+			and StockLedgerService(self).get_dimension_from_parent(dimension)
+		)
+
+	@staticmethod
+	def sets_balance(row) -> bool:
+		"""The count of an item without batches and serial numbers sets the balance of the warehouse."""
+		return not any(frappe.get_cached_value("Item", row.item_code, ["has_serial_no", "has_batch_no"]))
 
 	def get_counted_stock(self, rows) -> dict[int, set[tuple[str, str, str | None]]]:
 		"""Return the (item, warehouse, batch) each row counts, by row index.

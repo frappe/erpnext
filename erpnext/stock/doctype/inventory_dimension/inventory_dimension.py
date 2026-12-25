@@ -534,6 +534,7 @@ def get_inventory_dimensions():
 			"reference_document as doctype",
 			"validate_negative_stock",
 			"apply_to_all_doctypes",
+			"fetch_from_parent",
 			"name as dimension_name",
 		],
 		order_by="creation",  # pg-ok: dropped under distinct on PG — config-list iteration order only, not data
