@@ -82,6 +82,30 @@ frappe.ui.form.on("Quality Inspection", {
 	refresh: function (frm) {
 		// Ignore cancellation of reference doctype on cancel all.
 		frm.ignore_doctypes_on_cancel_all = [frm.doc.reference_type, "Serial and Batch Bundle"];
+		frm.trigger("set_reference_type_options");
+	},
+
+	inspection_type(frm) {
+		frm.trigger("set_reference_type_options");
+		if (!frm.get_docfield("reference_type").options.includes(frm.doc.reference_type)) {
+			frm.set_value("reference_type", "");
+		}
+	},
+
+	set_reference_type_options(frm) {
+		const reference_types = {
+			Incoming: ["Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt", "Stock Entry"],
+			Outgoing: ["Delivery Note", "Sales Invoice", "Stock Entry"],
+			"In Process": ["Job Card", "Stock Entry"],
+		}[frm.doc.inspection_type];
+
+		frm.set_df_property(
+			"reference_type",
+			"options",
+			reference_types
+				? ["", ...reference_types]
+				: frappe.meta.get_docfield("Quality Inspection", "reference_type").options
+		);
 	},
 
 	item_code: function (frm) {
