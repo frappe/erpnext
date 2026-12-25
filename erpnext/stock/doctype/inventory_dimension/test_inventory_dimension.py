@@ -569,6 +569,13 @@ class TestInventoryDimension(ERPNextTestSuite):
 			self.assertFalse(any(entry.store for entry in entries))
 			self.assertEqual(entries[-1].qty_after_transaction, 10 + qty)
 
+		# all batches are counted, whatever batch the row still names
+		reconciliation = reconcile(qty=0, reconcile_all_serial_batch=1, do_not_save=True)
+		reconciliation.items[0].batch_no = other_batch
+		self.assertRaisesRegex(
+			frappe.ValidationError, "have stock with the inventory dimension", reconciliation.insert
+		)
+
 	def test_reconciliation_of_stock_without_the_mandatory_dimension(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
