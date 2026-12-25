@@ -688,6 +688,14 @@ class TestInventoryDimension(ERPNextTestSuite):
 			frappe.ValidationError, "without the selected inventory dimension", reconciliation.insert
 		)
 
+		# the batch is counted twice, once with a dimension and once without it
+		reconciliation = reconcile(
+			qty=12, batch_no=batch_in_store, use_serial_batch_fields=1, do_not_save=True
+		)
+		reconciliation.append("items", reconciliation.items[0].as_dict(no_default_fields=True) | {"qty": 8})
+		reconciliation.items[0].store = store
+		self.assertRaisesRegex(frappe.ValidationError, "combination already entered", reconciliation.insert)
+
 		# all batches are counted, whatever batch the row still names
 		reconciliation = reconcile(qty=0, reconcile_all_serial_batch=1, do_not_save=True)
 		reconciliation.items[0].batch_no = other_batch
