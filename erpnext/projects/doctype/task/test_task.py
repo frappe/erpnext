@@ -553,6 +553,33 @@ class TestTask(ERPNextTestSuite):
 		group.exp_end_date = add_days(nowdate(), 9)
 		group.save()
 
+	def test_parent_end_date_error_names_the_parent_only_to_its_readers(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		from erpnext.projects.doctype.project.test_project import make_project
+
+		group = create_task("_Test Group Subject Kept Private", nowdate(), add_days(nowdate(), 5), is_group=1)
+		child = frappe.get_doc(
+			{
+				"doctype": "Task",
+				"subject": "_Test Child Ending After Private Group",
+				"parent_task": group.name,
+				"exp_end_date": add_days(nowdate(), 9),
+			}
+		)
+		user = create_user("test_task_parent_subject@example.com", "Projects User")
+		other_project = make_project({"project_name": "_Test Project Parent Subject"}).name
+		frappe.permissions.add_user_permission("Project", other_project, user.name)
+
+		with self.set_user(user.name):
+			with self.assertRaises(frappe.exceptions.InvalidDates) as refused:
+				child.validate_parent_expected_end_date()
+		self.assertNotIn(group.subject, str(refused.exception))
+
+		with self.assertRaises(frappe.exceptions.InvalidDates) as refused:
+			child.validate_parent_expected_end_date()
+		self.assertIn(group.subject, str(refused.exception))
+
 	def test_group_with_children_cannot_become_non_group(self):
 		group = create_task("_Test Group Unticked With Child", is_group=1)
 		create_task("_Test Child Of Unticked Group", parent_task=group.name)

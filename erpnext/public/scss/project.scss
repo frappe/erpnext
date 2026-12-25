@@ -2,3 +2,98 @@
 .budget-periods .row-check {
 	display: none;
 }
+
+// the task dialog from the Project form: desk's large size wraps the description's toolbar, and
+// extra-large is far wider than the form needs
+@media (min-width: 992px) {
+	.modal-dialog.task-dialog-wide {
+		max-width: 54rem;
+	}
+}
+
+// the task dialog's property fields that show a value: the dates, and the hours
+.task-property-wide {
+	width: calc(var(--spacing) * 56);
+}
+
+.task-property-hours {
+	width: calc(var(--spacing) * 28);
+}
+
+// the task dialog's description starts small and grows with the text
+.task-description .ql-editor {
+	height: auto;
+	min-height: calc(var(--spacing) * 24);
+}
+
+// the Tasks tab's search, beside the toolbar's menus
+.project-tasks-search {
+	max-width: calc(var(--spacing) * 48);
+}
+
+// the Tasks tab's board and Gantt chart: they scroll inside, as on their own pages
+.project-tasks-board,
+.project-tasks-gantt {
+	height: calc(100vh - var(--spacing) * 56);
+	min-height: calc(var(--spacing) * 104);
+}
+
+// the task dialog's Subtasks; desk's classes, in task_subtasks.js, do the rest
+.task-subtasks {
+	// a line, as an <li> or a <button>; one height, with or without the ⋯ of a new subtask. The
+	// text-base class gives its type.
+	&__row {
+		display: flex;
+		align-items: center;
+		gap: calc(var(--spacing) * 2);
+		width: 100%;
+		height: calc(var(--spacing) * 8);
+		padding-inline: calc(var(--spacing) * 2);
+		border: 0;
+		border-radius: var(--radius);
+		background: transparent;
+		color: var(--ink-gray-8);
+		text-align: start;
+
+		// only a line that opens its subtask
+		&:is(button):hover {
+			background: var(--surface-gray-2);
+		}
+
+		&--muted {
+			color: var(--ink-gray-5);
+		}
+	}
+
+	// filled like an input, so it takes an input's focus ring and placeholder
+	&__add:focus-within {
+		box-shadow: var(--focus-default);
+	}
+
+	// the line's ring shows the focus, not the browser's own on the input
+	&__add input {
+		outline: none;
+	}
+
+	&__add input::placeholder {
+		color: var(--ink-gray-4);
+	}
+}
+
+// a desk field lying see-through over the button that stands for it, as desk has no picker that
+// opens from a button; its keyboard focus shows on the button
+.task-see-through {
+	position: relative;
+
+	> :last-child {
+		position: absolute;
+		inset: 0;
+		margin: 0;
+		opacity: 0;
+		pointer-events: none;
+	}
+
+	&:has(:focus-visible) .es-button:first-child {
+		outline: var(--focus-outline-default);
+	}
+}
