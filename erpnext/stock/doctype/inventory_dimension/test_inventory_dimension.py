@@ -576,7 +576,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 			frappe.ValidationError, "have stock with the inventory dimension", reconciliation.insert
 		)
 
-	def test_reconciliation_of_existing_stock_takes_no_dimension_from_parent(self):
+	def test_reconciliation_takes_the_dimension_from_parent_only_for_a_batch(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
 		)
@@ -587,23 +587,30 @@ class TestInventoryDimension(ERPNextTestSuite):
 		batch_item = make_item(
 			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "RCC-.#####"}
 		).name
-		rows = [{"item_code": make_item().name}, {"item_code": batch_item, "use_serial_batch_fields": 1}]
-		for row in rows:
-			receipt = make_stock_entry(
-				item_code=row["item_code"], target="_Test Warehouse - _TC", qty=5, rate=100
-			)
-			if bundle := receipt.items[0].serial_and_batch_bundle:
-				row["batch_no"] = get_batch_from_bundle(bundle)
+		cost_center = "_Test Cost Center - _TC"
+		item_code = make_item().name
+		make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=5, rate=100)
+		receipt = make_stock_entry(
+			item_code=batch_item, target="_Test Warehouse - _TC", qty=5, rate=100, do_not_submit=True
+		)
+		receipt.items[0].to_reco_cost_center = cost_center
+		receipt.submit()
+		receipt.reload()
+		batch_row = {
+			"item_code": batch_item,
+			"batch_no": get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle),
+			"use_serial_batch_fields": 1,
+		}
 
 		# set in the database only, so that the rollback keeps it out of other tests
 		dimension.db_set("fetch_from_parent", "Cost Center")
 		frappe.local.request_cache.clear()
-		for row in rows:
-			reconciliation = create_stock_reconciliation(qty=8, rate=100, **row)
+		for row, expected in (({"item_code": item_code}, None), (batch_row, cost_center)):
+			reconciliation = create_stock_reconciliation(qty=8, rate=100, cost_center=cost_center, **row)
 			entries = get_voucher_sl_entries(
 				reconciliation.name, ["reco_cost_center", "qty_after_transaction"]
 			)
-			self.assertFalse(any(entry.reco_cost_center for entry in entries))
+			self.assertEqual({entry.reco_cost_center or None for entry in entries}, {expected})
 			self.assertEqual(entries[-1].qty_after_transaction, 8)
 
 	def test_dimension_condition_limits_rows(self):
