@@ -1546,9 +1546,8 @@ class StockReconciliation(StockController):
 			and not is_standard_cost_item(row.item_code, self.company)
 		):
 			self.set_qty_of_dimension(row, data)
-			# later entries move by the change of this balance
-			balance = self.get_balance_before_reconciliation(row).get("qty_after_transaction")
-			data.qty_after_transaction = flt(flt(balance) + flt(row.qty), row.precision("qty"))
+			# later entries move by this balance, there was no stock before
+			data.qty_after_transaction = flt(row.qty, row.precision("qty"))
 
 		return data
 
