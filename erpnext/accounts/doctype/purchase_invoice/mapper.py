@@ -102,8 +102,7 @@ def make_purchase_receipt(
 	def update_item(obj, target, source_parent):
 		pending_qty = flt(obj.qty) - received_and_mapped_qty(obj) - get_returned_qty(obj, source_parent)
 		pending_stock_qty = pending_qty * flt(obj.conversion_factor)
-		# a receipt must keep the UOM of its Purchase Order
-		if not obj.po_detail and not fits_in_uom(target, pending_stock_qty):
+		if not fits_in_uom(target, pending_stock_qty):
 			map_in_stock_uom(target)
 			pending_qty = pending_stock_qty
 			# received_qty is stored rounded in the invoice UOM

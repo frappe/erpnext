@@ -35,6 +35,7 @@ from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
 	set_transaction_type,
 	validate_pricing_context,
 )
+from erpnext.controllers.mapper import get_uom_factor
 from erpnext.selling.doctype.quotation.mapper import get_existing_customer_name
 from erpnext.setup.doctype.brand.brand import get_brand_defaults
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
@@ -183,7 +184,7 @@ def _get_item_details(
 
 	source_row = get_rate_locked_source_row(ctx, doc)
 	if source_row:
-		lock_source_rate(out, source_row)
+		lock_source_rate(out, source_row, ctx)
 	else:
 		out.update(get_price_list_rate(ctx, item))
 
@@ -287,7 +288,10 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 			# a direct read would bypass permissions; only return source pricing to a
 			# caller allowed to read the source document
 			source = frappe.db.get_value(
-				source_doctype, source_name, [*LOCKED_RATE_FIELDS, "parent", "parenttype"], as_dict=True
+				source_doctype,
+				source_name,
+				[*LOCKED_RATE_FIELDS, "uom", "conversion_factor", "parent", "parenttype"],
+				as_dict=True,
 			)
 			if source and has_source_doc_permission(source.parenttype, source.parent, frappe.session.user):
 				return source
@@ -309,17 +313,22 @@ def maintain_same_rate_enabled(ctx: ItemDetailsCtx, doc) -> bool:
 	)
 
 
-def lock_source_rate(out: frappe._dict, source_row) -> None:
-	"""Copy the source row's whole pricing block onto out so a mapped row keeps its
-	exact rate. Pricing rules are skipped for these rows, so nothing re-derives it and
-	the manual discount or margin that made rate differ from price_list_rate survives.
+def lock_source_rate(out: frappe._dict, source_row, ctx) -> None:
+	"""Copy the source row's whole pricing block onto out, in the target row's UOM, so a
+	mapped row keeps its exact rate. Pricing rules are skipped for these rows, so nothing
+	re-derives it and the manual discount or margin that made rate differ from
+	price_list_rate survives.
 	"""
-	out.price_list_rate = flt(source_row.get("price_list_rate")) or flt(source_row.get("rate"))
-	out.rate = flt(source_row.get("rate"))
+	uom_factor = get_uom_factor(ctx, source_row)
+	price_list_rate = flt(source_row.get("price_list_rate")) or flt(source_row.get("rate"))
+	out.price_list_rate = price_list_rate * uom_factor
+	out.rate = flt(source_row.get("rate")) * uom_factor
 	out.discount_percentage = flt(source_row.get("discount_percentage"))
-	out.discount_amount = flt(source_row.get("discount_amount"))
+	out.discount_amount = flt(source_row.get("discount_amount")) * uom_factor
 	out.margin_type = source_row.get("margin_type")
 	out.margin_rate_or_amount = flt(source_row.get("margin_rate_or_amount"))
+	if out.margin_type == "Amount":
+		out.margin_rate_or_amount *= uom_factor
 
 
 def set_valuation_rate(out: frappe._dict, ctx: frappe._dict):
@@ -2095,7 +2104,7 @@ def apply_price_list_on_item(ctx, doc=None):
 	source_row = get_rate_locked_source_row(ctx, doc)
 	if source_row:
 		item_details = frappe._dict()
-		lock_source_rate(item_details, source_row)
+		lock_source_rate(item_details, source_row, ctx)
 	elif ctx.price_list and not ctx.plc_conversion_rate:
 		if get_item_or_template_rate(ctx, item_doc) is not None:
 			# leave the row as it is, so that the form can ask for the exchange rate

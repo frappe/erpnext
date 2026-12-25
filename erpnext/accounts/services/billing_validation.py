@@ -140,7 +140,7 @@ class BillingValidationService:
 			ref_wise_billed_amount.setdefault(
 				key,
 				frappe._dict(
-					item_code=item.item_code, uom=item.get("uom"), billed_amt=0.0, ref_amt=ref_amt, rows=[]
+					item_code=item.item_code, uom=reference.uom, billed_amt=0.0, ref_amt=ref_amt, rows=[]
 				),
 			)
 			ref_wise_billed_amount[key]["rows"].append(item.idx)
@@ -157,7 +157,7 @@ class BillingValidationService:
 			for row in frappe.get_all(
 				reference_doctype,
 				filters={"name": ("in", reference_names)},
-				fields=["name", based_on, "conversion_factor"],
+				fields=["name", based_on, "uom", "conversion_factor"],
 			)
 		)
 

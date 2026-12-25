@@ -14,6 +14,8 @@ from frappe.query_builder.functions import CombineDatetime
 from frappe.utils import flt
 from pypika import functions as fn
 
+from erpnext.controllers.mapper import get_uom_factor
+
 
 class BillingStatusService:
 	def __init__(self, doc):
@@ -109,22 +111,25 @@ def get_billed_amounts(pr_details, po_billed_amt_details, pr_items_billed_amount
 				and billed_qty_against_po
 				and billed_qty_against_po > pr_item.net_qty
 			):
-				billed_amt_against_pr = flt(flt(billed_amt_against_po) * flt(pr_item.net_qty)) / flt(
+				consumed_amt_against_po = flt(flt(billed_amt_against_po) * flt(pr_item.net_qty)) / flt(
 					billed_qty_against_po
 				)
+				billed_amt_against_pr = consumed_amt_against_po * pr_item.rate_rounding_factor
 
 				# Deduct the amount and qty consumed by this PR so that the next PR
 				# against the same PO Item does not get billed for the same amount again.
 				po_billed_amt_details[pr_item.purchase_order_item]["billed_amt"] = (
-					billed_amt_against_po - billed_amt_against_pr
+					billed_amt_against_po - consumed_amt_against_po
 				)
 				po_billed_amt_details[pr_item.purchase_order_item]["billed_qty"] = (
 					billed_qty_against_po - pr_item.net_qty
 				)
 			else:
 				pending_to_bill = flt(pr_item.net_amount) - billed_amt_against_pr
-				consumed_amt_against_po = min(pending_to_bill, billed_amt_against_po)
-				billed_amt_against_pr += consumed_amt_against_po
+				consumed_amt_against_po = min(
+					pending_to_bill / pr_item.rate_rounding_factor, billed_amt_against_po
+				)
+				billed_amt_against_pr += consumed_amt_against_po * pr_item.rate_rounding_factor
 
 				po_billed_amt_details[pr_item.purchase_order_item]["billed_amt"] = (
 					billed_amt_against_po - consumed_amt_against_po
@@ -156,7 +161,8 @@ def set_qty_and_amount_net_of_returns(pr_details: list, as_on_date: str | None =
 		else:
 			extra_qty = -flt(returned_qty_map.get(pr_detail.name))
 
-		pr_detail.net_qty = flt(pr_detail.qty) + extra_qty
+		# compared with the billed qty of the order, so in the order's UOM
+		pr_detail.net_qty = (flt(pr_detail.qty) + extra_qty) * pr_detail.order_uom_factor
 		pr_detail.net_amount = flt(pr_detail.amount) + extra_qty * flt(pr_detail.rate)
 
 
@@ -199,6 +205,8 @@ def get_purchase_receipts_against_po_details(po_details: list) -> list[dict]:
 			purchase_receipt_item.rate,
 			purchase_receipt_item.billed_amt,
 			purchase_receipt_item.purchase_order_item,
+			purchase_receipt_item.uom,
+			purchase_receipt_item.conversion_factor,
 			purchase_receipt.currency,
 		)
 		.where(
@@ -211,7 +219,55 @@ def get_purchase_receipts_against_po_details(po_details: list) -> list[dict]:
 		.orderby(purchase_receipt_item.idx)
 	)
 
-	return query.run(as_dict=True)
+	rows = query.run(as_dict=True)
+	set_order_factors(rows)
+	return rows
+
+
+def set_order_factors(receipt_rows: list[dict], order_link: str = "purchase_order_item") -> None:
+	"""Set the factors that convert each receipt row's qty to the UOM of its Purchase Order row,
+	and an amount at the order's rate to one at the receipt's rate, which is rounded in its own UOM."""
+	order_rows = {
+		row.name: row
+		for row in frappe.get_all(
+			"Purchase Order Item",
+			filters={"name": ("in", {row[order_link] for row in receipt_rows})},
+			fields=["name", "uom", "conversion_factor", "rate"],
+		)
+	}
+	for row in receipt_rows:
+		order_row = order_rows.get(row[order_link]) or row
+		row.order_uom_factor = get_uom_factor(row, order_row)
+		row.rate_rounding_factor = get_rate_rounding_factor(row, order_row)
+
+
+def get_rate_rounding_factor(row, order_row) -> float:
+	"""1 when the UOM is the same, or when the receipt has another rate than the order."""
+	converted_rate = flt(order_row.rate) * row.order_uom_factor
+	if row.order_uom_factor == 1 or not flt(row.rate) or not converted_rate:
+		return 1.0
+
+	precision = frappe.get_precision("Purchase Receipt Item", "rate", currency=row.currency)
+	is_rounded = flt(converted_rate, precision) == flt(row.rate, precision)
+	return flt(row.rate) / converted_rate if is_rounded else 1.0
+
+
+def get_order_billed_amount_field(rate_precision: int) -> str:
+	"""SQL for the amount an invoice row bills on its Purchase Order row, for the status updater.
+	The order's rate replaces an invoice rate that is only the order's rate rounded in another UOM.
+	Rounding of over 1% stays, so that the over billing check sees it."""
+	invoice_item = "`tabPurchase Invoice Item`"
+	uom_factor = f"{invoice_item}.conversion_factor / order_item.conversion_factor"
+	rounding = f"abs(order_item.rate * {uom_factor} - {invoice_item}.rate)"
+	return f"""coalesce((
+		select {invoice_item}.qty * order_item.rate * {uom_factor}
+		from `tabPurchase Order Item` order_item
+		where order_item.name = {invoice_item}.po_detail
+		and order_item.uom != {invoice_item}.uom
+		and {invoice_item}.qty != 0
+		and {rounding} <= {0.5 / 10**rate_precision:.10f}
+		and {rounding} * 100 <= abs({invoice_item}.rate)
+	), {invoice_item}.amount)"""
 
 
 def get_billed_amount_against_pr(pr_items: list) -> dict:
@@ -465,7 +521,10 @@ def get_po_invoice_share(po_details: list, bill_for_rejected: bool) -> dict:
 		direct_qty = flt(billed_against_pr.get(pr_item.name, {}).get("qty"))
 		billable_qty = get_billable_qty(pr_item, returned_qty.get(pr_item.name), bill_for_rejected)
 		invoices = po_invoices.get(pr_item.purchase_order_item, [])
-		share[pr_item.name] = take_from_invoices(invoices, billable_qty - direct_qty)
+		uom_factor = pr_item.order_uom_factor
+		taken = take_from_invoices(invoices, (billable_qty - direct_qty) * uom_factor)
+		taken.qty /= uom_factor
+		share[pr_item.name] = taken
 
 	return share
 

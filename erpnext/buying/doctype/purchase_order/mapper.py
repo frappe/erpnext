@@ -10,7 +10,8 @@ from frappe.model.mapper import get_mapped_doc
 from frappe.utils import flt, get_link_to_form
 
 from erpnext.accounts.party import get_party_account
-from erpnext.controllers.mapper import get_qty_already_mapped
+from erpnext.controllers.mapper import add_mapped_qty, get_rows_already_mapped
+from erpnext.controllers.sales_and_purchase_return import fits_in_uom, map_in_stock_uom
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock.doctype.item.item import get_item_defaults
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_invoiced_qty_against_po_items
@@ -27,6 +28,22 @@ def is_unit_price_row(po_item, has_unit_price_items) -> bool:
 	return bool(has_unit_price_items) and po_item.qty == 0
 
 
+def set_pending_qty(target, pending_qty):
+	"""Map the pending qty, in the stock UOM when the order's UOM does not hold it exactly."""
+	target.qty = pending_qty
+	pending_stock_qty = pending_qty * flt(target.conversion_factor)
+	if not fits_in_uom(target, pending_stock_qty):
+		map_in_stock_uom(target)
+		target.qty = flt(pending_stock_qty, target.precision("qty"))
+
+
+def set_allowance_qty(target, allowance_qty):
+	"""Map the qty left in the over receipt allowance, rounded when the order's UOM can hold a fraction."""
+	target.qty = flt(allowance_qty, target.precision("qty"))
+	if not fits_in_uom(target, target.qty * flt(target.conversion_factor)):
+		set_pending_qty(target, allowance_qty)
+
+
 @frappe.whitelist()
 def make_purchase_receipt(
 	source_name: str, target_doc: str | dict | Document | None = None, args: str | dict | None = None
@@ -36,23 +53,27 @@ def make_purchase_receipt(
 	args = frappe.parse_json(args)
 
 	has_unit_price_items = frappe.db.get_value("Purchase Order", source_name, "has_unit_price_items")
-	mapped_qty_by_item = get_qty_already_mapped(target_doc, "purchase_order_item")
+	mapped_rows = get_rows_already_mapped(target_doc, "purchase_order_item")
+
+	def get_received_and_mapped_qty(obj):
+		# a row that is not saved yet has no received_qty
+		return add_mapped_qty(obj.received_qty, obj, mapped_rows.get(obj.name), ("qty", "rejected_qty"))
 
 	def update_item(obj, target, source_parent):
-		received_qty = flt(obj.received_qty) + flt(mapped_qty_by_item.get(obj.name, 0))
+		received_qty = get_received_and_mapped_qty(obj)
 		qty = flt(obj.qty)
 		pending_qty = qty - received_qty
 
 		if is_unit_price_row(obj, has_unit_price_items):
 			target.qty = qty
 		elif pending_qty > 0:
-			target.qty = pending_qty
+			set_pending_qty(target, pending_qty)
 		else:
-			target.qty = flt(max(obj.max_receivable_qty - received_qty, 0), obj.precision("qty"))
+			set_allowance_qty(target, max(obj.max_receivable_qty - received_qty, 0))
 
-		target.stock_qty = target.qty * flt(obj.conversion_factor)
-		target.amount = target.qty * flt(obj.rate)
-		target.base_amount = target.qty * flt(obj.rate) * flt(source_parent.conversion_rate)
+		target.stock_qty = target.qty * flt(target.conversion_factor)
+		target.amount = target.qty * flt(target.rate)
+		target.base_amount = target.qty * flt(target.rate) * flt(source_parent.conversion_rate)
 
 	def select_item(d):
 		filtered_items = args.get("filtered_children", [])
@@ -84,10 +105,9 @@ def make_purchase_receipt(
 				},
 				"postprocess": update_item,
 				"condition": lambda doc: (
-					doc.name not in mapped_qty_by_item
+					doc.name not in mapped_rows
 					if is_unit_price_row(doc, has_unit_price_items)
-					else abs(doc.received_qty) + abs(mapped_qty_by_item.get(doc.name, 0))
-					< abs(doc.max_receivable_qty)
+					else abs(get_received_and_mapped_qty(doc)) < abs(doc.max_receivable_qty)
 				)
 				and doc.delivered_by_supplier != 1
 				and not doc.closed
@@ -130,17 +150,17 @@ def get_mapped_purchase_invoice(source_name, target_doc=None, ignore_permissions
 		target.credit_to = get_party_account("Supplier", source.supplier, source.company)
 
 	has_unit_price_items = frappe.db.get_value("Purchase Order", source_name, "has_unit_price_items")
-	mapped_qty_by_item = get_qty_already_mapped(target_doc, "po_detail")
+	mapped_rows = get_rows_already_mapped(target_doc, "po_detail")
 	po_items = frappe.get_all("Purchase Order Item", filters={"parent": source_name}, pluck="name")
 	billed_qty_by_item = get_invoiced_qty_against_po_items(po_items) if po_items else {}
 
 	def get_billed_and_mapped_qty(po_item):
 		billed_qty = flt(billed_qty_by_item.get(po_item.name), po_item.precision("qty"))
-		return billed_qty + flt(mapped_qty_by_item.get(po_item.name, 0))
+		return add_mapped_qty(billed_qty, po_item, mapped_rows.get(po_item.name))
 
 	def is_qty_billed_below_amount(po_item):
 		return (
-			po_item.name not in mapped_qty_by_item
+			po_item.name not in mapped_rows
 			and po_item.qty <= get_billed_and_mapped_qty(po_item)
 			and abs(flt(po_item.billed_amt)) < abs(flt(po_item.amount))
 		)
@@ -189,7 +209,7 @@ def get_mapped_purchase_invoice(source_name, target_doc=None, ignore_permissions
 			},
 			"postprocess": update_item,
 			"condition": lambda doc: (
-				doc.name not in mapped_qty_by_item
+				doc.name not in mapped_rows
 				if is_unit_price_row(doc, has_unit_price_items)
 				else doc.qty > get_billed_and_mapped_qty(doc) or is_qty_billed_below_amount(doc)
 			)

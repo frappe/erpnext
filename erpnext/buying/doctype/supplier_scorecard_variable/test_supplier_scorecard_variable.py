@@ -3,7 +3,7 @@
 
 
 import frappe
-from frappe.utils import add_days, nowdate
+from frappe.utils import add_days, flt, getdate, nowdate
 
 from erpnext.buying.doctype.purchase_order.mapper import make_purchase_receipt as make_pr_from_po
 from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
@@ -11,6 +11,7 @@ from erpnext.buying.doctype.request_for_quotation.mapper import make_supplier_qu
 from erpnext.buying.doctype.request_for_quotation.test_request_for_quotation import (
 	make_request_for_quotation,
 )
+from erpnext.buying.doctype.supplier.supplier_overview import delivery
 from erpnext.buying.doctype.supplier_scorecard_variable import (
 	supplier_scorecard_variable as variable_functions,
 )
@@ -81,6 +82,27 @@ class TestSupplierScorecardVariable(ERPNextTestSuite):
 		scorecard = scorecard_for(supplier)
 		self.assertEqual(get_on_time_shipments(scorecard), 1)
 		self.assertEqual(get_total_days_late(scorecard), 50)  # 5 days late * 10 qty
+
+	def test_late_receipt_in_another_uom(self):
+		supplier = create_scorecard_supplier()
+		item = make_item(uoms=[{"uom": "Box", "conversion_factor": 12}])
+		late_on = add_days(nowdate(), -5)
+		po = create_scorecard_po(
+			supplier, late_on, add_days(nowdate(), -10), qty=2, submit=False, item_code=item.name
+		)
+		po.items[0].update({"uom": "Box", "conversion_factor": 12})
+		po.submit()
+
+		receipt = make_pr_from_po(po.name)
+		receipt.items[0].update(
+			{"uom": item.stock_uom, "conversion_factor": 1, "qty": 24, "received_qty": 24}
+		)
+		receipt.items[0].rate = flt(po.items[0].rate / 12, 2)
+		receipt.submit()
+
+		self.assertEqual(get_total_days_late(scorecard_for(supplier)), 10)  # 5 days late * 2 boxes
+		lines = delivery(supplier, po.company, late_on, late_on, getdate())
+		self.assertEqual((lines["late"], lines["overdue"]), (1, 0))
 
 	def test_draft_and_cancelled_orders_are_not_late(self):
 		supplier = create_scorecard_supplier()
