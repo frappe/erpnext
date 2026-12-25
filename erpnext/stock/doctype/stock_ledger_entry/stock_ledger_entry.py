@@ -188,6 +188,8 @@ class StockLedgerEntry(Document):
 			)
 			.orderby(sle.posting_datetime)
 			.orderby(sle.creation)
+			# a plain read would miss a count submitted since this transaction started
+			.for_update()
 		)
 		# a count with a dimension adds to the balance instead of setting it
 		for dimension in dimensions:
