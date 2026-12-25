@@ -44,6 +44,15 @@ pull_request_rules:
           - develop
         assignees:
           - "{{ author }}"
+  - name: backport to version-14-hotfix
+    conditions:
+      - label="backport version-14-hotfix"
+    actions:
+      backport:
+        branches:
+          - version-14-hotfix
+        assignees:
+          - "{{ author }}"
   - name: backport to version-15-hotfix
     conditions:
       - label="backport version-15-hotfix"
