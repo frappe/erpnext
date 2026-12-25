@@ -30,9 +30,11 @@ jobs:
           [ "$permission" = "admin" ] && exit 0
           # The base may have changed while this run was queued
           base=$(gh pr view "$PR" --repo "$REPO" --json state,baseRefName --jq 'select(.state == "OPEN") | .baseRefName')
-          [[ -z "$base" || "$base" =~ ^(develop|version-1[4-9]-hotfix)$ ]] && exit 0
-          # Write access can use any branch except the stable ones and v13 or older, for example for stacked PRs
+          [ -z "$base" ] && exit 0
           closed='^(version-[0-9]+|version-1[1-3]-hotfix|v[0-9]+\.x\.x)$'
-          [[ "$permission" = "write" && ! "$base" =~ $closed ]] && exit 0
+          if [[ ! "$base" =~ $closed ]]; then
+            # Write access can use any other branch, for example for stacked PRs
+            [[ "$permission" = "write" || "$base" =~ ^(develop|version-[0-9]+-hotfix)$ ]] && exit 0
+          fi
           gh pr close "$PR" --repo "$REPO" --comment "@$AUTHOR, thanks for the contribution, but we do not accept pull requests on $base. Please raise PR on develop or an appropriate hotfix branch.
           https://github.com/frappe/erpnext/wiki/Pull-Request-Checklist#which-branch"
