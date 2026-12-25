@@ -121,9 +121,11 @@ class StockController(AccountsController):
 		child_meta = frappe.get_meta(child_doctype)
 		for dimension in dimensions:
 			mandatory_fields = get_mandatory_dimension_fields(child_doctype, dimension)
-			for row in rows:
-				if not self.is_service_item_row(row):
-					self.validate_mandatory_dimension_row(row, dimension, mandatory_fields, child_meta)
+			for row in self.get_rows_needing_dimension(rows, dimension):
+				self.validate_mandatory_dimension_row(row, dimension, mandatory_fields, child_meta)
+
+	def get_rows_needing_dimension(self, rows, dimension) -> list:
+		return [row for row in rows if not self.is_service_item_row(row)]
 
 	def is_service_item_row(self, row) -> bool:
 		item_code = row.get("item_code")
