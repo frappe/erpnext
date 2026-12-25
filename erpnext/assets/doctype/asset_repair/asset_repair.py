@@ -611,6 +611,22 @@ def _get_unallocated_repair_cost(
 	return flt(total_amount - used_amount, precision)
 
 
+def validate_debit_note_against_repair_cost(debit_note) -> None:
+	for account in {d.expense_account for d in debit_note.items if d.expense_account}:
+		if (
+			get_allocated_repair_cost(debit_note.return_against, account)
+			and _get_unallocated_repair_cost(debit_note.return_against, account) < 0
+		):
+			frappe.throw(
+				_(
+					"Debit Note brings Purchase Invoice {0} below the repair cost already capitalised by Asset Repairs for Account {1}"
+				).format(
+					get_link_to_form("Purchase Invoice", debit_note.return_against),
+					frappe.bold(account),
+				)
+			)
+
+
 def get_allocated_repair_cost(
 	purchase_invoice: str, expense_account: str, exclude_asset_repair: str | None = None
 ) -> float:
@@ -638,13 +654,16 @@ def get_allocated_repair_cost(
 def get_total_expense_amount(purchase_invoice: str, expense_account: str) -> float:
 	"""Get the total expense amount from GL entries for a purchase invoice and account."""
 	gl_entry = DocType("GL Entry")
+	debit_notes = frappe.get_all(
+		"Purchase Invoice", filters={"return_against": purchase_invoice, "docstatus": 1}, pluck="name"
+	)
 
 	result = (
 		frappe.qb.from_(gl_entry)
 		.select((Sum(gl_entry.debit) - Sum(gl_entry.credit)).as_("total"))
 		.where(
 			(gl_entry.voucher_type == "Purchase Invoice")
-			& (gl_entry.voucher_no == purchase_invoice)
+			& (gl_entry.voucher_no.isin([purchase_invoice, *debit_notes]))
 			& (gl_entry.account == expense_account)
 			& (gl_entry.is_cancelled == 0)
 		)
