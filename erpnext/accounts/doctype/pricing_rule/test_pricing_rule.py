@@ -2292,6 +2292,40 @@ class TestPricingRule(ERPNextTestSuite):
 		si = create_sales_invoice(item_code=item, qty=1, do_not_submit=True)
 		self.assertEqual(si.items[0].discount_percentage, 15)
 
+	def test_cumulative_min_amount_in_rule_currency(self):
+		item = make_item("PR Cumulative Amount Item", {"is_stock_item": 0}).name
+		make_item_price(item, "_Test Price List", 100)
+		make_item_pricing_rule(
+			item,
+			is_cumulative=1,
+			min_amt=1000,
+			discount_percentage=10,
+			valid_from=add_days(today(), -30),
+			valid_upto=add_days(today(), 30),
+		)
+
+		def make_usd_invoice(conversion_rate=50):
+			si = create_sales_invoice(
+				item_code=item,
+				customer="_Test Customer USD",
+				debit_to="_Test Receivable USD - _TC",
+				currency="USD",
+				conversion_rate=conversion_rate,
+				do_not_save=True,
+			)
+			si.selling_price_list = "_Test Price List"
+			si.items[0].price_list_rate = None
+			si.items[0].rate = None
+			return si.insert()
+
+		# 800 INR sold + 2 USD at 50 is 900 INR
+		create_sales_invoice(item_code=item, qty=8)
+		self.assertEqual(make_usd_invoice().items[0].discount_percentage, 0)
+
+		# 900 INR sold (1 USD at 100 among it) + 2 USD at 50 is 1000 INR
+		make_usd_invoice(conversion_rate=100).submit()
+		self.assertEqual(make_usd_invoice().items[0].discount_percentage, 10)
+
 	def test_mixed_conditions_does_not_count_free_item(self):
 		item = make_item(
 			"PR Mixed Item", {"is_stock_item": 0, "item_group": "_Test Item Group Desktops"}
@@ -2330,6 +2364,22 @@ class TestPricingRule(ERPNextTestSuite):
 		si.insert()
 		self.assertEqual(si.items[0].discount_percentage, 10)
 		self.assertEqual(si.items[0].rate, 90)
+
+		# 2 USD at 50 is 100 INR, above the rule's 50 INR
+		si = create_sales_invoice(
+			item_code=item,
+			customer="_Test Customer USD",
+			debit_to="_Test Receivable USD - _TC",
+			currency="USD",
+			conversion_rate=50,
+			do_not_save=True,
+		)
+		si.selling_price_list = "_Test Price List"
+		si.items[0].price_list_rate = None
+		si.items[0].rate = None
+		si.insert()
+		self.assertEqual(si.items[0].price_list_rate, 2)
+		self.assertEqual(si.items[0].discount_percentage, 10)
 
 	def test_coupon_based_transaction_rule_keeps_manual_discount(self):
 		rule = make_pricing_rule(
