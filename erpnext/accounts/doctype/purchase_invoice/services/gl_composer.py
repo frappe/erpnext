@@ -56,9 +56,21 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 		self.make_payment_gl_entries(gl_entries)
 		self.make_write_off_gl_entry(gl_entries)
 		self.make_gle_for_rounding_adjustment(gl_entries)
+		self.make_purchase_expense_gl_entries(gl_entries)
 		doc.set_transaction_currency_and_rate_in_gl_map(gl_entries)
-		doc.set_gl_entry_for_purchase_expense(gl_entries)
 		return gl_entries
+
+	def make_purchase_expense_gl_entries(self, gl_entries):
+		doc = self.doc
+		start = len(gl_entries)
+		doc.set_gl_entry_for_purchase_expense(gl_entries)
+
+		# get_gl_dict leaves the transaction currency amounts of a Purchase Invoice to its composer
+		for entry in gl_entries[start:]:
+			for field in ("debit", "credit"):
+				entry[f"{field}_in_transaction_currency"] = flt(
+					entry[field] / doc.conversion_rate, doc.precision("net_total")
+				)
 
 	def make_precision_loss_gl_entry(self, gl_entries):
 		doc = self.doc
