@@ -268,6 +268,41 @@ class StockReconciliation(StockController):
 			.run()
 		)
 
+	def get_rows_needing_dimension(self, rows, dimension) -> list:
+		"""Existing stock may be counted without the dimension: the row is refused already if it has one."""
+		rows = super().get_rows_needing_dimension(rows, dimension)
+		if not dimension.apply_to_all_doctypes:
+			return rows
+
+		return self.get_rows_with_new_stock([row for row in rows if not row.get(dimension.source_fieldname)])
+
+	def get_rows_with_new_stock(self, rows) -> list:
+		"""Return the rows that count stock where there was none, or that add a serial or batch number."""
+		bundle_fields = ("serial_and_batch_bundle", "current_serial_and_batch_bundle")
+		bundles = [row.get(field) for row in rows for field in bundle_fields if row.get(field)]
+		numbers = defaultdict(set)
+		for entry in frappe.get_all(
+			"Serial and Batch Entry",
+			fields=["parent", "serial_no", "batch_no"],
+			filters={"parent": ("in", bundles)},
+		):
+			numbers[entry.parent].add(entry.serial_no or entry.batch_no)
+
+		rows_with_new_stock = []
+		for row in rows:
+			counted, current = (numbers[row.get(field)] for field in bundle_fields)
+			if row.use_serial_batch_fields:
+				# a serial number can be typed in another case
+				counted, current = (
+					set(get_serial_nos(cstr(row.get(field)).casefold()))
+					for field in ("serial_no", "current_serial_no")
+				)
+
+			if not row.current_qty or counted - current:
+				rows_with_new_stock.append(row)
+
+		return rows_with_new_stock
+
 	def validate_inventory_dimension(self):
 		dimensions = get_inventory_dimensions()
 		for dimension in dimensions:
