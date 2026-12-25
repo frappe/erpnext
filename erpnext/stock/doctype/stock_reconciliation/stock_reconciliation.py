@@ -1530,16 +1530,37 @@ class StockReconciliation(StockController):
 				data.valuation_rate = flt(row.valuation_rate)
 				data.stock_value_difference = -1 * flt(row.amount_difference)
 
-		elif self.docstatus == 1 and has_dimensions and (not row.batch_no or not row.serial_and_batch_bundle):
-			data.actual_qty = row.qty
-			data.qty_after_transaction = 0.0
-			data.incoming_rate = flt(row.valuation_rate)
+		elif self.docstatus == 1 and has_dimensions:
+			self.set_qty_of_dimension(row, data)
 
 		from erpnext.stock.services.stock_ledger_service import StockLedgerService
 
 		StockLedgerService(self).update_inventory_dimensions(row, data)
+		# new stock can take its dimension from the parent
+		if (
+			self.docstatus == 1
+			and not has_dimensions
+			and not row.current_qty
+			and any(data.get(dimension.fieldname) for dimension in dimensions)
+			# the ledger sets the balance of these items to the count
+			and not is_standard_cost_item(row.item_code, self.company)
+		):
+			self.set_qty_of_dimension(row, data)
+			# later entries move by the change of this balance
+			balance = self.get_balance_before_reconciliation(row).get("qty_after_transaction")
+			data.qty_after_transaction = flt(flt(balance) + flt(row.qty), row.precision("qty"))
 
 		return data
+
+	@staticmethod
+	def set_qty_of_dimension(row, data):
+		"""An entry with a dimension adds its qty, it does not set the balance of the warehouse."""
+		if row.batch_no and row.serial_and_batch_bundle:
+			return
+
+		data.actual_qty = row.qty
+		data.qty_after_transaction = 0.0
+		data.incoming_rate = flt(row.valuation_rate)
 
 	def make_sle_on_cancel(self, allow_negative_stock=False):
 		sl_entries = []
