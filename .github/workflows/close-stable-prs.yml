@@ -1,14 +1,11 @@
-name: Close stable and old branch PRs
+name: Close PRs to the wrong branch
 
 on:
   pull_request_target:
     types: [opened, reopened, edited]
-    branches:
-      - "version-*"
-      - "!version-*-*"
-      # v13 and older are closed
-      - "version-1[1-3]-hotfix"
-      - "v*.x.x"
+    branches-ignore:
+      - develop
+      - "version-1[4-9]-hotfix"
 
 permissions:
   contents: read
@@ -22,7 +19,7 @@ jobs:
       github.event.pull_request.user.login != 'mergify[bot]' &&
       (github.event.action != 'edited' || github.event.changes.base)
     steps:
-      - name: Close the PR unless its author is a repo admin
+      - name: Close the PR unless its author can use the base branch
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -33,6 +30,11 @@ jobs:
           [ "$permission" = "admin" ] && exit 0
           # The base may have changed while this run was queued
           base=$(gh pr view "$PR" --repo "$REPO" --json state,baseRefName --jq 'select(.state == "OPEN") | .baseRefName')
-          [[ "$base" =~ ^(version-[0-9]+|version-1[1-3]-hotfix|v[0-9]+\.x\.x)$ ]] || exit 0
+          [ -z "$base" ] && exit 0
+          closed='^(version-[0-9]+|version-1[1-3]-hotfix|v[0-9]+\.x\.x)$'
+          if [[ ! "$base" =~ $closed ]]; then
+            # Write access can use any other branch, for example for stacked PRs
+            [[ "$permission" = "write" || "$base" =~ ^(develop|version-[0-9]+-hotfix)$ ]] && exit 0
+          fi
           gh pr close "$PR" --repo "$REPO" --comment "@$AUTHOR, thanks for the contribution, but we do not accept pull requests on $base. Please raise PR on develop or an appropriate hotfix branch.
           https://github.com/frappe/erpnext/wiki/Pull-Request-Checklist#which-branch"
