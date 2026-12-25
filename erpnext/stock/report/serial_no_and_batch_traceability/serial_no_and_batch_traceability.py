@@ -6,6 +6,7 @@ from collections import defaultdict
 import frappe
 from frappe import _
 from frappe.utils import flt
+from pypika.terms import ExistsCriterion
 
 from erpnext.stock.doctype.company_restriction.company_restriction import (
 	get_allowed_companies_condition,
@@ -42,9 +43,14 @@ def check_has_serial_no_in_data(data):
 
 PARTY_FIELDS = {
 	"Purchase Receipt": "supplier",
+	"Purchase Invoice": "supplier",
 	"Stock Entry": "work_order",
 	"Delivery Note": "customer",
+	"Sales Invoice": "customer",
 }
+
+# the batch moves within stock, so the trace goes on from its next outward entry
+TRANSFER_PURPOSES = ("Material Transfer", "Material Transfer for Manufacture", "Send to Subcontractor")
 
 
 class ReportData:
@@ -135,10 +141,10 @@ class ReportData:
 
 		parties = {}
 		for doctype, party_field in PARTY_FIELDS.items():
-			if not names[doctype]:
+			if not names[doctype] or not frappe.has_permission(doctype, "read"):
 				continue
 
-			for d in frappe.get_all(
+			for d in frappe.get_list(
 				doctype, filters={"name": ("in", list(names[doctype]))}, fields=["name", party_field]
 			):
 				parties[(doctype, d.name)] = d[party_field]
@@ -488,12 +494,21 @@ class ReportData:
 		try:
 			rows = self.get_sabb_entries(value)
 			stock_entries = self.get_stock_entries(rows)
+			reconciled_qty = self.get_reconciled_qty(value, rows)
 			for row in rows:
-				if row.reference_doctype == "Stock Entry":
-					self.process_manufacture_or_repack_entry(
-						row, sabb_data, stock_entries.get(row.reference_name)
-					)
-				else:
+				if row.reference_doctype == "Stock Reconciliation":
+					self.add_written_off_entry(row, sabb_data, reconciled_qty)
+					continue
+
+				if row.reference_doctype != "Stock Entry":
+					self.add_direct_outward_entry(row, sabb_data)
+					continue
+
+				ste = stock_entries.get(row.reference_name)
+				if ste.purpose in ("Manufacture", "Repack"):
+					self.process_manufacture_or_repack_entry(row, sabb_data, ste)
+				elif ste.purpose not in TRANSFER_PURPOSES:
+					# issued, disassembled or sent to a customer
 					self.add_direct_outward_entry(row, sabb_data)
 		finally:
 			self.forward_trace_path.discard(value)
@@ -510,9 +525,32 @@ class ReportData:
 			)
 		}
 
+	def get_reconciled_qty(self, value, rows):
+		"""Qty of the serial / batch no each Stock Reconciliation in rows put back, by voucher, warehouse and serial no."""
+		if not any(row.reference_doctype == "Stock Reconciliation" for row in rows):
+			return {}
+
+		reconciled_qty = defaultdict(float)
+		for row in self.get_sabb_entries(value, "Inward"):
+			if row.reference_doctype == "Stock Reconciliation":
+				reconciled_qty[(row.reference_name, row.warehouse, row.serial_no)] += flt(row.qty)
+
+		return reconciled_qty
+
+	def add_written_off_entry(self, row, batch_details, reconciled_qty):
+		"""A Stock Reconciliation takes out the whole serial / batch and puts back its new qty: show what it wrote off."""
+		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		reconciled = reconciled_qty.get((row.reference_name, row.warehouse, row.serial_no), 0)
+		written_off_qty = flt(-flt(row.qty) - reconciled, precision)
+		if written_off_qty > 0:
+			self.add_direct_outward_entry(frappe._dict(row, qty=-written_off_qty), batch_details)
+
 	def add_direct_outward_entry(self, row, batch_details):
-		key = (row.item_code, row.reference_name, row.serial_no, row.batch_no)
-		if key not in batch_details:
+		key = (row.item_code, row.reference_name, row.warehouse, row.serial_no, row.batch_no)
+		if key in batch_details:
+			existing = batch_details[key]
+			existing.qty = flt(existing.qty + row.qty, frappe.get_precision("Serial and Batch Entry", "qty"))
+		else:
 			row["indent"] = 0
 			batch_details[key] = row
 
@@ -522,6 +560,13 @@ class ReportData:
 
 		SABB = frappe.qb.DocType("Serial and Batch Bundle")
 		SABE = frappe.qb.DocType("Serial and Batch Entry")
+		SLE = frappe.qb.DocType("Stock Ledger Entry")
+		# only bundles that moved stock, not those of a Pick List or a POS Invoice not yet consolidated
+		posted = (
+			frappe.qb.from_(SLE)
+			.select(SLE.name)
+			.where((SLE.serial_and_batch_bundle == SABB.name) & (SLE.is_cancelled == 0))
+		)
 
 		query = (
 			frappe.qb.from_(SABB)
@@ -544,6 +589,7 @@ class ReportData:
 				(SABB.is_cancelled == 0)
 				& (SABE.docstatus == 1)
 				& (SABB.type_of_transaction == type_of_transaction)
+				& ExistsCriterion(posted)
 			)
 			.orderby(SABB.posting_datetime)
 		)
