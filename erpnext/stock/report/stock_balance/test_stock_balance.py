@@ -1,4 +1,5 @@
 from typing import Any
+from unittest.mock import patch
 
 import frappe
 from frappe import _dict
@@ -6,6 +7,7 @@ from frappe.utils import today
 
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+from erpnext.stock.doctype.stock_reconciliation.stock_reconciliation import StockReconciliation
 from erpnext.stock.report.stock_balance.stock_balance import execute, get_stock_ageing_data
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -143,7 +145,9 @@ class TestStockBalance(ERPNextTestSuite):
 
 		receive_into_plant_a(10)
 		make_stock_entry(item_code=item, to_warehouse=self.test_warehouse, qty=5, rate=100)
-		create_stock_reconciliation(item_code=item, warehouse=self.test_warehouse, qty=20, rate=100)
+		# such a count is refused now, but older ledgers hold it
+		with patch.object(StockReconciliation, "validate_stock_with_inventory_dimension"):
+			create_stock_reconciliation(item_code=item, warehouse=self.test_warehouse, qty=20, rate=100)
 		receive_into_plant_a(5)
 
 		rows = stock_balance(_dict(self.filters, item_code=[item], show_dimension_wise_stock=1))
