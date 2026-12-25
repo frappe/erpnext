@@ -77,9 +77,8 @@ class TestChartofAccountsImporter(ERPNextTestSuite):
 			default_currency="USD",
 			chart_of_accounts="Standard",
 		).insert()
-		# Regional item tax templates would independently block account replacement.
-		for name in frappe.get_all("Item Tax Template", filters={"company": company.name}, pluck="name"):
-			frappe.delete_doc("Item Tax Template", name)
+		# created from the country's default taxes, linked to the company's accounts
+		self.assertTrue(frappe.db.exists("Item Tax Template", {"company": company.name}))
 
 		templates = []
 		for doctype in ("Sales Taxes and Charges Template", "Purchase Taxes and Charges Template"):
@@ -107,6 +106,7 @@ class TestChartofAccountsImporter(ERPNextTestSuite):
 			unset_existing_data(company.name)
 
 		self.assertFalse(frappe.db.exists("Account", {"company": company.name}))
+		self.assertFalse(frappe.db.exists("Item Tax Template", {"company": company.name}))
 		for template in templates:
 			self.assertFalse(frappe.db.exists(template.doctype, template.name))
 			self.assertFalse(frappe.db.exists(template.taxes[0].doctype, template.taxes[0].name))

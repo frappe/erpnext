@@ -121,23 +121,33 @@ frappe.ui.form.on("Chart of Accounts Importer", {
 var create_import_button = function (frm) {
 	frm.page
 		.set_primary_action(__("Import"), function () {
-			return frappe.call({
-				method: "erpnext.accounts.doctype.chart_of_accounts_importer.chart_of_accounts_importer.import_coa",
-				args: {
-					file_name: frm.doc.import_file,
-					company: frm.doc.company,
-				},
-				freeze: true,
-				freeze_message: __("Creating Accounts..."),
-				callback: function (r) {
-					if (!r.exc) {
-						frm.page.set_indicator(__("Import Successful"), "blue");
-						create_reset_button(frm);
-					}
-				},
-			});
+			frappe.confirm(
+				__(
+					"This replaces the chart of accounts of {0} and deletes its Sales, Purchase and Item Tax Templates, including the ones you created or edited. Only the default templates are created again. Do you want to continue?",
+					[frappe.utils.escape_html(frm.doc.company).bold()]
+				),
+				() => import_chart(frm)
+			);
 		})
 		.addClass("btn btn-primary");
+};
+
+var import_chart = function (frm) {
+	return frappe.call({
+		method: "erpnext.accounts.doctype.chart_of_accounts_importer.chart_of_accounts_importer.import_coa",
+		args: {
+			file_name: frm.doc.import_file,
+			company: frm.doc.company,
+		},
+		freeze: true,
+		freeze_message: __("Creating Accounts..."),
+		callback: function (r) {
+			if (!r.exc) {
+				frm.page.set_indicator(__("Import Successful"), "blue");
+				create_reset_button(frm);
+			}
+		},
+	});
 };
 
 var create_reset_button = function (frm) {
