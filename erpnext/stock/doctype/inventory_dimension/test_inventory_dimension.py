@@ -1159,6 +1159,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
 		)
+		from erpnext.stock.utils import get_stock_balance
 
 		dimension = create_inventory_dimension(
 			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
@@ -1178,6 +1179,14 @@ class TestInventoryDimension(ERPNextTestSuite):
 		reconciliation = create_stock_reconciliation(item_code=item_code, qty=9, rate=100, do_not_save=True)
 		reconciliation.items[0].store = create_store("Reconciliation Store")
 		self.assertRaisesRegex(frappe.ValidationError, "cannot be used for this row", reconciliation.submit)
+
+		# a dimension of another document does not apply to the row
+		dimension.db_set("document_type", "Stock Entry Detail")
+		frappe.local.request_cache.clear()
+		reconciliation = create_stock_reconciliation(item_code=item_code, qty=9, rate=100, do_not_save=True)
+		reconciliation.items[0].store = "Reconciliation Store"
+		reconciliation.submit()
+		self.assertEqual(get_stock_balance(item_code, "_Test Warehouse - _TC"), 9)
 
 	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
