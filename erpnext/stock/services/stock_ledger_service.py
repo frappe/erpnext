@@ -200,7 +200,7 @@ class StockLedgerService:
 				return self.doc.get(field.fieldname)
 
 	def is_counted_without_dimension(self, row, dimension) -> bool:
-		"""With the parent's dimension, the ledger would ignore a count that sets the balance."""
+		"""StockReconciliation has set the dimension if the counted stock has it."""
 		if self.doc.doctype != "Stock Reconciliation":
 			return False
 
@@ -213,7 +213,10 @@ class StockLedgerService:
 			return False
 
 		# only a dimension of all documents is checked against the ledger
-		return bool(dimension.apply_to_all_doctypes and self.doc.sets_balance(row))
+		return bool(
+			dimension.apply_to_all_doctypes
+			and not frappe.get_cached_value("Item", row.item_code, "has_serial_no")
+		)
 
 	def make_sl_entries(self, sl_entries, allow_negative_stock=False, via_landed_cost_voucher=False):
 		from erpnext.stock.serial_batch_bundle import update_batch_qty
