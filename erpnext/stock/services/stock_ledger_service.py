@@ -205,7 +205,7 @@ class StockLedgerService:
 			return False
 
 		# a posted row holds its dimension, and a repost may have changed its current qty
-		if frappe.flags.recreating_stock_ledger:
+		if frappe.flags.recreating_stock_ledger or self.doc.docstatus == 2:
 			return True
 
 		# an Item Standard Cost may revalue stock that has the dimension
