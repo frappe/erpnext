@@ -1593,12 +1593,13 @@ class update_entries_after:
 				).format(bold(sle.item_code), bold(self.company), bold(sle.posting_date))
 			)
 
-		# an adjustment entry or a bundle leg moves stock rather than setting a balance
+		# an adjustment entry, a bundle leg or a dimension moves stock rather than setting a balance
 		if (
 			sle.voucher_type == "Stock Reconciliation"
 			and sle.get("qty_after_transaction") is not None
 			and not sle.is_adjustment_entry
 			and not sle.serial_and_batch_bundle
+			and not adds_qty_of_dimension(sle)
 		):
 			self.wh_data.qty_after_transaction = flt(sle.qty_after_transaction)
 		else:
@@ -3388,6 +3389,14 @@ def get_stock_value_difference_of_cancelled_entry(args):
 	return flt(entry[0][0]) if entry else 0.0
 
 
+def adds_qty_of_dimension(sle) -> bool:
+	"""A count with a dimension adds its qty to the balance, a count without one sets the balance."""
+	return bool(
+		flt(sle.get("actual_qty"))
+		and any(sle.get(dimension.fieldname) for dimension in get_inventory_dimensions())
+	)
+
+
 def get_stock_reco_qty_shift(kwargs):
 	stock_reco_qty_shift = 0
 	if kwargs.get("serial_and_batch_bundle"):
@@ -3397,6 +3406,9 @@ def get_stock_reco_qty_shift(kwargs):
 	if kwargs.get("is_adjustment_entry") and not kwargs.get("is_cancelled"):
 		# an adjustment entry moves stock rather than setting a balance, which the reset of an
 		# Adjustment Entry does in several entries of one voucher
+		return flt(kwargs.actual_qty)
+
+	if adds_qty_of_dimension(kwargs) and not kwargs.get("is_cancelled"):
 		return flt(kwargs.actual_qty)
 
 	if kwargs.get("is_cancelled"):

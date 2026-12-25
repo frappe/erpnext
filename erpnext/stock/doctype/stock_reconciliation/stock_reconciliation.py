@@ -1530,7 +1530,8 @@ class StockReconciliation(StockController):
 				data.valuation_rate = flt(row.current_valuation_rate)
 				data.stock_value = flt(row.current_amount)
 				data.stock_value_difference = -1 * flt(row.amount_difference)
-			elif row.current_qty and current_bundle:
+			# a repost sets the current qty of a count that has added its qty under a dimension
+			elif row.current_qty and current_bundle and not (has_dimensions and self.get_posted_qty(row)):
 				data.actual_qty = -1 * row.current_qty
 				data.qty_after_transaction = flt(row.current_qty)
 				data.previous_qty_after_transaction = flt(row.qty)
@@ -1557,13 +1558,9 @@ class StockReconciliation(StockController):
 			and not has_dimensions
 			and not row.current_qty
 			and any(data.get(dimension.fieldname) for dimension in dimensions)
-			# the ledger sets the balance of these items to the count
-			and not is_standard_cost_item(row.item_code, self.company)
 		):
 			self.validate_no_new_stock_entry(row)
 			self.set_qty_of_dimension(row, data)
-			# later entries move by this balance, there was no stock before
-			data.qty_after_transaction = flt(row.qty, row.precision("qty"))
 
 		return data
 
@@ -1580,6 +1577,26 @@ class StockReconciliation(StockController):
 					"Row #{0}: stock of Item {1} was posted in {2} in the meantime. Submit the Stock Reconciliation again."
 				).format(row.idx, bold(row.item_code), bold(row.warehouse))
 			)
+
+	def get_posted_qty(self, row) -> float | None:
+		"""Return the qty the entry of a row without a batch or serial number moved, read once for the voucher."""
+		if self.flags.posted_qty is None:
+			self.flags.posted_qty = dict(
+				frappe.get_all(
+					"Stock Ledger Entry",
+					filters={
+						"voucher_type": self.doctype,
+						"voucher_no": self.name,
+						"is_cancelled": 0,
+						"serial_and_batch_bundle": ("is", "not set"),
+						"batch_no": ("is", "not set"),
+					},
+					fields=["voucher_detail_no", "actual_qty"],
+					as_list=True,
+				)
+			)
+
+		return self.flags.posted_qty.get(row.name)
 
 	@staticmethod
 	def set_qty_of_dimension(row, data):
