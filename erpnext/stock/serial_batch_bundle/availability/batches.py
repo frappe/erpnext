@@ -8,8 +8,11 @@ from frappe.utils import flt, getdate
 from erpnext.stock.serial_batch_bundle.availability.reservations import (
 	get_batches_to_be_considered,
 	get_cross_warehouse_sre_details,
+	get_open_batch_reservations_by_order_row,
+	get_pending_pos_batches_by_order_row,
 	get_reserved_batches_for_pos,
 	get_reserved_batches_for_sre,
+	get_reserved_voucher_details,
 )
 
 
@@ -60,9 +63,10 @@ def get_auto_batch_nos(kwargs):
 	if not kwargs.for_stock_levels:
 		pos_invoice_batches = get_reserved_batches_for_pos(kwargs)
 
-	sre_reserved_batches = frappe._dict()
+	sre_reserved_batches, own_order_batches = frappe._dict(), defaultdict(float)
 	if not kwargs.ignore_reserved_stock:
 		sre_reserved_batches = get_reserved_batches_for_sre(kwargs)
+		own_order_batches = credit_order_row_reservations(kwargs, sre_reserved_batches)
 
 	if kwargs.against_sales_order and only_consider_batches:
 		kwargs.batch_no = kwargs.warehouse = None
@@ -88,6 +92,11 @@ def get_auto_batch_nos(kwargs):
 	if kwargs.based_on == "Expiry":
 		available_batches = sorted(available_batches, key=lambda x: x.expiry_date or getdate("9999-12-31"))
 
+	if own_order_batches:
+		available_batches = sorted(
+			available_batches, key=lambda d: (d.batch_no, d.warehouse) not in own_order_batches
+		)
+
 	# stock levels read the ledger as of the posting date, without the later entries
 	if (
 		not kwargs.get("do_not_check_future_batches")
@@ -106,7 +115,73 @@ def get_auto_batch_nos(kwargs):
 	if not qty:
 		return available_batches
 
+	if own_order_batches:
+		return get_own_reserved_batches_first(available_batches, own_order_batches, qty)
+
 	return get_qty_based_available_batches(available_batches, qty)
+
+
+def credit_order_row_reservations(kwargs, sre_reserved_batches):
+	"""Give back the sale's own order row reservation and what pending POS Invoices already hold inside
+	theirs (subtracted as POS qty). Returns the own row's reserved qty still free, by batch."""
+	own_order_rows = get_own_order_rows(kwargs)
+	pending = {} if kwargs.for_stock_levels else get_pending_pos_batches_by_order_row(kwargs)
+
+	own_order_batches = defaultdict(float)
+	for (order_row, batch_no, warehouse), reserved in get_open_batch_reservations_by_order_row(
+		kwargs
+	).items():
+		key = (batch_no, warehouse)
+		if key not in sre_reserved_batches:
+			continue
+
+		held = max(pending.get((order_row, batch_no, warehouse), 0), 0)
+		if order_row in own_order_rows:
+			sre_reserved_batches[key].qty += reserved
+			own_order_batches[key] += max(reserved - held, 0)
+		else:
+			sre_reserved_batches[key].qty += min(held, reserved)
+
+	return own_order_batches
+
+
+def get_own_reserved_batches_first(available_batches, own_order_batches, qty):
+	"""Take each batch's own reserved qty first, then free stock in the usual order."""
+	own_first = [
+		frappe._dict(d, qty=min(flt(d.qty), own_order_batches[(d.batch_no, d.warehouse)]))
+		for d in available_batches
+		if own_order_batches.get((d.batch_no, d.warehouse))
+	]
+	taken = {(d.batch_no, d.warehouse): d.qty for d in own_first}
+	rest = [
+		frappe._dict(d, qty=flt(d.qty) - taken.get((d.batch_no, d.warehouse), 0))
+		for d in available_batches
+		if flt(d.qty) > taken.get((d.batch_no, d.warehouse), 0)
+	]
+
+	picked = {}
+	for d in get_qty_based_available_batches([*own_first, *rest], qty):
+		key = (d.batch_no, d.warehouse)
+		if key in picked:
+			picked[key].qty += d.qty
+		else:
+			picked[key] = d
+
+	return list(picked.values())
+
+
+def get_own_order_rows(kwargs):
+	if not kwargs.get("pick_reserved_items") or kwargs.get("sabb_voucher_type") not in (
+		"Delivery Note",
+		"Sales Invoice",
+		"POS Invoice",
+	):
+		return []
+
+	if kwargs.get("sales_order_item"):
+		return [kwargs.sales_order_item]
+
+	return [d for d in get_reserved_voucher_details(kwargs) if d]
 
 
 def remove_reservation_conflict_batches(available_batches, kwargs):

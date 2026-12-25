@@ -52,18 +52,24 @@ def get_available_serial_nos(kwargs):
 	reserved_entries = [] if kwargs.get("ignore_reserved_stock") else get_reserved_serial_nos_for_sre(kwargs)
 
 	ignore_serial_nos = []
+	reserved_for_pos = [] if kwargs.get("for_stock_levels") else get_reserved_serial_nos_for_pos(kwargs)
 	if reserved_entries:
-		if kwargs.get("sabb_voucher_type") in ("Delivery Note", "Sales Invoice") and kwargs.get(
-			"sales_order_item"
-		):
+		if kwargs.get("sabb_voucher_type") in (
+			"Delivery Note",
+			"Sales Invoice",
+			"POS Invoice",
+		) and kwargs.get("sales_order_item"):
 			reserved_voucher_details = [kwargs.get("sales_order_item")]
 		else:
 			reserved_voucher_details = get_reserved_voucher_details(kwargs)
 
 		# Check if serial nos are reserved for the current voucher then fetch those serial nos first
-		if reserved_serial_nos := get_reserved_serial_nos_for_voucher(
-			kwargs, reserved_entries, reserved_voucher_details
-		):
+		# an unconsolidated POS Invoice holds its serial nos without consuming the reservation
+		if reserved_serial_nos := [
+			sn
+			for sn in get_reserved_serial_nos_for_voucher(kwargs, reserved_entries, reserved_voucher_details)
+			if sn not in reserved_for_pos
+		]:
 			picked = get_reserved_serial_nos_in_stock(filters, fields, order_by, kwargs, reserved_serial_nos)
 			pending_qty = cint(kwargs.qty) - len(picked)
 			if pending_qty <= 0:
@@ -83,8 +89,7 @@ def get_available_serial_nos(kwargs):
 		):
 			ignore_serial_nos.extend(ignore_reserved_serial_nos)
 
-	if not kwargs.get("for_stock_levels"):
-		ignore_serial_nos.extend(get_reserved_serial_nos_for_pos(kwargs))
+	ignore_serial_nos.extend(reserved_for_pos)
 
 	# To ignore serial nos in the same record for the draft state
 	if kwargs.get("ignore_serial_nos"):
