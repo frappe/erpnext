@@ -546,6 +546,51 @@ class TestAccountFilter(FinancialReportTemplateTestCase):
 		)
 		self.assertEqual(sorted(get_filtered_accounts(company, "[]")), sorted(expected))
 
+	def test_nested_set_operator_is_valid(self):
+		validator = AccountFilterValidator()
+		row = self._row('["parent_account", "descendants of (inclusive)", "Current Assets - _TC"]')
+		self.assertTrue(validator.validate_filter(row).is_valid)
+
+	def test_engine_filters_by_nested_set_operator(self):
+		from erpnext.accounts.doctype.account.test_account import create_account
+		from erpnext.accounts.doctype.financial_report_template.financial_report_engine import (
+			get_filtered_accounts,
+		)
+
+		parent = create_account(
+			account_name="_Test Nested Group",
+			is_group=1,
+			parent_account="Application of Funds (Assets) - _TC",
+			company="_Test Company",
+		)
+		child_group = create_account(
+			account_name="_Test Nested Child Group",
+			is_group=1,
+			parent_account=parent,
+			company="_Test Company",
+		)
+		child = create_account(
+			account_name="_Test Nested Child",
+			parent_account=child_group,
+			company="_Test Company",
+		)
+		create_account(
+			account_name="_Test Nested Sibling",
+			parent_account="Application of Funds (Assets) - _TC",
+			company="_Test Company",
+		)
+
+		rows = frappe.as_json(
+			[
+				{
+					"calculation_formula": frappe.as_json(
+						["parent_account", "descendants of (inclusive)", parent]
+					)
+				}
+			]
+		)
+		self.assertEqual(get_filtered_accounts("_Test Company", rows), [child])
+
 
 class TestFormulaEnvironment(FinancialReportTemplateTestCase):
 	"""Validator and engine must evaluate a formula in the same environment."""
