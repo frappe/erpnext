@@ -930,6 +930,17 @@ def get_accessible_warehouse(*warehouses: str | None) -> str | None:
 	)
 
 
+def get_accessible_child_warehouses(warehouse: str) -> list[str]:
+	"""A warehouse and those under it, less the ones the user's Warehouse User Permissions hide."""
+	from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
+
+	warehouses = get_child_warehouses(warehouse)
+	if not get_user_permissions().get("Warehouse"):
+		return warehouses
+
+	return [w for w in warehouses if erpnext._is_within_user_permissions("Warehouse", w)]
+
+
 def update_barcode_value(out):
 	barcode_data = get_barcode_data([out])
 
@@ -2194,14 +2205,31 @@ def get_default_warehouses(item_code: str, company: str) -> Iterator[str | None]
 	)
 
 
+def get_group_warehouse_valuation_rate(item_code: str, warehouse: str) -> float:
+	"""Stock value over stock qty of the warehouses under a group."""
+	warehouses = get_accessible_child_warehouses(warehouse)
+	bin = frappe.qb.DocType("Bin")
+	qty, value = (
+		frappe.qb.from_(bin)
+		.select(Sum(bin.actual_qty), Sum(bin.stock_value))
+		.where((bin.item_code == item_code) & bin.warehouse.isin(warehouses or [""]))
+	).run()[0]
+
+	return flt(value) / flt(qty) if flt(qty) > 0 else 0.0
+
+
 def _get_valuation_rate(item_code: str, company: str, warehouse: str | None = None):
 	# no guard here: set_valuation_rate calls this for the item AND for every Product Bundle
 	# component, and a caller entitled to the bundle is not necessarily entitled to each component
-	if frappe.get_cached_value("Warehouse", warehouse, "is_group"):
-		return {"valuation_rate": 0.0}
-
 	item = get_item_defaults(item_code, company)
 	if item.get("is_stock_item"):
+		if frappe.get_cached_value("Warehouse", warehouse, "is_group"):
+			return {
+				"valuation_rate": get_group_warehouse_valuation_rate(item_code, warehouse)
+				or item.get("valuation_rate")
+				or 0.0
+			}
+
 		warehouse = warehouse or get_accessible_warehouse(get_default_warehouse(item_code, company))
 		return frappe.db.get_value(
 			"Bin", {"item_code": item_code, "warehouse": warehouse}, ["valuation_rate"], as_dict=True

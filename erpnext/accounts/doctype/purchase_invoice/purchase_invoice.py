@@ -617,6 +617,10 @@ class PurchaseInvoice(BuyingController):
 
 		super().validate_warehouse()
 
+	def allows_group_warehouse(self, row, fieldname: str) -> bool:
+		"""A bill that moves no stock keeps the group warehouse of its purchase order row."""
+		return fieldname == "warehouse" and row.doctype == "Purchase Invoice Item" and not self.update_stock
+
 	def validate_item_code(self):
 		for d in self.get("items"):
 			if not d.item_code:

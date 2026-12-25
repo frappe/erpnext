@@ -48,6 +48,8 @@ def _reorder_item():
 		return
 
 	item_warehouse_projected_qty = get_item_warehouse_projected_qty(items_to_consider)
+	# an order on a group may be received in or delivered from any warehouse under it
+	group_warehouse_qty, warehouse_parent_map = get_group_warehouse_qty(items_to_consider)
 
 	def add_to_material_request(**kwargs):
 		if isinstance(kwargs, dict):
@@ -67,6 +69,25 @@ def _reorder_item():
 			)
 		else:
 			projected_qty = flt(item_warehouse_projected_qty.get(kwargs.item_code, {}).get(kwargs.warehouse))
+
+		# what the row would request, as worked out below
+		required_qty = 0.0
+		if (reorder_level or reorder_qty) and projected_qty <= reorder_level:
+			required_qty = reorder_qty
+			if projected_qty + reorder_qty <= reorder_level:
+				required_qty += reorder_level - projected_qty
+
+		taken_qty = take_group_warehouse_qty(
+			group_warehouse_qty.get(kwargs.item_code),
+			warehouse_parent_map,
+			kwargs.warehouse_group or kwargs.warehouse,
+			required_qty,
+		)
+		if required_qty and taken_qty >= required_qty:
+			# what is ordered on a group above covers the row
+			return
+
+		projected_qty += taken_qty
 
 		original_reorder_qty = reorder_qty
 		if (reorder_level or reorder_qty) and projected_qty <= reorder_level:
@@ -196,22 +217,55 @@ def get_item_warehouse_projected_qty(items_to_consider):
 		fields=["item_code", "warehouse", "projected_qty"],
 		as_list=True,
 	):
-		if item_code not in item_warehouse_projected_qty:
-			item_warehouse_projected_qty.setdefault(item_code, {})
+		warehouse_qty = item_warehouse_projected_qty.setdefault(item_code, {})
 
-		if warehouse not in item_warehouse_projected_qty.get(item_code):
-			item_warehouse_projected_qty[item_code][warehouse] = flt(projected_qty)
-
-		parent_warehouse = warehouse_parent_map.get(warehouse)
-
-		while parent_warehouse:
-			if not item_warehouse_projected_qty.get(item_code, {}).get(parent_warehouse):
-				item_warehouse_projected_qty.setdefault(item_code, {})[parent_warehouse] = flt(projected_qty)
-			else:
-				item_warehouse_projected_qty[item_code][parent_warehouse] += flt(projected_qty)
-			parent_warehouse = warehouse_parent_map.get(parent_warehouse)
+		# a group warehouse can have a Bin of its own, for the sales orders taken on it:
+		# add every Bin to its warehouse and to each parent, in whichever order they come
+		while warehouse:
+			warehouse_qty[warehouse] = warehouse_qty.get(warehouse, 0) + flt(projected_qty)
+			warehouse = warehouse_parent_map.get(warehouse)
 
 	return item_warehouse_projected_qty
+
+
+def get_group_warehouse_qty(items_to_consider) -> tuple[dict, dict]:
+	"""Projected qty kept on group warehouses themselves, per item, and each warehouse's parent."""
+	warehouse_parent_map, groups = {}, []
+	for name, parent_warehouse, is_group in frappe.get_all(
+		"Warehouse", fields=["name", "parent_warehouse", "is_group"], as_list=True
+	):
+		warehouse_parent_map[name] = parent_warehouse
+		if is_group:
+			groups.append(name)
+
+	group_qty = {}
+	if groups:
+		for item_code, warehouse, projected_qty in frappe.get_all(
+			"Bin",
+			filters={"item_code": ["in", list(items_to_consider)], "warehouse": ["in", groups]},
+			fields=["item_code", "warehouse", "projected_qty"],
+			as_list=True,
+		):
+			group_qty.setdefault(item_code, {})[warehouse] = flt(projected_qty)
+
+	return group_qty, warehouse_parent_map
+
+
+def take_group_warehouse_qty(
+	group_qty: dict | None, warehouse_parent_map: dict, warehouse: str, required_qty: float
+) -> float:
+	"""Qty ordered on the groups above a warehouse that one reorder row takes, so no other row counts it."""
+	taken = 0.0
+	group = warehouse_parent_map.get(warehouse)
+	while group and group_qty:
+		qty = flt(group_qty.get(group))
+		# incoming qty covers what the row needs; qty owed on the group goes to the first row under it
+		share = max(min(qty, required_qty - taken), 0.0) if qty > 0 else qty
+		group_qty[group] = qty - share
+		taken += share
+		group = warehouse_parent_map.get(group)
+
+	return taken
 
 
 def get_purchase_conversion_factors(items):
