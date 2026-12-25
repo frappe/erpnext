@@ -353,7 +353,8 @@ class StockReconciliation(StockController):
 
 	def validate_zero_count_with_dimension(self):
 		"""The entry of a Standard Cost item without a qty would set the stock of the warehouse to 0."""
-		dimensions = get_inventory_dimensions()
+		# another dimension can share its fieldname with a standard field of the row
+		dimensions = get_document_wise_inventory_dimensions("Stock Reconciliation Item")
 		for row in self.items:
 			if row.qty or row.current_qty or not any(row.get(d.source_fieldname) for d in dimensions):
 				continue
