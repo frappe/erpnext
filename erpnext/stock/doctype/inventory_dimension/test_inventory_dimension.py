@@ -1050,6 +1050,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
 		)
+		from erpnext.stock.report.stock_ledger_invariant_check.stock_ledger_invariant_check import get_data
 
 		create_inventory_dimension(
 			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
@@ -1083,6 +1084,9 @@ class TestInventoryDimension(ERPNextTestSuite):
 		counts[0].reload()
 		row = counts[0].items[0]
 		self.assertEqual((row.current_qty, flt(row.quantity_difference), row.amount_difference), (0, 8, 800))
+		entries = get_data(frappe._dict(item_code=item_code, warehouse=warehouse))
+		self.assertEqual([entry.expected_qty_after_transaction for entry in entries], [5, 13, 17])
+		self.assertFalse(any(entry.difference_in_qty for entry in entries))
 
 		make_stock_entry(item_code=item_code, source=warehouse, qty=12, posting_date=add_days(nowdate(), -3))
 		self.assertRaises(NegativeStockError, counts[0].cancel)
