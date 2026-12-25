@@ -13,6 +13,8 @@ from frappe.model.document import Document
 from frappe.utils import cint, flt, get_link_to_form
 from frappe.utils.nestedset import get_ancestors_of
 
+import erpnext
+
 # the transactions the pricing engine is called for, from transaction.js and the POS
 PRICING_TRANSACTION_DOCTYPES = frozenset(
 	{
@@ -449,6 +451,7 @@ def apply_pricing_rule(args: str | dict, doc: str | dict | Document | None = Non
 	for item in item_list:
 		args_copy = copy.deepcopy(args)
 		args_copy.update(item)
+		validate_pricing_item(args.doctype, args_copy.item_code)
 		set_transaction_type(args_copy)
 		data = get_pricing_rule_for_item(args_copy, doc=doc)
 		out.append(data)
@@ -951,6 +954,15 @@ def validate_pricing_context(ctx: frappe._dict) -> None:
 	ctx.transaction_type = None
 	validate_pricing_parties(ctx)
 	validate_pricing_price_lists(ctx, transaction_doctype)
+
+
+def validate_pricing_item(transaction_doctype: str, item_code: str | None) -> None:
+	if not item_code:
+		return
+
+	# a user who can only select Items can save a BOM, so pricing one must not ask for more
+	ptype = "select" if transaction_doctype == "BOM" else "read"
+	erpnext.require_permission("Item", item_code, ptype)
 
 
 def validate_pricing_parties(ctx: frappe._dict) -> None:
