@@ -1381,6 +1381,8 @@ class StockReconciliation(StockController):
 
 				if (
 					previous_sle
+					# a count with a dimension adds its qty, whatever the total is
+					and not (row.qty and any(row.get(d.fieldname) for d in get_inventory_dimensions()))
 					and row.qty == previous_sle.get("qty_after_transaction")
 					and (row.valuation_rate == previous_sle.get("valuation_rate") or row.qty == 0)
 				) or (not previous_sle and not row.qty):
