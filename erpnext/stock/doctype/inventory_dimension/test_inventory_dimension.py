@@ -589,6 +589,52 @@ class TestInventoryDimension(ERPNextTestSuite):
 		reconciliation.cancel()
 		receive_in_store(-4)
 
+	def test_cancellation_before_a_reconciliation_without_the_dimension(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		store = create_store("Reconciliation Store")
+		warehouse = "_Test Warehouse - _TC"
+		posting = {"posting_date": add_days(nowdate(), -3), "posting_time": "10:00:00"}
+
+		def move(item_code, fieldname=None, **args):
+			entry = make_stock_entry(item_code=item_code, qty=10, do_not_submit=True, **posting, **args)
+			if fieldname:
+				entry.items[0].set(fieldname, store)
+			entry.submit()
+			return entry.reload()
+
+		receive = partial(move, target=warehouse, rate=100)
+		reconcile = partial(create_stock_reconciliation, qty=8, rate=100, **posting)
+
+		# all at the same time: the reconciliation is later, as it was made later
+		item_code = make_item().name
+		receive(item_code, "to_store")
+		issue = move(item_code, "store", source=warehouse)
+		receive(item_code)
+		reconcile(item_code=item_code)
+		self.assertRaisesRegex(frappe.ValidationError, "without the inventory dimension", issue.cancel)
+
+		# the reconciliation of one batch does not count the others
+		batch_item = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "RCD-.#####"}
+		).name
+		receive(batch_item, "to_store")
+		in_store = receive(batch_item, "to_store")
+		counted = receive(batch_item)
+		reconcile(
+			item_code=batch_item,
+			batch_no=get_batch_from_bundle(counted.items[0].serial_and_batch_bundle),
+			use_serial_batch_fields=1,
+			reconcile_all_serial_batch=0,
+		)
+		in_store.cancel()
+		self.assertEqual(in_store.docstatus, 2)
+
 	def test_reconciliation_checks_the_dimension_of_the_counted_batch(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
