@@ -700,3 +700,11 @@ expose_discovery_source = True
 # so it must check that user's permissions and must not change data.
 # financial_report_template_methods = ["my_app.financial_reports.get_kpi_data"]
 financial_report_template_methods = []
+
+# Reading an uploaded supplier bill with Flow: what to read off it, and how to complete the invoice
+flow_extraction = {
+	"Purchase Invoice": {
+		"skill": "erpnext/purchase-invoice-extraction",
+		"complete": "erpnext.accounts.doctype.purchase_invoice.extraction.complete_purchase_invoice",
+	}
+}
