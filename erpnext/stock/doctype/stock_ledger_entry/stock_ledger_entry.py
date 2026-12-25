@@ -28,7 +28,8 @@ from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos as get_pars
 from erpnext.stock.serial_batch_bundle import SerialBatchBundle, get_serial_nos
 from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_legacy_serial_no_condition
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
-from erpnext.stock.valuation_adjustment import validate_no_later_adjustment_entry
+from erpnext.stock.stock_ledger import get_datetime_limit_condition
+from erpnext.stock.valuation_adjustment import get_later_than, validate_no_later_adjustment_entry
 
 
 class StockFreezeError(frappe.ValidationError):
@@ -172,16 +173,17 @@ class StockLedgerEntry(Document):
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 		query = (
 			frappe.qb.from_(sle)
-			.select(sle.voucher_no, sle.posting_datetime)
+			.select(sle.voucher_no, sle.posting_date, sle.posting_time, sle.creation)
 			.where(
 				(sle.item_code == self.item_code)
 				& (sle.warehouse == self.warehouse)
 				& (sle.voucher_type == "Stock Reconciliation")
 				& (sle.is_cancelled == 0)
 				& (sle.is_adjustment_entry == 0)
-				& (sle.posting_datetime > self.posting_datetime)
+				& get_later_than(sle, self)
 			)
 			.orderby(sle.posting_datetime)
+			.orderby(sle.creation)
 			.limit(1)
 		)
 		# a count with a dimension adds to the balance instead of setting it
@@ -196,7 +198,7 @@ class StockLedgerEntry(Document):
 		qty = (
 			self.get_dimension_sle_query(sle, dimension)
 			.select(Sum(sle.actual_qty))
-			.where(sle.posting_datetime < count.posting_datetime)
+			.where(get_datetime_limit_condition(sle, count))
 			.run()
 		)
 
