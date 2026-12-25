@@ -481,6 +481,43 @@ class TestTaxWithholdingCategory(ERPNextTestSuite):
 
 		self.cleanup_invoices(invoices)
 
+	def test_tax_on_excess_negative_unused_threshold(self):
+		fiscal_year = get_fiscal_year(today(), company="_Test Company")
+		category = "Negative Unused Threshold TDS Category"
+		create_tax_withholding_category(
+			category_name=category,
+			rate=0.1,
+			from_date=fiscal_year[1],
+			to_date=fiscal_year[2],
+			account="TDS - _TC",
+			cumulative_threshold=6000000,
+			tax_on_excess_amount=1,
+			round_off_tax_amount=1,
+		)
+		self.setup_party_with_category("Supplier", "Test TDS Supplier7", category)
+		invoices = []
+
+		pi1 = create_purchase_invoice(supplier="Test TDS Supplier7", rate=6000000)
+		pi1.submit()
+		invoices.append(pi1)
+		self.validate_tax_deduction(pi1, 0)
+
+		# Lower the cumulative threshold below the exemption already used.
+		doc = frappe.get_doc("Tax Withholding Category", category)
+		doc.rates[0].cumulative_threshold = 5000000
+		doc.save()
+
+		pi2 = create_purchase_invoice(supplier="Test TDS Supplier7", rate=500000)
+		pi2.submit()
+		invoices.append(pi2)
+
+		# No negative Threshold Exemption row; TDS is 0.1% of the full invoice amount.
+		self.validate_tax_deduction(pi2, 500)
+		self.assertFalse(
+			[d for d in pi2.tax_withholding_entries if d.under_withheld_reason == "Threshold Exemption"]
+		)
+		self.cleanup_invoices(invoices)
+
 	def test_cumulative_threshold_tcs_on_gross_amount(self):
 		self.setup_party_with_category("Customer", "Test TCS Customer", "Cumulative Threshold TCS")
 		invoices = []
