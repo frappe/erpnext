@@ -1386,6 +1386,18 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 		)
 		self.assertEqual(frappe.db.get_value("Asset", asset.name, "status"), "Sold")
 
+	def test_manual_rows_on_same_date_link_their_own_entries(self):
+		asset = create_monthly_asset(depreciation_method="Manual", submit=0)
+		schedule = get_asset_depr_schedule_doc(asset.name, "Draft")
+		schedule.depreciation_schedule[1].schedule_date = "2023-01-31"
+		schedule.save()
+		asset.reload()
+		asset.submit()
+
+		post_depreciation_entries(getdate("2023-01-31"))
+		same_date_rows = get_depr_schedule(asset.name, "Active")[:2]
+		self.assertEqual(len({d.journal_entry for d in same_date_rows if d.journal_entry}), 2)
+
 	def test_wdv_requires_rate_or_salvage_value(self):
 		args = {
 			"depreciation_method": "Written Down Value",
