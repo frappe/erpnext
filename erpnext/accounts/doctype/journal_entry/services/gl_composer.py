@@ -55,8 +55,8 @@ class JournalEntryGLComposer(BaseGLComposer):
 			"due_date": doc.due_date,
 			"party": d.party,
 			"against": d.against_account,
-			"debit": flt(d.debit, d.precision("debit")),
-			"credit": flt(d.credit, d.precision("credit")),
+			"debit": flt(d.debit, doc.precision("debit", "accounts")),
+			"credit": flt(d.credit, doc.precision("credit", "accounts")),
 			"account_currency": d.account_currency,
 			"debit_in_account_currency": flt(
 				d.debit_in_account_currency, d.precision("debit_in_account_currency")
@@ -70,12 +70,12 @@ class JournalEntryGLComposer(BaseGLComposer):
 				d.debit_in_account_currency, d.precision("debit_in_account_currency")
 			)
 			if doc.transaction_currency == d.account_currency
-			else flt(d.debit, d.precision("debit")) / doc.transaction_exchange_rate,
+			else flt(d.debit, doc.precision("debit", "accounts")) / doc.transaction_exchange_rate,
 			"credit_in_transaction_currency": flt(
 				d.credit_in_account_currency, d.precision("credit_in_account_currency")
 			)
 			if doc.transaction_currency == d.account_currency
-			else flt(d.credit, d.precision("credit")) / doc.transaction_exchange_rate,
+			else flt(d.credit, doc.precision("credit", "accounts")) / doc.transaction_exchange_rate,
 			"against_voucher_type": d.reference_type,
 			"against_voucher": d.reference_name,
 			"remarks": remarks,
