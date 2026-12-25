@@ -982,6 +982,26 @@ class TestInventoryDimension(ERPNextTestSuite):
 		self.assertEqual(entry.reco_cost_center, cost_center)
 		self.assertEqual((entry.actual_qty, entry.qty_after_transaction, entry.stock_value), (8, 8, 800))
 
+		# a receipt that another user posts after the count was validated
+		new_item = make_item().name
+		reconciliation = create_stock_reconciliation(
+			item_code=new_item, qty=8, rate=100, cost_center=cost_center, do_not_submit=True
+		)
+		make_stock_entry(
+			item_code=new_item,
+			target="_Test Warehouse - _TC",
+			qty=5,
+			rate=100,
+			posting_date=add_days(nowdate(), -1),
+		)
+		reconciliation.docstatus = 1
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"in the meantime",
+			reconciliation.get_sle_for_items,
+			reconciliation.items[0],
+		)
+
 	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
