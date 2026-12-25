@@ -22,7 +22,7 @@ jobs:
           days-before-pr-stale: 15
           days-before-pr-close: 3
           stale-pr-label: inactive
-          exempt-pr-labels: hotfix,no-stale
+          exempt-pr-labels: no-stale
           exempt-draft-pr: true
           exempt-all-pr-milestones: true
           operations-per-run: 300
