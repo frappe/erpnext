@@ -2514,7 +2514,9 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 							child.apply_rule_on_other_items &&
 							JSON.parse(child.apply_rule_on_other_items).length
 						) {
-							if (!JSON.parse(child.apply_rule_on_other_items).includes(child.item_code)) {
+							const row = frappe.get_doc(child.doctype, child.name) || child;
+							const apply_rule_on = child.apply_rule_on || "item_code";
+							if (!JSON.parse(child.apply_rule_on_other_items).includes(row[apply_rule_on])) {
 								continue;
 							}
 						}
