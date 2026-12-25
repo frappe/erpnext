@@ -770,7 +770,7 @@ def get_voucher_fg_values(doc):
 
 		return get_receipt_fg_values(doc.name)
 
-	return get_fg_values(doc.name)
+	return get_fg_values(doc.name, is_disassembly_entry(doc))
 
 
 def get_voucher_raw_materials(doc, draft_only=False, for_update=False):
@@ -781,7 +781,11 @@ def get_voucher_raw_materials(doc, draft_only=False, for_update=False):
 
 		return get_supplied_material_entries(doc.name, draft_only, for_update)
 
-	return get_raw_material_entries(doc.name, draft_only, for_update)
+	return get_raw_material_entries(doc.name, draft_only, for_update, is_disassembly_entry(doc))
+
+
+def is_disassembly_entry(doc):
+	return doc.doctype == "Stock Entry" and doc.purpose == "Disassemble"
 
 
 def get_voucher_for_fg_mapping(voucher_type, voucher_no, permission_type):
@@ -791,8 +795,14 @@ def get_voucher_for_fg_mapping(voucher_type, voucher_no, permission_type):
 	doc = frappe.get_doc(voucher_type, voucher_no)
 	doc.check_permission(permission_type)
 
-	if voucher_type == "Stock Entry" and doc.purpose not in ("Manufacture", "Repack"):
-		frappe.throw(_("Finished good mapping is only allowed for Manufacture and Repack entries"))
+	if voucher_type == "Stock Entry" and doc.purpose not in ("Manufacture", "Repack", "Disassemble"):
+		frappe.throw(
+			_("Finished good mapping is only allowed for Manufacture, Repack and Disassemble entries")
+		)
+
+	# a disassembly makes the bundles of its parts on submit
+	if is_disassembly_entry(doc) and doc.docstatus == 0:
+		frappe.throw(_("Map the parts of a disassembly to its finished goods once it is submitted"))
 
 	if doc.get("is_return"):
 		frappe.throw(_("Finished good mapping is not allowed for a return"))
@@ -804,8 +814,9 @@ def get_voucher_for_fg_mapping(voucher_type, voucher_no, permission_type):
 	return doc
 
 
-def get_fg_values(stock_entry):
-	"""Serial nos of serialized finished goods and batch nos of the other batch tracked finished goods."""
+def get_fg_values(stock_entry, is_disassembly=False):
+	"""Serial nos of serialized finished goods and batch nos of the other batch tracked finished goods: the
+	ones made, or taken apart by a disassembly."""
 	sed = frappe.qb.DocType("Stock Entry Detail")
 	sabb = frappe.qb.DocType("Serial and Batch Bundle")
 	sabe = frappe.qb.DocType("Serial and Batch Entry")
@@ -833,7 +844,7 @@ def get_fg_values(stock_entry):
 		.where(
 			(sed.parent == stock_entry)
 			& (sed.is_finished_item == 1)
-			& (Coalesce(sed.t_warehouse, "") != "")
+			& (Coalesce(sed.s_warehouse if is_disassembly else sed.t_warehouse, "") != "")
 			& get_own_bundle_condition(sabb, "Stock Entry", stock_entry)
 		)
 		.orderby(sed.idx)
@@ -865,8 +876,13 @@ def group_fg_values(fg_entries):
 	return list(fg_values.values())
 
 
-def get_raw_material_entries(stock_entry, draft_only=False, for_update=False):
+def get_raw_material_entries(stock_entry, draft_only=False, for_update=False, is_disassembly=False):
+	"""Serial and batch entries of the raw materials consumed, or the parts a disassembly gives back."""
 	sed = frappe.qb.DocType("Stock Entry Detail")
+	# raw materials go out of a warehouse, the parts a disassembly gives back come into one
+	warehouse, other_warehouse = sed.s_warehouse, sed.t_warehouse
+	if is_disassembly:
+		warehouse, other_warehouse = other_warehouse, warehouse
 	sabb = frappe.qb.DocType("Serial and Batch Bundle")
 	sabe = frappe.qb.DocType("Serial and Batch Entry")
 
@@ -890,8 +906,8 @@ def get_raw_material_entries(stock_entry, draft_only=False, for_update=False):
 		.where(
 			(sed.parent == stock_entry)
 			& (sed.is_finished_item == 0)
-			& (Coalesce(sed.s_warehouse, "") != "")
-			& (Coalesce(sed.t_warehouse, "") == "")
+			& (Coalesce(warehouse, "") != "")
+			& (Coalesce(other_warehouse, "") == "")
 			& get_own_bundle_condition(sabb, "Stock Entry", stock_entry)
 		)
 		.orderby(sed.idx)
