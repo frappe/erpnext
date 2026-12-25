@@ -151,12 +151,7 @@ class StockReconciliation(StockController):
 		if not dimensions or self.flags.via_item_standard_cost:
 			return
 
-		# the ledger checks the dimension of each serial number itself
-		rows = [
-			row
-			for row in self.items
-			if row.current_qty and not frappe.get_cached_value("Item", row.item_code, "has_serial_no")
-		]
+		rows = [row for row in self.items if self.may_count_stock_with_dimension(row)]
 		if not rows:
 			return
 
@@ -176,6 +171,22 @@ class StockReconciliation(StockController):
 					).format(", ".join(refused), bold(dimension.dimension_name)),
 					title=_("Stock with Inventory Dimension"),
 				)
+
+	@staticmethod
+	def may_count_stock_with_dimension(row) -> bool:
+		has_serial_no, has_batch_no = frappe.get_cached_value(
+			"Item", row.item_code, ["has_serial_no", "has_batch_no"]
+		)
+		# the ledger checks the dimension of each serial number itself
+		if has_serial_no:
+			return False
+
+		if row.current_qty:
+			return True
+
+		# a total of zero can hide stock with a dimension, if an entry without it took the stock out
+		has_dimension = any(row.get(d.source_fieldname) for d in get_inventory_dimensions())
+		return bool(row.qty and not has_batch_no and not has_dimension)
 
 	def changes_qty_of_dimension(self, row, dimension) -> bool:
 		"""A batch row changes the qty of its dimension, or of the parent's."""
