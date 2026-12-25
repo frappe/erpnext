@@ -1515,7 +1515,10 @@ class StockReconciliation(StockController):
 			data.qty_after_transaction = flt(row.qty, row.precision("qty"))
 
 		dimensions = get_inventory_dimensions()
-		has_dimensions = any(row.get(dimension.source_fieldname) for dimension in dimensions)
+		has_dimensions = False
+		for dimension in dimensions:
+			if row.get(dimension.get("fieldname")):
+				has_dimensions = True
 
 		if self.docstatus == 2:
 			if self.is_adjustment_row(row):
