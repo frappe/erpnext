@@ -679,6 +679,17 @@ class TestBankStatementImportLog(ERPNextTestSuite, AccountsTestMixin):
 		self.assertEqual(doc.number_of_transactions, 0)
 		self.assertEqual(len(details["final_transactions"]), 0)
 
+	def test_csv_with_mixed_date_formats(self):
+		csv_text = "Date,Narration,Amount\n30 Jul 26,UPI PAYMENT,-500.00\n31 July 26,SALARY,20000.00\n"
+		doc = self._create_csv_import_log(csv_text)
+
+		self.assertEqual(doc.number_of_transactions, 2)
+		self.assertEqual(doc.start_date, getdate("2026-07-30"))
+		self.assertEqual(doc.end_date, getdate("2026-07-31"))
+
+		details = get_statement_details(doc.name)
+		self.assertEqual([row["date"] for row in details["final_transactions"]], ["2026-07-30", "2026-07-31"])
+
 	def test_csv_set_header_index_preserves_mapping(self):
 		"""Clearing the header keeps the user's mapping; it is not re-guessed."""
 		csv_text = "Date,Narration,Amount\n01/04/2024,UPI PAYMENT,500.00\n03/04/2024,SALARY,20000.00\n"

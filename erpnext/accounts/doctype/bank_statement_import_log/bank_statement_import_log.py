@@ -301,10 +301,7 @@ class BankStatementImportLog(Document):
 			if not date:
 				continue
 
-			if isinstance(date, datetime):
-				tx_date = date
-			else:
-				tx_date = datetime.strptime(date, date_format)
+			tx_date = parse_transaction_date(transaction, date_format)
 
 			if statement_start_date is None or tx_date < statement_start_date:
 				statement_start_date = tx_date
@@ -883,10 +880,7 @@ def compute_final_transactions(transaction_rows: list, date_format: str, amount_
 	for transaction in transaction_rows:
 		date = transaction.get("date")
 
-		if isinstance(date, datetime):
-			date = date.strftime("%Y-%m-%d")
-		else:
-			date = datetime.strptime(date, date_format).strftime("%Y-%m-%d")
+		date = parse_transaction_date(transaction, date_format).strftime("%Y-%m-%d")
 
 		withdrawal, deposit = parse_amount(transaction)
 		final_transactions.append(
@@ -899,6 +893,22 @@ def compute_final_transactions(transaction_rows: list, date_format: str, amount_
 		)
 
 	return final_transactions
+
+
+def parse_transaction_date(transaction: dict, date_format: str) -> datetime:
+	date = transaction.get("date")
+	if isinstance(date, datetime):
+		return date
+
+	# The statement format wins for ambiguous dates like 05/06/2026 and keeps a user override.
+	# A row that does not fit it, like "31 July 26" among "31 Jul 26" rows, uses its own format.
+	try:
+		return datetime.strptime(date, date_format)
+	except ValueError:
+		row_date_format = transaction.get("date_format")
+		if not row_date_format or row_date_format == date_format:
+			raise
+		return datetime.strptime(date, row_date_format)
 
 
 def build_table_transactions(table: dict):
