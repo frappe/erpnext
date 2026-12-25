@@ -1518,8 +1518,10 @@ class StockReconciliation(StockController):
 			data.qty_after_transaction = flt(row.qty, row.precision("qty"))
 
 		# the entry can only get the dimensions that apply to the row
-		dimensions = get_document_wise_inventory_dimensions(row.doctype)
-		has_dimensions = any(row.get(dimension.source_fieldname) for dimension in dimensions)
+		dimensions = [
+			d for d in get_document_wise_inventory_dimensions(row.doctype) if row.get(d.source_fieldname)
+		]
+		has_dimensions = bool(dimensions)
 
 		if self.docstatus == 2:
 			if self.is_adjustment_row(row):
@@ -1557,12 +1559,12 @@ class StockReconciliation(StockController):
 		if adds_qty:
 			self.validate_dimensions_of_entry(row, data, dimensions)
 
-		# new stock can take its dimension from the parent
+		# new stock can take its dimension from the parent, and the ledger checks the dimensions of all documents
 		if (
 			self.docstatus == 1
 			and not has_dimensions
 			and not row.current_qty
-			and any(data.get(dimension.target_fieldname) for dimension in dimensions)
+			and any(data.get(dimension.fieldname) for dimension in get_inventory_dimensions())
 		):
 			self.validate_no_new_stock_entry(row)
 			self.set_qty_of_dimension(row, data)
@@ -1612,9 +1614,7 @@ class StockReconciliation(StockController):
 	@staticmethod
 	def validate_dimensions_of_entry(row, data, dimensions):
 		"""The row was validated with all its dimensions, so the entry must have them too."""
-		missing = [
-			_(d.name) for d in dimensions if row.get(d.source_fieldname) and not data.get(d.target_fieldname)
-		]
+		missing = [_(d.name) for d in dimensions if not data.get(d.target_fieldname)]
 		if missing:
 			frappe.throw(
 				_(
