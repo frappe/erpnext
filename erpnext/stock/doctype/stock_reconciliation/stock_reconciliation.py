@@ -1393,7 +1393,7 @@ class StockReconciliation(StockController):
 				)
 			)
 
-	def get_balance_before_reconciliation(self, row) -> dict:
+	def get_balance_before_reconciliation(self, row, for_update=False) -> dict:
 		from erpnext.stock.stock_ledger import get_previous_sle
 
 		return get_previous_sle(
@@ -1402,7 +1402,8 @@ class StockReconciliation(StockController):
 				"warehouse": row.warehouse,
 				"posting_date": self.posting_date,
 				"posting_time": self.posting_time,
-			}
+			},
+			for_update=for_update,
 		)
 
 	def get_stranded_stock_value(self, row, previous_sle=None) -> float:
@@ -1545,11 +1546,26 @@ class StockReconciliation(StockController):
 			# the ledger sets the balance of these items to the count
 			and not is_standard_cost_item(row.item_code, self.company)
 		):
+			self.validate_warehouse_is_still_empty(row)
 			self.set_qty_of_dimension(row, data)
 			# later entries move by this balance, there was no stock before
 			data.qty_after_transaction = flt(row.qty, row.precision("qty"))
 
 		return data
+
+	def validate_warehouse_is_still_empty(self, row):
+		"""Stock posted since the row was validated would be added to the count."""
+		# a bundle counts only its own batches and serial numbers
+		if row.serial_and_batch_bundle:
+			return
+
+		balance = self.get_balance_before_reconciliation(row, for_update=True)
+		if flt(balance.get("qty_after_transaction"), row.precision("qty")):
+			frappe.throw(
+				_(
+					"Row #{0}: stock of Item {1} was posted in {2} in the meantime. Submit the Stock Reconciliation again."
+				).format(row.idx, bold(row.item_code), bold(row.warehouse))
+			)
 
 	@staticmethod
 	def set_qty_of_dimension(row, data):
