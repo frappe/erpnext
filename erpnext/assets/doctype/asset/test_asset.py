@@ -2394,14 +2394,17 @@ class TestDepreciationBasics(AssetSetup):
 			expected_value_after_useful_life=10000,
 			submit=1,
 		)
+		frappe.db.set_value("Company", "_Test Company", "accounts_frozen_till_date", "2020-12-31")
 
-		post_depreciation_entries(date="2021-06-01")
+		post_depreciation_entries(date="2022-06-01")
 		asset.load_from_db()
 
 		depr_schedule = get_depr_schedule(asset.name, "Active")
 
-		self.assertTrue(depr_schedule[0].journal_entry)
-		self.assertFalse(depr_schedule[1].journal_entry)
+		# the frozen row is skipped and the later row still posts
+		self.assertNotEqual(asset.depr_entry_posting_status, "Failed")
+		self.assertFalse(depr_schedule[0].journal_entry)
+		self.assertTrue(depr_schedule[1].journal_entry)
 		self.assertFalse(depr_schedule[2].journal_entry)
 
 	def test_depr_schedule_link_matches_at_currency_precision(self):

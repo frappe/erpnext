@@ -136,9 +136,10 @@ def get_companies_with_frozen_limits():
 		if not d.accounts_frozen_till_date:
 			continue
 
+		# same rule as check_freezing_date: Administrator cannot post in a frozen period
 		if (
 			d.role_allowed_for_frozen_entries not in frappe.get_roles()
-			and frappe.session.user != "Administrator"
+			or frappe.session.user == "Administrator"
 		):
 			companies_with_frozen_limits[d.name] = getdate(d.accounts_frozen_till_date)
 	return companies_with_frozen_limits
