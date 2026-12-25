@@ -1546,12 +1546,16 @@ class StockReconciliation(StockController):
 				data.valuation_rate = flt(row.valuation_rate)
 				data.stock_value_difference = -1 * flt(row.amount_difference)
 
-		elif self.docstatus == 1 and has_dimensions and not self.is_recreated_without_qty(row):
+		adds_qty = self.docstatus == 1 and has_dimensions and not self.is_recreated_without_qty(row)
+		if adds_qty:
 			self.set_qty_of_dimension(row, data)
 
 		from erpnext.stock.services.stock_ledger_service import StockLedgerService
 
 		StockLedgerService(self).update_inventory_dimensions(row, data)
+		if adds_qty:
+			self.validate_dimensions_of_entry(row, data, dimensions)
+
 		# new stock can take its dimension from the parent
 		if (
 			self.docstatus == 1
@@ -1603,6 +1607,19 @@ class StockReconciliation(StockController):
 			)
 
 		return self.flags.posted_qty.get(row.name)
+
+	@staticmethod
+	def validate_dimensions_of_entry(row, data, dimensions):
+		"""The row was validated with all its dimensions, so the entry must have them too."""
+		missing = [
+			_(d.dimension_name) for d in dimensions if row.get(d.fieldname) and not data.get(d.fieldname)
+		]
+		if missing:
+			frappe.throw(
+				_(
+					"Row #{0}: {1} cannot be used for this row, because of the condition or the transaction type of the Inventory Dimension. Clear it to count the stock without it."
+				).format(row.idx, frappe.bold(", ".join(missing)))
+			)
 
 	@staticmethod
 	def set_qty_of_dimension(row, data):
