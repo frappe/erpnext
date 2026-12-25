@@ -201,11 +201,15 @@ class StockLedgerService:
 
 	def is_counted_without_dimension(self, row, dimension) -> bool:
 		"""With the parent's dimension, the ledger would ignore a count that sets the balance."""
-		if self.doc.doctype != "Stock Reconciliation" or not row.current_qty:
+		if self.doc.doctype != "Stock Reconciliation":
 			return False
 
-		# it may revalue stock that has the dimension
-		if self.doc.flags.via_item_standard_cost:
+		# a posted row holds its dimension, and a repost may have changed its current qty
+		if frappe.flags.recreating_stock_ledger:
+			return True
+
+		# an Item Standard Cost may revalue stock that has the dimension
+		if not row.current_qty or self.doc.flags.via_item_standard_cost:
 			return False
 
 		# only a dimension of all documents is checked against the ledger
