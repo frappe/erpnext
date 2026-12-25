@@ -526,6 +526,36 @@ class TestInventoryDimension(ERPNextTestSuite):
 			get_voucher_sl_entries(reconciliation.name, ["qty_after_transaction"])[0].qty_after_transaction, 8
 		)
 
+	def test_reconciliation_at_zero_total_checks_stock_with_a_dimension(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		store = create_store("Reconciliation Store")
+		item_code = make_item().name
+		warehouse = "_Test Warehouse - _TC"
+		receipt = make_stock_entry(
+			item_code=item_code, target=warehouse, qty=10, rate=100, do_not_submit=True
+		)
+		receipt.items[0].to_store = store
+		receipt.submit()
+		# without the store, so the store keeps its 10
+		make_stock_entry(item_code=item_code, source=warehouse, qty=10)
+
+		reconciliation = create_stock_reconciliation(
+			item_code=item_code, warehouse=warehouse, qty=2, rate=100, do_not_save=True
+		)
+		self.assertRaisesRegex(
+			frappe.ValidationError, "have stock with the inventory dimension", reconciliation.insert
+		)
+
+		# an entry with a dimension adds to it
+		reconciliation.items[0].store = create_store("Other Reconciliation Store")
+		reconciliation.insert()
+
 	def test_reconciliation_checks_the_dimension_of_the_counted_batch(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
