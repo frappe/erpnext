@@ -16,6 +16,7 @@ from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as 
 from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.serial_and_batch_bundle.api import update_serial_batch_no_ledgers
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
 	get_batch_from_bundle,
 	make_serial_batch_bundle,
@@ -35,6 +36,7 @@ from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import
 from erpnext.stock.report.serial_no_and_batch_traceability.serial_no_and_batch_traceability import (
 	execute,
 )
+from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
 	make_subcontracting_receipt,
 )
@@ -331,6 +333,79 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		fg_rows = self.get_forward_fg_rows(rm_item, repack, serial_nos=[rm_serial_nos[0]])
 		self.assertEqual(
 			[(row["serial_no"], row["qty"]) for row in fg_rows], [(expected[rm_serial_nos[0]], 1)]
+		)
+
+	def test_serial_batch_selector_keeps_the_fg_mapping(self):
+		rm_item, fg_item = self.make_rm_item(), self.make_fg_item()
+		rm_serial_nos = self.receive(rm_item)
+		fg_serial_nos = self.new_fg_serial_nos(fg_item)
+		repack = self.make_repack([(rm_item, 3, rm_serial_nos)], [(fg_item, 3, fg_serial_nos)], submit=False)
+		expected = dict(zip(rm_serial_nos, reversed(fg_serial_nos), strict=True))
+		set_fg_mapping(
+			repack.name,
+			{row.name: expected[row.serial_no] for row in get_fg_mapping(repack.name)["raw_materials"]},
+		)
+
+		# the selector saves the bundle again with new entries
+		rm_row = repack.items[0]
+		update_serial_batch_no_ledgers(
+			rm_row.serial_and_batch_bundle,
+			[{"serial_no": serial_no} for serial_no in rm_serial_nos],
+			rm_row,
+			repack,
+			warehouse="Stores - _TC",
+		)
+
+		entries = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": rm_row.serial_and_batch_bundle},
+			fields=["serial_no", "fg_serial_no"],
+		)
+		self.assertEqual({row.serial_no: row.fg_serial_no for row in entries}, expected)
+
+	def test_qty_change_keeps_the_fg_mapping_of_a_batch(self):
+		raw, fg_item = self.make_batch_item("TRKR"), self.make_fg_item()
+		raw_batch = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=5, rate=100), 0
+		)
+		fg_serial_nos = self.new_fg_serial_nos(fg_item, qty=2)
+		repack = self.make_repack([(raw, 4, None)], [(fg_item, 2, fg_serial_nos)], submit=False)
+		repack.items[0].serial_and_batch_bundle = make_serial_batch_bundle(
+			frappe._dict(
+				{
+					"item_code": raw,
+					"warehouse": "Stores - _TC",
+					"qty": -4,
+					"batches": frappe._dict({raw_batch: 4}),
+					"voucher_type": "Stock Entry",
+					"type_of_transaction": "Outward",
+					"do_not_submit": True,
+				}
+			)
+		).name
+		repack.save()
+		raw_entry = get_fg_mapping(repack.name)["raw_materials"][0]
+		set_fg_mapping(repack.name, {raw_entry.name: fg_serial_nos[0]})
+
+		# a new qty rebuilds the bundle, as a subcontracting receipt does for its supplied items
+		SerialBatchCreation(
+			{
+				"item_code": raw,
+				"warehouse": "Stores - _TC",
+				"serial_and_batch_bundle": repack.items[0].serial_and_batch_bundle,
+				"type_of_transaction": "Outward",
+				"qty": -3,
+			}
+		).update_serial_and_batch_entries()
+
+		entries = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": repack.items[0].serial_and_batch_bundle},
+			fields=["batch_no", "qty", "fg_serial_no"],
+		)
+		self.assertEqual(
+			[(row.batch_no, row.qty, row.fg_serial_no) for row in entries],
+			[(raw_batch, -3, fg_serial_nos[0])],
 		)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
@@ -1828,4 +1903,75 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		rows = self.get_traced_rows(finished_good, batch, "Backward")
 		self.assertEqual(
 			[(row["batch_no"], row["qty"]) for row in rows if row["indent"] == 1], [(raw_entry.batch_no, 10)]
+		)
+
+	def test_serial_batch_selector_keeps_each_part_of_a_split_batch(self):
+		raw = self.make_batch_item("TRKS")
+		receipt, batches, raw_entry = self.make_split_receipt("TRKS", raw)
+		supplied = receipt.supplied_items[0]
+		bundle = supplied.serial_and_batch_bundle
+
+		def save_parts(quantities):
+			update_serial_batch_no_ledgers(
+				bundle,
+				[{"batch_no": raw_entry.batch_no, "qty": qty} for qty in quantities],
+				frappe._dict(name=supplied.name, item_code=supplied.rm_item_code),
+				receipt,
+				warehouse=receipt.supplier_warehouse,
+			)
+
+		# the parts come back in another order
+		save_parts([4, 6])
+		self.assertEqual(self.get_bundle_parts(bundle), [(-6, batches[0]), (-4, batches[1])])
+
+		# a part left unmapped stays unmapped
+		part = frappe.get_all("Serial and Batch Entry", filters={"parent": bundle, "qty": -4}, pluck="name")[
+			0
+		]
+		set_voucher_fg_mapping("Subcontracting Receipt", receipt.name, {part: None})
+		save_parts([6, 4])
+		self.assertEqual(self.get_bundle_parts(bundle), [(-6, batches[0]), (-4, None)])
+
+		# new quantities no longer match the finished goods, so the batch is left to split again
+		save_parts([7, 3])
+		self.assertEqual(self.get_bundle_parts(bundle), [(-10, None)])
+
+	def test_mapping_to_a_finished_good_no_longer_made_blocks_submit(self):
+		rm_item, fg_item = self.make_rm_item(), self.make_fg_item()
+		rm_serial_nos = self.receive(rm_item)
+		fg_serial_nos = self.new_fg_serial_nos(fg_item)
+		repack = self.make_repack([(rm_item, 3, rm_serial_nos)], [(fg_item, 3, fg_serial_nos)], submit=False)
+		set_fg_mapping(
+			repack.name,
+			{row.name: fg_serial_nos[0] for row in get_fg_mapping(repack.name)["raw_materials"][:1]},
+		)
+
+		# the tracked finished good is replaced by an untracked one
+		repack.reload()
+		finished_row = repack.items[1]
+		finished_row.item_code = make_item(properties={"is_stock_item": 1}).name
+		finished_row.serial_and_batch_bundle = None
+		repack.save()
+
+		self.assertRaises(frappe.ValidationError, repack.submit)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_qty_rebuild_keeps_the_parts_of_a_split_batch(self):
+		raw = self.make_batch_item("TRKQ")
+		receipt, batches, _raw_entry = self.make_split_receipt("TRKQ", raw)
+		supplied = receipt.supplied_items[0]
+
+		# the rebuild gives the batch one entry of the same qty
+		SerialBatchCreation(
+			{
+				"item_code": supplied.rm_item_code,
+				"warehouse": receipt.supplier_warehouse,
+				"serial_and_batch_bundle": supplied.serial_and_batch_bundle,
+				"type_of_transaction": "Outward",
+				"qty": -10,
+			}
+		).update_serial_and_batch_entries()
+
+		self.assertEqual(
+			self.get_bundle_parts(supplied.serial_and_batch_bundle), [(-6, batches[0]), (-4, batches[1])]
 		)
