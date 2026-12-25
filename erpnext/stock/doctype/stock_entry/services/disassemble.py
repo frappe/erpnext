@@ -1,10 +1,12 @@
 from collections import defaultdict
+from functools import cached_property
 from math import floor
 
 import frappe
 from frappe import _
 from frappe.query_builder.functions import IfNull, Min, NullIf, Sum
 from frappe.utils import cint, flt, format_datetime, get_link_to_form
+from pypika.terms import Case
 
 import erpnext
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
@@ -12,6 +14,7 @@ from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import get_combine_datetime
 
+from .carried_cost import CONSUMPTION
 from .manufacturing import (
 	get_bom_items,
 	get_production_item_details,
@@ -44,8 +47,54 @@ def _manufacture_line_order(line):
 
 
 class DisassembleStockEntry(BaseStockEntry):
+	@cached_property
+	def consumption_entries(self) -> list[str]:
+		"""Entries that consumed raw materials of the Work Order apart from its Manufacture entries.
+		With semi-finished goods they belong to an operation, not to the finished good."""
+		if not self.doc.work_order or frappe.get_cached_value(
+			"Work Order", self.doc.work_order, "track_semi_finished_goods"
+		):
+			return []
+
+		return self.get_submitted_entries(CONSUMPTION)
+
+	@cached_property
+	def source_entries(self) -> list[str]:
+		"""Entries whose rows this disassembly reverses one by one."""
+		return [name for name in (self.doc.source_stock_entry, *self.consumption_entries) if name]
+
 	def validate(self):
+		self.set_work_order_from_source()
+		self.require_access(self.consumption_entries)
+		self.set_source_entry_of_rows()
 		self.validate_warehouse()
+
+	def set_work_order_from_source(self):
+		"""Without its Work Order, a disassembly would be missed by the order's disassembled qty. That qty
+		counts the final item only, so entries of orders with semi-finished goods are left as they are."""
+		if not self.doc.source_stock_entry or self.doc.work_order:
+			return
+
+		work_order = frappe.db.get_value("Stock Entry", self.doc.source_stock_entry, "work_order")
+		if work_order and not frappe.get_cached_value("Work Order", work_order, "track_semi_finished_goods"):
+			self.doc.work_order = work_order
+
+	def set_source_entry_of_rows(self):
+		"""Progress and the cancellation of the source entry both rely on this link."""
+		linked_rows = [row for row in self.doc.items if row.ste_detail]
+		if not linked_rows:
+			return
+
+		source_entries = dict(
+			frappe.get_all(
+				"Stock Entry Detail",
+				filters={"name": ("in", [row.ste_detail for row in linked_rows])},
+				fields=["name", "parent"],
+				as_list=True,
+			)
+		)
+		for row in linked_rows:
+			row.against_stock_entry = source_entries.get(row.ste_detail)
 
 	def validate_warehouse(self):
 		for row in self.doc.items:
@@ -53,25 +102,37 @@ class DisassembleStockEntry(BaseStockEntry):
 				frappe.throw(_("Source or Target Warehouse is required for item {0}").format(row.item_code))
 
 	def validate_posting_datetime_with_source_entry(self):
-		"""The components take the rates of the source manufacture entry, so it cannot be posted before it."""
-		if not self.doc.source_stock_entry:
+		"""The components take the rates of the source entries, so it cannot be posted before them."""
+		linked_entries = {self.doc.source_stock_entry, *(row.against_stock_entry for row in self.doc.items)}
+		source_entries = [name for name in self.source_entries if name in linked_entries]
+		if not source_entries:
 			return
 
-		source = frappe.db.get_value(
-			"Stock Entry", self.doc.source_stock_entry, ["posting_date", "posting_time"], as_dict=True
+		sources = frappe.get_all(
+			"Stock Entry",
+			filters={"name": ("in", source_entries)},
+			fields=["name", "purpose", "posting_date", "posting_time"],
 		)
-		source_datetime = get_combine_datetime(source.posting_date, source.posting_time)
+		for source in sources:
+			source.posting_datetime = get_combine_datetime(source.posting_date, source.posting_time)
+		source = max(sources, key=lambda source: source.posting_datetime)
 		posting_datetime = get_combine_datetime(self.doc.posting_date, self.doc.posting_time)
-		if posting_datetime >= source_datetime:
+		if posting_datetime >= source.posting_datetime:
 			return
 
-		frappe.throw(
-			_(
+		if source.purpose == CONSUMPTION:
+			message = _(
+				"Posting Date and Time {0} cannot be before {1}, when Stock Entry {2} consumed the raw materials."
+			)
+		else:
+			message = _(
 				"Posting Date and Time {0} cannot be before {1}, when Stock Entry {2} manufactured this finished good."
-			).format(
+			)
+		frappe.throw(
+			message.format(
 				frappe.bold(format_datetime(posting_datetime)),
-				frappe.bold(format_datetime(source_datetime)),
-				get_link_to_form("Stock Entry", self.doc.source_stock_entry),
+				frappe.bold(format_datetime(source.posting_datetime)),
+				get_link_to_form("Stock Entry", source.name),
 			),
 			title=_("Invalid Posting Date and Time"),
 		)
@@ -120,60 +181,94 @@ class DisassembleStockEntry(BaseStockEntry):
 			)
 
 	def validate_materials_against_source(self):
-		"""Every non-finished-good row's posted stock qty must equal the qty derived from the source."""
+		"""Every row must reverse one source row: same item, opposite direction, and for materials the
+		stock qty derived from the source."""
 		source_fg_qty = self.get_source_fg_qty()
 		if not source_fg_qty:
 			return self.validate_materials_against_bom()
 
 		progress = self.get_disassembly_progress(source_fg_qty)
 		expected_rows = [
-			(source_row, self.get_component_stock_qty(source_row, progress))
+			(source_row, self.get_component_qty(source_row, progress) * flt(source_row.conversion_factor))
 			for source_row in self.get_items_from_manufacture_stock_entry()
 		]
-		expected_by_name, expected_by_item = {}, defaultdict(float)
+		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+		self.validate_no_missing_components(expected_rows, precision, _qty_tolerance(precision))
+
+		expected_by_name, expected_by_item = {}, {}
 		for source_row, qty in expected_rows:
 			if source_row.get("name"):
-				expected_by_name[source_row.name] = (qty, flt(source_row.conversion_factor))
-			expected_by_item[source_row.item_code] += qty
+				expected_by_name[source_row.name] = (source_row, qty)
+			if source_row.is_finished_item or not source_row.get("name"):
+				expected_by_item[source_row.item_code] = (source_row, qty)
 
-		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
-		tolerance = _qty_tolerance(precision)
-		qty_precision = frappe.get_precision("Stock Entry Detail", "qty")
-		self.validate_no_missing_components(expected_rows, precision, tolerance)
-
+		reversed_rows = set()
 		for row in self.doc.items:
+			source_row, expected_qty = (
+				expected_by_name.get(row.ste_detail)
+				if row.ste_detail
+				else expected_by_item.get(row.item_code)
+			) or (None, 0)
+			self.validate_row_against_source(row, source_row)
 			if row.is_finished_item:
-				continue  # covered by validate_finished_good_consumption
+				continue  # qty is covered by validate_finished_good_consumption
 
-			if row.ste_detail and row.ste_detail in expected_by_name:
-				expected, conversion_factor = expected_by_name[row.ste_detail]
-			elif row.item_code in expected_by_item:
-				expected, conversion_factor = expected_by_item[row.item_code], 1
-			else:
+			key = row.ste_detail or row.item_code
+			if key in reversed_rows:
 				frappe.throw(
-					_(
-						"Row #{0}: Item {1} is not part of the source manufacture entry and cannot be "
-						"added to this disassembly."
-					).format(row.idx, frappe.bold(row.item_code)),
-					title=_("Invalid Disassembly Item"),
-				)
-
-			# rows are populated with qty rounded in the source UOM, so expect the same rounding
-			expected = flt(expected / conversion_factor, qty_precision) * conversion_factor
-			if abs(flt(row.transfer_qty, precision) - flt(expected, precision)) > tolerance:
-				frappe.throw(
-					_(
-						"Row #{0}: Item {1} quantity ({2} in stock UOM) does not match the quantity "
-						"derived from the source ({3}). Do not change the UOM, conversion factor or "
-						"quantity of disassembly rows."
-					).format(
-						row.idx,
-						frappe.bold(row.item_code),
-						flt(row.transfer_qty, precision),
-						flt(expected, precision),
+					_("Row #{0}: Item {1} is already returned by another row of this disassembly.").format(
+						row.idx, frappe.bold(row.item_code)
 					),
-					title=_("Invalid Disassembly Quantity"),
+					title=_("Duplicate Disassembly Item"),
 				)
+			reversed_rows.add(key)
+			self.validate_row_qty(row, source_row, expected_qty)
+
+	def validate_row_against_source(self, row, source_row):
+		if (
+			not source_row
+			or source_row.item_code != row.item_code
+			or cint(source_row.is_finished_item) != cint(row.is_finished_item)
+		):
+			frappe.throw(
+				_(
+					"Row #{0}: Item {1} is not part of the source manufacture entry and cannot be "
+					"added to this disassembly."
+				).format(row.idx, frappe.bold(row.item_code)),
+				title=_("Invalid Disassembly Item"),
+			)
+
+		if source_row.s_warehouse and (row.s_warehouse or not row.t_warehouse):
+			frappe.throw(
+				_("Row #{0}: Item {1} must only have a Target Warehouse, as it returns to stock.").format(
+					row.idx, frappe.bold(row.item_code)
+				),
+				title=_("Invalid Disassembly Warehouse"),
+			)
+		if not source_row.s_warehouse and (row.t_warehouse or not row.s_warehouse):
+			frappe.throw(
+				_("Row #{0}: Item {1} must only have a Source Warehouse, as it leaves the stock.").format(
+					row.idx, frappe.bold(row.item_code)
+				),
+				title=_("Invalid Disassembly Warehouse"),
+			)
+
+	def validate_row_qty(self, row, source_row, expected_qty):
+		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+		if abs(flt(row.transfer_qty, precision) - flt(expected_qty, precision)) > _qty_tolerance(precision):
+			frappe.throw(
+				_(
+					"Row #{0}: Item {1} quantity ({2} in stock UOM) does not match the quantity "
+					"derived from the source ({3}). Do not change the UOM, conversion factor or "
+					"quantity of disassembly rows."
+				).format(
+					row.idx,
+					frappe.bold(row.item_code),
+					flt(row.transfer_qty, precision),
+					flt(expected_qty, precision),
+				),
+				title=_("Invalid Disassembly Quantity"),
+			)
 
 	def validate_materials_against_bom(self):
 		if not self.doc.bom_no:
@@ -238,11 +333,179 @@ class DisassembleStockEntry(BaseStockEntry):
 		disassemblies of the same source already moved."""
 		SE = frappe.qb.DocType("Stock Entry")
 		SED = frappe.qb.DocType("Stock Entry Detail")
-		if self.doc.source_stock_entry:
-			source_filter, key = SE.source_stock_entry == self.doc.source_stock_entry, SED.ste_detail
-		else:
-			source_filter, key = SE.work_order == self.doc.work_order, SED.item_code
+		if not self.doc.source_stock_entry:
+			# rows of consumption entries are linked to their source, all others are matched by item
+			key = (
+				Case()
+				.when(SED.against_stock_entry.isin(self.consumption_entries or [""]), SED.ste_detail)
+				.else_(SED.item_code)
+			)
+			return self.get_progress(SE.work_order == self.doc.work_order, key, source_fg_qty)
 
+		return self.get_progress(
+			SE.source_stock_entry == self.doc.source_stock_entry, SED.ste_detail, source_fg_qty
+		)
+
+	@cached_property
+	def consumption_return_qty(self) -> dict[str, float]:
+		"""Stock qty that this disassembly returns, by consumption row. Those entries serve every
+		Manufacture entry of the Work Order, so each material is shared over its produced qty."""
+		SE = frappe.qb.DocType("Stock Entry")
+		SED = frappe.qb.DocType("Stock Entry Detail")
+		work_order = frappe.db.get_value(
+			"Work Order", self.doc.work_order, ["qty", "produced_qty", "process_loss_qty"], as_dict=True
+		)
+		progress = self.get_progress(
+			SE.work_order == self.doc.work_order, SED.ste_detail, flt(work_order.produced_qty)
+		)
+		received = Case().when(SED.t_warehouse != "", SED.item_code)
+		returned_qty = self.get_progress(
+			SE.work_order == self.doc.work_order, received, flt(work_order.produced_qty)
+		).moved_qty
+		manufacture_return_qty = self.get_manufacture_return_qty()
+
+		materials = defaultdict(lambda: frappe._dict(rows=[], own_rows=[]))
+		for row in self.get_consumed_rows():
+			row.rest = max(flt(row.transfer_qty) - progress.moved_qty.get(row.name, 0), 0)
+			material = materials[row.item_code]
+			(material.rows if row.purpose == CONSUMPTION else material.own_rows).append(row)
+
+		self.validate_no_material_consumed_ahead(materials.values(), work_order)
+		return_qty = {}
+		for item_code, material in materials.items():
+			used_qty = sum(flt(row.transfer_qty) for row in material.rows)
+			used_qty *= self.get_used_share(material.rows, work_order)
+			used_qty += sum(flt(row.transfer_qty) for row in material.own_rows)
+			due_qty = used_qty * progress.share_to_date - returned_qty.get(item_code, 0)
+			return_qty.update(
+				self.share_over_rows(due_qty - manufacture_return_qty[item_code], material.rows)
+			)
+		return return_qty
+
+	def get_manufacture_return_qty(self) -> dict[str, float]:
+		"""Stock qty that this disassembly returns from the rows of Manufacture entries, by item."""
+		progress = self.get_disassembly_progress(self.get_source_fg_qty())
+		return_qty = defaultdict(float)
+		for row in self.get_items_from_manufacture_stock_entry():
+			if row.s_warehouse and row.parent not in self.consumption_entries:
+				return_qty[row.item_code] += self.get_component_stock_qty(row, progress)
+		return return_qty
+
+	def get_consumed_rows(self) -> list[frappe._dict]:
+		"""Raw material rows of the consumption and Manufacture entries of the Work Order."""
+		SE = frappe.qb.DocType("Stock Entry")
+		SED = frappe.qb.DocType("Stock Entry Detail")
+		return (
+			frappe.qb.from_(SED)
+			.join(SE)
+			.on(SED.parent == SE.name)
+			.select(
+				SED.name,
+				SED.parent,
+				SED.item_code,
+				SED.original_item,
+				SED.uom,
+				SED.qty,
+				SED.stock_uom,
+				SED.conversion_factor,
+				SED.transfer_qty,
+				SE.purpose,
+				SE.fg_completed_qty,
+			)
+			.where(
+				(SE.work_order == self.doc.work_order)
+				& (SE.docstatus == 1)
+				& SE.purpose.isin([CONSUMPTION, "Manufacture"])
+				& (SED.s_warehouse != "")
+			)
+			.orderby(SE.creation, SE.name, SED.idx)
+			.run(as_dict=True)
+		)
+
+	def validate_no_material_consumed_ahead(self, materials, work_order):
+		"""With a planned item on both kinds of entry, nothing tells which of them the finished goods made so
+		far used. That only matters when more was consumed than they need."""
+		processed_qty = flt(work_order.produced_qty) + flt(work_order.process_loss_qty)
+		if processed_qty >= flt(work_order.qty):
+			return
+
+		required_qty = defaultdict(float)
+		for row in frappe.get_all(
+			"Work Order Item", filters={"parent": self.doc.work_order}, fields=["item_code", "required_qty"]
+		):
+			required_qty[row.item_code] += flt(row.required_qty) * processed_qty / work_order.qty
+
+		used_qty = defaultdict(lambda: defaultdict(float))
+		for material in materials:
+			used_share = self.get_used_share(material.rows, work_order)
+			for row in material.rows + material.own_rows:
+				share = used_share if row.purpose == CONSUMPTION else 1
+				used_qty[row.original_item or row.item_code][row.purpose] += flt(row.transfer_qty) * share
+
+		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+		for item_code, qty_by_purpose in used_qty.items():
+			if len(qty_by_purpose) < 2 or not required_qty.get(item_code):
+				continue
+			if flt(sum(qty_by_purpose.values()), precision) > flt(required_qty[item_code], precision):
+				self.throw_material_consumed_ahead(item_code)
+
+	def throw_material_consumed_ahead(self, item_code):
+		frappe.throw(
+			_(
+				"Item {0} was consumed in both Manufacture and Material Consumption entries of Work Order {1}, "
+				"and more than the finished goods made so far need. Manufacture the remaining quantity first, "
+				"or cancel the Material Consumption entries that were not used yet."
+			).format(frappe.bold(item_code), get_link_to_form("Work Order", self.doc.work_order)),
+			title=_("Material Consumed Ahead"),
+		)
+
+	def get_used_share(self, rows, work_order) -> float:
+		"""Share of a consumed material that the finished goods made so far used. The rest was consumed
+		ahead, unless the finished goods take their cost from these entries and so carry all of it."""
+		if self.doc.is_rm_cost_from_consumption_entries():
+			return 1
+
+		processed_qty = flt(work_order.produced_qty) + flt(work_order.process_loss_qty)
+		return processed_qty / max(processed_qty, self.get_covered_qty(rows, flt(work_order.qty)))
+
+	def get_covered_qty(self, rows, planned_qty) -> float:
+		"""Finished goods the consumption entries were made for, overproduction included. Entries made once
+		the planned qty is covered add material to it."""
+		precision = frappe.get_precision("Work Order", "qty")
+		covered_qty = 0.0
+		for fg_qty in {row.parent: flt(row.fg_completed_qty) for row in rows}.values():
+			if covered_qty < planned_qty:
+				covered_qty = flt(covered_qty + fg_qty, precision)
+
+		allowance = frappe.db.get_single_value(
+			"Manufacturing Settings", "overproduction_percentage_for_work_order"
+		)
+		return min(covered_qty, planned_qty * (1 + flt(allowance) / 100))
+
+	def share_over_rows(self, due_qty, rows) -> dict[str, float]:
+		"""Share a qty over the rows by what each still holds. What a row cannot return because of
+		rounding goes to the next one, so whole units are not lost per row."""
+		rest = sum(row.rest for row in rows)
+		share = min(max(due_qty / rest, 0), 1) if rest else 0
+		return_qty, due = {}, 0.0
+		for row in rows:
+			due += row.rest * share
+			return_qty[row.name] = max(min(self.round_to_row_units(due, row), row.rest), 0)
+			due -= return_qty[row.name]
+		return return_qty
+
+	def round_to_row_units(self, stock_qty, row) -> float:
+		if whole_number_units := get_whole_number_units(row):
+			step = whole_number_units[1]
+			precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+			return floor(flt(stock_qty / step, precision)) * step
+
+		precision = frappe.get_precision("Stock Entry Detail", "qty")
+		return flt(stock_qty / flt(row.conversion_factor), precision) * flt(row.conversion_factor)
+
+	def get_progress(self, source_filter, key, source_fg_qty) -> frappe._dict:
+		SE = frappe.qb.DocType("Stock Entry")
+		SED = frappe.qb.DocType("Stock Entry Detail")
 		earlier = source_filter & (SE.purpose == "Disassemble") & (SE.docstatus == 1)
 		earlier_fg_qty = frappe.qb.from_(SE).select(Sum(SE.fg_completed_qty)).where(earlier).run()[0][0]
 		moved = (
@@ -260,12 +523,22 @@ class DisassembleStockEntry(BaseStockEntry):
 			moved_qty={row.key: flt(row.qty) for row in moved},
 		)
 
+	def get_component_qty(self, source_row, progress) -> float:
+		"""Qty in the UOM of the source row, as it is entered on the disassembly."""
+		stock_qty = self.get_component_stock_qty(source_row, progress)
+		return flt(
+			stock_qty / flt(source_row.conversion_factor), frappe.get_precision("Stock Entry Detail", "qty")
+		)
+
 	def get_component_stock_qty(self, source_row, progress) -> float:
 		"""Stock qty of a source row this disassembly moves, taken off the running total so the
 		disassembly that completes the source takes the remainder. Whole-number rows are rounded down."""
+		if source_row.parent in self.consumption_entries:
+			return self.consumption_return_qty.get(source_row.name, 0)
+
 		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
-		moved_qty = progress.moved_qty.get(source_row.get("name") or source_row.item_code, 0)
 		whole_number_units = get_whole_number_units(source_row)
+		moved_qty = progress.moved_qty.get(source_row.get("name") or source_row.item_code, 0)
 		if not whole_number_units:
 			return flt(max(flt(source_row.transfer_qty) * progress.share_to_date - moved_qty, 0), precision)
 
@@ -281,11 +554,18 @@ class DisassembleStockEntry(BaseStockEntry):
 		3. From BOM (standalone disassembly)
 		"""
 
+		self.set_work_order_from_source()
+
 		# Auto-set source_stock_entry if WO has exactly one manufacture entry
 		if not self.doc.get("source_stock_entry") and self.doc.work_order:
-			manufacture_entries = self.get_manufacture_entries()
+			manufacture_entries = self.get_submitted_entries("Manufacture")
+			self.require_access(manufacture_entries)
 			if len(manufacture_entries) == 1:
 				self.doc.source_stock_entry = manufacture_entries[0]
+
+		if self.doc.work_order:
+			erpnext.require_permission("Work Order", self.doc.work_order)
+		self.require_access(self.consumption_entries)
 
 		if self.doc.get("source_stock_entry"):
 			return self._add_items_for_disassembly_from_stock_entry()
@@ -295,15 +575,16 @@ class DisassembleStockEntry(BaseStockEntry):
 
 		return self._add_items_for_disassembly_from_bom()
 
-	def get_manufacture_entries(self) -> list[str]:
-		manufacture_entries = frappe.get_all(
+	def get_submitted_entries(self, purpose) -> list[str]:
+		return frappe.get_all(
 			"Stock Entry",
-			filters={"work_order": self.doc.work_order, "purpose": "Manufacture", "docstatus": 1},
+			filters={"work_order": self.doc.work_order, "purpose": purpose, "docstatus": 1},
 			pluck="name",
 		)
-		for name in manufacture_entries:
+
+	def require_access(self, entries):
+		for name in entries:
 			erpnext.require_permission("Stock Entry", name)
-		return manufacture_entries
 
 	def _add_items_for_disassembly_from_stock_entry(self):
 		source_fg_qty = self.get_source_fg_qty()
@@ -333,10 +614,7 @@ class DisassembleStockEntry(BaseStockEntry):
 		if source_row.is_finished_item:
 			return flt(self.doc.fg_completed_qty), self.doc.from_warehouse or source_row.t_warehouse, ""
 
-		qty = flt(
-			self.get_component_stock_qty(source_row, progress) / source_row.conversion_factor,
-			frappe.get_precision("Stock Entry Detail", "qty"),
-		)
+		qty = self.get_component_qty(source_row, progress)
 		if source_row.s_warehouse:
 			return qty, "", self.doc.to_warehouse or source_row.s_warehouse
 		return qty, source_row.t_warehouse, ""
@@ -359,6 +637,8 @@ class DisassembleStockEntry(BaseStockEntry):
 			"bom_secondary_item": source_row.bom_secondary_item,
 			"bom_no": source_row.bom_no,
 			"use_serial_batch_fields": 1 if (source_row.batch_no or source_row.serial_no) else 0,
+			# a material consumed at zero value returns at zero value, not at the rate of its warehouse
+			"allow_zero_valuation_rate": 1 if t_warehouse and not flt(source_row.basic_rate) else 0,
 		}
 
 	def _append_disassembly_item(self, source_row, progress):
@@ -366,8 +646,8 @@ class DisassembleStockEntry(BaseStockEntry):
 		if not qty:
 			return
 		item = self._build_disassembly_item_dict(source_row, qty, s_warehouse, t_warehouse)
-		if self.doc.source_stock_entry:
-			item.update({"against_stock_entry": self.doc.source_stock_entry, "ste_detail": source_row.name})
+		if source_row.get("name"):
+			item.update({"against_stock_entry": source_row.parent, "ste_detail": source_row.name})
 		self.doc.append("items", item)
 
 	def _add_items_for_disassembly_from_bom(self):
@@ -462,13 +742,16 @@ class DisassembleStockEntry(BaseStockEntry):
 			SED.bom_no,
 		]
 
-		if self.doc.source_stock_entry:
-			return (
-				query.select(SED.name, SED.qty, SED.transfer_qty, *common_fields)
-				.where(SE.name == self.doc.source_stock_entry)
-				.orderby(SED.idx)
+		source_rows = []
+		if self.source_entries:
+			source_rows = (
+				query.select(SED.name, SED.parent, SED.qty, SED.transfer_qty, *common_fields)
+				.where(SE.name.isin(self.source_entries))
+				.orderby(SE.creation, SE.name, SED.idx)
 				.run(as_dict=True)
 			)
+		if self.doc.source_stock_entry:
+			return source_rows
 
 		# Aggregate in stock UOM: qty is expressed in each row's selected UOM and cannot be added
 		# when manufacture entries use different UOMs for the same item. basic_rate is also per
@@ -494,7 +777,7 @@ class DisassembleStockEntry(BaseStockEntry):
 			row.uom = row.stock_uom
 			row.conversion_factor = 1
 
-		return rows
+		return source_rows + rows
 
 	def get_representative_manufacture_rows(self):
 		"""Earliest posted line per item across the work order's Manufacture entries.
@@ -560,27 +843,38 @@ class DisassembleStockEntry(BaseStockEntry):
 		self.update_disassembled_order()
 
 	def set_serial_batch_for_disassembly(self):
-		if self.doc.get("source_stock_entry"):
+		if self.source_entries:
 			self._set_serial_batch_for_disassembly_from_stock_entry()
-		else:
+		if not self.doc.source_stock_entry:
 			self._set_serial_batch_for_disassembly_from_available_materials()
 
 	def _set_serial_batch_for_disassembly_from_stock_entry(self):
 		from erpnext.stock.serial_batch_bundle.bundle_entries import get_voucher_wise_serial_batch_from_bundle
 
-		bundle_data = get_voucher_wise_serial_batch_from_bundle(voucher_no=[self.doc.source_stock_entry])
+		bundle_data = get_voucher_wise_serial_batch_from_bundle(voucher_no=self.source_entries)
 		source_rows_by_name = {r.name: r for r in self.get_items_from_manufacture_stock_entry()}
+		own_by_row = self.get_serial_batches_by_source_row()
 		used = self.get_serial_batches_used_by_earlier_disassemblies()
 		for row in self.doc.items:
 			if not row.ste_detail:
 				continue
 			source_row = source_rows_by_name.get(row.ste_detail)
 			if source_row:
-				self._apply_bundle_to_disassembly_row(row, source_row, bundle_data, used)
+				self._apply_bundle_to_disassembly_row(
+					row, source_row, bundle_data, used, own_by_row[source_row.name]
+				)
+
+	def get_serial_batches_by_source_row(self) -> dict[str, set]:
+		from erpnext.stock.serial_batch_bundle.bundle_entries import get_ledgers_from_serial_batch_bundle
+
+		by_row = defaultdict(set)
+		for entry in get_ledgers_from_serial_batch_bundle(voucher_no=self.source_entries):
+			by_row[entry.voucher_detail_no].update((entry.serial_no, entry.batch_no))
+		return by_row
 
 	def get_serial_batches_used_by_earlier_disassemblies(self) -> frappe._dict:
-		"""Serial nos and batch qty by source warehouse that submitted disassemblies of the source entry
-		already moved."""
+		"""Serial nos by source entry, and batch qty by source entry and warehouse, that submitted
+		disassemblies already moved."""
 		SE = frappe.qb.DocType("Stock Entry")
 		SED = frappe.qb.DocType("Stock Entry Detail")
 		SBE = frappe.qb.DocType("Serial and Batch Entry")
@@ -594,40 +888,49 @@ class DisassembleStockEntry(BaseStockEntry):
 			.join(SBE)
 			.on(SBE.parent == SED.serial_and_batch_bundle)
 			.select(
+				source.parent.as_("voucher_no"),
 				IfNull(NullIf(source.s_warehouse, ""), source.t_warehouse).as_("warehouse"),
 				SBE.serial_no,
 				SBE.batch_no,
 				SBE.qty,
 			)
 			.where(
-				(SE.source_stock_entry == self.doc.source_stock_entry)
-				& (SE.purpose == "Disassemble")
-				& (SE.docstatus == 1)
+				source.parent.isin(self.source_entries) & (SE.purpose == "Disassemble") & (SE.docstatus == 1)
 			)
 			.run(as_dict=True)
 		)
 
-		used = frappe._dict(serial_nos=set(), batch_qty=defaultdict(lambda: defaultdict(float)))
+		used = frappe._dict(serial_nos=defaultdict(set), batch_qty=defaultdict(lambda: defaultdict(float)))
 		for row in rows:
 			if row.serial_no:
-				used.serial_nos.add(row.serial_no)
+				used.serial_nos[row.voucher_no].add(row.serial_no)
 			if row.batch_no:
-				used.batch_qty[row.warehouse][row.batch_no] += abs(flt(row.qty))
+				used.batch_qty[(row.voucher_no, row.warehouse)][row.batch_no] += abs(flt(row.qty))
 		return used
 
-	def _apply_bundle_to_disassembly_row(self, row, source_row, bundle_data, used):
+	def _apply_bundle_to_disassembly_row(self, row, source_row, bundle_data, used, own):
 		source_warehouse = source_row.s_warehouse or source_row.t_warehouse
-		key = (source_row.item_code, source_warehouse, self.doc.source_stock_entry)
-		source_bundle = bundle_data.get(key, {})
-		used_batch_qty = used.batch_qty[source_warehouse]
+		key = (source_row.item_code, source_warehouse, source_row.parent)
+		source_bundle = self.put_own_first(bundle_data.get(key, {}), own)
+		used_batch_qty = used.batch_qty[(source_row.parent, source_warehouse)]
+		used_serial_nos = used.serial_nos[source_row.parent]
 		batches = self._extract_batches(source_row, source_bundle, row, used_batch_qty)
-		serial_nos = self._extract_serial_nos(source_row, source_bundle, row, used.serial_nos)
+		serial_nos = self._extract_serial_nos(source_row, source_bundle, row, used_serial_nos)
 		self._set_serial_batch_bundle_for_disassembly_row(row, serial_nos, batches)
 
-		# rows of the same item and warehouse share the source bundle
-		used.serial_nos.update(serial_nos)
+		used_serial_nos.update(serial_nos)
 		for batch_no, qty in batches.items():
 			used_batch_qty[batch_no] += qty
+
+	@staticmethod
+	def put_own_first(source_bundle, own) -> dict:
+		"""Rows of the same item and warehouse share the bundle, so each takes what it moved itself first."""
+		return {
+			"serial_nos": sorted(source_bundle.get("serial_nos") or [], key=lambda name: name not in own),
+			"batch_nos": dict(
+				sorted((source_bundle.get("batch_nos") or {}).items(), key=lambda batch: batch[0] not in own)
+			),
+		}
 
 	def _extract_batches(self, source_row, source_bundle, row, used_batch_qty):
 		"""Fill the row from the source batches in order, skipping qty earlier disassemblies moved."""
@@ -661,6 +964,8 @@ class DisassembleStockEntry(BaseStockEntry):
 	def _set_serial_batch_for_disassembly_from_available_materials(self):
 		available_materials = get_available_materials(self.doc.work_order, self.doc)
 		for row in self.doc.items:
+			if row.ste_detail:
+				continue
 			key = row.item_code if row.t_warehouse else (row.item_code, row.s_warehouse)
 			materials = available_materials.get(key)
 			if materials:
@@ -853,6 +1158,16 @@ def _build_stock_entry_base_query(se, sed, work_order):
 def _apply_stock_entry_purpose_filter(query, se, sed, stock_entry_doc):
 	if stock_entry_doc and stock_entry_doc.purpose == "Disassemble":
 		query = query.where(se.purpose.isin(["Disassemble", "Manufacture"]))
+		# rows returned from consumption entries take their serial nos and batches from those entries
+		consumption = frappe.qb.DocType("Stock Entry").as_("consumption")
+		consumption_entries = (
+			frappe.qb.from_(consumption)
+			.select(consumption.name)
+			.where(
+				(consumption.work_order == stock_entry_doc.work_order) & (consumption.purpose == CONSUMPTION)
+			)
+		)
+		query = query.where(IfNull(sed.against_stock_entry, "").notin(consumption_entries))
 		return query.where(se.name != stock_entry_doc.name)
 	query = query.where(
 		se.purpose.isin(

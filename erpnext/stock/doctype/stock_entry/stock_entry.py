@@ -736,7 +736,14 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		if self.work_order:
 			source_wo = frappe.db.get_value("Stock Entry", self.source_stock_entry, "work_order")
-			if source_wo and source_wo != self.work_order:
+			if not source_wo:
+				frappe.throw(
+					_(
+						"Source Stock Entry {0} does not belong to Work Order {1}. Please use a manufacture entry of that Work Order."
+					).format(self.source_stock_entry, self.work_order),
+					title=_("Work Order Mismatch"),
+				)
+			if source_wo != self.work_order:
 				frappe.throw(
 					_(
 						"Source Stock Entry {0} belongs to Work Order {1}, not {2}. Please use a manufacture entry from the same Work Order."
