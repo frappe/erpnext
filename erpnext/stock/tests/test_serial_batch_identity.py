@@ -1132,17 +1132,14 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 		second = self.make_number("Serial No", "Disassembly-002")
 		self.make_number("Serial No", "Disassembly-001", self.other_item.name)
 		source = frappe._dict(item_code=self.item.name, serial_no="disassembly-002\nDISASSEMBLY-001")
-		row = frappe._dict(transfer_qty=1)
 		service = DisassembleStockEntry(frappe.get_doc(doctype="Stock Entry", purpose="Disassemble"))
 
-		self.assertEqual(service._extract_serial_nos(source, {}, row, set()), [second.name])
-		row.transfer_qty = 2
-		self.assertEqual(service._extract_serial_nos(source, {}, row, set()), [second.name, first.name])
+		self.assertEqual(service._get_source_serial_nos(source, {}, set()), [second.name, first.name])
 		self.assertEqual(source.serial_no, "disassembly-002\nDISASSEMBLY-001")
 
 		source.serial_no = "Missing-Disassembly"
 		with self.assertRaisesRegex(frappe.ValidationError, "Missing-Disassembly.*does not exist"):
-			service._extract_serial_nos(source, {}, row, set())
+			service._get_source_serial_nos(source, {}, set())
 		self.assertFalse(
 			frappe.db.exists("Serial No", {"item_code": self.item.name, "serial_no": "Missing-Disassembly"})
 		)
@@ -1152,10 +1149,9 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 		self.make_number("Serial No", serial.name)
 		source = frappe._dict(item_code=self.item.name, serial_no="Unused-Source-Text")
 		bundle = {"serial_nos": [serial.name]}
-		row = frappe._dict(transfer_qty=1)
 		service = DisassembleStockEntry(frappe.get_doc(doctype="Stock Entry", purpose="Disassemble"))
 
-		self.assertEqual(service._extract_serial_nos(source, bundle, row, set()), [serial.name])
+		self.assertEqual(service._get_source_serial_nos(source, bundle, set()), [serial.name])
 		self.assertEqual(bundle["serial_nos"], [serial.name])
 
 	def test_finished_good_validation_matches_physical_numbers_to_work_order(self):
