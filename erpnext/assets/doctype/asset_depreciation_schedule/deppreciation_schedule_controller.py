@@ -278,11 +278,18 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 		)
 
 	def get_months_covered(self, previous_date, schedule_date) -> float:
-		frequency = cint(self.fb_row.frequency_of_depreciation)
-		if self.is_full_period(previous_date, schedule_date):
-			return frequency
+		from_date = add_days(previous_date, 1)
+		if self.counts_booked_days():
+			return self.get_elapsed_years_by_days(from_date, schedule_date) * 12
 
-		return get_elapsed_months(add_days(previous_date, 1), schedule_date, frequency)
+		if self.is_full_period(previous_date, schedule_date):
+			return cint(self.fb_row.frequency_of_depreciation)
+
+		return get_elapsed_months(from_date, schedule_date, cint(self.fb_row.frequency_of_depreciation))
+
+	def counts_booked_days(self) -> bool:
+		# daily pro-rata rows are charged per day, but shift based rows by their shift factor
+		return self.fb_row.daily_prorata_based and not self.fb_row.shift_based
 
 	def is_full_period(self, previous_date, schedule_date) -> bool:
 		"""Whether both dates are consecutive dates of the regular schedule."""
@@ -312,18 +319,33 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 			)
 			return month_diff(last_depr_date, first_period_end) - 1 + self.fb_row.frequency_of_depreciation
 
-		depr_booked_for_months = 0
-		if last_depr_date:
-			computed_available_for_use_date = add_days(
-				self.get_next_schedule_date(-cint(self.asset_doc.opening_number_of_booked_depreciations) - 1),
-				1,
+		if not last_depr_date:
+			return 0
+
+		from_date = self.get_computed_available_for_use_date()
+		if not self.counts_booked_days():
+			return get_elapsed_months(from_date, last_depr_date, cint(self.fb_row.frequency_of_depreciation))
+
+		# opening depreciation is counted in months, only the rows booked by this schedule in days
+		rows_from_date = max(
+			getdate(self._get_modified_available_for_use_date_for_existing_assets()), getdate(from_date)
+		)
+		opening_months = 0
+		if getdate(from_date) < rows_from_date:
+			opening_months = get_elapsed_months(
+				from_date,
+				min(add_days(rows_from_date, -1), getdate(last_depr_date)),
+				cint(self.fb_row.frequency_of_depreciation),
 			)
-			if getdate(computed_available_for_use_date) < getdate(self.asset_doc.available_for_use_date):
-				computed_available_for_use_date = self.asset_doc.available_for_use_date
-			depr_booked_for_months = get_elapsed_months(
-				computed_available_for_use_date, last_depr_date, cint(self.fb_row.frequency_of_depreciation)
-			)
-		return depr_booked_for_months
+
+		return opening_months + self.get_elapsed_years_by_days(rows_from_date, last_depr_date) * 12
+
+	def get_computed_available_for_use_date(self):
+		computed_available_for_use_date = add_days(
+			self.get_next_schedule_date(-cint(self.asset_doc.opening_number_of_booked_depreciations) - 1),
+			1,
+		)
+		return max(getdate(computed_available_for_use_date), getdate(self.asset_doc.available_for_use_date))
 
 	def has_complete_opening_periods(self):
 		if (
@@ -536,6 +558,27 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 	def get_total_days_in_current_depr_year(self):
 		fy_start_date, fy_end_date = self.get_fiscal_year(self.schedule_date)
 		return date_diff(fy_end_date, fy_start_date) + 1
+
+	def get_elapsed_years_by_days(self, from_date, to_date) -> float:
+		# each row is charged per day of its schedule date's fiscal year, so count it the same way
+		years, from_date, to_date = 0, getdate(from_date), getdate(to_date)
+		while from_date <= to_date:
+			period_end = min(self.get_period_end_date(from_date), to_date)
+			fy_start_date, fy_end_date = self.get_fiscal_year(period_end)
+			years += (date_diff(period_end, from_date) + 1) / (date_diff(fy_end_date, fy_start_date) + 1)
+			from_date = getdate(add_days(period_end, 1))
+
+		return years
+
+	def get_period_end_date(self, date):
+		start_date = getdate(self.fb_row.depreciation_start_date)
+		frequency = cint(self.fb_row.frequency_of_depreciation)
+		row_idx = ((date.year - start_date.year) * 12 + date.month - start_date.month) // frequency
+		schedule_date = getdate(self.get_next_schedule_date(row_idx))
+		if schedule_date < date:
+			schedule_date = getdate(self.get_next_schedule_date(row_idx + 1))
+
+		return schedule_date
 
 	def get_fiscal_year(self, date):
 		return get_fiscal_year_dates(date, self.asset_doc.company)
