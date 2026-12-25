@@ -1,4 +1,4 @@
-name: Close stable branch PRs
+name: Close stable and old branch PRs
 
 on:
   pull_request_target:
@@ -6,6 +6,9 @@ on:
     branches:
       - "version-*"
       - "!version-*-*"
+      # v13 and older are closed
+      - "version-1[1-3]-hotfix"
+      - "v*.x.x"
 
 permissions:
   contents: read
@@ -30,6 +33,6 @@ jobs:
           [ "$permission" = "admin" ] && exit 0
           # The base may have changed while this run was queued
           base=$(gh pr view "$PR" --repo "$REPO" --json state,baseRefName --jq 'select(.state == "OPEN") | .baseRefName')
-          [[ "$base" =~ ^version-[0-9]+$ ]] || exit 0
-          gh pr close "$PR" --repo "$REPO" --comment "@$AUTHOR, thanks for the contribution, but we do not accept pull requests on a stable branch. Please raise PR on an appropriate hotfix branch.
+          [[ "$base" =~ ^(version-[0-9]+|version-1[1-3]-hotfix|v[0-9]+\.x\.x)$ ]] || exit 0
+          gh pr close "$PR" --repo "$REPO" --comment "@$AUTHOR, thanks for the contribution, but we do not accept pull requests on $base. Please raise PR on develop or an appropriate hotfix branch.
           https://github.com/frappe/erpnext/wiki/Pull-Request-Checklist#which-branch"
