@@ -991,7 +991,12 @@ frappe.ui.form.on("Job Card", {
 							options: "Job Card Time Log",
 							fieldname: "employees",
 							reqd: 1,
-							filters: { status: "Active" },
+							// a dialog field has no DocType, so name the field that allows ignoring user permissions
+							get_query: () => ({
+								reference_doctype: "Job Card",
+								link_fieldname: "employee",
+								filters: { status: "Active" },
+							}),
 						},
 						(d) => frm.events.start_timer(frm, frappe.datetime.system_datetime(), d.employees),
 						__("Assign Job to Employee")
