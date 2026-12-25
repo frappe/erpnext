@@ -993,6 +993,54 @@ class TestInventoryDimension(ERPNextTestSuite):
 		):
 			self.assertRaisesRegex(frappe.ValidationError, "in the meantime", reconciliation.submit)
 
+	def test_standard_cost_opening_count_with_a_dimension(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+		from erpnext.stock.utils import get_stock_balance
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		store = create_store("Reconciliation Store")
+		warehouse = "_Test Warehouse - _TC"
+		item_code = make_item(properties={"valuation_method": "Standard Cost"}).name
+
+		def reconcile(qty, days):
+			reconciliation = create_stock_reconciliation(
+				item_code=item_code,
+				qty=qty,
+				rate=100,
+				posting_date=add_days(nowdate(), days),
+				do_not_save=True,
+			)
+			reconciliation.items[0].store = store
+			reconciliation.submit()
+			return reconciliation
+
+		def receive(qty, days):
+			make_stock_entry(
+				item_code=item_code, target=warehouse, qty=qty, posting_date=add_days(nowdate(), days)
+			)
+
+		reconciliation = reconcile(8, -3)
+		entry = get_voucher_sl_entries(
+			reconciliation.name, ["store", "actual_qty", "qty_after_transaction", "stock_value"]
+		)[0]
+		self.assertEqual(
+			(entry.store, entry.actual_qty, entry.qty_after_transaction, entry.stock_value),
+			(store, 8, 8, 800),
+		)
+
+		receive(2, -2)
+		self.assertEqual(get_stock_balance(item_code, warehouse), 10)
+
+		# as the repost of an entry before the count leaves it
+		reconciliation.items[0].db_set("current_qty", 5)
+		reconciliation.reload()
+		reconciliation.cancel()
+		self.assertEqual(get_stock_balance(item_code, warehouse), 2)
+
 	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
