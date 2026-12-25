@@ -22,7 +22,11 @@ from frappe.utils import (
 
 from erpnext.accounts.report.utils import get_filter_values, validate_date_range
 from erpnext.manufacturing.doctype.sales_forecast.sales_forecast import get_forecast_period
-from erpnext.manufacturing.scheduling.plan_adapter import get_material_lead_days, get_supplier_lead_times
+from erpnext.manufacturing.scheduling.plan_adapter import (
+	get_manufacture_lead_time,
+	get_material_lead_days,
+	get_supplier_lead_times,
+)
 from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
 from erpnext.stock.get_item_details import get_conversion_factor
 
@@ -1459,16 +1463,6 @@ def get_item_defaults(items, company):
 	return {(row.parenttype, row.parent): row for row in rows}
 
 
-def get_manufacture_lead_time(lead_time, qty):
-	"""Return calendar days, scaling manufacturing time by the required quantity."""
-	if not lead_time or qty <= 0:
-		return 0
-
-	# Keep MRP's 24-hour planning day; buffer days do not increase production capacity.
-	time_in_days = max(flt(lead_time.manufacturing_time_in_mins), 0) * qty / 1440.0
-	return time_in_days + flt(lead_time.buffer_time)
-
-
 def get_purchase_lead_days(item_codes, lead_times, suppliers=None):
 	"""Return purchase lead days of each item for its ordering supplier."""
 	chosen_suppliers = {item: [supplier] for item, supplier in (suppliers or {}).items() if supplier}
@@ -1488,6 +1482,9 @@ def get_item_lead_times(item_codes):
 				"item_code",
 				"capacity_per_day",
 				"manufacturing_time_in_mins",
+				"no_of_shift",
+				"shift_time_in_hours",
+				"no_of_workstations",
 				"purchase_time",
 				"buffer_time",
 			],
