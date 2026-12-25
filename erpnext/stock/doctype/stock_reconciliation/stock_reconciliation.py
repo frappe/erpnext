@@ -1152,15 +1152,16 @@ class StockReconciliation(StockController):
 		current_stock = self.get_counted_stock(rows_with_stock, ("current_serial_and_batch_bundle",))
 		stock_on_hand = set().union(*current_stock)
 		counted_stock = self.get_counted_stock(rows)
-		first_rows = {}
+		already_counted = set()
 		for row, stocks in zip(rows, counted_stock, strict=True):
-			for stock in stocks & stock_on_hand:
-				if first_rows.setdefault(stock, row) is not row:
-					frappe.throw(
-						_("Row #{0}: Batch No {1} is already entered in another row.").format(
-							row.idx, bold(SerialBatchIdentity("Batch").get_label(stock[-1]))
-						)
+			if repeated := stocks & stock_on_hand & already_counted:
+				batch_no = repeated.pop()[-1]
+				frappe.throw(
+					_("Row #{0}: Batch No {1} is already entered in another row.").format(
+						row.idx, bold(SerialBatchIdentity("Batch").get_label(batch_no))
 					)
+				)
+			already_counted |= stocks
 
 	@staticmethod
 	def has_only_batch_no(row) -> bool:
