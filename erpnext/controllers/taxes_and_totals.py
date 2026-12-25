@@ -79,6 +79,8 @@ class calculate_taxes_and_totals:
 			self.set_discount_amount()
 			self.apply_discount_amount()
 
+		self.add_grand_total_diff_to_net_total()
+
 		# Update grand total as per cash and non trade discount
 		if self.doc.apply_discount_on == "Grand Total" and self.doc.get("is_cash_or_non_trade_discount"):
 			self.doc.grand_total -= self.doc.discount_amount
@@ -1005,6 +1007,48 @@ class calculate_taxes_and_totals:
 		self.doc.round_floats_in(self.doc, ["grand_total", "base_grand_total"])
 
 		self.set_rounded_total()
+
+	def add_grand_total_diff_to_net_total(self):
+		# the difference goes to an item, not a tax row: CGST and SGST must stay equal
+		diff = self.grand_total_diff
+		item = next((item for item in reversed(self._items) if item.net_amount), None)
+		if not diff or not item or abs(diff) > 5.0 / 10 ** item.precision("net_amount"):
+			return
+
+		self.add_to_net_amount(item, diff)
+		self.doc.net_total = flt(self.doc.net_total + diff, self.doc.precision("net_total"))
+		self.doc.base_net_total = flt(
+			sum(row.base_net_amount for row in self._items), self.doc.precision("base_net_total")
+		)
+
+		for tax in self.doc.taxes:
+			tax.total = flt(tax.total + diff, tax.precision("total"))
+			self._set_in_company_currency(tax, ["total"])
+
+		self.grand_total_diff = 0
+
+	def add_to_net_amount(self, item, diff):
+		base_net_amount = item.base_net_amount
+		item.net_amount = flt(item.net_amount + diff, item.precision("net_amount"))
+		if item.get("distributed_discount_amount"):
+			item.distributed_discount_amount = flt(
+				item.distributed_discount_amount - diff, item.precision("distributed_discount_amount")
+			)
+
+		if billed_qty := self.get_billed_qty(item):
+			item.net_rate = flt(item.net_amount / billed_qty, item.precision("net_rate"))
+		self._set_in_company_currency(item, ["net_rate", "net_amount"])
+
+		for row in self.doc.get("_item_wise_tax_details") or []:
+			tax = row.tax
+			if row.item is not item or tax.charge_type != "On Net Total" or not row.taxable_amount:
+				continue
+
+			multiplier = -1 if tax.get("add_deduct_tax") == "Deduct" else 1
+			row.taxable_amount += (item.base_net_amount - base_net_amount) * multiplier
+			if tax.net_amount:
+				tax.net_amount = flt(tax.net_amount + diff, tax.precision("net_amount"))
+				self._set_in_company_currency(tax, ["net_amount"])
 
 	def calculate_total_net_weight(self):
 		if self.doc.meta.get_field("total_net_weight"):
