@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_field
-from frappe.utils import add_days, nowdate, nowtime
+from frappe.utils import add_days, flt, nowdate, nowtime
 
 from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
@@ -31,6 +31,7 @@ from erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry import (
 	SerialNoInventoryDimensionError,
 )
 from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+from erpnext.stock.stock_ledger import NegativeStockError
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -1039,11 +1040,52 @@ class TestInventoryDimension(ERPNextTestSuite):
 		receive(2, -2)
 		self.assertEqual(get_stock_balance(item_code, warehouse), 10)
 
-		# as the repost of an entry before the count leaves it
+		# as an older repost of an entry before the count left it
 		reconciliation.items[0].db_set("current_qty", 5)
 		reconciliation.reload()
 		reconciliation.cancel()
 		self.assertEqual(get_stock_balance(item_code, warehouse), 2)
+
+	def test_entries_around_counts_with_a_dimension(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		warehouse = "_Test Warehouse - _TC"
+		item_code = make_item(properties={"valuation_method": "Standard Cost"}).name
+		frappe.get_doc(
+			{
+				"doctype": "Item Standard Cost",
+				"item_code": item_code,
+				"company": "_Test Company",
+				"effective_date": add_days(nowdate(), -9),
+				"standard_rate": 100,
+			}
+		).submit()
+
+		counts = []
+		for store, qty, days in (("Store A", 8, -5), ("Store B", 4, -4)):
+			count = create_stock_reconciliation(
+				item_code=item_code,
+				qty=qty,
+				rate=100,
+				posting_date=add_days(nowdate(), days),
+				do_not_save=True,
+			)
+			count.items[0].store = create_store(store)
+			count.submit()
+			counts.append(count)
+
+		make_stock_entry(item_code=item_code, target=warehouse, qty=5, posting_date=add_days(nowdate(), -7))
+		counts[0].reload()
+		row = counts[0].items[0]
+		self.assertEqual((row.current_qty, flt(row.quantity_difference), row.amount_difference), (0, 8, 800))
+
+		make_stock_entry(item_code=item_code, source=warehouse, qty=12, posting_date=add_days(nowdate(), -3))
+		self.assertRaises(NegativeStockError, counts[0].cancel)
 
 	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
