@@ -1,0 +1,34 @@
+name: Close stale PRs
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write # the action replaces its saved progress in the cache
+  pull-requests: write
+
+jobs:
+  stale:
+    if: github.repository == 'frappe/erpnext'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          # Pull requests only
+          days-before-issue-stale: -1
+          days-before-issue-close: -1
+          days-before-pr-stale: 15
+          days-before-pr-close: 3
+          stale-pr-label: inactive
+          exempt-pr-labels: no-stale
+          exempt-draft-pr: true
+          exempt-all-pr-milestones: true
+          operations-per-run: 300
+          stale-pr-message: >
+            This pull request has been automatically marked as inactive because it has
+            not had recent activity. It will be closed within 3 days if no further
+            activity occurs, but it only takes a comment to keep a contribution alive
+            :) Also, even if it is closed, you can always reopen the PR when you're
+            ready. Thank you for contributing.
