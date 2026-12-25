@@ -7,8 +7,8 @@ from frappe.utils import cint, get_datetime, today
 
 from erpnext.accounts.utils import get_fiscal_year
 from erpnext.stock.report.stock_ledger_invariant_check.stock_ledger_invariant_check import (
-	SLE_FIELDS,
 	add_invariant_check_fields,
+	get_sle_fields,
 	is_sle_has_correct_data,
 )
 from erpnext.stock.utils import get_stock_value_precision
@@ -99,7 +99,7 @@ class StockLedgerAudit:
 	def get_first_incorrect_sle(self, item_code, warehouse):
 		sles = frappe.get_all(
 			"Stock Ledger Entry",
-			fields=[*SLE_FIELDS, "item_code", "warehouse"],
+			fields=[*get_sle_fields(), "item_code", "warehouse"],
 			filters={
 				"item_code": item_code,
 				"warehouse": warehouse,
