@@ -560,6 +560,42 @@ class TestInventoryDimension(ERPNextTestSuite):
 		reconciliation.items[0].store = create_store("Other Reconciliation Store")
 		reconciliation.insert()
 
+	def test_reconciliation_of_a_batch_at_zero_total_checks_stock_with_a_dimension(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		store = create_store("Reconciliation Store")
+		warehouse = "_Test Warehouse - _TC"
+		item_code = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "RCZ-.#####"}
+		).name
+		receipt = make_stock_entry(
+			item_code=item_code, target=warehouse, qty=10, rate=100, do_not_submit=True
+		)
+		receipt.items[0].to_store = store
+		receipt.submit()
+		receipt.reload()
+		batch = {
+			"batch_no": get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle),
+			"use_serial_batch_fields": 1,
+		}
+		# without the store, so the store keeps its 10
+		make_stock_entry(item_code=item_code, source=warehouse, qty=10, **batch)
+
+		for selected_store, message in (
+			(None, "have stock with the inventory dimension"),
+			(store, "without the selected inventory dimension"),
+		):
+			reconciliation = create_stock_reconciliation(
+				item_code=item_code, warehouse=warehouse, qty=2, rate=100, do_not_save=True, **batch
+			)
+			reconciliation.items[0].store = selected_store
+			self.assertRaisesRegex(frappe.ValidationError, message, reconciliation.insert)
+
 	def test_backdated_entry_with_a_dimension_before_a_reconciliation_is_refused(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
