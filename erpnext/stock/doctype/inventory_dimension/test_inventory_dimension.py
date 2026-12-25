@@ -523,6 +523,52 @@ class TestInventoryDimension(ERPNextTestSuite):
 			get_voucher_sl_entries(reconciliation.name, ["qty_after_transaction"])[0].qty_after_transaction, 8
 		)
 
+	def test_reconciliation_checks_the_dimension_of_the_counted_batch(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		store = create_store("Reconciliation Store")
+		warehouse = "_Test Warehouse - _TC"
+		item_code = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "RCB-.#####"}
+		).name
+		batches = []
+		for to_store in (store, None):
+			receipt = make_stock_entry(
+				item_code=item_code, target=warehouse, qty=10, rate=100, do_not_submit=True
+			)
+			receipt.items[0].to_store = to_store
+			receipt.submit()
+			receipt.reload()
+			batches.append(get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle))
+
+		batch_in_store, other_batch = batches
+		reconcile = partial(
+			create_stock_reconciliation,
+			item_code=item_code,
+			warehouse=warehouse,
+			rate=100,
+			reconcile_all_serial_batch=0,
+		)
+		# the batch in the row, then in a bundle
+		for use_serial_batch_fields, qty in ((1, 8), (0, 6)):
+			count = partial(reconcile, qty=qty, use_serial_batch_fields=use_serial_batch_fields)
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"have stock with the inventory dimension",
+				count,
+				batch_no=batch_in_store,
+			)
+
+			reconciliation = count(batch_no=other_batch)
+			entries = get_voucher_sl_entries(reconciliation.name, ["store", "qty_after_transaction"])
+			self.assertFalse(any(entry.store for entry in entries))
+			self.assertEqual(entries[-1].qty_after_transaction, 10 + qty)
+
 	def test_reconciliation_of_stock_without_the_mandatory_dimension(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
