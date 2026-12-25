@@ -1546,7 +1546,7 @@ class StockReconciliation(StockController):
 				data.valuation_rate = flt(row.valuation_rate)
 				data.stock_value_difference = -1 * flt(row.amount_difference)
 
-		elif self.docstatus == 1 and has_dimensions:
+		elif self.docstatus == 1 and has_dimensions and not self.is_revaluation_to_recreate(row):
 			self.set_qty_of_dimension(row, data)
 
 		from erpnext.stock.services.stock_ledger_service import StockLedgerService
@@ -1577,6 +1577,15 @@ class StockReconciliation(StockController):
 					"Row #{0}: stock of Item {1} was posted in {2} in the meantime. Submit the Stock Reconciliation again."
 				).format(row.idx, bold(row.item_code), bold(row.warehouse))
 			)
+
+	def is_revaluation_to_recreate(self, row) -> bool:
+		"""Whether the entry to recreate set the balance of a Standard Cost item, whose row has a dimension."""
+		return bool(
+			frappe.flags.recreating_stock_ledger
+			and row.current_qty
+			and self.get_posted_qty(row) == 0
+			and is_standard_cost_item(row.item_code, self.company)
+		)
 
 	def get_posted_qty(self, row) -> float | None:
 		"""Return the qty the entry of a row without a batch or serial number moved, read once for the voucher."""
