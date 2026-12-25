@@ -820,8 +820,9 @@ class TestInventoryDimension(ERPNextTestSuite):
 		cost_center = "_Test Cost Center - _TC"
 		item_code = make_item().name
 		make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=5, rate=100)
-		rows = [({"item_code": item_code}, None)]
-		for value in (cost_center, None):
+		# the total of the item after the count, 8 are received of each batch
+		rows = [({"item_code": item_code}, None, 6)]
+		for value, total_qty in ((cost_center, 14), (None, 12)):
 			receipt = make_stock_entry(
 				item_code=batch_item, target="_Test Warehouse - _TC", qty=8, rate=100, do_not_submit=True
 			)
@@ -830,18 +831,25 @@ class TestInventoryDimension(ERPNextTestSuite):
 			receipt.reload()
 			batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
 			rows.append(
-				({"item_code": batch_item, "batch_no": batch_no, "use_serial_batch_fields": 1}, value)
+				(
+					{"item_code": batch_item, "batch_no": batch_no, "use_serial_batch_fields": 1},
+					value,
+					total_qty,
+				)
 			)
 
 		# set in the database only, so that the rollback keeps it out of other tests
 		dimension.db_set("fetch_from_parent", "Cost Center")
 		frappe.local.request_cache.clear()
-		for row, expected in rows:
+		for row, expected, total_qty in rows:
 			reconciliation = create_stock_reconciliation(
 				qty=6, rate=100, cost_center=cost_center, reconcile_all_serial_batch=0, **row
 			)
-			entries = get_voucher_sl_entries(reconciliation.name, ["reco_cost_center"])
+			entries = get_voucher_sl_entries(
+				reconciliation.name, ["reco_cost_center", "qty_after_transaction"]
+			)
 			self.assertEqual({entry.reco_cost_center or None for entry in entries}, {expected})
+			self.assertEqual(entries[-1].qty_after_transaction, total_qty)
 
 	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
