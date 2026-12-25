@@ -100,6 +100,30 @@ class TestBankClearance(ERPNextTestSuite):
 		bank_clearance.get_payment_entries()
 		self.assertEqual(len(bank_clearance.payment_entries), 3)
 
+	def test_bank_clearance_rejects_account_of_another_bank_account(self):
+		bank_account = make_company_bank_account("_Test Bank Clearance Other")
+
+		bank_clearance = frappe.get_doc("Bank Clearance")
+		bank_clearance.bank_account = bank_account
+		bank_clearance.account = "_Test Bank Clearance - _TC"
+		bank_clearance.from_date = add_months(getdate(), -1)
+		bank_clearance.to_date = getdate()
+
+		self.assertRaises(frappe.ValidationError, bank_clearance.get_payment_entries)
+		self.assertEqual(bank_clearance.payment_entries, [])
+
+	def test_bank_clearance_with_bank_account_of_the_account(self):
+		bank_account = make_company_bank_account("_Test Bank Clearance Own")
+
+		bank_clearance = frappe.get_doc("Bank Clearance")
+		bank_clearance.bank_account = bank_account
+		bank_clearance.account = frappe.db.get_value("Bank Account", bank_account, "account")
+		bank_clearance.from_date = add_months(getdate(), -1)
+		bank_clearance.to_date = getdate()
+		bank_clearance.get_payment_entries()
+
+		self.assertEqual(bank_clearance.payment_entries, [])
+
 	def test_update_clearance_date_on_si(self):
 		sales_invoice = make_pos_sales_invoice()
 
@@ -143,6 +167,33 @@ def make_bank_account():
 				"parent_account": "Bank Accounts - _TC",
 			}
 		).insert()
+
+
+def make_company_bank_account(account_name):
+	account = frappe.get_doc(
+		{
+			"doctype": "Account",
+			"account_type": "Bank",
+			"account_name": f"{account_name} {frappe.generate_hash(length=6)}",
+			"company": "_Test Company",
+			"parent_account": "Bank Accounts - _TC",
+		}
+	).insert()
+	frappe.get_doc({"doctype": "Bank", "bank_name": "_Test Clearance Bank"}).insert(ignore_if_duplicate=True)
+	return (
+		frappe.get_doc(
+			{
+				"doctype": "Bank Account",
+				"account_name": account.account_name,
+				"bank": "_Test Clearance Bank",
+				"is_company_account": 1,
+				"company": "_Test Company",
+				"account": account.name,
+			}
+		)
+		.insert()
+		.name
+	)
 
 
 def add_transactions():
