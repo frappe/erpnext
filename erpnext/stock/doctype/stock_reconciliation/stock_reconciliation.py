@@ -10,7 +10,7 @@ from frappe import _, bold, json, msgprint
 from frappe.model.docstatus import DocStatus
 from frappe.permissions import get_allowed_docs_for_doctype, get_user_permissions
 from frappe.query_builder import Criterion
-from frappe.query_builder.functions import IfNull, Sum
+from frappe.query_builder.functions import Coalesce, IfNull, Sum
 from frappe.utils import add_to_date, cint, cstr, flt, get_link_to_form, now
 from frappe.utils.data import DateTimeLikeObject
 
@@ -113,6 +113,7 @@ class StockReconciliation(StockController):
 		SerialBatchBundleService(self).clean_serial_nos()
 		self.set_total_qty_and_amount()
 		validate_putaway_capacity(self)
+		self.validate_stock_with_inventory_dimension()
 		self.validate_inventory_dimension()
 		# validate() does not call super(), so the shared check runs here
 		self.validate_inventory_dimension_mandatory()
@@ -141,6 +142,122 @@ class StockReconciliation(StockController):
 	def on_update(self):
 		super().on_update()
 		self.set_serial_and_batch_bundle(ignore_validate=True)
+
+	def validate_stock_with_inventory_dimension(self):
+		"""Refuse to count stock that has a dimension: the total would change, but no dimension's qty."""
+		# an Item Standard Cost changes only the rate of the stock
+		if self.flags.via_item_standard_cost:
+			return
+
+		# the ledger checks the dimension of each serial number itself
+		rows = [
+			row
+			for row in self.items
+			if row.current_qty and not frappe.get_cached_value("Item", row.item_code, "has_serial_no")
+		]
+		if not rows:
+			return
+
+		counted_stock = self.get_counted_stock(rows)
+		for dimension in get_inventory_dimensions():
+			# the qty of a dimension is known only when every stock document records it
+			if not dimension.apply_to_all_doctypes:
+				continue
+
+			stock_with_dimension = self.get_stock_with_dimension(rows, dimension.fieldname)
+			refused = [
+				str(row.idx)
+				for row in rows
+				if counted_stock[row.idx] & stock_with_dimension
+				and not self.changes_qty_of_dimension(row, dimension)
+			]
+			if refused:
+				frappe.throw(
+					_(
+						"Rows {0}: the items have stock with the inventory dimension {1} in these warehouses, so Stock Reconciliation cannot change it. Use a Material Receipt or Material Issue with the dimension instead."
+					).format(", ".join(refused), bold(dimension.dimension_name)),
+					title=_("Stock with Inventory Dimension"),
+				)
+
+	def changes_qty_of_dimension(self, row, dimension) -> bool:
+		"""A batch row changes the qty of its dimension, or of the parent's."""
+		from erpnext.stock.services.stock_ledger_service import StockLedgerService
+
+		if row.get(dimension.source_fieldname):
+			return bool(row.batch_no)
+
+		return bool(
+			dimension.fetch_from_parent
+			and not self.sets_balance(row)
+			and StockLedgerService(self).get_dimension_from_parent(dimension)
+		)
+
+	@staticmethod
+	def sets_balance(row) -> bool:
+		"""The count of an item without batches and serial numbers sets the balance of the warehouse."""
+		return not any(frappe.get_cached_value("Item", row.item_code, ["has_serial_no", "has_batch_no"]))
+
+	def get_counted_stock(self, rows) -> dict[int, set[tuple[str, str, str | None]]]:
+		"""Return the (item, warehouse, batch) each row counts, by row index.
+		The batch is None for a row that selects no batch."""
+		bundles = [row.current_serial_and_batch_bundle for row in rows]
+		bundle_batches = defaultdict(set)
+		for entry in frappe.get_all(
+			"Serial and Batch Entry",
+			fields=["parent", "batch_no"],
+			filters={"parent": ("in", [bundle for bundle in bundles if bundle]), "batch_no": ("is", "set")},
+		):
+			bundle_batches[entry.parent].add(entry.batch_no)
+
+		counted_stock = {}
+		for row in rows:
+			batches = bundle_batches[row.current_serial_and_batch_bundle]
+			# otherwise the batch is a leftover that the entries do not use
+			if row.use_serial_batch_fields and row.batch_no:
+				batches = batches | {row.batch_no}
+			counted_stock[row.idx] = {
+				(row.item_code, row.warehouse, batch_no) for batch_no in batches or {None}
+			}
+
+		return counted_stock
+
+	def get_stock_with_dimension(self, rows, fieldname) -> set[tuple[str, str, str | None]]:
+		"""Return each (item, warehouse, batch) that holds a qty under any value of the dimension.
+		The batch is None for the stock of all batches."""
+		qty_by_stock = defaultdict(float)
+		for item_code, warehouse, batch_no, value, qty in self.get_qty_by_dimension(rows, fieldname):
+			for batch in {batch_no or None, None}:
+				qty_by_stock[item_code, warehouse, batch, value] += qty
+
+		precision = rows[0].precision("qty")
+		return {stock[:3] for stock, qty in qty_by_stock.items() if flt(qty, precision)}
+
+	def get_qty_by_dimension(self, rows, fieldname) -> list[tuple]:
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+		# entries older than the bundles hold the batch themselves
+		batch_no = Coalesce(entry.batch_no, sle.batch_no)
+		return (
+			frappe.qb.from_(sle)
+			.left_join(entry)
+			.on(entry.parent == sle.serial_and_batch_bundle)
+			.select(
+				sle.item_code,
+				sle.warehouse,
+				batch_no,
+				sle[fieldname],
+				Sum(Coalesce(entry.qty, sle.actual_qty)),
+			)
+			.where(
+				sle.item_code.isin({row.item_code for row in rows})
+				& sle.warehouse.isin({row.warehouse for row in rows})
+				& (sle.is_cancelled == 0)
+				& (sle.posting_datetime <= get_combine_datetime(self.posting_date, self.posting_time))
+				& (IfNull(sle[fieldname], "") != "")
+			)
+			.groupby(sle.item_code, sle.warehouse, batch_no, sle[fieldname])
+			.run()
+		)
 
 	def validate_inventory_dimension(self):
 		dimensions = get_inventory_dimensions()
