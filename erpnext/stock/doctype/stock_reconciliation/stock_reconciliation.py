@@ -1382,7 +1382,7 @@ class StockReconciliation(StockController):
 				if (
 					previous_sle
 					# a count with a dimension adds its qty, whatever the total is
-					and not (row.qty and any(row.get(d.fieldname) for d in get_inventory_dimensions()))
+					and not (row.qty and self.get_dimensions_of_row(row))
 					and row.qty == previous_sle.get("qty_after_transaction")
 					and (row.valuation_rate == previous_sle.get("valuation_rate") or row.qty == 0)
 				) or (not previous_sle and not row.qty):
@@ -1525,10 +1525,7 @@ class StockReconciliation(StockController):
 		if not row.batch_no:
 			data.qty_after_transaction = flt(row.qty, row.precision("qty"))
 
-		# the entry can only get the dimensions that apply to the row
-		dimensions = [
-			d for d in get_document_wise_inventory_dimensions(row.doctype) if row.get(d.source_fieldname)
-		]
+		dimensions = self.get_dimensions_of_row(row)
 		has_dimensions = bool(dimensions)
 
 		if self.docstatus == 2:
@@ -1578,6 +1575,11 @@ class StockReconciliation(StockController):
 			self.set_qty_of_dimension(row, data)
 
 		return data
+
+	@staticmethod
+	def get_dimensions_of_row(row) -> list[dict]:
+		"""Return only the dimensions that apply to the row, because its entry cannot get the others."""
+		return [d for d in get_document_wise_inventory_dimensions(row.doctype) if row.get(d.source_fieldname)]
 
 	def validate_no_new_stock_entry(self, row):
 		"""Stock posted since the row was validated would be added to the count."""
