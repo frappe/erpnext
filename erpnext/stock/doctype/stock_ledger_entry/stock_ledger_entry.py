@@ -199,14 +199,16 @@ class StockLedgerEntry(Document):
 
 	def get_dimension_qty_before(self, count, dimension) -> float:
 		sle = frappe.qb.DocType("Stock Ledger Entry")
-		qty = (
+		query = (
 			self.get_dimension_sle_query(sle, dimension)
 			.select(Sum(sle.actual_qty))
 			.where(get_datetime_limit_condition(sle, count))
-			.run()
 		)
+		# read what the count read, but PostgreSQL cannot lock an aggregate
+		if frappe.db.db_type == "mariadb":
+			query = query.for_update()
 
-		return flt(qty[0][0], self.precision("actual_qty"))
+		return flt(query.run()[0][0], self.precision("actual_qty"))
 
 	def validate_future_dimension_balance_after_voucher(self):
 		if self.actual_qty >= 0 or (self.is_cancelled and self.is_repost_entry):
