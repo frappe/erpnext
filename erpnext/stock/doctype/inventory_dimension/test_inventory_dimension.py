@@ -999,8 +999,12 @@ class TestInventoryDimension(ERPNextTestSuite):
 		)
 		from erpnext.stock.utils import get_stock_balance
 
+		# an older dimension has another fieldname in the ledger than in the row
 		create_inventory_dimension(
-			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+			reference_document="Store",
+			dimension_name="Counted Store",
+			target_fieldname="ledger_store",
+			apply_to_all_doctypes=1,
 		)
 		store = create_store("Reconciliation Store")
 		warehouse = "_Test Warehouse - _TC"
@@ -1014,7 +1018,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 				posting_date=add_days(nowdate(), days),
 				do_not_save=True,
 			)
-			reconciliation.items[0].store = store
+			reconciliation.items[0].counted_store = store
 			reconciliation.submit()
 			return reconciliation
 
@@ -1025,10 +1029,10 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 		reconciliation = reconcile(8, -3)
 		entry = get_voucher_sl_entries(
-			reconciliation.name, ["store", "actual_qty", "qty_after_transaction", "stock_value"]
+			reconciliation.name, ["ledger_store", "actual_qty", "qty_after_transaction", "stock_value"]
 		)[0]
 		self.assertEqual(
-			(entry.store, entry.actual_qty, entry.qty_after_transaction, entry.stock_value),
+			(entry.ledger_store, entry.actual_qty, entry.qty_after_transaction, entry.stock_value),
 			(store, 8, 8, 800),
 		)
 
