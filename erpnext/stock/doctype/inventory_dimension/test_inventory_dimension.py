@@ -67,6 +67,49 @@ class TestInventoryDimension(ERPNextTestSuite):
 		)
 		self.assertRaises(frappe.ValidationError, doc.insert)
 
+	def test_condition_with_invalid_syntax_is_not_saved(self):
+		for fieldname in ("condition", "mandatory_depends_on_backend"):
+			for condition in ("doc.qty > > 0", "(doc.qty > 0"):
+				doc = frappe.get_doc(
+					{
+						"doctype": "Inventory Dimension",
+						"dimension_name": "_Test Invalid Condition",
+						"reference_document": "Store",
+						"apply_to_all_doctypes": 0,
+						"document_type": "Stock Entry Detail",
+						fieldname: condition,
+					}
+				)
+				self.assertRaisesRegex(frappe.ValidationError, "Invalid python code", doc.insert)
+
+			doc.set(fieldname, "doc.qty > 0")
+			doc.validate_conditions()
+
+	def test_condition_is_saved_without_surrounding_spaces(self):
+		doc = frappe.get_doc(
+			{
+				"doctype": "Inventory Dimension",
+				"condition": " doc.qty > 0\n",
+				"mandatory_depends_on_backend": "\tdoc.qty > 0",
+			}
+		)
+		doc.validate_conditions()
+
+		self.assertEqual(doc.condition, "doc.qty > 0")
+		self.assertEqual(doc.mandatory_depends_on_backend, "doc.qty > 0")
+
+	def test_condition_not_in_use_does_not_block_saving(self):
+		doc = frappe.get_doc(
+			{
+				"doctype": "Inventory Dimension",
+				"apply_to_all_doctypes": 1,
+				"reqd": 1,
+				"condition": "doc.qty > > 0",
+				"mandatory_depends_on_backend": "(doc.qty > 0",
+			}
+		)
+		doc.validate_conditions()
+
 	def test_delete_inventory_dimension(self):
 		inv_dim1 = create_inventory_dimension(
 			reference_document="Shelf",
@@ -367,6 +410,90 @@ class TestInventoryDimension(ERPNextTestSuite):
 		finally:
 			dimension.reqd = 0
 			dimension.save()
+
+	def test_mandatory_dimension_skipped_on_pos_invoice_without_update_stock(self):
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		pos_invoice = frappe.get_doc(
+			{"doctype": "POS Invoice", "update_stock": 0, "items": [{"item_code": "_Test Item", "qty": 1}]}
+		)
+		with patch_mandatory_store_dimension():
+			pos_invoice.validate_inventory_dimension_mandatory()
+
+			pos_invoice.update_stock = 1
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"is mandatory for the Inventory Dimension",
+				pos_invoice.validate_inventory_dimension_mandatory,
+			)
+
+	def test_mandatory_dimension_of_fully_rejected_purchase_receipt_row(self):
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		purchase_receipt = make_purchase_receipt(
+			qty=0,
+			rejected_qty=5,
+			received_qty=5,
+			rejected_warehouse="_Test Warehouse 1 - _TC",
+			do_not_save=True,
+		)
+		row = purchase_receipt.items[0]
+		with patch_mandatory_store_dimension():
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"Rejected Store",
+				purchase_receipt.validate_inventory_dimension_mandatory,
+			)
+
+			row.rejected_store = "Store 1"
+			purchase_receipt.validate_inventory_dimension_mandatory()
+
+			row.qty = 5
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"is mandatory for the Inventory Dimension",
+				purchase_receipt.validate_inventory_dimension_mandatory,
+			)
+
+	def test_mandatory_dimension_on_asset_capitalization_stock_items(self):
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		capitalization = frappe.get_doc(
+			{
+				"doctype": "Asset Capitalization",
+				"stock_items": [
+					{"item_code": "_Test Item", "warehouse": "_Test Warehouse - _TC", "stock_qty": 1}
+				],
+			}
+		)
+		with patch_mandatory_store_dimension():
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"is mandatory for the Inventory Dimension",
+				capitalization.validate_inventory_dimension_mandatory,
+			)
+
+			capitalization.stock_items[0].store = "Store 1"
+			capitalization.validate_inventory_dimension_mandatory()
+
+	def test_mandatory_dimension_on_draft_saved_with_ignore_mandatory(self):
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		draft = create_delivery_note(qty=5, do_not_save=True)
+		draft.flags.ignore_mandatory = True
+		with patch_mandatory_store_dimension():
+			draft.validate_inventory_dimension_mandatory()
+
+			draft.docstatus = 1
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"is mandatory for the Inventory Dimension",
+				draft.validate_inventory_dimension_mandatory,
+			)
 
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
@@ -1203,6 +1330,15 @@ def create_inventory_dimension(**args):
 		doc.insert(ignore_permissions=True)
 
 	return doc
+
+
+def patch_mandatory_store_dimension():
+	dimension = frappe._dict(
+		name="Store", source_fieldname="store", reqd=1, mandatory_depends_on_backend=None
+	)
+	return patch(
+		"erpnext.controllers.stock_controller.get_mandatory_inventory_dimensions", return_value=[dimension]
+	)
 
 
 def prepare_data_for_internal_transfer():
