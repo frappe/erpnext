@@ -164,12 +164,8 @@ class StockReconciliation(StockController):
 				str(row.idx)
 				for row in rows
 				if counted_stock[row.idx] & stock_with_dimension
-				# a row of one batch changes the qty of the dimension it has
-				and not (
-					row.batch_no
-					and row.get(dimension.source_fieldname)
-					and counted_stock[row.idx] == {(row.item_code, row.warehouse, row.batch_no)}
-				)
+				# a batch row changes the qty of the dimension it has
+				and not (row.batch_no and row.get(dimension.source_fieldname))
 			]
 			if refused:
 				frappe.throw(
