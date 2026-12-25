@@ -1189,6 +1189,25 @@ class TestInventoryDimension(ERPNextTestSuite):
 		self.assertEqual(reconciliation.items[0].current_qty, 8)
 		self.assertEqual(get_stock_balance(item_code, "_Test Warehouse - _TC"), 9)
 
+	def test_opening_count_with_a_dimension_equal_to_the_stock_of_the_warehouse(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+		from erpnext.stock.utils import get_stock_balance
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		item_code = make_item().name
+		for store in ("Reconciliation Store", "Other Reconciliation Store"):
+			reconciliation = create_stock_reconciliation(
+				item_code=item_code, qty=8, rate=100, do_not_save=True
+			)
+			reconciliation.items[0].store = create_store(store)
+			reconciliation.submit()
+
+		self.assertEqual(get_stock_balance(item_code, "_Test Warehouse - _TC"), 16)
+
 	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
