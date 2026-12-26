@@ -612,6 +612,10 @@ class RepostItemValuation(Document):
 			finally:
 				frappe.flags.recreating_stock_ledger = False
 
+			# an older request may not repost the stock ledger, which the moved entries need
+			if self.repost_only_accounting_ledgers:
+				return
+
 			# an Adjustment Entry counts out the balance that includes the other entries of that time
 			if doc.get("purpose") != ADJUSTMENT_ENTRY:
 				self.keep_creation_of_entries(old_entries)
@@ -899,7 +903,6 @@ def repost(doc):
 			doc._recalculate_valuation_rate()
 
 		if doc.recreate_stock_ledgers:
-			doc.reset_repost_only_accounting_ledgers()
 			doc.recreate_stock_ledger_entries()
 
 		if doc.repost_only_accounting_ledgers:
