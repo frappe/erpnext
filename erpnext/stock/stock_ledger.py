@@ -3380,6 +3380,8 @@ def get_stock_value_difference_of_cancelled_entry(args):
 			& (sle.name != args.name)
 			& (sle.actual_qty * flt(args.actual_qty) <= 0)
 		)
+		# a recreated entry keeps an older creation, so the last cancelled one is the last modified
+		.orderby(sle.modified, order=Order.desc)
 		.orderby(sle.creation, order=Order.desc)
 		.limit(1)
 	).run()

@@ -6,6 +6,8 @@ from frappe.utils import add_days, today
 
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.controllers.stock_controller import create_repost_item_valuation_entry
+from erpnext.selling.doctype.customer.test_customer import create_internal_customer
+from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
@@ -21,6 +23,7 @@ from erpnext.stock.serial_batch_bundle import get_serial_nos_from_bundle
 from erpnext.tests.utils import ERPNextTestSuite
 
 WAREHOUSE = "Stores - _TC"
+SOURCE_WAREHOUSE = "_Test Warehouse - _TC"
 PAGE_MODULE = "erpnext.stock.page.valuation_rate_breakdown.valuation_rate_breakdown"
 
 
@@ -184,6 +187,206 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		self.assertEqual(issued.rate, 100)
 		self.assertEqual(issued.rate_when_entered, 150)
 		self.assertEqual([(d.voucher_no, d.kind) for d in issued.changed_by], [(second.name, "cancelled")])
+
+	def test_recreated_receipt_keeps_the_rate_when_the_issue_was_entered(self):
+		item_code = self.make_item("Moving Average")
+		receipt = self.receive(item_code, 100, 5)
+		issue = self.issue(item_code, 2)
+		receipt.items[0].db_set({"base_net_amount": 150, "net_rate": 150})
+		self.recreate_ledger(receipt, recalculate_valuation_rate=1)
+
+		issued = get_valuation_steps(item_code, WAREHOUSE, upto=issue).entries[-1]
+
+		self.assertEqual((issued.rate, issued.rate_when_entered), (150, 100))
+
+	def test_recreated_receipt_replays_its_lines_in_order(self):
+		item_code = self.make_item("Moving Average")
+		self.recreate_ledger(self.receive_two_lines(item_code))
+		self.receive(item_code, 300, 4)
+
+		last_line = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertEqual((last_line.rate_after, last_line.rate_after_when_entered), (200, 150))
+
+	def test_recreated_line_does_not_show_the_rate_of_another_line(self):
+		item_code = self.make_item("FIFO")
+		receipt = self.receive_two_lines(item_code)
+		frappe.db.delete("Stock Ledger Entry", {"voucher_detail_no": receipt.items[0].name})
+		self.recreate_ledger(receipt)
+		self.receive(item_code, 300, 4)
+
+		first_line = get_valuation_steps(item_code, WAREHOUSE).entries[1]
+
+		self.assertEqual(first_line.rate, 100)
+		self.assertNotIn("rate_when_entered", first_line)
+
+	def test_recreated_line_is_not_in_the_rate_of_an_issue_entered_without_it(self):
+		item_code = self.make_item("Moving Average")
+		receipt = self.receive_two_lines(item_code)
+		frappe.db.delete("Stock Ledger Entry", {"voucher_detail_no": receipt.items[1].name})
+		self.issue(item_code, 1)
+		self.recreate_ledger(receipt)
+
+		issued = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertEqual((issued.rate, issued.rate_when_entered), (150, 100))
+
+	def receive_two_lines(self, item_code):
+		receipt = make_stock_entry(
+			item_code=item_code,
+			target=WAREHOUSE,
+			qty=1,
+			rate=100,
+			posting_date=add_days(today(), -2),
+			do_not_save=True,
+		)
+		receipt.append("items", {**receipt.items[0].as_dict(), "idx": 2, "basic_rate": 200})
+		return receipt.submit()
+
+	def test_recreated_issue_keeps_its_rate_when_entered(self):
+		item_code = self.make_item("Moving Average")
+		self.receive(item_code, 100, 5, qty=2)
+		issue = make_stock_entry(
+			item_code=item_code, source=WAREHOUSE, qty=1, posting_date=add_days(today(), -2)
+		)
+		self.receive(item_code, 200, 4, qty=2)
+		self.recreate_ledger(issue)
+
+		issued = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertEqual((issued.rate, issued.rate_when_entered), (150, 100))
+
+	def test_return_is_replayed_at_the_rate_of_its_receipt_when_entered(self):
+		for method, rate, corrected_rate, rates_when_entered in (
+			("Moving Average", 100, 150, (100, 100)),
+			("Moving Average", 100, 0, (100, 100)),
+			# a return at a zero rate goes out at the average
+			("Moving Average", 0, 150, (50, 50)),
+			("FIFO", 0, 150, (0, 100)),
+		):
+			with self.subTest(method=method, rate=rate, corrected_rate=corrected_rate):
+				item_code = self.make_item(method)
+				self.receive(item_code, 100, 6)
+				receipt = self.receive(item_code, rate, 5)
+				purchase_return = make_return_doc("Purchase Receipt", receipt.name).submit()
+				receipt.items[0].db_set(
+					{
+						"base_net_amount": corrected_rate,
+						"net_rate": corrected_rate,
+						"allow_zero_valuation_rate": 1,
+					}
+				)
+				self.recreate_ledger(receipt, recalculate_valuation_rate=1)
+				self.recreate_ledger(purchase_return)
+
+				returned = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+				self.assertEqual(
+					(returned.rate_when_entered, returned.rate_after_when_entered), rates_when_entered
+				)
+
+	def test_return_takes_out_at_most_the_stock_value_when_entered(self):
+		item_code = self.make_item("Moving Average")
+		self.receive(item_code, 100, 6, qty=10)
+		receipt = self.receive(item_code, 300, 5, qty=10)
+		make_stock_entry(item_code=item_code, source=WAREHOUSE, qty=15, posting_date=add_days(today(), -4))
+		purchase_return = make_return_doc("Purchase Receipt", receipt.name)
+		purchase_return.items[0].update({"qty": -4, "received_qty": -4})
+		purchase_return.submit()
+		receipt.items[0].db_set({"base_net_amount": 2500, "net_rate": 250})
+		self.recreate_ledger(receipt, recalculate_valuation_rate=1)
+
+		returned = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertEqual((returned.rate_when_entered, returned.rate_after_when_entered), (250, 0))
+
+	def test_issue_after_a_return_has_no_rate_when_entered(self):
+		item_code = self.make_item("FIFO")
+		self.receive(item_code, 100, 6, qty=2)
+		receipt = self.receive(item_code, 150, 5)
+		purchase_return = make_return_doc("Purchase Receipt", receipt.name)
+		purchase_return.update({"set_posting_time": 1, "posting_date": add_days(today(), -4)})
+		purchase_return.submit()
+		self.issue(item_code, 3)
+		self.receive(item_code, 300, 7)
+
+		issued = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertTrue(issued.changed_by)
+		self.assertNotIn("rate_when_entered", issued)
+
+	def test_return_has_the_rate_of_its_own_receipt_row(self):
+		item_code = self.make_item("Moving Average")
+		receipt = make_purchase_receipt(
+			item_code=item_code,
+			rate=100,
+			qty=1,
+			warehouse=WAREHOUSE,
+			posting_date=add_days(today(), -5),
+			do_not_save=True,
+		)
+		receipt.append("items", {**receipt.items[0].as_dict(), "name": None, "idx": 2, "rate": 200})
+		receipt.insert().submit()
+		purchase_return = make_return_doc("Purchase Receipt", receipt.name)
+		purchase_return.items = purchase_return.items[:1]
+		purchase_return.submit()
+		receipt.items[1].db_set({"base_net_amount": 100, "net_rate": 100})
+		self.recreate_ledger(receipt, recalculate_valuation_rate=1)
+
+		returned = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertEqual(returned.original_rate, 100)
+		self.assertEqual((returned.rate_when_entered, returned.rate_after_when_entered), (100, 200))
+
+	def test_return_without_serial_no_wise_valuation_is_replayed_from_the_oldest_lot(self):
+		item_code = self.make_item(
+			"FIFO", has_serial_no=1, serial_no_series="VRB-SERIAL-.###", use_serial_no_wise_valuation=0
+		)
+		self.receive(item_code, 100, 6)
+		receipt = self.receive(item_code, 150, 4)
+		make_return_doc("Purchase Receipt", receipt.name).submit()
+		self.receive(item_code, 300, 5)
+
+		returned = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertEqual((returned.rate_when_entered, returned.rate_after_when_entered), (100, 150))
+
+	def test_sales_return_without_serial_no_wise_valuation_has_no_rate_when_entered(self):
+		item_code = self.make_item(
+			"FIFO", has_serial_no=1, serial_no_series="VRB-SERIAL-.###", use_serial_no_wise_valuation=0
+		)
+		self.receive(item_code, 100, 6)
+		source = make_stock_entry(
+			item_code=item_code, target=SOURCE_WAREHOUSE, qty=1, rate=60, posting_date=add_days(today(), -6)
+		)
+		delivery_note = create_delivery_note(
+			item_code=item_code,
+			customer=create_internal_customer(represents_company="_Test Company"),
+			warehouse=SOURCE_WAREHOUSE,
+			target_warehouse=WAREHOUSE,
+			qty=1,
+			rate=60,
+			serial_no=get_serial_nos_from_bundle(source.items[0].serial_and_batch_bundle),
+			use_serial_batch_fields=0,
+			posting_date=add_days(today(), -3),
+		)
+		make_return_doc("Delivery Note", delivery_note.name).submit()
+		self.receive(item_code, 300, 5)
+
+		returned = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertTrue(returned.changed_by)
+		self.assertNotIn("rate_when_entered", returned)
+
+	def recreate_ledger(self, voucher, **kwargs):
+		frappe.get_doc(
+			doctype="Repost Item Valuation",
+			based_on="Transaction",
+			voucher_type=voucher.doctype,
+			voucher_no=voucher.name,
+			recreate_stock_ledgers=1,
+			**kwargs,
+		).submit()
 
 	def test_batch_issue_goes_out_at_the_batch_rate(self):
 		item_code = self.make_item(

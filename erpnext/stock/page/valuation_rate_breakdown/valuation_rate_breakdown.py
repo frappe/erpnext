@@ -6,6 +6,7 @@ from frappe.query_builder import Order
 from frappe.utils import escape_html, flt
 from pypika.terms import ExistsCriterion
 
+from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields
 from erpnext.stock.page.valuation_rate_breakdown import legacy
 from erpnext.stock.page.valuation_rate_breakdown.backdated import set_backdated_details
 from erpnext.stock.page.valuation_rate_breakdown.ledger_checks import set_ledger_problems, set_repost_start
@@ -43,7 +44,7 @@ def get_valuation_steps(
 	rows, previous, has_earlier = get_ledger_window(item_code, warehouse, upto, before, focus)
 	result = make_result(item, warehouse, company, rows, previous)
 	result.has_earlier = has_earlier
-	set_return_details(result.entries, item_code, warehouse)
+	set_return_details(result.entries, rows, item_code, warehouse)
 	if item.valued_by:
 		set_serial_batch_details(result.entries, rows, item, warehouse, focus)
 
@@ -257,6 +258,7 @@ def fetch_ledger_rows(item_code, warehouse, anchor, inclusive, focus=None):
 			sle.posting_time,
 			sle.voucher_type,
 			sle.voucher_no,
+			sle.voucher_detail_no,
 			sle.actual_qty,
 			sle.incoming_rate,
 			sle.qty_after_transaction,
@@ -403,40 +405,52 @@ def sum_lots_by_rate(lots):
 	return totals
 
 
-def set_return_details(entries, item_code, warehouse):
-	returns = {}
+def set_return_details(entries, rows, item_code, warehouse):
+	returns, original_rows = {}, {}
 	for voucher_type in RETURN_VOUCHERS:
 		voucher_nos = {entry.voucher_no for entry in entries if entry.voucher_type == voucher_type}
 		if voucher_nos:
-			returns.update(get_returns_of_type(voucher_type, voucher_nos))
+			for row in get_return_rows(voucher_type, voucher_nos):
+				returns[row.voucher_no] = row.return_against
+				original_rows[row.name] = row.original_row
 
 	if not returns:
 		return
 
-	rates = get_original_rates({d.return_against for d in returns.values()}, item_code, warehouse)
+	rates = get_original_rates(set(returns.values()), item_code, warehouse)
+	detail_nos = {row.name: row.voucher_detail_no for row in rows}
 	for entry in entries:
-		if detail := returns.get(entry.voucher_no):
+		if return_against := returns.get(entry.voucher_no):
+			original_row = original_rows.get(detail_nos[entry.name])
+			inward = entry.qty < 0
 			entry.is_return = 1
-			entry.return_against = detail.return_against
-			entry.original_rate = rates.get((detail.return_against, entry.qty < 0))
+			entry.return_against = return_against
+			entry.original_row = original_row
+			entry.original_rate = rates.get((original_row, inward), rates.get((return_against, inward)))
 
 
-def get_returns_of_type(voucher_type, voucher_nos):
+def get_return_rows(voucher_type, voucher_nos):
 	doctype = frappe.qb.DocType(voucher_type)
-	vouchers = (
+	item = frappe.qb.DocType(f"{voucher_type} Item")
+	return (
 		frappe.qb.from_(doctype)
-		.select(doctype.name, doctype.return_against)
-		.where(doctype.name.isin(list(voucher_nos)) & (doctype.is_return == 1))
+		.inner_join(item)
+		.on(item.parent == doctype.name)
+		.select(doctype.name.as_("voucher_no"), doctype.return_against, item.name)
+		.select(item[get_return_against_item_fields(voucher_type)].as_("original_row"))
+		.where(
+			doctype.name.isin(list(voucher_nos)) & (doctype.is_return == 1) & (doctype.return_against != "")
+		)
 		.run(as_dict=True)
 	)
-	return {voucher.name: voucher for voucher in vouchers if voucher.return_against}
 
 
 def get_original_rates(voucher_nos, item_code, warehouse):
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 	rows = (
 		frappe.qb.from_(sle)
-		.select(sle.voucher_no, sle.actual_qty, sle.incoming_rate, sle.stock_value_difference)
+		.select(sle.voucher_no, sle.voucher_detail_no)
+		.select(sle.actual_qty, sle.incoming_rate, sle.stock_value_difference)
 		.where(
 			(sle.item_code == item_code)
 			& (sle.warehouse == warehouse)
@@ -450,14 +464,16 @@ def get_original_rates(voucher_nos, item_code, warehouse):
 
 
 def get_weighted_rates(rows):
+	"""Rate of each voucher and of each of its rows, by direction."""
 	totals = {}
 	for row in rows:
 		inward = flt(row.actual_qty) > 0
 		qty = abs(flt(row.actual_qty))
 		value = qty * flt(row.incoming_rate) if inward else abs(flt(row.stock_value_difference))
-		total = totals.setdefault((row.voucher_no, inward), [0.0, 0.0])
-		total[0] += qty
-		total[1] += value
+		for key in filter(None, (row.voucher_no, row.voucher_detail_no)):
+			total = totals.setdefault((key, inward), [0.0, 0.0])
+			total[0] += qty
+			total[1] += value
 
 	return {key: value / qty for key, (qty, value) in totals.items() if qty}
 

@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import json
+from datetime import timedelta
 
 import frappe
 from frappe import _
@@ -35,6 +36,7 @@ from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import (
 	mark_closing_entries_outdated,
 )
 from erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry import check_stock_frozen_date
+from erpnext.stock.expected_valuation import ADJUSTMENT_ENTRY
 from erpnext.stock.stock_ledger import (
 	get_affected_transactions,
 	get_item_wh_first_reposted_from_reposting_data,
@@ -132,7 +134,8 @@ class RepostItemValuation(Document):
 			frappe.throw(_("Posting date is required"))
 
 	def reset_repost_only_accounting_ledgers(self):
-		if self.repost_only_accounting_ledgers and self.based_on != "Transaction":
+		# the balances of recreated entries need a repost of the stock ledger
+		if self.based_on != "Transaction" or self.recreate_stock_ledgers:
 			self.repost_only_accounting_ledgers = 0
 
 	def validate_repost_only_accounting_ledgers(self):
@@ -595,8 +598,10 @@ class RepostItemValuation(Document):
 
 	def recreate_stock_ledger_entries(self):
 		"""Recreate Stock Ledger Entries for the transaction."""
-		if self.based_on == "Transaction" and self.recreate_stock_ledgers:
+		# a resumed repost has recreated them already
+		if self.based_on == "Transaction" and self.recreate_stock_ledgers and not self.reposting_data_file:
 			doc = frappe.get_doc(self.voucher_type, self.voucher_no)
+			old_entries = self.get_stock_ledger_entries()
 			frappe.flags.recreating_stock_ledger = True
 			try:
 				doc.db_set("docstatus", 2)
@@ -606,6 +611,32 @@ class RepostItemValuation(Document):
 				doc.update_stock_ledger(allow_negative_stock=True)
 			finally:
 				frappe.flags.recreating_stock_ledger = False
+
+			# an older request may not repost the stock ledger, which the moved entries need
+			if self.repost_only_accounting_ledgers:
+				return
+
+			# an Adjustment Entry counts out the balance that includes the other entries of that time
+			if doc.get("purpose") != ADJUSTMENT_ENTRY:
+				self.keep_creation_of_entries(old_entries)
+
+	def get_stock_ledger_entries(self) -> list[dict]:
+		return frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"voucher_type": self.voucher_type, "voucher_no": self.voucher_no, "is_cancelled": 0},
+			fields=["name", "creation"],
+			order_by="creation",
+		)
+
+	def keep_creation_of_entries(self, old_entries):
+		"""The creation orders entries with the same posting time, so a new one would move behind them."""
+		if not old_entries:
+			return
+
+		for idx, entry in enumerate(self.get_stock_ledger_entries()):
+			extra = max(idx - len(old_entries) + 1, 0)
+			creation = old_entries[idx - extra].creation + timedelta(microseconds=extra)
+			frappe.db.set_value("Stock Ledger Entry", entry.name, "creation", creation, update_modified=False)
 
 
 @frappe.whitelist(methods=["POST"])

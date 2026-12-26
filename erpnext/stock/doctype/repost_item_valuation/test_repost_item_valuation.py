@@ -184,6 +184,89 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 			frappe.db.get_value("Repost Item Valuation", queued_during_run.name, "status"), "Queued"
 		)
 
+	def test_resumed_repost_keeps_the_recreated_ledger(self):
+		args = {
+			"item_code": make_item().name,
+			"rate": 100,
+			"posting_date": add_days(today(), -1),
+			"posting_time": "10:00:00",
+		}
+		receipt = make_stock_entry(target="_Test Warehouse - _TC", qty=20, **args)
+		make_stock_entry(target="_Test Warehouse - _TC", qty=5, **args)
+
+		riv = self.make_recreate_repost(receipt)
+		riv.flags.dont_run_in_test = True
+		riv.submit()
+
+		repost_gl_entries = (
+			"erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.repost_gl_entries"
+		)
+		with patch(repost_gl_entries, side_effect=frappe.QueryTimeoutError):
+			self.assertRaises(frappe.QueryTimeoutError, repost, riv)
+
+		riv.reload()
+		repost(riv)
+
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry", {"voucher_no": receipt.name, "is_cancelled": 0}, "qty_after_transaction"
+			),
+			20,
+		)
+
+	def test_cancelling_a_recreated_entry_reverses_its_latest_cost(self):
+		item_code = make_item(properties={"valuation_method": "Moving Average"}).name
+		warehouse = "_Test Warehouse - _TC"
+
+		def make_entry(days, **args):
+			return make_stock_entry(item_code=item_code, posting_date=add_days(today(), days), **args)
+
+		make_entry(-4, target=warehouse, qty=10, rate=100)
+		issue = make_entry(-2, source=warehouse, qty=2)
+		with patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}):
+			make_entry(-3, target=warehouse, qty=10, rate=300)
+
+		self.make_recreate_repost(issue).submit()
+		receipt = make_entry(-1, target=warehouse, qty=1, rate=200)
+		with patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}):
+			issue.reload()
+			issue.cancel()
+
+		self.assertEqual(
+			frappe.db.get_value("Stock Ledger Entry", {"voucher_no": receipt.name}, "stock_value"), 4200
+		)
+
+	def test_return_keeps_its_rate_after_its_receipt_is_recreated(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		item_code = make_item(properties={"valuation_method": "FIFO"}).name
+		make_purchase_receipt(item_code=item_code, qty=1, rate=100, posting_date=add_days(today(), -3))
+		receipt = make_purchase_receipt(
+			item_code=item_code, qty=1, rate=150, posting_date=add_days(today(), -2)
+		)
+		purchase_return = make_return_doc("Purchase Receipt", receipt.name).submit()
+
+		self.make_recreate_repost(receipt).submit()
+
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry", {"voucher_no": purchase_return.name}, "stock_value_difference"
+			),
+			-150,
+		)
+
+	def make_recreate_repost(self, voucher):
+		return frappe.get_doc(
+			doctype="Repost Item Valuation",
+			based_on="Transaction",
+			voucher_type=voucher.doctype,
+			voucher_no=voucher.name,
+			posting_date=voucher.posting_date,
+			posting_time=voucher.posting_time,
+			company=voucher.company,
+			recreate_stock_ledgers=1,
+		)
+
 	def test_dependant_repost_keeps_requests_queued_after_start(self):
 		item_code = make_item(properties={"is_stock_item": 1}).name
 		running = self.make_queued_item_repost(item_code, add_days(today(), -18))

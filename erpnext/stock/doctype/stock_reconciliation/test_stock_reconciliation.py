@@ -1023,6 +1023,36 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		)
 		self.assertEqual(sles, [{"qty_after_transaction": 10, "valuation_rate": 100}])
 
+	def test_recreated_ledger_keeps_its_place_at_the_same_posting_time(self):
+		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
+
+		args = {
+			"item_code": self.make_item().name,
+			"rate": 100,
+			"posting_date": nowdate(),
+			"posting_time": "10:00:00",
+		}
+		receipt = make_stock_entry(target="_Test Warehouse - _TC", qty=20, **args)
+		create_stock_reconciliation(warehouse="_Test Warehouse - _TC", qty=8, **args)
+
+		frappe.get_doc(
+			{
+				"doctype": "Repost Item Valuation",
+				"based_on": "Transaction",
+				"voucher_type": receipt.doctype,
+				"voucher_no": receipt.name,
+				"posting_date": receipt.posting_date,
+				"posting_time": receipt.posting_time,
+				"company": receipt.company,
+				"recreate_stock_ledgers": 1,
+			}
+		).submit()
+
+		balance = get_stock_balance(
+			args["item_code"], "_Test Warehouse - _TC", args["posting_date"], args["posting_time"]
+		)
+		self.assertEqual(balance, 8)
+
 	def test_difference_amount_synced_with_gl_after_repost_non_serialized(self):
 		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
 
