@@ -19,12 +19,12 @@ def set_backdated_details(entries, rows, item_code, warehouse, valuation_method)
 	counts = get_later_dated_counts(rows, item_code, warehouse)
 	recreated_on = get_recreated_on(rows, item_code, warehouse)
 	late_rows = get_late_rows(rows, item_code, warehouse, recreated_on)
-	set_entered_on(rows, recreated_on)
+	set_active_from(rows, recreated_on)
 	rows_by_name = {row.name: row for row in rows}
 	affected = []
 	for entry in entries:
 		row = rows_by_name[entry.name]
-		entry.entered_on = row.entered_on
+		entry.entered_on = row.creation
 		entry.later_dated_count = counts.get(entry.name, 0)
 		entry.changed_by = get_changed_by(row, late_rows)
 		if entry.changed_by:
@@ -54,7 +54,10 @@ def get_recreated_on(rows, item_code, warehouse):
 			(replaced.item_code == item_code)
 			& (replaced.warehouse == warehouse)
 			& (replaced.is_cancelled == 1)
+			& (replaced.posting_datetime <= max(row.posting_datetime for row in rows))
 			& (replaced.modified > min(row.creation for row in rows))
+			# leaves out the entries that reverse the replaced one
+			& (replaced.creation <= sle.creation)
 			& (replaced.modified > sle.creation)
 			& (replaced.modified < sle.modified)
 		)
@@ -63,9 +66,9 @@ def get_recreated_on(rows, item_code, warehouse):
 	return dict(recreated)
 
 
-def set_entered_on(rows, recreated_on):
+def set_active_from(rows, recreated_on):
 	for row in rows:
-		row.entered_on = recreated_on.get(row.name, row.creation)
+		row.active_from = recreated_on.get(row.name, row.creation)
 
 
 def is_awaiting_recalculation(row, changed_by):
@@ -114,7 +117,7 @@ def get_late_rows(rows, item_code, warehouse, recreated_on):
 		(sle.is_cancelled == 1) & (sle.modified > first_entered)
 	)
 	late_rows = added.run(as_dict=True) + cancelled.run(as_dict=True)
-	set_entered_on(late_rows, recreated_on)
+	set_active_from(late_rows, recreated_on)
 	return sorted(late_rows, key=lambda late: (late.posting_datetime, late.creation))
 
 
@@ -146,7 +149,7 @@ def get_changed_by(row, late_rows):
 		if late.voucher_no == row.voucher_no or late.posting_datetime >= row.posting_datetime:
 			continue
 
-		kind = get_change_kind(late, row.entered_on)
+		kind = get_change_kind(late, row.active_from)
 		if kind:
 			changes.setdefault(
 				(late.voucher_type, late.voucher_no, kind),
@@ -157,7 +160,7 @@ def get_changed_by(row, late_rows):
 					posting_time=late.posting_time,
 					posting_datetime=late.posting_datetime,
 					kind=kind,
-					changed_on=late.modified if kind == "cancelled" else late.entered_on,
+					changed_on=late.modified if kind == "cancelled" else late.active_from,
 				),
 			)
 
@@ -165,7 +168,7 @@ def get_changed_by(row, late_rows):
 
 
 def get_change_kind(late, entered_on):
-	if late.entered_on > entered_on:
+	if late.active_from > entered_on:
 		return None if late.is_cancelled else "added"
 
 	if late.is_cancelled and late.modified > entered_on:
@@ -182,7 +185,7 @@ def set_rates_when_entered(affected, item_code, warehouse, valuation_method, rec
 		return
 
 	history = get_history(item_code, warehouse, start, upto, valuation_method)
-	set_entered_on(history, recreated_on)
+	set_active_from(history, recreated_on)
 	for entry, row in affected:
 		replayed = replay_until(row, start, history, valuation_method, get_return_rate(entry))
 		if replayed:
@@ -255,13 +258,13 @@ def get_return_rate(entry):
 def replay_until(target, start, history, valuation_method, return_rate=None):
 	book = make_book(start, valuation_method)
 	for row in history:
-		if not existed_when_entered(row, target.entered_on):
+		if not existed_when_entered(row, target.active_from):
 			continue
 
 		if row.name == target.name:
 			return book.apply(row, return_rate)
 
-		if row.modified <= target.entered_on and not row.is_cancelled:
+		if row.modified <= target.active_from and not row.is_cancelled:
 			book.sync(row)
 		else:
 			book.apply(row)
@@ -270,7 +273,7 @@ def replay_until(target, start, history, valuation_method, return_rate=None):
 
 
 def existed_when_entered(row, entered_on):
-	if row.entered_on > entered_on:
+	if row.active_from > entered_on:
 		return False
 
 	return not row.is_cancelled or row.modified > entered_on
