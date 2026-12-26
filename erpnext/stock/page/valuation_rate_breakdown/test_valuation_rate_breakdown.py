@@ -190,18 +190,40 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		receipt = self.receive(item_code, 100, 5)
 		issue = self.issue(item_code, 2)
 		receipt.items[0].db_set({"base_net_amount": 150, "net_rate": 150})
-		frappe.get_doc(
-			doctype="Repost Item Valuation",
-			based_on="Transaction",
-			voucher_type=receipt.doctype,
-			voucher_no=receipt.name,
-			recalculate_valuation_rate=1,
-			recreate_stock_ledgers=1,
-		).submit()
+		self.recreate_ledger(receipt, recalculate_valuation_rate=1)
 
 		issued = get_valuation_steps(item_code, WAREHOUSE, upto=issue).entries[-1]
 
 		self.assertEqual((issued.rate, issued.rate_when_entered), (150, 100))
+
+	def test_recreated_receipt_replays_its_lines_in_order(self):
+		item_code = self.make_item("Moving Average")
+		receipt = make_stock_entry(
+			item_code=item_code,
+			target=WAREHOUSE,
+			qty=1,
+			rate=100,
+			posting_date=add_days(today(), -2),
+			do_not_save=True,
+		)
+		receipt.append("items", {**receipt.items[0].as_dict(), "idx": 2, "basic_rate": 200})
+		receipt.submit()
+		self.recreate_ledger(receipt)
+		self.receive(item_code, 300, 4)
+
+		last_line = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertEqual((last_line.rate_after, last_line.rate_after_when_entered), (200, 150))
+
+	def recreate_ledger(self, voucher, **kwargs):
+		frappe.get_doc(
+			doctype="Repost Item Valuation",
+			based_on="Transaction",
+			voucher_type=voucher.doctype,
+			voucher_no=voucher.name,
+			recreate_stock_ledgers=1,
+			**kwargs,
+		).submit()
 
 	def test_batch_issue_goes_out_at_the_batch_rate(self):
 		item_code = self.make_item(
