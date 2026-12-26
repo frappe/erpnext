@@ -274,6 +274,21 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 					(returned.rate_when_entered, returned.rate_after_when_entered), rates_when_entered
 				)
 
+	def test_return_takes_out_at_most_the_stock_value_when_entered(self):
+		item_code = self.make_item("Moving Average")
+		self.receive(item_code, 100, 6, qty=10)
+		receipt = self.receive(item_code, 300, 5, qty=10)
+		make_stock_entry(item_code=item_code, source=WAREHOUSE, qty=15, posting_date=add_days(today(), -4))
+		purchase_return = make_return_doc("Purchase Receipt", receipt.name)
+		purchase_return.items[0].update({"qty": -4, "received_qty": -4})
+		purchase_return.submit()
+		receipt.items[0].db_set({"base_net_amount": 2500, "net_rate": 250})
+		self.recreate_ledger(receipt, recalculate_valuation_rate=1)
+
+		returned = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertEqual((returned.rate_when_entered, returned.rate_after_when_entered), (250, 0))
+
 	def test_issue_after_a_return_has_no_rate_when_entered(self):
 		item_code = self.make_item("FIFO")
 		self.receive(item_code, 100, 6, qty=2)
