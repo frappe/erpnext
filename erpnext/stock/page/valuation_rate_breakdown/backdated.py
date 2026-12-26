@@ -347,7 +347,7 @@ class MovingAverageBook:
 		if qty > 0:
 			self.receive(qty, rate)
 		elif return_rate:
-			self.return_at(qty, return_rate)
+			rate = self.return_at(qty, return_rate)
 		else:
 			self.qty += qty
 
@@ -363,13 +363,16 @@ class MovingAverageBook:
 		self.qty = new_qty
 
 	def return_at(self, qty, rate):
+		"""Rate of the value taken out, which is at most the stock value."""
+		old_value = self.qty * self.rate
 		new_qty = self.qty + qty
 		if new_qty > 0:
-			self.rate = (self.qty * self.rate + qty * rate) / new_qty
+			self.rate = max(old_value + qty * rate, 0) / new_qty
 		elif new_qty == 0 or self.qty >= 0:
 			self.rate = rate
 
 		self.qty = new_qty
+		return (old_value - new_qty * self.rate) / abs(qty)
 
 	def revalue(self, value_change):
 		if self.qty:
