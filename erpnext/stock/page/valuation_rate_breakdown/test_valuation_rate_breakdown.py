@@ -185,6 +185,24 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		self.assertEqual(issued.rate_when_entered, 150)
 		self.assertEqual([(d.voucher_no, d.kind) for d in issued.changed_by], [(second.name, "cancelled")])
 
+	def test_recreated_receipt_keeps_the_rate_when_the_issue_was_entered(self):
+		item_code = self.make_item("Moving Average")
+		receipt = self.receive(item_code, 100, 5)
+		issue = self.issue(item_code, 2)
+		receipt.items[0].db_set({"base_net_amount": 150, "net_rate": 150})
+		frappe.get_doc(
+			doctype="Repost Item Valuation",
+			based_on="Transaction",
+			voucher_type=receipt.doctype,
+			voucher_no=receipt.name,
+			recalculate_valuation_rate=1,
+			recreate_stock_ledgers=1,
+		).submit()
+
+		issued = get_valuation_steps(item_code, WAREHOUSE, upto=issue).entries[-1]
+
+		self.assertEqual((issued.rate, issued.rate_when_entered), (150, 100))
+
 	def test_batch_issue_goes_out_at_the_batch_rate(self):
 		item_code = self.make_item(
 			"FIFO", has_batch_no=1, create_new_batch=1, batch_number_series="VRB-BATCH-.###"
