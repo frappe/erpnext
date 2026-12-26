@@ -1233,6 +1233,79 @@ class TestInventoryDimension(ERPNextTestSuite):
 		self.assertEqual(get_stock_balance(item_code, warehouse), 8)
 		self.assertEqual(get_stock_balance(other_item, warehouse), 5)
 
+	def test_zero_count_with_a_dimension_is_refused(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		for valuation_method in ("Standard Cost", "FIFO", "Moving Average"):
+			item_code = make_item(properties={"valuation_method": valuation_method}).name
+			create_stock_reconciliation(
+				item_code=item_code, qty=8, rate=100, posting_date=add_days(nowdate(), -1)
+			)
+			reconciliation = create_stock_reconciliation(
+				item_code=item_code, qty=0, rate=120, do_not_save=True
+			)
+			reconciliation.items[0].store = create_store("Reconciliation Store")
+			self.assertRaisesRegex(frappe.ValidationError, "to count as 0", reconciliation.insert)
+
+	def test_value_without_stock_is_written_off_with_a_dimension(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		item_code = make_item().name
+		warehouse = "_Test Warehouse - _TC"
+		posting_date = add_days(nowdate(), -1)
+		receipt = make_stock_entry(
+			item_code=item_code, target=warehouse, qty=10, rate=100, posting_date=posting_date
+		)
+		make_stock_entry(item_code=item_code, source=warehouse, qty=10, posting_date=posting_date)
+		frappe.db.set_value(
+			"Stock Ledger Entry", {"voucher_no": receipt.name}, "stock_value_difference", 1500
+		)
+
+		reconciliation = create_stock_reconciliation(item_code=item_code, qty=0, rate=0, do_not_save=True)
+		reconciliation.items[0].update(
+			{"store": create_store("Reconciliation Store"), "allow_zero_valuation_rate": 1}
+		)
+		reconciliation.submit()
+		entry = get_voucher_sl_entries(reconciliation.name, ["actual_qty", "stock_value_difference"])[0]
+		self.assertEqual((entry.actual_qty, entry.stock_value_difference), (0, -500))
+
+	def test_standard_cost_zero_count_with_a_dimension_of_another_doctype(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+		from erpnext.stock.utils import get_stock_balance
+
+		item_code = make_item(properties={"valuation_method": "Standard Cost"}).name
+		create_stock_reconciliation(
+			item_code=item_code, qty=8, rate=100, posting_date=add_days(nowdate(), -1)
+		)
+		dimension = create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		# the rows of a Stock Reconciliation have a standard field with the same name
+		# set in the database only, so that the rollback keeps it out of other tests
+		dimension.db_set(
+			{
+				"apply_to_all_doctypes": 0,
+				"document_type": "Stock Entry Detail",
+				"source_fieldname": "item_group",
+			}
+		)
+		frappe.local.request_cache.clear()
+
+		create_stock_reconciliation(item_code=item_code, qty=0, rate=120)
+		self.assertEqual(get_stock_balance(item_code, "_Test Warehouse - _TC"), 0)
+
 	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,

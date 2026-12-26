@@ -118,6 +118,7 @@ class StockReconciliation(StockController):
 		self.set_total_qty_and_amount()
 		validate_putaway_capacity(self)
 		self.validate_inventory_dimension()
+		self.validate_zero_count_with_dimension()
 		self.validate_stock_with_inventory_dimension()
 		# validate() does not call super(), so the shared check runs here
 		self.validate_inventory_dimension_mandatory()
@@ -349,6 +350,28 @@ class StockReconciliation(StockController):
 							"Row #{0}: You cannot use the inventory dimension '{1}' in Stock Reconciliation to modify the quantity or valuation rate. Stock reconciliation with inventory dimensions is intended solely for performing opening entries."
 						).format(row.idx, bold(dimension.get("doctype")))
 					)
+
+	def validate_zero_count_with_dimension(self):
+		"""The entry would count the stock of the whole warehouse as 0, not that of the dimension."""
+		# another dimension can share its fieldname with a standard field of the row
+		dimensions = get_document_wise_inventory_dimensions("Stock Reconciliation Item")
+		for row in self.items:
+			# a row without a rate writes off the value left without stock
+			if row.qty or row.current_qty or not row.valuation_rate:
+				continue
+
+			if not any(row.get(d.source_fieldname) for d in dimensions):
+				continue
+
+			has_serial_or_batch = any(
+				frappe.get_cached_value("Item", row.item_code, ["has_serial_no", "has_batch_no"])
+			)
+			if not has_serial_or_batch:
+				frappe.throw(
+					_(
+						"Row #{0}: Item {1} has no stock with the selected inventory dimension to count as 0. Remove the row, or clear the dimension to count the stock without it."
+					).format(row.idx, bold(row.item_code))
+				)
 
 	def get_rows_with_hidden_stock(self, dimensions) -> set[int]:
 		"""Return the indexes of the rows whose dimensions have stock although their current qty is zero.
