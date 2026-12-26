@@ -327,8 +327,14 @@ class StockReconciliation(StockController):
 
 		return rows_with_new_stock
 
+	@staticmethod
+	def get_dimensions_of_rows() -> list[dict]:
+		"""Leave out the dimensions of other documents, a row can have a standard field with their name."""
+		names = {d.name for d in get_document_wise_inventory_dimensions("Stock Reconciliation Item")}
+		return [d for d in get_inventory_dimensions() if d.dimension_name in names]
+
 	def validate_inventory_dimension(self):
-		dimensions = get_inventory_dimensions()
+		dimensions = self.get_dimensions_of_rows()
 		rows_with_hidden_stock = self.get_rows_with_hidden_stock(dimensions)
 		for dimension in dimensions:
 			for row in self.items:
@@ -1014,7 +1020,7 @@ class StockReconciliation(StockController):
 
 			inventory_dimensions_dict = {}
 			if not item.batch_no and not item.serial_no:
-				for dimension in get_inventory_dimensions():
+				for dimension in self.get_dimensions_of_rows():
 					if item.get(dimension.get("fieldname")):
 						inventory_dimensions_dict[dimension.get("fieldname")] = item.get(
 							dimension.get("fieldname")

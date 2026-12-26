@@ -1186,6 +1186,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		reconciliation = create_stock_reconciliation(item_code=item_code, qty=9, rate=100, do_not_save=True)
 		reconciliation.items[0].store = "Reconciliation Store"
 		reconciliation.submit()
+		self.assertEqual(reconciliation.items[0].current_qty, 8)
 		self.assertEqual(get_stock_balance(item_code, "_Test Warehouse - _TC"), 9)
 
 	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
