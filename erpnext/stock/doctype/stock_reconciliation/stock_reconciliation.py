@@ -652,7 +652,7 @@ class StockReconciliation(StockController):
 		bundle, row.current_serial_and_batch_bundle = row.current_serial_and_batch_bundle, None
 		own_draft = {"name": bundle, "voucher_type": self.doctype, "voucher_no": self.name, "docstatus": 0}
 		if bundle and frappe.db.exists("Serial and Batch Bundle", own_draft):
-			frappe.delete_doc("Serial and Batch Bundle", bundle, ignore_permissions=True)
+			frappe.delete_doc("Serial and Batch Bundle", bundle, force=True, ignore_permissions=True)
 
 	def round_row_qty(self):
 		"""Leave a blank qty (the current qty) blank, and a negative one unrounded for validate_data to reject."""
