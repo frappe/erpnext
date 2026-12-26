@@ -988,8 +988,8 @@ class TestInventoryDimension(ERPNextTestSuite):
 		)
 		with patch.object(
 			type(reconciliation),
-			"get_balance_before_reconciliation",
-			lambda self, row, for_update=False: {"name": "New Entry"} if for_update else {},
+			"get_earlier_entries",
+			lambda self, row, for_update=False: [("New Entry", 5)] if for_update else [],
 		):
 			self.assertRaisesRegex(frappe.ValidationError, "in the meantime", reconciliation.submit)
 

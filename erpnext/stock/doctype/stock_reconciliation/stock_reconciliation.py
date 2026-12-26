@@ -1393,7 +1393,7 @@ class StockReconciliation(StockController):
 				)
 			)
 
-	def get_balance_before_reconciliation(self, row, for_update=False) -> dict:
+	def get_balance_before_reconciliation(self, row) -> dict:
 		from erpnext.stock.stock_ledger import get_previous_sle
 
 		return get_previous_sle(
@@ -1402,7 +1402,21 @@ class StockReconciliation(StockController):
 				"warehouse": row.warehouse,
 				"posting_date": self.posting_date,
 				"posting_time": self.posting_time,
+			}
+		)
+
+	def get_earlier_entries(self, row, for_update=False) -> list[tuple]:
+		"""All of them, because a back-dated entry may not be the last one."""
+		return frappe.db.get_values(
+			"Stock Ledger Entry",
+			{
+				"item_code": row.item_code,
+				"warehouse": row.warehouse,
+				"is_cancelled": 0,
+				"posting_datetime": ("<=", get_combine_datetime(self.posting_date, self.posting_time)),
 			},
+			["name", "qty_after_transaction"],
+			order_by="name",
 			for_update=for_update,
 		)
 
@@ -1560,9 +1574,7 @@ class StockReconciliation(StockController):
 			return
 
 		# a plain read sees the ledger as the validation did, a locking read sees it as it is now
-		validated = self.get_balance_before_reconciliation(row)
-		current = self.get_balance_before_reconciliation(row, for_update=True)
-		if any(validated.get(field) != current.get(field) for field in ("name", "qty_after_transaction")):
+		if self.get_earlier_entries(row) != self.get_earlier_entries(row, for_update=True):
 			frappe.throw(
 				_(
 					"Row #{0}: stock of Item {1} was posted in {2} in the meantime. Submit the Stock Reconciliation again."
