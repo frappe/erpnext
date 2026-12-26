@@ -11,7 +11,7 @@ from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_dimension_filter_condition,
 )
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
-from erpnext.accounts.report.general_ledger.general_ledger import execute
+from erpnext.accounts.report.general_ledger.general_ledger import execute, get_gl_entries
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -224,6 +224,31 @@ class TestGeneralLedger(ERPNextTestSuite):
 		self.assertEqual(labelled["'Opening'"]["debit"], 1000)
 		self.assertEqual(labelled["'Total'"]["debit"], 200)
 		self.assertEqual(labelled["'Closing (Opening + Total)'"]["debit"], 1200)
+
+	def test_opening_entries_are_summed_per_day(self):
+		from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
+
+		self.clear_old_entries()
+		account = "_Test Cash - _TC"
+		offset = "_Test Bank - _TC"
+		for amount, days in ((1000, -60), (500, -60), (-300, -45), (200, 0)):
+			make_journal_entry(account, offset, amount, posting_date=add_days(today(), days), submit=True)
+
+		filters = frappe._dict(
+			company=self.company,
+			from_date=add_days(today(), -30),
+			to_date=today(),
+			account=[account],
+			categorize_by="Categorize by Voucher (Consolidated)",
+		)
+		rows = {row.get("account"): row for row in execute(filters.copy())[1]}
+		self.assertEqual(rows["'Opening'"]["balance"], 1200)
+		self.assertEqual(rows["'Total'"]["debit"], 200)
+		self.assertEqual(rows["'Closing (Opening + Total)'"]["balance"], 1400)
+
+		# two opening days and one entry in the period
+		self.assertEqual(len(get_gl_entries(filters.copy(), [], sum_opening_entries=True)), 3)
+		self.assertEqual(len(get_gl_entries(filters.copy(), [])), 4)
 
 	def test_pl_account_opening_excludes_previous_fiscal_years(self):
 		from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry

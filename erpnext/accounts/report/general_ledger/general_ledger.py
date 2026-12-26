@@ -30,6 +30,8 @@ DEBIT_CREDIT_DICT = {
 	"credit_in_transaction_currency": None,
 }
 
+AMOUNT_FIELDS = ["debit", "credit", "debit_in_account_currency", "credit_in_account_currency"]
+
 
 def execute(filters=None):
 	if not filters:
@@ -156,7 +158,7 @@ def get_result(filters, account_details):
 	if filters.get("include_dimensions"):
 		accounting_dimensions = get_accounting_dimensions()
 
-	gl_entries = get_gl_entries(filters, accounting_dimensions)
+	gl_entries = get_gl_entries(filters, accounting_dimensions, sum_opening_entries=True)
 
 	data = get_data_with_opening_closing(filters, account_details, accounting_dimensions, gl_entries)
 
@@ -165,17 +167,9 @@ def get_result(filters, account_details):
 	return result
 
 
-def get_gl_entries(filters, accounting_dimensions):
+def get_gl_entries(filters, accounting_dimensions, sum_opening_entries=False):
+	"""`sum_opening_entries` returns daily totals per account for the entries before From Date."""
 	currency_map = get_currency(filters)
-	select_fields = """, debit, credit, debit_in_account_currency,
-		credit_in_account_currency """
-
-	if filters.get("show_remarks"):
-		if remarks_length := frappe.get_single_value("Accounts Settings", "general_ledger_remarks_length"):
-			# bare alias, not 'remarks' — Postgres treats a single-quoted alias as a string literal
-			select_fields += f",substr(remarks, 1, {remarks_length}) as remarks"
-		else:
-			select_fields += """,remarks"""
 
 	order_by_statement = "order by posting_date, account, creation"
 
@@ -192,27 +186,23 @@ def get_gl_entries(filters, accounting_dimensions):
 			"Company", filters.get("company"), "default_finance_book"
 		)
 
-	dimension_fields = ""
-	if accounting_dimensions:
-		dimension_fields = ", ".join(accounting_dimensions) + ","
+	fields = get_gl_entry_fields(filters, accounting_dimensions)
+	select_fields = ", ".join(f"{column} as {alias}" for alias, column in fields.items())
+	conditions = get_conditions(filters)
 
-	transaction_currency_fields = ""
-	if filters.get("add_values_in_transaction_currency"):
-		transaction_currency_fields = (
-			"debit_in_transaction_currency, credit_in_transaction_currency, transaction_currency,"
-		)
+	opening_query = ""
+	if sum_opening_entries and can_sum_opening_entries(filters, currency_map):
+		filters["from_date"] = getdate(filters["from_date"])
+		opening_query = f"{get_opening_entries_query(filters, fields, conditions)} union all"
+		conditions += " and posting_date >= %(from_date)s"
 
 	# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- filters use placeholders; fields come from config
 	gl_entries = frappe.db.sql(
 		f"""
-		select
-			name as gl_entry, posting_date, account, party_type, party,
-			voucher_type, voucher_subtype, voucher_no, {dimension_fields}
-			cost_center, project, {transaction_currency_fields}
-			against_voucher_type, against_voucher, account_currency,
-			against, is_opening, creation {select_fields}
+		{opening_query}
+		select {select_fields}
 		from `tabGL Entry`
-		where company=%(company)s {get_conditions(filters)}
+		where company=%(company)s {conditions}
 		{order_by_statement}
 	""",
 		filters,
@@ -226,6 +216,72 @@ def get_gl_entries(filters, accounting_dimensions):
 			gl_entry.party_name = party_name_map.get(gl_entry.party_type, {}).get(gl_entry.party)
 
 	return convert_gl_entries_currency(gl_entries, currency_map, filters)
+
+
+def get_gl_entry_fields(filters, accounting_dimensions):
+	"""Return the selected columns by alias."""
+	fields = [
+		"posting_date",
+		"account",
+		"party_type",
+		"party",
+		"voucher_type",
+		"voucher_subtype",
+		"voucher_no",
+	]
+	fields += accounting_dimensions
+	fields += ["cost_center", "project"]
+
+	if filters.get("add_values_in_transaction_currency"):
+		fields += ["debit_in_transaction_currency", "credit_in_transaction_currency", "transaction_currency"]
+
+	fields += [
+		"against_voucher_type",
+		"against_voucher",
+		"account_currency",
+		"against",
+		"is_opening",
+		"creation",
+	]
+	fields += AMOUNT_FIELDS
+
+	columns = {"gl_entry": "name"} | {field: field for field in fields}
+
+	if filters.get("show_remarks"):
+		remarks_length = frappe.get_single_value("Accounts Settings", "general_ledger_remarks_length")
+		columns["remarks"] = f"substr(remarks, 1, {remarks_length})" if remarks_length else "remarks"
+
+	return columns
+
+
+def can_sum_opening_entries(filters, currency_map):
+	"""Party and voucher views group by more than the account, so summing barely reduces their rows."""
+	# converting a sum can round differently from summing converted entries
+	is_converted = currency_map["presentation_currency"] != currency_map["company_currency"]
+
+	return (
+		has_opening_balance(filters)
+		and not is_converted
+		and get_group_by_fields(filters.get("categorize_by")) == ("account",)
+	)
+
+
+def get_opening_entries_query(filters, fields, conditions):
+	# posting_date stays in the group for the fiscal year cutoff of P&L accounts
+	group_by = ["account", "account_currency", "posting_date"]
+
+	columns = dict.fromkeys(fields, "null")
+	columns |= {field: field for field in group_by}
+	columns |= {field: f"sum({field})" for field in AMOUNT_FIELDS}
+	columns["creation"] = "min(creation)"
+	select_fields = ", ".join(f"{column} as {alias}" for alias, column in columns.items())
+
+	return f"""
+		select {select_fields}
+		from `tabGL Entry`
+		where company=%(company)s {conditions} and posting_date < %(from_date)s
+		group by {", ".join(group_by)}
+	"""
 
 
 def convert_gl_entries_currency(gl_entries, currency_map, filters):
@@ -301,19 +357,7 @@ def get_conditions(filters):
 	if filters.get("party"):
 		conditions.append("party in %(party)s")
 
-	if filters.get("disable_opening_balance_calculation"):
-		if not ignore_is_opening:
-			conditions.append("(posting_date >=%(from_date)s or is_opening = 'Yes')")
-		else:
-			conditions.append("posting_date >=%(from_date)s")
-
-	# opening balance calculation is done only if filtered on account/party
-	# so from_date filter is not applied
-	elif not (
-		filters.get("account")
-		or filters.get("party")
-		or filters.get("categorize_by") in ["Categorize by Account", "Categorize by Party"]
-	):
+	if not has_opening_balance(filters):
 		if not ignore_is_opening:
 			conditions.append("(posting_date >=%(from_date)s or is_opening = 'Yes')")
 		else:
@@ -365,6 +409,15 @@ def get_conditions(filters):
 					)
 
 	return "and {}".format(" and ".join(conditions)) if conditions else ""
+
+
+def has_opening_balance(filters):
+	"""Opening balance is calculated only if filtered on or categorized by account/party."""
+	return not filters.get("disable_opening_balance_calculation") and (
+		filters.get("account")
+		or filters.get("party")
+		or filters.get("categorize_by") in ["Categorize by Account", "Categorize by Party"]
+	)
 
 
 def append_named_dimension_condition(conditions, filters, fieldname, dimension_doctype):
