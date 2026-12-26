@@ -1614,7 +1614,9 @@ class StockReconciliation(StockController):
 	@staticmethod
 	def validate_dimensions_of_entry(row, data, dimensions):
 		"""The row was validated with all its dimensions, so the entry must have them too."""
-		missing = [_(d.name) for d in dimensions if not data.get(d.target_fieldname)]
+		# dimensions can share a field, and one of them in the entry is enough to add the qty
+		reached = {d.source_fieldname for d in dimensions if data.get(d.target_fieldname)}
+		missing = [_(d.name) for d in dimensions if d.source_fieldname not in reached]
 		if missing:
 			frappe.throw(
 				_(
