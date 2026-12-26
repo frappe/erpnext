@@ -215,6 +215,19 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 
 		self.assertEqual((last_line.rate_after, last_line.rate_after_when_entered), (200, 150))
 
+	def test_recreated_issue_keeps_its_rate_when_entered(self):
+		item_code = self.make_item("Moving Average")
+		self.receive(item_code, 100, 5, qty=2)
+		issue = make_stock_entry(
+			item_code=item_code, source=WAREHOUSE, qty=1, posting_date=add_days(today(), -2)
+		)
+		self.receive(item_code, 200, 4, qty=2)
+		self.recreate_ledger(issue)
+
+		issued = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertEqual((issued.rate, issued.rate_when_entered), (150, 100))
+
 	def recreate_ledger(self, voucher, **kwargs):
 		frappe.get_doc(
 			doctype="Repost Item Valuation",
