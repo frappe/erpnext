@@ -352,7 +352,7 @@ class StockReconciliation(StockController):
 					)
 
 	def validate_zero_count_with_dimension(self):
-		"""The entry of a Standard Cost item without a qty would set the stock of the warehouse to 0."""
+		"""The entry would count the stock of the whole warehouse as 0, not that of the dimension."""
 		# another dimension can share its fieldname with a standard field of the row
 		dimensions = get_document_wise_inventory_dimensions("Stock Reconciliation Item")
 		for row in self.items:
@@ -362,7 +362,7 @@ class StockReconciliation(StockController):
 			has_serial_or_batch = any(
 				frappe.get_cached_value("Item", row.item_code, ["has_serial_no", "has_batch_no"])
 			)
-			if not has_serial_or_batch and is_standard_cost_item(row.item_code, self.company):
+			if not has_serial_or_batch:
 				frappe.throw(
 					_(
 						"Row #{0}: Item {1} has no stock with the selected inventory dimension to count as 0. Remove the row, or clear the dimension to count the stock without it."
