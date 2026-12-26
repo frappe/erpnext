@@ -249,7 +249,7 @@ def history_query(sle, item_code, warehouse, start, upto):
 
 
 def get_return_rate(entry, row, history):
-	if not (entry.is_return and entry.qty < 0 and entry.original_rate):
+	if not (entry.is_return and entry.qty < 0):
 		return None
 
 	# a recreated receipt had another rate when the return was entered
@@ -262,7 +262,7 @@ def get_return_rate(entry, row, history):
 		and existed_when_entered(source, row.creation)
 	]
 	if not received:
-		return flt(entry.original_rate)
+		return entry.original_rate
 
 	value = sum(source.actual_qty * source.incoming_rate for source in received)
 	return value / sum(source.actual_qty for source in received)
@@ -375,7 +375,7 @@ class QueueBook:
 			self.queue.add_stock(qty, rate)
 		else:
 			used = self.queue.remove_stock(
-				abs(qty), outgoing_rate=return_rate or 0.0, is_return_purchase_entry=bool(return_rate)
+				abs(qty), outgoing_rate=return_rate or 0.0, is_return_purchase_entry=return_rate is not None
 			)
 			rate = sum(flt(lot_qty) * flt(lot_rate) for lot_qty, lot_rate in used) / abs(qty)
 
