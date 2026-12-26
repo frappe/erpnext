@@ -356,7 +356,11 @@ class StockReconciliation(StockController):
 		# another dimension can share its fieldname with a standard field of the row
 		dimensions = get_document_wise_inventory_dimensions("Stock Reconciliation Item")
 		for row in self.items:
-			if row.qty or row.current_qty or not any(row.get(d.source_fieldname) for d in dimensions):
+			# a row without a rate writes off the value left without stock
+			if row.qty or row.current_qty or not row.valuation_rate:
+				continue
+
+			if not any(row.get(d.source_fieldname) for d in dimensions):
 				continue
 
 			has_serial_or_batch = any(
