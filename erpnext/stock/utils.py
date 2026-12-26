@@ -759,6 +759,8 @@ def get_incoming_outgoing_rate_for_cancel(item_code, voucher_type, voucher_no, v
 			& (sle.item_code == item_code)
 			& (sle.voucher_detail_no == voucher_detail_no)
 		)
+		# a recreated entry keeps an older creation, so the last cancelled one is the last modified
+		.orderby(sle.modified, order=frappe.qb.desc)
 		.orderby(sle.creation, order=frappe.qb.desc)
 		.limit(1)
 		.run()
