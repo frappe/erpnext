@@ -196,6 +196,9 @@ def _get_stock_balance(
 		)
 		# the entry holds the balance of the whole warehouse
 		last_entry.qty_after_transaction = get_qty_of_dimensions(last_entry, inventory_dimensions_dict)
+		if not last_entry.qty_after_transaction:
+			# its last rate is old, so treat empty dimensions like ones that were never used
+			last_entry = None
 
 	if with_valuation_rate:
 		if with_serial_no:
