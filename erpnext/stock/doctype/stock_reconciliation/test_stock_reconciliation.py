@@ -3416,6 +3416,15 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(get_batch_qty(batch_no, warehouse, row.item_code), 10)
 		self.assertEqual(get_batch_qty(other_batch, warehouse, row.item_code), 8)
 
+	def test_draft_row_changed_to_an_item_without_batches(self):
+		reconciliation, _batch_no = self.make_draft_count_of_a_received_batch("_Test Warehouse - _TC")
+		row = reconciliation.items[0]
+		row.update({"item_code": "_Test Item", "qty": 37, "serial_and_batch_bundle": None})
+
+		reconciliation.submit()
+		self.assertFalse(row.current_serial_and_batch_bundle)
+		self.assertEqual(get_stock_balance("_Test Item", row.warehouse), 37)
+
 	def test_get_items_reads_batch_balance_at_the_posting_time(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 
