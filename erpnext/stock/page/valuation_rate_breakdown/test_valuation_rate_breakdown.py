@@ -280,6 +280,19 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		self.assertEqual(returned.original_rate, 100)
 		self.assertEqual((returned.rate_when_entered, returned.rate_after_when_entered), (100, 200))
 
+	def test_return_without_serial_no_wise_valuation_is_replayed_from_the_oldest_lot(self):
+		item_code = self.make_item(
+			"FIFO", has_serial_no=1, serial_no_series="VRB-SERIAL-.###", use_serial_no_wise_valuation=0
+		)
+		self.receive(item_code, 100, 6)
+		receipt = self.receive(item_code, 150, 4)
+		make_return_doc("Purchase Receipt", receipt.name).submit()
+		self.receive(item_code, 300, 5)
+
+		returned = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertEqual((returned.rate_when_entered, returned.rate_after_when_entered), (100, 150))
+
 	def recreate_ledger(self, voucher, **kwargs):
 		frappe.get_doc(
 			doctype="Repost Item Valuation",
