@@ -21,6 +21,10 @@ from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 )
 from erpnext.stock.doctype.item.test_item import create_item, make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+	get_batch_from_bundle,
+	get_serial_nos_from_bundle,
+)
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry import (
 	InventoryDimensionNegativeStockError,
@@ -486,6 +490,237 @@ class TestInventoryDimension(ERPNextTestSuite):
 				"is mandatory for the Inventory Dimension",
 				purchase_receipt.validate_inventory_dimension_mandatory,
 			)
+
+	def test_reconciliation_of_stock_with_a_dimension_is_refused(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		store = create_store("Reconciliation Store")
+		item_code = make_item().name
+		warehouse = "_Test Warehouse - _TC"
+		receipt = make_stock_entry(
+			item_code=item_code, target=warehouse, qty=10, rate=100, do_not_submit=True
+		)
+		receipt.items[0].to_store = store
+		receipt.submit()
+
+		reconcile = partial(create_stock_reconciliation, item_code=item_code, warehouse=warehouse)
+		# a new qty, then only a new rate
+		for row in ({"qty": 12, "rate": 100}, {"qty": 10, "rate": 120}):
+			self.assertRaisesRegex(
+				frappe.ValidationError, "have stock with the inventory dimension", reconcile, **row
+			)
+
+		issue = make_stock_entry(item_code=item_code, source=warehouse, qty=10, do_not_submit=True)
+		issue.items[0].store = store
+		issue.submit()
+		make_stock_entry(item_code=item_code, target=warehouse, qty=5, rate=100)
+
+		# the stock left has no dimension
+		reconciliation = reconcile(qty=8, rate=100)
+		self.assertEqual(
+			get_voucher_sl_entries(reconciliation.name, ["qty_after_transaction"])[0].qty_after_transaction, 8
+		)
+
+	def test_reconciliation_at_zero_total_checks_stock_with_a_dimension(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		store = create_store("Reconciliation Store")
+		item_code = make_item().name
+		warehouse = "_Test Warehouse - _TC"
+		receipt = make_stock_entry(
+			item_code=item_code, target=warehouse, qty=10, rate=100, do_not_submit=True
+		)
+		receipt.items[0].to_store = store
+		receipt.submit()
+		# without the store, so the store keeps its 10
+		make_stock_entry(item_code=item_code, source=warehouse, qty=10)
+
+		reconciliation = create_stock_reconciliation(
+			item_code=item_code, warehouse=warehouse, qty=2, rate=100, do_not_save=True
+		)
+		self.assertRaisesRegex(
+			frappe.ValidationError, "have stock with the inventory dimension", reconciliation.insert
+		)
+
+		# an entry with a dimension adds to it
+		reconciliation.items[0].store = create_store("Other Reconciliation Store")
+		reconciliation.insert()
+
+	def test_reconciliation_checks_the_dimension_of_the_counted_batch(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		store = create_store("Reconciliation Store")
+		warehouse = "_Test Warehouse - _TC"
+		item_code = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "RCB-.#####"}
+		).name
+		batches = []
+		for to_store in (store, None):
+			receipt = make_stock_entry(
+				item_code=item_code, target=warehouse, qty=10, rate=100, do_not_submit=True
+			)
+			receipt.items[0].to_store = to_store
+			receipt.submit()
+			receipt.reload()
+			batches.append(get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle))
+
+		batch_in_store, other_batch = batches
+		reconcile = partial(
+			create_stock_reconciliation,
+			item_code=item_code,
+			warehouse=warehouse,
+			rate=100,
+			reconcile_all_serial_batch=0,
+		)
+		# the batch in the row, then in a bundle
+		for use_serial_batch_fields, qty in ((1, 8), (0, 6)):
+			count = partial(reconcile, qty=qty, use_serial_batch_fields=use_serial_batch_fields)
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"have stock with the inventory dimension",
+				count,
+				batch_no=batch_in_store,
+			)
+
+			reconciliation = count(batch_no=other_batch)
+			entries = get_voucher_sl_entries(reconciliation.name, ["store", "qty_after_transaction"])
+			self.assertFalse(any(entry.store for entry in entries))
+			self.assertEqual(entries[-1].qty_after_transaction, 10 + qty)
+
+		# all batches are counted, whatever batch the row still names
+		reconciliation = reconcile(qty=0, reconcile_all_serial_batch=1, do_not_save=True)
+		reconciliation.items[0].batch_no = other_batch
+		self.assertRaisesRegex(
+			frappe.ValidationError, "have stock with the inventory dimension", reconciliation.insert
+		)
+
+	def test_reconciliation_counts_serial_no_without_the_dimension_of_another(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		warehouse = "_Test Warehouse - _TC"
+		item_code = make_item(properties={"has_serial_no": 1, "serial_no_series": "RCS-.#####"}).name
+		for to_store in (create_store("Reconciliation Store"), None):
+			receipt = make_stock_entry(
+				item_code=item_code, target=warehouse, qty=1, rate=100, do_not_submit=True
+			)
+			receipt.items[0].to_store = to_store
+			receipt.submit()
+			receipt.reload()
+
+		serial_nos = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		reconciliation = create_stock_reconciliation(
+			item_code=item_code,
+			warehouse=warehouse,
+			qty=1,
+			rate=120,
+			serial_no=serial_nos,
+			reconcile_all_serial_batch=0,
+		)
+		entries = get_voucher_sl_entries(reconciliation.name, ["store", "actual_qty"])
+		self.assertEqual(
+			[(entry.store or None, entry.actual_qty) for entry in entries], [(None, -1), (None, 1)]
+		)
+
+	def test_reconciliation_takes_the_dimension_from_parent_only_for_a_batch(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		dimension = create_inventory_dimension(
+			reference_document="Cost Center", dimension_name="Reco Cost Center", apply_to_all_doctypes=1
+		)
+		batch_item = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "RCC-.#####"}
+		).name
+		cost_center = "_Test Cost Center - _TC"
+		item_code = make_item().name
+		make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=5, rate=100)
+		receipt = make_stock_entry(
+			item_code=batch_item, target="_Test Warehouse - _TC", qty=5, rate=100, do_not_submit=True
+		)
+		receipt.items[0].to_reco_cost_center = cost_center
+		receipt.submit()
+		receipt.reload()
+		batch_row = {
+			"item_code": batch_item,
+			"batch_no": get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle),
+			"use_serial_batch_fields": 1,
+		}
+
+		# set in the database only, so that the rollback keeps it out of other tests
+		dimension.db_set("fetch_from_parent", "Cost Center")
+		frappe.local.request_cache.clear()
+		for row, expected in (({"item_code": item_code}, None), (batch_row, cost_center)):
+			reconciliation = create_stock_reconciliation(qty=8, rate=100, cost_center=cost_center, **row)
+			entries = get_voucher_sl_entries(
+				reconciliation.name, ["reco_cost_center", "qty_after_transaction"]
+			)
+			self.assertEqual({entry.reco_cost_center or None for entry in entries}, {expected})
+			self.assertEqual(entries[-1].qty_after_transaction, 8)
+
+	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		dimension = create_inventory_dimension(
+			reference_document="Cost Center", dimension_name="Reco Cost Center", apply_to_all_doctypes=1
+		)
+		item_code = make_item().name
+		make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=5, rate=100)
+
+		# set in the database only, so that the rollback keeps it out of other tests
+		dimension.db_set("fetch_from_parent", "Cost Center")
+		frappe.local.request_cache.clear()
+		reconciliation = create_stock_reconciliation(
+			item_code=item_code, qty=8, rate=100, cost_center="_Test Cost Center - _TC"
+		)
+		# as the repost leaves it once the receipt is cancelled
+		reconciliation.items[0].db_set("current_qty", 0)
+
+		frappe.get_doc(
+			{
+				"doctype": "Repost Item Valuation",
+				"based_on": "Transaction",
+				"voucher_type": reconciliation.doctype,
+				"voucher_no": reconciliation.name,
+				"recreate_stock_ledgers": 1,
+			}
+		).recreate_stock_ledger_entries()
+
+		entry = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": reconciliation.name, "is_cancelled": 0},
+			["reco_cost_center", "qty_after_transaction"],
+			as_dict=True,
+		)
+		self.assertFalse(entry.reco_cost_center)
+		self.assertEqual(entry.qty_after_transaction, 8)
+
+		reconciliation.reload()
+		reconciliation.cancel()
+		entries = get_voucher_sl_entries(reconciliation.name, ["reco_cost_center"])
+		self.assertFalse(any(entry.reco_cost_center for entry in entries))
 
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
@@ -1530,6 +1765,13 @@ def create_inventory_dimension(**args):
 		doc.insert(ignore_permissions=True)
 
 	return doc
+
+
+def create_store(store_name):
+	if not frappe.db.exists("Store", store_name):
+		frappe.get_doc({"doctype": "Store", "store_name": store_name}).insert(ignore_permissions=True)
+
+	return store_name
 
 
 def patch_mandatory_store_dimension():
