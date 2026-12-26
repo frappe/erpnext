@@ -191,8 +191,11 @@ def _get_stock_balance(
 
 	last_entry = get_previous_sle(args, extra_cond=extra_cond)
 	if last_entry and inventory_dimensions_dict:
+		last_entry = frappe.get_doc(
+			{**last_entry, "doctype": "Stock Ledger Entry", "posting_datetime": args["posting_datetime"]}
+		)
 		# the entry holds the balance of the whole warehouse
-		last_entry.qty_after_transaction = get_qty_of_dimensions(args, inventory_dimensions_dict)
+		last_entry.qty_after_transaction = get_qty_of_dimensions(last_entry, inventory_dimensions_dict)
 
 	if with_valuation_rate:
 		if with_serial_no:
@@ -210,9 +213,7 @@ def _get_stock_balance(
 
 			available = [d.serial_no for d in serial_no_details]
 			if available and last_entry and inventory_dimensions_dict:
-				# compare with the values of the ledger, as the database can match another spelling
-				dimensions = {field: last_entry[field] for field in inventory_dimensions_dict}
-				available = get_serial_nos_of_dimensions(args, available, dimensions)
+				available = get_serial_nos_of_dimensions(last_entry, available, inventory_dimensions_dict)
 
 			serial_nos = "\n".join(SerialBatchIdentity("Serial No").get_numbers(item_code, available))
 
@@ -227,37 +228,23 @@ def _get_stock_balance(
 		return last_entry.qty_after_transaction if last_entry else 0.0
 
 
-def get_qty_of_dimensions(args: dict, dimensions: dict) -> float:
+def get_qty_of_dimensions(entry, fieldnames) -> float:
 	sle = frappe.qb.DocType("Stock Ledger Entry")
-	query = (
-		frappe.qb.from_(sle)
+	dimensions = {fieldname: {"value": entry.get(fieldname)} for fieldname in fieldnames}
+	qty = (
+		entry.get_dimension_sle_query(sle, dimensions)
 		.select(Sum(sle.actual_qty))
-		.where(
-			(sle.item_code == args["item_code"])
-			& (sle.is_cancelled == 0)
-			& (sle.posting_datetime <= args["posting_datetime"])
-		)
+		.where(sle.posting_datetime <= entry.posting_datetime)
+		.run()[0][0]
 	)
-	if args["warehouse"]:
-		query = query.where(sle.warehouse == args["warehouse"])
-
-	for fieldname, value in dimensions.items():
-		query = query.where(sle[fieldname] == value)
-
-	precision = frappe.get_precision("Stock Ledger Entry", "qty_after_transaction")
-	return flt(query.run()[0][0], precision)
+	return flt(qty, entry.precision("qty_after_transaction"))
 
 
-def get_serial_nos_of_dimensions(args: dict, serial_nos: list[str], dimensions: dict) -> list[str]:
-	entry = frappe.get_doc(
-		{
-			"doctype": "Stock Ledger Entry",
-			"item_code": args["item_code"],
-			"posting_datetime": args["posting_datetime"],
-		}
-	)
+def get_serial_nos_of_dimensions(entry, serial_nos: list[str], fieldnames) -> list[str]:
+	# compare with the values of the ledger, as the database can match another spelling
+	dimensions = {fieldname: entry.get(fieldname) for fieldname in fieldnames}
 	last_inward = entry.get_last_inward_dimensions(
-		serial_nos, [frappe._dict(fieldname=fieldname) for fieldname in dimensions]
+		serial_nos, [frappe._dict(fieldname=fieldname) for fieldname in fieldnames]
 	)
 	return [name for name in serial_nos if dimensions.items() <= last_inward.get(name, {}).items()]
 
