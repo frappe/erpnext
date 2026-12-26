@@ -3363,6 +3363,59 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 		self.assertEqual(sr.difference_amount, -500)
 
+	def make_draft_count_of_a_received_batch(self, warehouse):
+		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
+
+		item_code = self._make_batch_item("_Test Reco Draft Batches", "TRDB-.###")
+		receipt = make_stock_entry(
+			item_code=item_code, target=warehouse, qty=10, rate=100, posting_date=add_days(nowdate(), -3)
+		)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		reconciliation = create_stock_reconciliation(
+			item_code=item_code,
+			warehouse=warehouse,
+			batch_no=batch_no,
+			qty=8,
+			rate=100,
+			reconcile_all_serial_batch=0,
+			do_not_submit=True,
+		)
+		return reconciliation, batch_no
+
+	def test_draft_counts_the_batch_stock_at_submit(self):
+		from erpnext.stock.doctype.batch.batch import get_batch_qty
+		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
+
+		warehouse = "_Test Warehouse - _TC"
+		reconciliation, batch_no = self.make_draft_count_of_a_received_batch(warehouse)
+		item_code = reconciliation.items[0].item_code
+		make_stock_entry(
+			item_code=item_code,
+			target=warehouse,
+			qty=5,
+			rate=100,
+			batch_no=batch_no,
+			use_serial_batch_fields=1,
+			posting_date=add_days(nowdate(), -2),
+		)
+
+		reconciliation.submit()
+		self.assertEqual(reconciliation.items[0].current_qty, 15)
+		self.assertEqual(get_batch_qty(batch_no, warehouse, item_code), 8)
+
+	def test_draft_row_switched_from_a_bundle_to_another_batch(self):
+		from erpnext.stock.doctype.batch.batch import get_batch_qty
+
+		warehouse = "_Test Warehouse - _TC"
+		_other_reconciliation, other_batch = self.make_draft_count_of_a_received_batch(warehouse)
+		reconciliation, batch_no = self.make_draft_count_of_a_received_batch(warehouse)
+		row = reconciliation.items[0]
+		row.update({"use_serial_batch_fields": 1, "serial_and_batch_bundle": None, "batch_no": other_batch})
+
+		reconciliation.submit()
+		self.assertEqual(get_batch_qty(batch_no, warehouse, row.item_code), 10)
+		self.assertEqual(get_batch_qty(other_batch, warehouse, row.item_code), 8)
+
 	def test_get_items_reads_batch_balance_at_the_posting_time(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 
