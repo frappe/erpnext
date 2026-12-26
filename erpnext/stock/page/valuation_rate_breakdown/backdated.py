@@ -43,19 +43,14 @@ def get_recreated_on(rows, item_code, warehouse):
 	recreated = (
 		frappe.qb.from_(replaced)
 		.inner_join(sle)
-		.on(
-			(sle.voucher_no == replaced.voucher_no)
-			& (sle.voucher_type == replaced.voucher_type)
-			& (sle.voucher_detail_no == replaced.voucher_detail_no)
-			& (sle.item_code == replaced.item_code)
-			& (sle.warehouse == replaced.warehouse)
-		)
+		# the whole voucher, as a row that was missing takes the creation of another one
+		.on((sle.voucher_no == replaced.voucher_no) & (sle.voucher_type == replaced.voucher_type))
 		.select(sle.name, Max(replaced.modified))
 		.where(
-			(replaced.item_code == item_code)
-			& (replaced.warehouse == warehouse)
+			(sle.item_code == item_code)
+			& (sle.warehouse == warehouse)
+			& (sle.posting_datetime <= max(row.posting_datetime for row in rows))
 			& (replaced.is_cancelled == 1)
-			& (replaced.posting_datetime <= max(row.posting_datetime for row in rows))
 			& (replaced.modified > min(row.creation for row in rows))
 			# leaves out the entries that reverse the replaced one
 			& (replaced.creation <= sle.creation)
@@ -238,8 +233,6 @@ def get_history(item_code, warehouse, start, upto, valuation_method):
 		.select(sle.qty_after_transaction, sle.valuation_rate, sle.stock_value, sle.is_adjustment_entry)
 		.orderby(sle.posting_datetime)
 		.orderby(sle.creation)
-		# the entry that existed first, if a recreated one has its creation
-		.orderby(sle.is_cancelled, order=Order.desc)
 	)
 	if valuation_method in QUEUE_CLASSES:
 		query = query.select(sle.stock_queue)
