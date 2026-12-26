@@ -376,6 +376,7 @@ class StockReconciliation(StockController):
 			if not item.item_code:
 				continue
 
+			self.delete_current_bundle(item)
 			item_details = frappe.get_cached_value(
 				"Item", item.item_code, ["has_serial_no", "has_batch_no"], as_dict=1
 			)
@@ -453,24 +454,17 @@ class StockReconciliation(StockController):
 			if not save and item.use_serial_batch_fields:
 				continue
 
-			if not item.current_serial_and_batch_bundle:
-				serial_and_batch_bundle = frappe.get_doc(
-					{
-						"doctype": "Serial and Batch Bundle",
-						"company": self.company,
-						"item_code": item.item_code,
-						"warehouse": item.warehouse,
-						"posting_datetime": get_combine_datetime(self.posting_date, self.posting_time),
-						"voucher_type": self.doctype,
-						"type_of_transaction": "Outward",
-					}
-				)
-			else:
-				serial_and_batch_bundle = frappe.get_doc(
-					"Serial and Batch Bundle", item.current_serial_and_batch_bundle
-				)
-
-				serial_and_batch_bundle.set("entries", [])
+			serial_and_batch_bundle = frappe.get_doc(
+				{
+					"doctype": "Serial and Batch Bundle",
+					"company": self.company,
+					"item_code": item.item_code,
+					"warehouse": item.warehouse,
+					"posting_datetime": get_combine_datetime(self.posting_date, self.posting_time),
+					"voucher_type": self.doctype,
+					"type_of_transaction": "Outward",
+				}
+			)
 
 			if item_details.has_serial_no:
 				serial_nos_details = get_available_serial_nos(
@@ -527,7 +521,7 @@ class StockReconciliation(StockController):
 
 				continue
 
-			serial_and_batch_bundle.save()
+			serial_and_batch_bundle.save(ignore_permissions=True)
 			item.current_serial_and_batch_bundle = serial_and_batch_bundle.name
 			item.current_qty = abs(serial_and_batch_bundle.total_qty)
 			item.current_valuation_rate = abs(serial_and_batch_bundle.avg_rate)
@@ -578,14 +572,6 @@ class StockReconciliation(StockController):
 	def get_bundle_for_specific_serial_batch(self, row) -> str:
 		from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 
-		if row.current_serial_and_batch_bundle and not self.has_change_in_serial_batch(row):
-			return frappe._dict(
-				{
-					"name": row.current_serial_and_batch_bundle,
-					"avg_rate": row.current_valuation_rate,
-				}
-			)
-
 		cls_obj = SerialBatchCreation(
 			{
 				"type_of_transaction": "Outward",
@@ -633,7 +619,7 @@ class StockReconciliation(StockController):
 
 		if total_current_qty:
 			reco_obj.set("entries", entries_in_stock)
-			reco_obj.save()
+			reco_obj.save(ignore_permissions=True)
 
 			row.current_qty = total_current_qty
 
@@ -661,29 +647,12 @@ class StockReconciliation(StockController):
 
 		return set(in_stock)
 
-	def has_change_in_serial_batch(self, row) -> bool:
-		bundles = {row.serial_and_batch_bundle: [], row.current_serial_and_batch_bundle: []}
-
-		data = frappe.get_all(
-			"Serial and Batch Entry",
-			fields=["serial_no", "batch_no", "parent"],
-			filters={"parent": ("in", [row.serial_and_batch_bundle, row.current_serial_and_batch_bundle])},
-			order_by="idx",
-		)
-
-		for d in data:
-			bundles[d.parent].append(d.serial_no or d.batch_no)
-
-		diff = set(bundles[row.serial_and_batch_bundle]) - set(bundles[row.current_serial_and_batch_bundle])
-
-		if diff:
-			bundle = row.current_serial_and_batch_bundle
-			row.current_serial_and_batch_bundle = None
-			frappe.delete_doc("Serial and Batch Bundle", bundle)
-
-			return True
-
-		return False
+	def delete_current_bundle(self, row) -> None:
+		"""Drop the bundle of an earlier save, as the stock or the row can have changed since."""
+		bundle, row.current_serial_and_batch_bundle = row.current_serial_and_batch_bundle, None
+		own_draft = {"name": bundle, "voucher_type": self.doctype, "voucher_no": self.name, "docstatus": 0}
+		if bundle and frappe.db.exists("Serial and Batch Bundle", own_draft):
+			frappe.delete_doc("Serial and Batch Bundle", bundle, force=True, ignore_permissions=True)
 
 	def round_row_qty(self):
 		"""Leave a blank qty (the current qty) blank, and a negative one unrounded for validate_data to reject."""
