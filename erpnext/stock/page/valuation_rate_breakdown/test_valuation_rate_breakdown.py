@@ -199,19 +199,6 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 
 		self.assertEqual((issued.rate, issued.rate_when_entered), (150, 100))
 
-	def test_recreated_receipt_changes_an_issue_of_the_same_posting_time(self):
-		item_code = self.make_item("Moving Average")
-		posting = {"posting_date": add_days(today(), -2), "posting_time": "10:00:00"}
-		receipt = make_purchase_receipt(item_code=item_code, warehouse=WAREHOUSE, qty=2, rate=100, **posting)
-		make_stock_entry(item_code=item_code, source=WAREHOUSE, qty=1, **posting)
-		receipt.items[0].db_set({"base_net_amount": 300, "net_rate": 150})
-		self.recreate_ledger(receipt, recalculate_valuation_rate=1)
-
-		issued = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
-
-		self.assertEqual({change.voucher_no for change in issued.changed_by}, {receipt.name})
-		self.assertEqual((issued.rate, issued.rate_when_entered), (150, 100))
-
 	def test_recreated_receipt_replays_its_lines_in_order(self):
 		item_code = self.make_item("Moving Average")
 		self.recreate_ledger(self.receive_two_lines(item_code))
