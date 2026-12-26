@@ -451,6 +451,7 @@ class StockReconciliation(StockController):
 				continue
 
 			if not save and item.use_serial_batch_fields:
+				self.delete_current_bundle(item)
 				continue
 
 			if not item.current_serial_and_batch_bundle:
@@ -525,6 +526,7 @@ class StockReconciliation(StockController):
 				if voucher_detail_no:
 					return
 
+				self.delete_current_bundle(item)
 				continue
 
 			serial_and_batch_bundle.save()
@@ -578,14 +580,7 @@ class StockReconciliation(StockController):
 	def get_bundle_for_specific_serial_batch(self, row) -> str:
 		from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 
-		if row.current_serial_and_batch_bundle and not self.has_change_in_serial_batch(row):
-			return frappe._dict(
-				{
-					"name": row.current_serial_and_batch_bundle,
-					"avg_rate": row.current_valuation_rate,
-				}
-			)
-
+		self.delete_current_bundle(row)
 		cls_obj = SerialBatchCreation(
 			{
 				"type_of_transaction": "Outward",
@@ -661,29 +656,11 @@ class StockReconciliation(StockController):
 
 		return set(in_stock)
 
-	def has_change_in_serial_batch(self, row) -> bool:
-		bundles = {row.serial_and_batch_bundle: [], row.current_serial_and_batch_bundle: []}
-
-		data = frappe.get_all(
-			"Serial and Batch Entry",
-			fields=["serial_no", "batch_no", "parent"],
-			filters={"parent": ("in", [row.serial_and_batch_bundle, row.current_serial_and_batch_bundle])},
-			order_by="idx",
-		)
-
-		for d in data:
-			bundles[d.parent].append(d.serial_no or d.batch_no)
-
-		diff = set(bundles[row.serial_and_batch_bundle]) - set(bundles[row.current_serial_and_batch_bundle])
-
-		if diff:
-			bundle = row.current_serial_and_batch_bundle
+	def delete_current_bundle(self, row) -> None:
+		"""Drop the bundle of an earlier save, as the stock or the row can have changed since."""
+		if bundle := row.current_serial_and_batch_bundle:
 			row.current_serial_and_batch_bundle = None
 			frappe.delete_doc("Serial and Batch Bundle", bundle)
-
-			return True
-
-		return False
 
 	def round_row_qty(self):
 		"""Leave a blank qty (the current qty) blank, and a negative one unrounded for validate_data to reject."""
