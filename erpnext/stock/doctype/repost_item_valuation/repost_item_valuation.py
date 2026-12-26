@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import json
+from datetime import timedelta
 
 import frappe
 from frappe import _
@@ -597,6 +598,7 @@ class RepostItemValuation(Document):
 		"""Recreate Stock Ledger Entries for the transaction."""
 		if self.based_on == "Transaction" and self.recreate_stock_ledgers:
 			doc = frappe.get_doc(self.voucher_type, self.voucher_no)
+			old_entries = self.get_stock_ledger_entries()
 			frappe.flags.recreating_stock_ledger = True
 			try:
 				doc.db_set("docstatus", 2)
@@ -606,6 +608,26 @@ class RepostItemValuation(Document):
 				doc.update_stock_ledger(allow_negative_stock=True)
 			finally:
 				frappe.flags.recreating_stock_ledger = False
+
+			self.keep_creation_of_entries(old_entries)
+
+	def get_stock_ledger_entries(self) -> list[dict]:
+		return frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"voucher_type": self.voucher_type, "voucher_no": self.voucher_no, "is_cancelled": 0},
+			fields=["name", "creation"],
+			order_by="creation",
+		)
+
+	def keep_creation_of_entries(self, old_entries):
+		"""The creation orders entries with the same posting time, so a new one would move behind them."""
+		if not old_entries:
+			return
+
+		for idx, entry in enumerate(self.get_stock_ledger_entries()):
+			extra = max(idx - len(old_entries) + 1, 0)
+			creation = old_entries[idx - extra].creation + timedelta(microseconds=extra)
+			frappe.db.set_value("Stock Ledger Entry", entry.name, "creation", creation, update_modified=False)
 
 
 @frappe.whitelist(methods=["POST"])
