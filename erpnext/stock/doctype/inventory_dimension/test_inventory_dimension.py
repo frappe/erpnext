@@ -688,6 +688,77 @@ class TestInventoryDimension(ERPNextTestSuite):
 			frappe.ValidationError, "have stock with the inventory dimension", reconciliation.insert
 		)
 
+	def test_reconciliation_of_stock_without_the_mandatory_dimension(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		new_item, stocked_item = make_item().name, make_item().name
+		make_stock_entry(item_code=stocked_item, target="_Test Warehouse - _TC", qty=5, rate=100)
+
+		with patch_mandatory_store_dimension():
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"is mandatory for the Inventory Dimension",
+				create_stock_reconciliation,
+				item_code=new_item,
+				qty=8,
+				rate=100,
+			)
+			reconciliation = create_stock_reconciliation(item_code=stocked_item, qty=8, rate=100)
+
+		self.assertEqual(
+			get_voucher_sl_entries(reconciliation.name, ["qty_after_transaction"])[0].qty_after_transaction, 8
+		)
+
+		# the ledger is not checked for a dimension set up only for Stock Reconciliation
+		with patch_mandatory_store_dimension(apply_to_all_doctypes=0):
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"is mandatory for the Inventory Dimension",
+				create_stock_reconciliation,
+				item_code=stocked_item,
+				qty=9,
+				rate=100,
+			)
+
+	def test_reconciliation_adds_a_serial_no_only_with_the_mandatory_dimension(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		item_code = make_item(properties={"has_serial_no": 1, "serial_no_series": "RMS-.#####"}).name
+		receipt = make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=1, rate=100)
+		receipt.reload()
+		serial_nos = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		new_serial_no = frappe.get_doc(
+			{
+				"doctype": "Serial No",
+				"serial_no": "RMS-NEW",
+				"item_code": item_code,
+				"company": "_Test Company",
+			}
+		).insert()
+
+		reconcile = partial(
+			create_stock_reconciliation, item_code=item_code, rate=120, reconcile_all_serial_batch=0
+		)
+		with patch_mandatory_store_dimension():
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"is mandatory for the Inventory Dimension",
+				reconcile,
+				qty=2,
+				serial_no=[*serial_nos, new_serial_no.name],
+			)
+			self.assertEqual(reconcile(qty=1, serial_no=serial_nos).docstatus, 1)
+
 	def test_reconciliation_counts_serial_no_without_the_dimension_of_another(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
@@ -1853,9 +1924,13 @@ def create_store(store_name):
 	return store_name
 
 
-def patch_mandatory_store_dimension():
+def patch_mandatory_store_dimension(apply_to_all_doctypes=1):
 	dimension = frappe._dict(
-		name="Store", source_fieldname="store", reqd=1, mandatory_depends_on_backend=None
+		name="Store",
+		source_fieldname="store",
+		reqd=1,
+		mandatory_depends_on_backend=None,
+		apply_to_all_doctypes=apply_to_all_doctypes,
 	)
 	return patch(
 		"erpnext.controllers.stock_controller.get_mandatory_inventory_dimensions", return_value=[dimension]
