@@ -1048,7 +1048,10 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			}
 		).submit()
 
-		self.assertEqual(get_stock_balance(args["item_code"], "_Test Warehouse - _TC"), 8)
+		balance = get_stock_balance(
+			args["item_code"], "_Test Warehouse - _TC", args["posting_date"], args["posting_time"]
+		)
+		self.assertEqual(balance, 8)
 
 	def test_difference_amount_synced_with_gl_after_repost_non_serialized(self):
 		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
