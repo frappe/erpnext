@@ -317,6 +317,10 @@ class StockReconciliation(StockController):
 		dimensions = get_inventory_dimensions()
 		for dimension in dimensions:
 			for row in self.items:
+				# the dimension of these batches is checked against the ledger
+				if dimension.apply_to_all_doctypes and self.has_only_batch_no(row):
+					continue
+
 				if not row.batch_no and row.current_qty and row.get(dimension.get("source_fieldname")):
 					frappe.throw(
 						_(

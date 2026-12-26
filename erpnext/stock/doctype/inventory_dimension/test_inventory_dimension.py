@@ -681,12 +681,24 @@ class TestInventoryDimension(ERPNextTestSuite):
 			self.assertFalse(any(entry.store for entry in entries))
 			self.assertEqual(entries[-1].qty_after_transaction, 10 + qty)
 
-		# the batch has no stock in the store
-		reconciliation = reconcile(qty=5, batch_no=other_batch, use_serial_batch_fields=1, do_not_save=True)
-		reconciliation.items[0].store = store
-		self.assertRaisesRegex(
-			frappe.ValidationError, "without the selected inventory dimension", reconciliation.insert
-		)
+		for use_serial_batch_fields, qty in ((1, 9), (0, 7)):
+			count = partial(
+				reconcile, qty=qty, use_serial_batch_fields=use_serial_batch_fields, do_not_save=True
+			)
+			# the batch has no stock in the store
+			reconciliation = count(batch_no=other_batch)
+			reconciliation.items[0].store = store
+			self.assertRaisesRegex(
+				frappe.ValidationError, "without the selected inventory dimension", reconciliation.insert
+			)
+
+			reconciliation = count(batch_no=batch_in_store)
+			reconciliation.items[0].store = store
+			reconciliation.submit()
+			entries = get_voucher_sl_entries(reconciliation.name, ["store", "qty_after_transaction"])
+			self.assertEqual({entry.store for entry in entries}, {store})
+			# the other batch has 6
+			self.assertEqual(entries[-1].qty_after_transaction, 6 + qty)
 
 		# the batch is counted twice, once with a dimension and once without it
 		reconciliation = reconcile(
