@@ -175,9 +175,15 @@ def _get_stock_balance(
 	}
 
 	extra_cond = ""
+	has_qty_of_dimensions = False
 
 	if inventory_dimensions_dict:
-		inventory_dimensions_fieldname = [d.get("fieldname") for d in get_inventory_dimensions()]
+		dimensions = get_inventory_dimensions()
+		inventory_dimensions_fieldname = [d.get("fieldname") for d in dimensions]
+		# the qty of a dimension is known only when every stock document records it
+		has_qty_of_dimensions = all(
+			d.apply_to_all_doctypes for d in dimensions if d.fieldname in inventory_dimensions_dict
+		)
 
 		for field, value in inventory_dimensions_dict.items():
 			if field not in inventory_dimensions_fieldname:
@@ -190,7 +196,7 @@ def _get_stock_balance(
 			extra_cond += f" and {field} = %({field})s"
 
 	last_entry = get_previous_sle(args, extra_cond=extra_cond)
-	if last_entry and inventory_dimensions_dict:
+	if last_entry and has_qty_of_dimensions:
 		last_entry = frappe.get_doc(
 			{**last_entry, "doctype": "Stock Ledger Entry", "posting_datetime": args["posting_datetime"]}
 		)
@@ -215,7 +221,7 @@ def _get_stock_balance(
 			)
 
 			available = [d.serial_no for d in serial_no_details]
-			if available and last_entry and inventory_dimensions_dict:
+			if available and last_entry and has_qty_of_dimensions:
 				available = get_serial_nos_of_dimensions(last_entry, available, inventory_dimensions_dict)
 
 			serial_nos = "\n".join(SerialBatchIdentity("Serial No").get_numbers(item_code, available))
