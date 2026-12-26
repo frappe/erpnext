@@ -376,6 +376,7 @@ class StockReconciliation(StockController):
 			if not item.item_code:
 				continue
 
+			self.delete_current_bundle(item)
 			item_details = frappe.get_cached_value(
 				"Item", item.item_code, ["has_serial_no", "has_batch_no"], as_dict=1
 			)
@@ -451,27 +452,19 @@ class StockReconciliation(StockController):
 				continue
 
 			if not save and item.use_serial_batch_fields:
-				self.delete_current_bundle(item)
 				continue
 
-			if not item.current_serial_and_batch_bundle:
-				serial_and_batch_bundle = frappe.get_doc(
-					{
-						"doctype": "Serial and Batch Bundle",
-						"company": self.company,
-						"item_code": item.item_code,
-						"warehouse": item.warehouse,
-						"posting_datetime": get_combine_datetime(self.posting_date, self.posting_time),
-						"voucher_type": self.doctype,
-						"type_of_transaction": "Outward",
-					}
-				)
-			else:
-				serial_and_batch_bundle = frappe.get_doc(
-					"Serial and Batch Bundle", item.current_serial_and_batch_bundle
-				)
-
-				serial_and_batch_bundle.set("entries", [])
+			serial_and_batch_bundle = frappe.get_doc(
+				{
+					"doctype": "Serial and Batch Bundle",
+					"company": self.company,
+					"item_code": item.item_code,
+					"warehouse": item.warehouse,
+					"posting_datetime": get_combine_datetime(self.posting_date, self.posting_time),
+					"voucher_type": self.doctype,
+					"type_of_transaction": "Outward",
+				}
+			)
 
 			if item_details.has_serial_no:
 				serial_nos_details = get_available_serial_nos(
@@ -526,10 +519,9 @@ class StockReconciliation(StockController):
 				if voucher_detail_no:
 					return
 
-				self.delete_current_bundle(item)
 				continue
 
-			serial_and_batch_bundle.save()
+			serial_and_batch_bundle.save(ignore_permissions=True)
 			item.current_serial_and_batch_bundle = serial_and_batch_bundle.name
 			item.current_qty = abs(serial_and_batch_bundle.total_qty)
 			item.current_valuation_rate = abs(serial_and_batch_bundle.avg_rate)
@@ -580,7 +572,6 @@ class StockReconciliation(StockController):
 	def get_bundle_for_specific_serial_batch(self, row) -> str:
 		from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 
-		self.delete_current_bundle(row)
 		cls_obj = SerialBatchCreation(
 			{
 				"type_of_transaction": "Outward",
