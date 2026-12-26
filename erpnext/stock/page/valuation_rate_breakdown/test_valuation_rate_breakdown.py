@@ -241,6 +241,29 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 
 		self.assertEqual((returned.rate_when_entered, returned.rate_after_when_entered), (100, 100))
 
+	def test_return_has_the_rate_of_its_own_receipt_row(self):
+		item_code = self.make_item("Moving Average")
+		receipt = make_purchase_receipt(
+			item_code=item_code,
+			rate=100,
+			qty=1,
+			warehouse=WAREHOUSE,
+			posting_date=add_days(today(), -5),
+			do_not_save=True,
+		)
+		receipt.append("items", {**receipt.items[0].as_dict(), "name": None, "idx": 2, "rate": 200})
+		receipt.insert().submit()
+		purchase_return = make_return_doc("Purchase Receipt", receipt.name)
+		purchase_return.items = purchase_return.items[:1]
+		purchase_return.submit()
+		receipt.items[1].db_set({"base_net_amount": 100, "net_rate": 100})
+		self.recreate_ledger(receipt, recalculate_valuation_rate=1)
+
+		returned = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertEqual(returned.original_rate, 100)
+		self.assertEqual((returned.rate_when_entered, returned.rate_after_when_entered), (100, 200))
+
 	def recreate_ledger(self, voucher, **kwargs):
 		frappe.get_doc(
 			doctype="Repost Item Valuation",
