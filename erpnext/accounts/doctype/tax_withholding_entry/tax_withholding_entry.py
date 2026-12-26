@@ -88,7 +88,7 @@ class TaxWithholdingEntry(Document):
 		allowance = 0.5
 
 		tax_to_withheld = flt(self.taxable_amount * (self.tax_rate / 100), precision)
-		diff = abs(tax_to_withheld - self.withholding_amount)
+		diff = flt(abs(tax_to_withheld - self.withholding_amount), precision)
 		if diff > allowance:
 			frappe.throw(
 				_("Row #{0}: Withholding Amount {1} does not match calculated amount {2}.").format(
@@ -478,7 +478,32 @@ class TaxWithholdingController:
 		# Case 5: Regular tax withholding processing
 		entries.extend(self._merge_entries(under_entries, over_entries, category))
 
+		if category.round_off_tax_amount:
+			self._round_off_document_total(entries)
+
 		return entries
+
+	def _round_off_document_total(self, entries):
+		"""Round the tax this document withholds once, instead of each taxable document's share.
+		The difference goes to this document's own entry, else to the largest share."""
+		withheld = [
+			entry
+			for entry in entries
+			if entry.get("withholding_name") == self.doc.name
+			and entry.get("under_withheld_reason") != "Threshold Exemption"
+		]
+		if len(withheld) < 2:
+			return
+
+		for entry in withheld:
+			entry["withholding_amount"] = self.compute_withheld_amount(
+				entry["taxable_amount"], entry["tax_rate"]
+			)
+
+		total = sum(entry["withholding_amount"] for entry in withheld)
+		own_entries = [entry for entry in withheld if entry.get("taxable_name") == self.doc.name]
+		entry = max(own_entries or withheld, key=lambda d: abs(d["withholding_amount"]))
+		entry["withholding_amount"] = flt(entry["withholding_amount"] + flt(total, 0) - total, self.precision)
 
 	def _create_under_withheld_entry(self, category):
 		"""Create an under withheld entry when threshold is not crossed"""
