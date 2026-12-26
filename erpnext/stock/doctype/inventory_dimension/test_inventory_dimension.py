@@ -708,7 +708,12 @@ class TestInventoryDimension(ERPNextTestSuite):
 			}
 		).recreate_stock_ledger_entries()
 
-		entry = get_voucher_sl_entries(reconciliation.name, ["reco_cost_center", "qty_after_transaction"])[-1]
+		entry = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": reconciliation.name, "is_cancelled": 0},
+			["reco_cost_center", "qty_after_transaction"],
+			as_dict=True,
+		)
 		self.assertFalse(entry.reco_cost_center)
 		self.assertEqual(entry.qty_after_transaction, 8)
 
