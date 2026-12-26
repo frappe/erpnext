@@ -1436,6 +1436,33 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 		self.assertEqual(_get_stock_balance(item_code, warehouse), 15)
 
+	def test_serial_nos_of_a_dimension(self):
+		_item_code, warehouse = setup_site_dimension_with_negative_stock_check()
+		item_code = make_item(properties={"has_serial_no": 1}).name
+		serial_nos = {"Site 1": f"{item_code}-1", "Site 2": f"{item_code}-2"}
+		for site, serial_no in serial_nos.items():
+			receipt = make_stock_entry(
+				item_code=item_code,
+				target=warehouse,
+				qty=1,
+				rate=100,
+				serial_no=serial_no,
+				use_serial_batch_fields=1,
+				do_not_submit=True,
+			)
+			receipt.items[0].to_inv_site = site
+			receipt.submit()
+
+		for site, serial_no in serial_nos.items():
+			balance = _get_stock_balance(
+				item_code,
+				warehouse,
+				with_valuation_rate=True,
+				with_serial_no=True,
+				inventory_dimensions_dict={"inv_site": site},
+			)
+			self.assertEqual(balance, (1, 100, serial_no))
+
 	def test_validate_negative_stock_with_multiple_dimension(self):
 		item_code = "Test Negative Multi Inventory Dimension Item"
 		create_item(item_code)
