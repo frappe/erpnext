@@ -1091,6 +1091,70 @@ class TestInventoryDimension(ERPNextTestSuite):
 		make_stock_entry(item_code=item_code, source=warehouse, qty=12, posting_date=add_days(nowdate(), -3))
 		self.assertRaises(NegativeStockError, counts[0].cancel)
 
+	def test_recreate_ledger_of_a_standard_cost_revaluation_with_the_dimension_of_the_parent(self):
+		from erpnext.stock.doctype.item_standard_cost.test_item_standard_cost import (
+			create_item_standard_cost,
+		)
+		from erpnext.stock.utils import get_stock_balance
+
+		dimension = create_inventory_dimension(
+			reference_document="Cost Center", dimension_name="Reco Cost Center", apply_to_all_doctypes=1
+		)
+		# set in the database only, so that the rollback keeps it out of other tests
+		dimension.db_set("fetch_from_parent", "Cost Center")
+		frappe.local.request_cache.clear()
+
+		item_code = make_item(properties={"valuation_method": "Standard Cost"}).name
+		create_item_standard_cost(item_code, 100, effective_date=add_days(nowdate(), -5))
+		make_stock_entry(
+			item_code=item_code,
+			target="_Test Warehouse - _TC",
+			qty=10,
+			posting_date=add_days(nowdate(), -3),
+		)
+		standard_cost = create_item_standard_cost(item_code, 120, effective_date=nowdate())
+
+		recreate_reconciliation_ledger(standard_cost.revaluation_entry)
+		self.assertEqual(
+			get_stock_balance(item_code, "_Test Warehouse - _TC", with_valuation_rate=True), (10, 120)
+		)
+
+	def test_recreate_ledger_of_a_count_that_moved_no_qty(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+		from erpnext.stock.utils import get_stock_balance
+
+		dimension = create_inventory_dimension(
+			reference_document="Cost Center", dimension_name="Reco Cost Center", apply_to_all_doctypes=1
+		)
+		# set in the database only, so that the rollback keeps it out of other tests
+		dimension.db_set(
+			{
+				"apply_to_all_doctypes": 0,
+				"document_type": "Stock Reconciliation Item",
+				"istable": 1,
+				"fetch_from_parent": "Cost Center",
+			}
+		)
+		frappe.local.request_cache.clear()
+
+		warehouse = "_Test Warehouse - _TC"
+		item_code = make_item().name
+		make_stock_entry(item_code=item_code, target=warehouse, qty=10, rate=100)
+		cost_center = "_Test Cost Center - _TC"
+		reconciliation = create_stock_reconciliation(
+			item_code=item_code, qty=10, rate=120, cost_center=cost_center
+		)
+		recreate_reconciliation_ledger(reconciliation.name)
+		entry = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": reconciliation.name, "is_cancelled": 0},
+			["reco_cost_center", "actual_qty"],
+		)
+		self.assertEqual(entry, (cost_center, 0))
+		self.assertEqual(get_stock_balance(item_code, warehouse), 10)
+
 	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
@@ -2178,6 +2242,18 @@ def create_inventory_dimension(**args):
 		doc.insert(ignore_permissions=True)
 
 	return doc
+
+
+def recreate_reconciliation_ledger(voucher_no):
+	frappe.get_doc(
+		{
+			"doctype": "Repost Item Valuation",
+			"based_on": "Transaction",
+			"voucher_type": "Stock Reconciliation",
+			"voucher_no": voucher_no,
+			"recreate_stock_ledgers": 1,
+		}
+	).recreate_stock_ledger_entries()
 
 
 def create_store(store_name):
