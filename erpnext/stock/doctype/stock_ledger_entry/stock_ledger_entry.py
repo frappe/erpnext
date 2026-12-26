@@ -9,7 +9,7 @@ from frappe import _
 from frappe.core.doctype.role.role import get_users
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname
-from frappe.query_builder.functions import Max, Min, Sum
+from frappe.query_builder.functions import IfNull, Max, Min, Sum
 from frappe.utils import (
 	add_days,
 	cint,
@@ -28,7 +28,8 @@ from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos as get_pars
 from erpnext.stock.serial_batch_bundle import SerialBatchBundle, get_serial_nos
 from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_legacy_serial_no_condition
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
-from erpnext.stock.valuation_adjustment import validate_no_later_adjustment_entry
+from erpnext.stock.stock_ledger import get_datetime_limit_condition
+from erpnext.stock.valuation_adjustment import get_later_than, validate_no_later_adjustment_entry
 
 
 class StockFreezeError(frappe.ValidationError):
@@ -135,6 +136,81 @@ class StockLedgerEntry(Document):
 
 		if not self.flags.defer_future_dimension_check:
 			self.validate_future_inventory_dimension_balance(diff, dimensions, flt_precision)
+
+	def validate_no_later_count_without_dimension(self):
+		"""A later count without dimensions keeps its total, so no dimension may have stock before it."""
+		# the count of a batch or serial number is checked with its bundle
+		if self.is_repost_entry or any(
+			frappe.get_cached_value("Item", self.item_code, ["has_serial_no", "has_batch_no"])
+		):
+			return
+
+		dimensions = get_inventory_dimensions()
+		values = {
+			dimension.fieldname: {"value": self.get(dimension.fieldname), "name": dimension.dimension_name}
+			for dimension in dimensions
+			if dimension.apply_to_all_doctypes and self.get(dimension.fieldname)
+		}
+		if not values:
+			return
+
+		for count in self.get_later_counts_without_dimension(dimensions):
+			for fieldname, dimension in values.items():
+				if self.get_dimension_qty_before(count, {fieldname: dimension}):
+					self.throw_later_count_error(count, dimension)
+
+	def throw_later_count_error(self, count, dimension):
+		frappe.throw(
+			_(
+				"{0} counts the stock of Item {1} in {2} without the inventory dimension {3}, so an earlier entry cannot change the stock of {4}. Cancel the Stock Reconciliation first."
+			).format(
+				get_link_to_form("Stock Reconciliation", count.voucher_no),
+				frappe.bold(self.item_code),
+				frappe.bold(self.warehouse),
+				frappe.bold(dimension["name"]),
+				frappe.bold(dimension["value"]),
+			),
+			title=_("Stock Reconciliation Exists for a Later Date"),
+		)
+
+	def get_later_counts_without_dimension(self, dimensions) -> list[dict]:
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		query = (
+			frappe.qb.from_(sle)
+			.select(sle.voucher_no, sle.posting_date, sle.posting_time, sle.creation)
+			.where(
+				(sle.item_code == self.item_code)
+				& (sle.warehouse == self.warehouse)
+				& (sle.voucher_type == "Stock Reconciliation")
+				& (sle.is_cancelled == 0)
+				& (sle.is_adjustment_entry == 0)
+				& get_later_than(sle, self)
+			)
+			.orderby(sle.posting_datetime)
+			.orderby(sle.creation)
+		)
+		# a count with a dimension adds to the balance instead of setting it
+		for dimension in dimensions:
+			query = query.where(IfNull(sle[dimension.fieldname], "") == "")
+
+		return self.with_current_read(query).run(as_dict=True)
+
+	def get_dimension_qty_before(self, count, dimension) -> float:
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		query = (
+			self.get_dimension_sle_query(sle, dimension)
+			.select(Sum(sle.actual_qty))
+			.where(get_datetime_limit_condition(sle, count))
+		)
+		return flt(self.with_current_read(query).run()[0][0], self.precision("actual_qty"))
+
+	@staticmethod
+	def with_current_read(query):
+		"""See what was committed since this transaction started, locking only the item and warehouse."""
+		if frappe.db.db_type != "mariadb":
+			return query
+
+		return query.force_index("item_code_warehouse_posting_datetime_creation_index").for_update()
 
 	def validate_future_dimension_balance_after_voucher(self):
 		if self.actual_qty >= 0 or (self.is_cancelled and self.is_repost_entry):
