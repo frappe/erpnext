@@ -242,6 +242,8 @@ def get_history(item_code, warehouse, start, upto, valuation_method):
 		.select(sle.qty_after_transaction, sle.valuation_rate, sle.stock_value, sle.is_adjustment_entry)
 		.orderby(sle.posting_datetime)
 		.orderby(sle.creation)
+		# the entry that existed first, if a recreated one has its creation
+		.orderby(sle.is_cancelled, order=Order.desc)
 	)
 	if valuation_method in QUEUE_CLASSES:
 		query = query.select(sle.stock_queue)
@@ -290,6 +292,9 @@ def replay_until(target, start, history, valuation_method, return_rate=None):
 
 		# a recreated target has the creation of the entry that existed then
 		if row.creation == target.creation and row.voucher_no == target.voucher_no:
+			if row.voucher_detail_no != target.voucher_detail_no:
+				# the target was missing and took the creation of another row
+				return None
 			return book.apply(row, return_rate)
 
 		if row.modified <= target.creation and not row.is_cancelled:
