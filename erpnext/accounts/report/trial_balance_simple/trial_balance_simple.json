@@ -1,6 +1,7 @@
 {
  "add_total_row": 1, 
  "creation": "2018-11-22 16:53:19.167935", 
+ "description": "Total debit and credit per account per posting date, from the General Ledger, without opening or closing balances.",
  "disabled": 0, 
  "docstatus": 0, 
  "doctype": "Report", 
@@ -16,7 +17,7 @@
  ],
  "idx": 0, 
  "is_standard": "Yes", 
- "modified": "2026-10-05 12:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator", 
  "module": "Accounts", 
  "name": "Trial Balance (Simple)", 

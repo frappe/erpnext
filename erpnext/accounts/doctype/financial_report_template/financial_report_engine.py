@@ -20,8 +20,9 @@ from pypika.terms import Bracket, LiteralValue
 
 from erpnext import get_company_currency
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
+	BLANK_ACCOUNTING_DIMENSION,
 	get_accounting_dimensions,
-	get_dimension_with_children,
+	get_dimension_filter_condition,
 )
 from erpnext.accounts.doctype.financial_report_row.financial_report_row import FinancialReportRow
 from erpnext.accounts.doctype.financial_report_template.financial_report_template import (
@@ -38,7 +39,6 @@ from erpnext.accounts.doctype.financial_report_template.financial_report_validat
 from erpnext.accounts.report.financial_statements import (
 	build_period_list,
 	get_columns,
-	get_cost_centers_with_children,
 	get_period_keys_for_total,
 	is_dimension_grouped,
 )
@@ -590,7 +590,8 @@ class FinancialQueryBuilder:
 		results = self._execute_with_permissions(query, "Account Closing Balance")
 
 		for row in results:
-			closing_balances[self._balance_key(row)] = row["balance"] or 0.0
+			key = self._balance_key(row)
+			closing_balances[key] = closing_balances.get(key, 0.0) + (row["balance"] or 0.0)
 
 		return closing_balances
 
@@ -610,7 +611,11 @@ class FinancialQueryBuilder:
 		return query.select(table[self.dimension_field]).groupby(table[self.dimension_field])
 
 	def _balance_key(self, row: dict) -> tuple:
-		return (row["account"], row.get(self.dimension_field))
+		if not self.dimension_field:
+			return (row["account"], None)
+
+		# None and "" both go to the "Not Set" column
+		return (row["account"], row.get(self.dimension_field) or BLANK_ACCOUNTING_DIMENSION)
 
 	def _rebase_closing_balances(
 		self,
@@ -630,7 +635,7 @@ class FinancialQueryBuilder:
 			gap_movements = self._get_gap_movements(account_names, closing_date, report_start)
 
 		for (account, dimension), closing_balance in closing_data.items():
-			# no column for it, e.g. entries without a cost center
+			# no column for it, e.g. blank cost center when "Not Set" isn't picked
 			if dimension not in self.first_period_keys:
 				continue
 
@@ -674,7 +679,12 @@ class FinancialQueryBuilder:
 		query = self._apply_standard_filters(query, gl_table)
 		results = self._execute_with_permissions(query, "GL Entry")
 
-		return {self._balance_key(row): row["movement"] or 0.0 for row in results}
+		gap_movements = {}
+		for row in results:
+			key = self._balance_key(row)
+			gap_movements[key] = gap_movements.get(key, 0.0) + (row["movement"] or 0.0)
+
+		return gap_movements
 
 	def _get_gl_movements(self, account_names: list[str]) -> list[dict]:
 		gl_table = frappe.qb.DocType("GL Entry")
@@ -703,7 +713,9 @@ class FinancialQueryBuilder:
 			in_period = gl_table.posting_date.between(period["from_date"], period["to_date"])
 
 			if self.dimension_field:
-				in_period &= gl_table[self.dimension_field] == period["dimension_value"]
+				in_period &= get_dimension_filter_condition(
+					gl_table[self.dimension_field], [period["dimension_value"]]
+				)
 
 			period_condition = Case().when(in_period, gl_table.debit - gl_table.credit).else_(0)
 			query = query.select(Sum(period_condition).as_(period["key"]))
@@ -777,14 +789,14 @@ class FinancialQueryBuilder:
 		query = query.where(~is_pcv | table.account.isin(closing_heads))
 
 		if self.filters.get("project"):
-			projects = self.filters.get("project")
-			if isinstance(projects, str):
-				projects = [projects]
-			query = query.where(table.project.isin(projects))
+			query = query.where(
+				get_dimension_filter_condition(table.project, self.filters.project, "Project")
+			)
 
 		if self.filters.get("cost_center"):
-			self.filters.cost_center = get_cost_centers_with_children(self.filters.cost_center)
-			query = query.where(table.cost_center.isin(self.filters.cost_center))
+			query = query.where(
+				get_dimension_filter_condition(table.cost_center, self.filters.cost_center, "Cost Center")
+			)
 
 		finance_book = self.filters.get("finance_book")
 		if self.filters.get("include_default_book_entries"):
@@ -807,12 +819,13 @@ class FinancialQueryBuilder:
 		dimensions = get_accounting_dimensions(as_list=False)
 		for dimension in dimensions:
 			if self.filters.get(dimension.fieldname):
-				if frappe.get_cached_value("DocType", dimension.document_type, "is_tree"):
-					self.filters[dimension.fieldname] = get_dimension_with_children(
-						dimension.document_type, self.filters.get(dimension.fieldname)
+				query = query.where(
+					get_dimension_filter_condition(
+						table[dimension.fieldname],
+						self.filters[dimension.fieldname],
+						dimension.document_type,
 					)
-
-				query = query.where(table[dimension.fieldname].isin(self.filters.get(dimension.fieldname)))
+				)
 
 		return query
 
@@ -1220,6 +1233,9 @@ class RowProcessor:
 		account_summary = self.context.raw_data.get("summary", {})
 		account_details = self.context.raw_data.get("account_details", {})
 
+		# check all Custom API rows first, so a rejected row stops the report before any method runs
+		self._validate_api_rows()
+
 		for row in processing_order:
 			row_data = self._process_single_row(row, account_summary, account_details)
 			processed_rows.append(row_data)
@@ -1258,10 +1274,16 @@ class RowProcessor:
 
 		return RowData(row=row, values=values, account_details=details)
 
+	def _validate_api_rows(self):
+		for row in self.context.template.rows:
+			if row.data_source == "Custom API":
+				get_valid_api_method(row.calculation_formula, row.idx)
+
 	def _process_api_row(self, row) -> RowData:
 		api_path = row.calculation_formula
 
-		method = get_valid_api_method(api_path)
+		# checked again here, outside the try block, so that a rejected method stops the report
+		method = get_valid_api_method(api_path, row.idx)
 
 		try:
 			# nosemgrep: frappe-semgrep-rules.rules.security.frappe-codeinjection-eval

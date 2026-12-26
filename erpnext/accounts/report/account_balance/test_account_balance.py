@@ -129,6 +129,17 @@ class TestAccountBalance(ERPNextTestSuite):
 
 def make_sales_invoice(**args):
 	frappe.set_user("Administrator")
+	frappe.get_doc(
+		{
+			"doctype": "Currency Exchange",
+			"date": args.get("posting_date") or getdate(),
+			"from_currency": "INR",
+			"to_currency": "EUR",
+			"exchange_rate": 0.011,
+			"for_buying": 1,
+			"for_selling": 1,
+		}
+	).insert(ignore_if_duplicate=True)
 
 	create_sales_invoice(
 		company="_Test Company 2",

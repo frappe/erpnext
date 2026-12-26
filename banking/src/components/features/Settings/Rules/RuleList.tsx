@@ -3,8 +3,9 @@ import ErrorBanner from "@/components/ui/error-banner"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Badge } from "@/components/ui/badge"
 import _ from "@/lib/translate"
+import { AccountsSettings } from "@/types/Accounts/AccountsSettings"
 import { BankTransactionRule } from "@/types/Accounts/BankTransactionRule"
-import { FrappeConfig, FrappeContext, useFrappeGetCall, useFrappeGetDocList, useFrappePostCall } from "frappe-react-sdk"
+import { FrappeConfig, FrappeContext, useFrappeGetDoc, useFrappeGetDocList, useFrappePostCall } from "frappe-react-sdk"
 import { ArrowDownRight, ArrowDownUp, ArrowUpRight, MoreVertical, Trash2, GripVertical, Play, RefreshCw, ZapIcon, CalendarSyncIcon } from "lucide-react"
 import { useContext, useState } from "react"
 import { toast } from "sonner"
@@ -94,23 +95,14 @@ const AutoRunRuleItem = () => {
 
     const { db } = useContext(FrappeContext) as FrappeConfig
 
-    const { data: accountsSetting, mutate: setAutomaticallyRunRulesOnUnreconciledTransactions } = useFrappeGetCall("frappe.client.get_single_value", {
-        "doctype": "Accounts Settings",
-        "field": "automatically_run_rules_on_unreconciled_transactions"
-    })
+    const { data: accountsSettings, mutate } = useFrappeGetDoc<AccountsSettings>("Accounts Settings", "Accounts Settings", "auto_run_rules::Accounts Settings")
 
-    const automaticallyRunRulesOnUnreconciledTransactions = accountsSetting?.message ? true : false
+    const automaticallyRunRulesOnUnreconciledTransactions = accountsSettings?.automatically_run_rules_on_unreconciled_transactions ? true : false
 
     const onAutoClassifyTransactions = (checked: boolean) => {
-        toast.promise(db.setValue("Accounts Settings", "Accounts Settings", "automatically_run_rules_on_unreconciled_transactions", checked ? 1 : 0).then(() => {
-            setAutomaticallyRunRulesOnUnreconciledTransactions({
-                message: {
-                    automatically_run_rules_on_unreconciled_transactions: checked ? 1 : 0,
-                }
-            }, {
-                revalidate: false
-            })
-        }), {
+        toast.promise(db.updateDoc<AccountsSettings>("Accounts Settings", "Accounts Settings", {
+            automatically_run_rules_on_unreconciled_transactions: checked ? 1 : 0
+        }).then((doc) => mutate(doc, { revalidate: false })), {
             loading: _("Updating..."),
             success: checked ? _("Scheduled job enabled. Transactions will be auto classified.") : _("Scheduled job disabled. Transactions will not be auto classified."),
             error: _("Failed to update auto classify transactions settings")
@@ -164,7 +156,7 @@ const RuleList = ({ setSelectedRule }: { setSelectedRule: (rule: string) => void
             const updatePromises = newData.map((rule, index) => {
                 const newPriority = index + 1
                 if (rule.priority !== newPriority) {
-                    return db.setValue("Bank Transaction Rule", rule.name, "priority", newPriority)
+                    return db.updateDoc("Bank Transaction Rule", rule.name, { priority: newPriority })
                 }
                 return Promise.resolve()
             })

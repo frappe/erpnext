@@ -22,14 +22,17 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 		});
 
 		this.frm.set_query("receivable_payable_account", () => {
-			return {
-				filters: {
-					company: this.frm.doc.company,
-					is_group: 0,
-					account_type: frappe.boot.party_account_types[this.frm.doc.party_type],
-					root_type: this.frm.doc.party_type == "Customer" ? "Asset" : "Liability",
-				},
+			const filters = {
+				company: this.frm.doc.company,
+				is_group: 0,
+				account_type: frappe.boot.party_account_types[this.frm.doc.party_type],
+				root_type: this.frm.doc.party_type == "Customer" ? "Asset" : "Liability",
 			};
+			if (this.frm.doc.party_type === "Employee") {
+				filters.account_type = ["in", ["Receivable", "Payable"]];
+				filters.root_type = ["in", ["Asset", "Liability"]];
+			}
+			return { filters };
 		});
 
 		this.frm.set_query("default_advance_account", () => {
@@ -117,6 +120,7 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 		if (this.frm.doc.receivable_payable_account) {
 			frappe.call({
 				method: "erpnext.accounts.doctype.payment_reconciliation.payment_reconciliation.is_auto_process_enabled",
+				type: "GET",
 				callback: (r) => {
 					if (r.message) {
 						this.frm
@@ -151,16 +155,17 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 		}
 	}
 	set_party_from_route() {
-		const { company, party_type, party } = frappe.route_options || {};
+		const { company, party_type, party, payment_name } = frappe.route_options || {};
 		if (!party) return;
 		frappe.route_options = null;
-		this.frm.set_value({ company, party_type, party }).then(() => {
+		this.frm.set_value({ company, party_type, party, payment_name: payment_name || "" }).then(() => {
 			if (this.frm.doc.receivable_payable_account) this.frm.trigger("get_unreconciled_entries");
 		});
 	}
 	set_query_for_dimension_filters() {
 		frappe.call({
 			method: "erpnext.accounts.doctype.payment_reconciliation.payment_reconciliation.get_queries_for_dimension_filters",
+			type: "GET",
 			args: {
 				company: this.frm.doc.company,
 			},
@@ -194,6 +199,7 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 		if (!this.frm.doc.receivable_payable_account && this.frm.doc.party_type && this.frm.doc.party) {
 			return frappe.call({
 				method: "erpnext.accounts.party.get_party_account",
+				type: "GET",
 				args: {
 					company: this.frm.doc.company,
 					party_type: this.frm.doc.party_type,

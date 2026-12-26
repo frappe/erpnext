@@ -15,13 +15,14 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, get_datetime, getdate, nowdate
 
+from erpnext.accounts.report.utils import validate_date_range
 from erpnext.accounts.utils import get_fiscal_year
 from erpnext.stock.expected_valuation import iterate_expected_valuations
 from erpnext.stock.report.stock_ledger_entries_of_cancelled_vouchers.stock_ledger_entries_of_cancelled_vouchers import (
 	get_allowed_values,
 	validate_company_permission,
 )
-from erpnext.stock.utils import get_combine_datetime
+from erpnext.stock.utils import get_combine_datetime, get_stock_value_precision
 from erpnext.stock.valuation_adjustment import get_adjusted_until
 from erpnext.stock.valuation_adjustment import make_adjustment_entry as make_draft_adjustment_entry
 
@@ -44,6 +45,8 @@ DIFFERENCE_FIELDS = [difference_field for _actual, _expected, difference_field i
 
 
 def execute(filters=None):
+	validate_date_range(filters)
+
 	filters = frappe._dict(filters or {})
 	if not filters.company:
 		frappe.throw(_("Please select a Company"))
@@ -210,8 +213,7 @@ def get_item_warehouses(filters) -> list[dict]:
 
 
 def get_default_tolerance() -> float:
-	currency_precision = cint(frappe.db.get_single_value("System Settings", "currency_precision")) or 2
-	return 1.0 / 10**currency_precision
+	return 1.0 / 10 ** get_stock_value_precision()
 
 
 def get_columns() -> list[dict]:
@@ -419,10 +421,35 @@ def get_differences_to_fix(company: str, stock_ledger_entries) -> dict[tuple[str
 	return first_differences
 
 
+def get_repost(company: str, item_code: str, warehouse: str, posting_date, posting_time):
+	return frappe.get_doc(
+		{
+			"doctype": "Repost Item Valuation",
+			"based_on": "Item and Warehouse",
+			"company": company,
+			"item_code": item_code,
+			"warehouse": warehouse,
+			"posting_date": posting_date,
+			"posting_time": posting_time,
+		}
+	)
+
+
+def get_repost_blocked_reason(company: str, item_code: str, warehouse: str, entry) -> str | None:
+	"""Why Repost Item Valuation would refuse a repost from this entry, say for a closed period."""
+	try:
+		get_repost(company, item_code, warehouse, entry.posting_date, entry.posting_time).validate()
+	except frappe.ValidationError as e:
+		return str(e)
+	finally:
+		frappe.clear_messages()
+
+
 @frappe.whitelist()
 def get_repost_preview(company: str, stock_ledger_entries: str | list) -> list[dict]:
 	"""What reposting the differences would do: one repost per item-warehouse from its first
-	difference, unless one is already pending, and which of them reach into a past fiscal year."""
+	difference, unless one is already pending or it would be refused, and which of them reach
+	into a past fiscal year."""
 	frappe.has_permission("Repost Item Valuation", "create", throw=True)
 
 	first_differences = get_differences_to_fix(company, stock_ledger_entries)
@@ -432,6 +459,7 @@ def get_repost_preview(company: str, stock_ledger_entries: str | list) -> list[d
 	preview = []
 	for (item_code, warehouse), entry in first_differences.items():
 		fiscal_year = get_fiscal_year(entry.posting_date, company=company, boolean=True)
+		pending_repost = pending_reposts.get((item_code, warehouse))
 		preview.append(
 			{
 				"item_code": item_code,
@@ -442,7 +470,10 @@ def get_repost_preview(company: str, stock_ledger_entries: str | list) -> list[d
 				"is_past_fiscal_year": bool(
 					current_fiscal_year_start and getdate(entry.posting_date) < current_fiscal_year_start[1]
 				),
-				"pending_repost": pending_reposts.get((item_code, warehouse)),
+				"pending_repost": pending_repost,
+				"blocked_reason": None
+				if pending_repost
+				else get_repost_blocked_reason(company, item_code, warehouse, entry),
 			}
 		)
 
@@ -464,18 +495,14 @@ def make_repost_entries(company: str, stock_ledger_entries: str | list) -> dict:
 			)
 			continue
 
+		if row["blocked_reason"]:
+			not_created.append({**row, "reason": row["blocked_reason"]})
+			continue
+
 		frappe.db.savepoint("repost_item_valuation")
 		try:
-			repost = frappe.get_doc(
-				{
-					"doctype": "Repost Item Valuation",
-					"based_on": "Item and Warehouse",
-					"company": company,
-					"item_code": row["item_code"],
-					"warehouse": row["warehouse"],
-					"posting_date": row["posting_date"],
-					"posting_time": row["posting_time"],
-				}
+			repost = get_repost(
+				company, row["item_code"], row["warehouse"], row["posting_date"], row["posting_time"]
 			)
 			repost.insert()
 			repost.submit()

@@ -4,6 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import get_user_display_id
 
 
 class AssetMaintenanceTeam(Document):
@@ -37,16 +38,22 @@ class AssetMaintenanceTeam(Document):
 			if row.team_member in members:
 				frappe.throw(
 					_("Row #{0}: {1} is already a member of this team.").format(
-						row.idx, frappe.bold(row.team_member)
+						row.idx, frappe.bold(get_user_display_id(row.team_member))
 					)
 				)
 			members.add(row.team_member)
 
 	def validate_manager_is_member(self):
+		# older teams saved with an outside manager still save until the manager or membership changes
+		if not (
+			self.is_new() or self.has_value_changed("maintenance_manager") or self.manager_left_members()
+		):
+			return
+
 		if self.maintenance_manager and self.maintenance_manager not in self.get_members():
 			frappe.throw(
 				_("Maintenance Manager {0} must be a member of the team.").format(
-					frappe.bold(self.maintenance_manager)
+					frappe.bold(get_user_display_id(self.maintenance_manager))
 				)
 			)
 
@@ -70,9 +77,17 @@ class AssetMaintenanceTeam(Document):
 		if assignees:
 			frappe.throw(
 				_("Reassign the maintenance tasks of {0} before removing them from the team.").format(
-					", ".join(frappe.bold(assignee) for assignee in assignees)
+					", ".join(frappe.bold(get_user_display_id(assignee)) for assignee in assignees)
 				)
 			)
+
+	def manager_left_members(self) -> bool:
+		previous = self.get_doc_before_save()
+		return bool(
+			previous
+			and self.maintenance_manager in previous.get_members()
+			and self.maintenance_manager not in self.get_members()
+		)
 
 	def get_members(self) -> set[str]:
 		return {row.team_member for row in self.maintenance_team_members}

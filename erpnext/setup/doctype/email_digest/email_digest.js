@@ -2,11 +2,17 @@
 // License: GNU General Public License v3. See license.txt
 
 frappe.ui.form.on("Email Digest", {
+	setup: function (frm) {
+		frm.set_query("recipients", () => ({
+			filters: { enabled: 1, user_type: "System User" },
+		}));
+	},
 	refresh: function (frm) {
 		if (!frm.is_new()) {
 			frm.add_custom_button(__("View Now"), function () {
 				frappe.call({
 					method: "erpnext.setup.doctype.email_digest.email_digest.get_digest_msg",
+					type: "GET",
 					args: {
 						name: frm.doc.name,
 					},

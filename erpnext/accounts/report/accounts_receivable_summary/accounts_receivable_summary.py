@@ -7,8 +7,8 @@ from frappe import _
 from frappe.query_builder.functions import Sum
 from frappe.utils import flt
 
+from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimension_filter_condition
 from erpnext.accounts.report.accounts_receivable.accounts_receivable import ReceivablePayableReport
-from erpnext.accounts.report.financial_statements import get_cost_centers_with_children
 from erpnext.accounts.utils import get_currency_precision, get_party_types_from_account_type
 
 
@@ -70,7 +70,9 @@ class AccountsReceivableSummary(ReceivablePayableReport):
 				row.diff = flt(row.outstanding) - flt(row.gl_balance)
 
 			if self.filters.show_future_payments:
-				row.remaining_balance = flt(row.outstanding) - flt(row.future_amount)
+				row.remaining_balance = (
+					flt(row.outstanding) - flt(row.future_amount) - flt(row.draft_payment_amount)
+				)
 
 			self.data.append(row)
 
@@ -109,6 +111,7 @@ class AccountsReceivableSummary(ReceivablePayableReport):
 			"outstanding": 0.0,
 			"total_due": 0.0,
 			"future_amount": 0.0,
+			"draft_payment_amount": 0.0,
 			"sales_person": [],
 			"party_type": row.party_type,
 		}
@@ -176,6 +179,7 @@ class AccountsReceivableSummary(ReceivablePayableReport):
 
 		if self.filters.show_future_payments:
 			self.add_column(label=_("Future Payment Amount"), fieldname="future_amount")
+			self.add_column(label=_("PDC (Draft)"), fieldname="draft_payment_amount")
 			self.add_column(label=_("Remaining Balance"), fieldname="remaining_balance")
 
 		if self.account_type == "Receivable":
@@ -223,7 +227,7 @@ class AccountsReceivableSummary(ReceivablePayableReport):
 		)
 		if self.filters.cost_center:
 			query = query.where(
-				gle.cost_center.isin(get_cost_centers_with_children(self.filters.cost_center))
+				get_dimension_filter_condition(gle.cost_center, self.filters.cost_center, "Cost Center")
 			)
 
 		return frappe._dict(query.run())

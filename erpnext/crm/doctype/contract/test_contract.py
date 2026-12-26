@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.core.doctype.user_permission.test_user_permission import create_user
+from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 from frappe.permissions import add_user_permission
 from frappe.utils import add_days, nowdate
 
@@ -160,6 +161,41 @@ class TestContract(ERPNextTestSuite):
 		contract.cancel()
 		self.assertEqual(frappe.db.get_value("Contract", contract.name, "status"), "Cancelled")
 
+	def test_template_terms_and_fulfilment_are_copied_on_save(self):
+		template = frappe.get_doc(
+			{
+				"doctype": "Contract Template",
+				"title": "_Test Fulfilment Contract Template",
+				"contract_terms": "Party: {{ party_name }}",
+				"requires_fulfilment": 1,
+				"fulfilment_terms": [{"requirement": "Deliver the goods"}],
+			}
+		).insert()
+		self.contract_doc.contract_terms = None
+		self.contract_doc.contract_template = template.name
+		self.contract_doc.insert()
+
+		self.assertEqual(self.contract_doc.contract_terms, "Party: _Test Customer")
+		self.assertTrue(self.contract_doc.requires_fulfilment)
+		self.assertEqual(
+			[term.requirement for term in self.contract_doc.fulfilment_terms], ["Deliver the goods"]
+		)
+
+	def test_unchecked_requires_fulfilment_is_kept(self):
+		template = frappe.get_doc(
+			{
+				"doctype": "Contract Template",
+				"title": "_Test Unchecked Fulfilment Template",
+				"requires_fulfilment": 1,
+				"fulfilment_terms": [{"requirement": "Deliver the goods"}],
+			}
+		).insert()
+		self.contract_doc.contract_template = template.name
+		self.contract_doc.insert()
+
+		self.assertFalse(self.contract_doc.requires_fulfilment)
+		self.assertFalse(self.contract_doc.fulfilment_terms)
+
 	def test_party_full_name_follows_the_party(self):
 		self.contract_doc.insert()
 		self.contract_doc.party_name = "_Test Customer 1"
@@ -217,6 +253,19 @@ class TestContract(ERPNextTestSuite):
 		self.assertFalse(
 			frappe.has_permission("Contract", "read", doc=contracts["other_customer"], user=user.name)
 		)
+
+	def test_no_contracts_when_none_of_the_party_types_exist(self):
+		contract = get_contract()
+		employee = frappe.db.get_value("Employee", {"first_name": "_Test Employee"})
+		contract.update({"party_type": "Employee", "party_name": employee})
+		contract.insert()
+
+		make_property_setter("Contract", "party_type", "options", "Customer\nSupplier", "Text")
+		self.addCleanup(frappe.clear_cache, doctype="Contract")
+		user = create_user("contract-hr-manager@example.com", "HR Manager")
+
+		self.assertEqual(self.get_visible_contracts(user.name, {"employee": contract.name}), set())
+		self.assertFalse(frappe.has_permission("Contract", "read", doc=contract, user=user.name))
 
 	def make_party_contracts(self) -> dict[str, str]:
 		parties = {

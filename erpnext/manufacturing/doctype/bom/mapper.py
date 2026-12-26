@@ -35,7 +35,7 @@ _VARIANT_BOM_MAPPING = {
 
 
 @frappe.whitelist()
-def get_children(parent: str | None = None, is_root: bool = False, **filters):
+def get_children(doctype: str | None = None, parent: str | None = None, is_root: bool = False, **filters):
 	frappe.has_permission("BOM", "read", throw=True)
 
 	if not parent or parent == "BOM":
@@ -54,7 +54,7 @@ def get_children(parent: str | None = None, is_root: bool = False, **filters):
 def _bom_child_items(parent):
 	return frappe.get_all(
 		"BOM Item",
-		fields=["item_code", "bom_no as value", "stock_qty", "qty", "is_phantom_item", "bom_no"],
+		fields=["item_code", "bom_no as value", "stock_qty", "qty", "uom", "is_phantom_item", "bom_no"],
 		filters=[["parent", "=", parent]],
 		order_by="idx",
 	)
@@ -71,7 +71,6 @@ def _enrich_bom_items(bom_items, bom_doc):
 		bom_item.update(next(item for item in items if item.get("name") == bom_item.get("item_code")))
 		bom_item.parent_bom_qty = bom_doc.quantity
 		bom_item.expandable = 0 if bom_item.value in ("", None) else 1
-		bom_item.image = frappe.db.escape(bom_item.image)
 
 
 @frappe.whitelist()
@@ -223,3 +222,4 @@ def _postprocess_variant_bom(source, doc, item, variant_items, source_name):
 	add_variant_item(variant_items, doc, source_name)
 	for row in doc.items[mapped_rows:]:
 		row.qty = flt(row.qty) * (flt(source.quantity) or 1)
+		row.stock_qty = flt(row.qty * row.conversion_factor, row.precision("stock_qty"))

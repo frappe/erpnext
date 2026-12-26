@@ -1,12 +1,14 @@
 # Copyright (c) 2023, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.model import mapper
-from frappe.utils import add_days, nowdate, today
+from frappe.utils import add_days, flt, getdate, nowdate, today
 
 from erpnext import get_default_cost_center
+from erpnext.accounts.default_accounts import INCOME, get_default_account
 from erpnext.accounts.doctype.payment_entry.test_payment_entry import get_payment_entry
 from erpnext.accounts.doctype.sales_invoice.mapper import (
 	create_dunning as create_dunning_from_sales_invoice,
@@ -22,9 +24,124 @@ class TestDunning(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings(
 		"Accounts Settings", {"allow_multi_currency_invoices_against_single_party_account": 1}
 	)
-	def test_document_api_defaults_converted_fee_and_preserves_overrides(self):
-		from frappe.client import insert
+	def test_opening_invoice_dunning_payment_lifecycle(self):
+		for currency, conversion_rate, debit_to in (
+			("INR", 1, "Debtors - _TC"),
+			("USD", 80, "Debtors - _TC"),
+			("USD", 80, "_Test Receivable USD - _TC"),
+		):
+			with self.subTest(currency=currency, debit_to=debit_to):
+				invoice = create_sales_invoice(
+					posting_date=add_days(today(), -15),
+					customer="_Test Customer USD"
+					if debit_to == "_Test Receivable USD - _TC"
+					else "_Test Customer",
+					currency=currency,
+					conversion_rate=conversion_rate,
+					debit_to=debit_to,
+					income_account="Temporary Opening - _TC",
+					rate=100,
+					do_not_save=True,
+				)
+				invoice.is_opening = "Yes"
+				invoice.due_date = add_days(today(), -10)
+				invoice.append("payment_schedule", {"due_date": invoice.due_date, "invoice_portion": 100})
+				invoice.insert().submit()
+				self.assertEqual(invoice.reload().payment_schedule, [])
 
+				manual = frappe.get_doc(
+					doctype="Dunning",
+					company=invoice.company,
+					customer=invoice.customer,
+					currency=invoice.currency,
+					conversion_rate=invoice.conversion_rate,
+					overdue_payments=[
+						{"sales_invoice": invoice.name, "due_date": invoice.due_date, "outstanding": 100}
+					],
+				)
+				manual.insert().submit()
+				self.assertEqual(manual.overdue_payments[0].dunning_level, 1)
+				mapped = create_dunning_from_sales_invoice(invoice.name)
+				mapped.insert().submit()
+				self.assertEqual(mapped.overdue_payments[0].dunning_level, 2)
+				self.assertEqual(mapped.total_outstanding, 100)
+				self.assertFalse(mapped.overdue_payments[0].payment_schedule)
+				stale = create_dunning_from_sales_invoice(invoice.name).insert()
+
+				partial_payment = get_payment_entry(
+					"Sales Invoice", invoice.name, bank_account="_Test Cash - _TC"
+				)
+				partial_payment.paid_amount /= 2
+				partial_payment.received_amount /= 2
+				partial_payment.references[0].allocated_amount /= 2
+				partial_payment.insert().submit()
+				for dunning in (manual, mapped):
+					self.assertEqual(dunning.reload().status, "Unresolved")
+					self.assertEqual(dunning.get_unpaid_overdue_payments()[0][1], 50)
+				self.assertEqual(create_dunning_from_sales_invoice(invoice.name).total_outstanding, 50)
+				with self.assertRaisesRegex(frappe.ValidationError, "cannot exceed the unpaid"):
+					stale.submit()
+
+				payment = get_payment_entry("Dunning", manual.name, bank_account="_Test Cash - _TC")
+				self.assertEqual(payment.references[0].allocated_amount, invoice.reload().outstanding_amount)
+				payment.insert().submit()
+				self.assertEqual(invoice.reload().outstanding_amount, 0)
+				for dunning in (manual, mapped):
+					self.assertEqual(dunning.reload().status, "Resolved")
+				with self.assertRaisesRegex(frappe.ValidationError, "There are no overdue payments"):
+					create_dunning_from_sales_invoice(invoice.name)
+				payment.cancel()
+				for dunning in (manual, mapped):
+					self.assertEqual(dunning.reload().status, "Unresolved")
+				partial_payment.cancel()
+				self.assertEqual(manual.get_unpaid_overdue_payments()[0][1], 100)
+
+	def test_opening_invoice_dunning_reference_validation(self):
+		invoice = create_sales_invoice(
+			posting_date=add_days(today(), -15), income_account="Temporary Opening - _TC", do_not_save=True
+		)
+		invoice.is_opening = "Yes"
+		invoice.due_date = add_days(today(), -10)
+		invoice.insert().submit()
+		regular_invoice = create_sales_invoice(posting_date=add_days(today(), -15))
+
+		for field, value, message in (
+			("due_date", add_days(invoice.due_date, -1), "Due Date"),
+			("outstanding", 0, "cannot exceed the unpaid"),
+			("outstanding", -1, "cannot exceed the unpaid"),
+			("outstanding", 101, "cannot exceed the unpaid"),
+			("payment_schedule", regular_invoice.payment_schedule[0].name, "Payment Schedule"),
+		):
+			with self.subTest(field=field, value=value):
+				dunning = create_dunning_from_sales_invoice(invoice.name)
+				dunning.overdue_payments[0].set(field, value)
+				with self.assertRaisesRegex(frappe.ValidationError, message):
+					dunning.insert()
+
+		dunning = create_dunning_from_sales_invoice(invoice.name)
+		dunning.append("overdue_payments", dunning.overdue_payments[0].as_dict())
+		with self.assertRaisesRegex(frappe.ValidationError, "already included"):
+			dunning.insert()
+		dunning = create_dunning_from_sales_invoice(regular_invoice.name)
+		dunning.overdue_payments[0].payment_schedule = None
+		with self.assertRaisesRegex(frappe.ValidationError, "Payment Schedule"):
+			dunning.insert()
+		dunning = create_dunning_from_sales_invoice(invoice.name)
+		dunning.posting_date = invoice.due_date
+		with self.assertRaisesRegex(frappe.ValidationError, "must be overdue"):
+			dunning.insert()
+		dunning = create_dunning_from_sales_invoice(invoice.name)
+		dunning.customer = "_Test Customer 2"
+		with self.assertRaisesRegex(frappe.ValidationError, "same Customer"):
+			dunning.insert()
+		with self.set_user("Guest"):
+			with self.assertRaises(frappe.PermissionError):
+				create_dunning_from_sales_invoice(invoice.name)
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"allow_multi_currency_invoices_against_single_party_account": 1}
+	)
+	def test_document_api_defaults_converted_fee_and_preserves_overrides(self):
 		create_dunning_type("API Fee Notice", 100, 0, 0)
 		invoice = create_sales_invoice(
 			posting_date=add_days(today(), -15),
@@ -41,22 +158,46 @@ class TestDunning(ERPNextTestSuite):
 					payload.pop("dunning_fee")
 				else:
 					payload.dunning_fee = fee
-				dunning = frappe.get_doc("Dunning", insert(payload)["name"])
+				dunning = frappe.get_doc("Dunning", frappe.get_doc(payload).insert().name)
 				self.assertEqual(dunning.dunning_fee, expected)
 				dunning.conversion_rate = 100
 				dunning.save()
 				self.assertEqual(dunning.dunning_fee, 1 if fee is None else fee)
 				self.assertEqual(dunning.base_dunning_amount, dunning.dunning_amount * 100)
 
-	def test_missing_fee_requires_positive_conversion_rate(self):
+	def test_missing_fee_uses_company_currency_conversion_rate(self):
 		dunning = create_dunning(overdue_days=15, dunning_type_name="Second Notice - _TC")
-		for rate in (0, -1):
+		for rate in (None, 0, -1):
 			with self.subTest(rate=rate):
 				dunning.reload()
 				dunning.dunning_fee = None
 				dunning.conversion_rate = rate
-				with self.assertRaisesRegex(frappe.ValidationError, "Conversion Rate must be greater"):
-					dunning.save()
+				dunning.save()
+				self.assertEqual(dunning.conversion_rate, 1)
+				self.assertEqual(dunning.dunning_fee, 10)
+				self.assertEqual(dunning.base_dunning_amount, dunning.dunning_amount)
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"allow_multi_currency_invoices_against_single_party_account": 1}
+	)
+	def test_missing_fee_requires_positive_foreign_conversion_rate(self):
+		create_dunning_type("API Fee Notice", 100, 0, 0)
+		invoice = create_sales_invoice(
+			posting_date=add_days(today(), -15),
+			currency="USD",
+			conversion_rate=80,
+			rate=100,
+			debit_to="Debtors - _TC",
+		)
+		for rate in (None, 0, -1):
+			with self.subTest(rate=rate):
+				dunning = create_dunning_from_sales_invoice(invoice.name)
+				dunning.dunning_type = "API Fee Notice - _TC"
+				dunning.dunning_fee = None
+				dunning.conversion_rate = rate
+				with patch("erpnext.accounts.doctype.dunning.dunning.get_exchange_rate", return_value=0):
+					with self.assertRaisesRegex(frappe.ValidationError, "must be greater than zero"):
+						dunning.save()
 
 	def test_unallocated_payments_reduce_oldest_installments(self):
 		create_payment_terms_template_for_dunning()
@@ -140,6 +281,25 @@ class TestDunning(ERPNextTestSuite):
 		self.assertEqual(round(dunning.dunning_amount, 2), 10.41)
 		self.assertEqual(round(dunning.grand_total, 2), 110.41)
 
+	def test_dunning_stores_amounts_at_field_precision(self):
+		dunning = create_dunning(overdue_days=15, dunning_type_name="Second Notice - _TC")
+
+		self.assertEqual(frappe.db.get_value("Overdue Payment", {"parent": dunning.name}, "interest"), 0.41)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Dunning",
+				dunning.name,
+				["total_interest", "dunning_amount", "base_dunning_amount", "grand_total"],
+				as_dict=True,
+			),
+			{
+				"total_interest": 0.41,
+				"dunning_amount": 10.41,
+				"base_dunning_amount": 10.41,
+				"grand_total": 110.41,
+			},
+		)
+
 	def test_dunning_with_payment_entry(self):
 		dunning = create_dunning(overdue_days=15, dunning_type_name="Second Notice - _TC")
 		dunning.submit()
@@ -157,6 +317,30 @@ class TestDunning(ERPNextTestSuite):
 
 		dunning.reload()
 		self.assertEqual(dunning.status, "Resolved")
+
+	def test_next_dunning_charges_interest_after_paid_dunning(self):
+		dunning = create_dunning(overdue_days=40, dunning_type_name="Second Notice - _TC")
+		dunning.posting_date = add_days(today(), -20)
+		dunning.rate_of_interest = 36.5
+		dunning.save().submit()
+		self.assertEqual(round(dunning.total_interest, 2), 2.00)
+
+		# pay the interest, fee and half of the invoice
+		pe = get_payment_entry("Dunning", dunning.name)
+		pe.references[0].allocated_amount = 50
+		pe.paid_amount = pe.received_amount = 62
+		pe.reference_no, pe.reference_date = "2", nowdate()
+		pe.insert().submit()
+
+		next_dunning = create_dunning_from_sales_invoice(dunning.overdue_payments[0].sales_invoice)
+		next_dunning.rate_of_interest = 36.5
+		next_dunning.save()
+
+		row = next_dunning.overdue_payments[0]
+		self.assertEqual(row.outstanding, 50)
+		self.assertEqual(int(row.overdue_days), 40)
+		self.assertEqual(getdate(row.interest_from), getdate(dunning.posting_date))
+		self.assertEqual(round(next_dunning.total_interest, 2), 1.00)
 
 	def test_dunning_not_resolved_by_payment_of_invoiced_sum_only(self):
 		"""
@@ -196,11 +380,8 @@ class TestDunning(ERPNextTestSuite):
 		self.assertEqual(dunning.status, "Unresolved")
 		self.assertEqual(round(dunning.get_unpaid_dunning_amount(), 2), 10.41)
 
-	def test_dunning_can_be_cancelled_after_its_interest_was_paid(self):
-		"""
-		The payment collecting the interest links back to the dunning, which must not stand in
-		the way of cancelling it.
-		"""
+	def test_paid_dunning_requires_payment_cancellation(self):
+		"""Cancel the linked payment before cancelling a Dunning with paid charges."""
 		dunning = create_dunning(overdue_days=15, dunning_type_name="Second Notice - _TC")
 		dunning.submit()
 
@@ -212,8 +393,18 @@ class TestDunning(ERPNextTestSuite):
 		dunning.reload()
 		self.assertEqual(dunning.status, "Resolved")
 
+		frappe.db.savepoint("dunning_cancellation")
+		with self.assertRaises(frappe.LinkExistsError):
+			dunning.cancel()
+		frappe.db.rollback(save_point="dunning_cancellation")
+
+		pe.reload()
+		pe.cancel()
+		dunning.reload()
 		dunning.cancel()
+		dunning.reload()
 		self.assertEqual(dunning.docstatus, 2)
+		self.assertEqual(dunning.status, "Cancelled")
 
 	def test_waived_interest_keeps_a_manually_resolved_dunning_resolved(self):
 		"""
@@ -266,16 +457,16 @@ class TestDunning(ERPNextTestSuite):
 		self.assertEqual(dunning.currency, "USD")
 		self.assertEqual(dunning.conversion_rate, 50)
 		self.assertEqual(round(dunning.dunning_amount, 2), 10.41)
-		self.assertEqual(round(dunning.base_dunning_amount, 2), 520.55)
+		self.assertEqual(round(dunning.base_dunning_amount, 2), 520.50)
 
 		# nothing collected yet, in either currency
-		self.assertEqual(round(dunning.get_unpaid_base_dunning_amount(), 2), 520.55)
+		self.assertEqual(round(dunning.get_unpaid_base_dunning_amount(), 2), 520.50)
 		self.assertEqual(round(dunning.get_unpaid_dunning_amount(), 2), 10.41)
 
 		# the deduction booking the interest is in company currency
 		dunning.submit()
 		pe = get_payment_entry("Dunning", dunning.name)
-		self.assertEqual(round(pe.deductions[0].amount, 2), -520.55)
+		self.assertEqual(round(pe.deductions[0].amount, 2), -520.50)
 
 	def test_fetch_overdue_payments(self):
 		"""
@@ -399,6 +590,19 @@ class TestDunning(ERPNextTestSuite):
 		self.assertEqual(sales_invoice.status, "Overdue")
 		self.assertEqual(dunning.status, "Unresolved")
 
+		# a payment without a payment term settles the oldest installment first
+		template = frappe.get_doc("Payment Terms Template", "_Test 50-50 for Dunning")
+		template.db_set("allocate_payment_based_on_payment_terms", 0)
+		self.addCleanup(template.db_set, "allocate_payment_based_on_payment_terms", 1)
+		pe = get_payment_entry("Sales Invoice", sales_invoice.name)
+		pe.paid_amount = pe.received_amount = pe.references[0].allocated_amount = 50
+		pe.reference_no, pe.reference_date = "2", nowdate()
+		pe.insert().submit()
+
+		self.assertFalse(pe.references[0].payment_term)
+		self.assertEqual(sales_invoice.reload().payment_schedule[0].outstanding, 50)
+		self.assertEqual(dunning.reload().status, "Resolved")
+
 	def test_payment_against_invoice_with_multiple_overdue_installments_in_dunning(self):
 		"""
 		When an invoice has more than one overdue installment, its Dunning holds one
@@ -433,6 +637,41 @@ class TestDunning(ERPNextTestSuite):
 		dunning.reload()
 		self.assertEqual(sales_invoice.outstanding_amount, 0)
 		self.assertEqual(dunning.status, "Resolved")
+
+	def test_payment_after_partial_invoice_payment_without_term_allocation(self):
+		create_payment_terms_template_for_dunning()
+		template = frappe.get_doc("Payment Terms Template", "_Test 50-50 for Dunning")
+		template.allocate_payment_based_on_payment_terms = 0
+		template.save()
+		self.addCleanup(template.db_set, "allocate_payment_based_on_payment_terms", 1)
+		invoice = create_sales_invoice_against_cost_center(
+			posting_date=add_days(today(), -15), qty=1, rate=100, do_not_submit=True
+		)
+		invoice.payment_terms_template = template.name
+		invoice.submit()
+		dunning = create_dunning_from_sales_invoice(invoice.name)
+		dunning.submit()
+		self.assertEqual(len(dunning.overdue_payments), 2)
+
+		partial_payment = get_payment_entry(invoice.doctype, invoice.name)
+		partial_payment.paid_amount = partial_payment.received_amount = 60
+		partial_payment.references[0].allocated_amount = 60
+		partial_payment.submit()
+		self.assertEqual(invoice.reload().outstanding_amount, 40)
+		self.assertEqual([row.outstanding for row in invoice.payment_schedule], [50, 50])
+
+		payment = get_payment_entry("Dunning", dunning.name)
+		self.assertEqual(payment.paid_amount, 40)
+		self.assertEqual(len(payment.references), 1)
+		self.assertEqual(payment.references[0].payment_term, invoice.payment_schedule[1].payment_term)
+		self.assertEqual(payment.references[0].allocated_amount, 40)
+		payment.submit()
+		self.assertEqual(invoice.reload().outstanding_amount, 0)
+		self.assertEqual(dunning.reload().status, "Resolved")
+		payment.cancel()
+		self.assertEqual(invoice.reload().outstanding_amount, 40)
+		self.assertEqual(dunning.reload().status, "Unresolved")
+		self.assertEqual(get_payment_entry("Dunning", dunning.name).paid_amount, 40)
 
 	def test_dunning_resolution_from_credit_note(self):
 		"""
@@ -494,6 +733,155 @@ class TestDunning(ERPNextTestSuite):
 		self.assertEqual(len(dunning.overdue_payments), 1)
 		# Must reflect 100 USD, not 5000 INR mislabelled as USD
 		self.assertEqual(dunning.overdue_payments[0].outstanding, 100.0)
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"allow_multi_currency_invoices_against_single_party_account": 1}
+	)
+	def test_dunning_uses_recalculated_foreign_currency_schedule_outstanding(self):
+		create_payment_terms_template_for_dunning()
+		template = frappe.get_doc("Payment Terms Template", "_Test 50-50 for Dunning")
+		template.allocate_payment_based_on_payment_terms = 0
+		template.save()
+		self.addCleanup(template.db_set, "allocate_payment_based_on_payment_terms", 1)
+
+		for payment_terms_template in (None, template.name):
+			with self.subTest(payment_terms_template=payment_terms_template):
+				invoice = create_sales_invoice(
+					posting_date=add_days(today(), -60),
+					currency="USD",
+					conversion_rate=80,
+					rate=100,
+					debit_to="Debtors - _TC",
+					do_not_save=True,
+				)
+				invoice.payment_terms_template = payment_terms_template
+				invoice.insert().submit()
+
+				partial_payment = get_payment_entry(
+					"Sales Invoice", invoice.name, bank_account="_Test Cash - _TC"
+				)
+				partial_payment.paid_amount = partial_payment.received_amount = 4000
+				partial_payment.references[0].allocated_amount = 4000
+				partial_payment.submit()
+
+				invoice.reload()
+				self.assertEqual(invoice.outstanding_amount, 4000)
+				self.assertEqual(
+					[row.outstanding for row in invoice.payment_schedule],
+					[100] if not payment_terms_template else [50, 50],
+				)
+
+				dunning = create_dunning_from_sales_invoice(invoice.name)
+				self.assertEqual(len(dunning.overdue_payments), 1)
+				self.assertEqual(dunning.overdue_payments[0].outstanding, 50)
+				dunning.submit()
+				self.assertEqual(dunning.total_outstanding, 50)
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"allow_multi_currency_invoices_against_single_party_account": 1}
+	)
+	def test_payment_uses_receivable_currency(self):
+		create_payment_terms_template_for_dunning()
+		template = frappe.get_doc("Payment Terms Template", "_Test 50-50 for Dunning")
+		for bank_account, bank_rate, allocate_terms in (
+			("_Test Cash - _TC", 1, 1),
+			("_Test Bank USD - _TC", 80, 1),
+			("_Test Cash - _TC", 1, 0),
+			("_Test Bank USD - _TC", 80, 0),
+		):
+			template.allocate_payment_based_on_payment_terms = allocate_terms
+			template.save()
+			with (
+				self.subTest(bank_account=bank_account, allocate_terms=allocate_terms),
+				self.set_user("test@example.com"),
+			):
+				invoice = create_sales_invoice(
+					posting_date=add_days(today(), -15),
+					currency="USD",
+					conversion_rate=80,
+					qty=1,
+					rate=100,
+					debit_to="Debtors - _TC",
+					cost_center="_Test Cost Center - _TC",
+					do_not_save=True,
+				)
+				invoice.payment_terms_template = "_Test 50-50 for Dunning"
+				invoice.submit()
+				dunning = create_dunning_from_sales_invoice(invoice.name)
+				dunning.conversion_rate = 90
+				dunning.dunning_fee = 10
+				dunning.rate_of_interest = 0
+				dunning.income_account = get_income_account(invoice.company)
+				dunning.cost_center = invoice.cost_center
+				dunning.submit()
+				self.assertEqual([amount for row, amount in dunning.get_unpaid_overdue_payments()], [50, 50])
+				self.assertEqual(
+					[amount for row, amount in dunning.get_unpaid_overdue_payments(in_account_currency=True)],
+					[4000, 4000],
+				)
+
+				for outstanding, allocations, schedule_outstanding in (
+					(8000, [4000, 4000], [0, 0]),
+					(4000, [4000], [0, 0]) if allocate_terms else (3200, [3200], [50, 10]),
+				):
+					payment = get_payment_entry(
+						"Dunning",
+						dunning.name,
+						bank_account=bank_account,
+						bank_amount=(outstanding + 900) / bank_rate,
+					)
+					payment.target_exchange_rate = bank_rate
+					payment.reference_no = "Dunning settlement"
+					self.assertEqual(payment.paid_amount, outstanding + 900)
+					self.assertEqual(payment.received_amount, (outstanding + 900) / bank_rate)
+					self.assertEqual([row.allocated_amount for row in payment.references], allocations)
+					self.assertEqual(payment.deductions[0].amount, -900)
+					payment.submit()
+					self.assertEqual(invoice.reload().outstanding_amount, 0)
+					self.assertEqual(
+						[row.outstanding for row in invoice.payment_schedule], schedule_outstanding
+					)
+					self.assertEqual(dunning.reload().status, "Resolved")
+					self.assertEqual(dunning.get_unpaid_dunning_amount(), 0)
+					gl_entries = frappe.get_all(
+						"GL Entry",
+						filters={
+							"voucher_type": payment.doctype,
+							"voucher_no": payment.name,
+							"is_cancelled": 0,
+						},
+						fields=["debit", "credit"],
+					)
+					self.assertEqual(flt(sum(row.debit for row in gl_entries), 2), outstanding + 900)
+					self.assertEqual(flt(sum(row.credit for row in gl_entries), 2), outstanding + 900)
+					payment_ledger_entries = frappe.get_all(
+						"Payment Ledger Entry",
+						filters={
+							"against_voucher_type": invoice.doctype,
+							"against_voucher_no": invoice.name,
+							"delinked": 0,
+						},
+						pluck="amount_in_account_currency",
+					)
+					self.assertEqual(flt(sum(payment_ledger_entries), 2), 0)
+					payment.reload().cancel()
+					self.assertEqual(invoice.reload().outstanding_amount, outstanding)
+					self.assertEqual(dunning.reload().status, "Unresolved")
+					self.assertEqual(dunning.get_unpaid_dunning_amount(), 10)
+					if outstanding == 8000:
+						partial_payment = get_payment_entry(
+							invoice.doctype, invoice.name, bank_account="_Test Cash - _TC"
+						)
+						partial_payment.paid_amount = partial_payment.received_amount = (
+							4000 if allocate_terms else 4800
+						)
+						partial_payment.references[0].allocated_amount = partial_payment.paid_amount
+						if allocate_terms:
+							partial_payment.references[1].allocated_amount = 0
+						partial_payment.submit()
+				partial_payment.cancel()
+				self.assertEqual(invoice.reload().outstanding_amount, 8000)
+				self.assertEqual([row.outstanding for row in invoice.payment_schedule], [50, 50])
 
 	def test_dunning_not_affected_by_standalone_credit_note(self):
 		"""
@@ -566,7 +954,7 @@ def create_dunning_type(title, fee, interest, is_default):
 
 def get_income_account(company):
 	return (
-		frappe.get_value("Company", company, "default_income_account")
+		get_default_account(company, INCOME)
 		or frappe.get_all(
 			"Account",
 			filters={"is_group": 0, "company": company},

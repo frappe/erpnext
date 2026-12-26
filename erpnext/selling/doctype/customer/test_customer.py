@@ -3,6 +3,7 @@
 
 
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import add_days, flt, getdate, nowdate
@@ -14,6 +15,7 @@ from erpnext.selling.doctype.customer.customer import (
 	get_customer_outstanding,
 	get_customer_overdue_amount,
 	get_overdue_billing_threshold,
+	send_emails,
 )
 from erpnext.selling.doctype.customer.mapper import (
 	make_quotation,
@@ -53,6 +55,14 @@ class TestCustomer(ERPNextTestSuite):
 			self.assertEqual(flt(quotation.conversion_rate), flt(expected_rate))
 		finally:
 			frappe.defaults.set_user_default("company", original_company)
+
+	def test_primary_address_text_follows_primary_address(self):
+		address = frappe.db.get_value("Address", {"address_title": "_Test Billing Address Title"})
+		customer = frappe.get_doc("Customer", "_Test Customer 2")
+		customer.customer_primary_address = address
+		customer.save()
+
+		self.assertIn("Address line 1", customer.primary_address)
 
 	def test_get_customer_name_dedupe_handles_mixed_suffix(self):
 		# The suffix extractor must read the LEADING digits of the last whitespace-token, like MariaDB's
@@ -259,6 +269,12 @@ class TestCustomer(ERPNextTestSuite):
 		customer.mobile_no = "8989889890"
 		customer.save()
 		self.assertTrue(customer.customer_primary_contact)
+
+		# another customer's contact cannot be made primary
+		other_customer = frappe.get_doc("Customer", "_Test Customer")
+		other_customer.customer_primary_contact = customer.customer_primary_contact
+		self.assertRaises(frappe.ValidationError, other_customer.save)
+
 		frappe.delete_doc("Customer", customer.name)
 
 	def test_disabled_customer(self):
@@ -280,7 +296,7 @@ class TestCustomer(ERPNextTestSuite):
 
 		customer = frappe.get_doc("Customer", "_Test Customer")
 		customer.on_hold = 1
-		customer.release_date = nowdate()
+		customer.release_date = add_days(nowdate(), 1)
 		customer.save()
 
 		make_quotation(do_not_save=True).save()
@@ -291,6 +307,38 @@ class TestCustomer(ERPNextTestSuite):
 		customer.release_date = add_days(nowdate(), -1)
 		customer.save()
 		sales_order.save()
+
+	def test_customer_hold_ends_on_release_date(self):
+		from erpnext.selling.doctype.customer.customer import is_customer_blocked
+
+		frappe.db.set_value("Customer", "_Test Customer", {"on_hold": 1, "release_date": nowdate()})
+		self.assertFalse(is_customer_blocked("_Test Customer"))
+
+	def test_blocked_customer_can_make_returns(self):
+		from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		sales_invoice = create_sales_invoice()
+		frappe.db.set_value("Customer", sales_invoice.customer, "on_hold", 1)
+
+		make_sales_return(sales_invoice.name).submit()
+
+	def test_is_consolidated_key_does_not_skip_blocked_customer_check(self):
+		"""Only POS consolidation may skip the blocked customer check."""
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		frappe.db.set_value("Customer", "_Test Customer", "on_hold", 1)
+
+		sales_order = make_sales_order(do_not_save=True)
+		sales_order.is_consolidated = 1
+		self.assertRaisesRegex(
+			frappe.ValidationError, "is blocked", sales_order.ensure_customer_is_not_blocked
+		)
+
+		sales_invoice = create_sales_invoice(do_not_save=True)
+		sales_invoice.is_consolidated = 1
+		self.assertRaisesRegex(frappe.ValidationError, "is blocked", sales_invoice.insert)
 
 	def test_duplicate_customer(self):
 		if not frappe.db.get_value("Customer", "_Test Customer 1"):
@@ -382,6 +430,14 @@ class TestCustomer(ERPNextTestSuite):
 		)
 
 	def test_customer_credit_limit_on_change(self):
+		new_customer = frappe.new_doc("Customer")
+		new_customer.customer_name = "_Test Duplicate Credit Limit"
+		new_customer.customer_group = "_Test Customer Group"
+		new_customer.territory = "_Test Territory"
+		new_customer.append("credit_limits", {"credit_limit": 100, "company": "_Test Company"})
+		new_customer.append("credit_limits", {"credit_limit": 1000000, "company": "_Test Company"})
+		self.assertRaises(frappe.ValidationError, new_customer.insert)
+
 		outstanding_amt = self.get_customer_outstanding_amount()
 		customer = frappe.get_doc("Customer", "_Test Customer")
 		customer.append(
@@ -640,6 +696,20 @@ class TestCustomer(ERPNextTestSuite):
 
 		contact.reload()
 		self.assertTrue(contact.has_link("Customer", customer.name))
+
+	def test_credit_limit_email_is_sent_to_user_email(self):
+		from frappe.core.doctype.user.test_user import test_user
+
+		with (
+			self.change_settings("Accounts Settings", {"credit_controller": "Sales Master Manager"}),
+			test_user(roles=["Sales Master Manager"], generated_id=True) as user,
+			patch("frappe.sendmail") as sendmail,
+		):
+			send_emails("_Test Customer", "_Test Company")
+
+		recipients = sendmail.call_args.kwargs["recipients"]
+		self.assertIn(user.email, recipients)
+		self.assertNotIn(user.name, recipients)
 
 
 def get_customer_dict(customer_name):

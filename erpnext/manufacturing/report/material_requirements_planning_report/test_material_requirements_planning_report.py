@@ -9,15 +9,24 @@ from frappe.utils import add_days, flt, formatdate, getdate, today
 
 from erpnext.accounts.doctype.tax_rule.test_tax_rule import make_tax_rule
 from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+from erpnext.manufacturing.doctype.master_production_schedule.test_master_production_schedule import (
+	make_mps,
+	make_mps_row,
+)
 from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+from erpnext.manufacturing.doctype.sales_forecast.test_sales_forecast import make_sales_forecast
 from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
 from erpnext.manufacturing.report.material_requirements_planning_report.material_requirements_planning_report import (
 	MaterialRequirementsPlanningReport,
+	convert_to_daily_bucket_data,
 	execute,
-	get_item_lead_time,
+	get_item_lead_times,
+	get_manufacture_lead_time,
+	get_purchase_lead_days,
 	make_order,
 )
-from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+from erpnext.selling.doctype.sales_order.test_sales_order import create_dn_against_so, make_sales_order
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.tests.utils import ERPNextTestSuite
@@ -61,7 +70,7 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 		):
 			report.update_sales_forecast_data()
 
-		self.assertEqual(sum(max(row.planned_qty, row.sales_forecast_qty) for row in report.mps_data), 10)
+		self.assertEqual(sum(row.sales_forecast_qty for row in report.mps_data), 10)
 		self.assertEqual([row.sales_forecast_qty for row in report.mps_data], [4, 6])
 
 	def test_forecasts_of_one_date_are_added_before_splitting(self):
@@ -99,6 +108,50 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 			report.update_sales_forecast_data()
 
 		self.assertAlmostEqual(sum(row.sales_forecast_qty for row in report.mps_data), 10)
+
+	def test_mps_demand_uses_up_the_forecast_of_its_period(self):
+		item, mps = make_forecast_with_mps_demand(50)
+
+		rows = get_mrp_row_list(mps)
+
+		self.assertAlmostEqual(sum(row.demand_qty for row in rows if row.item_code == item), 100)
+
+	def test_forecast_used_up_by_mps_demand_adds_no_rows(self):
+		item, mps = make_forecast_with_mps_demand(150)
+
+		rows = get_mrp_row_list(mps)
+
+		self.assertEqual([row.demand_qty for row in rows if row.item_code == item], [150])
+
+	def test_mps_demand_before_the_report_dates_uses_up_its_forecast_period(self):
+		item, mps = make_forecast_with_mps_demand(150)
+
+		rows = get_mrp_row_list(mps, from_date=add_days(today(), 20))
+
+		self.assertFalse([row for row in rows if row.item_code == item])
+
+	def test_overlapping_forecast_periods_use_up_demand_in_any_row_order(self):
+		start_date = getdate(today())
+		mps_data = [
+			frappe._dict(item_code="_Test Item", delivery_date=add_days(start_date, days), planned_qty=100)
+			for days in (10, 33)
+		]
+		report = MaterialRequirementsPlanningReport(frappe._dict())
+
+		for offsets in ((0, 7), (7, 0)):
+			forecast = [
+				frappe._dict(
+					item_code="_Test Item",
+					delivery_date=add_days(start_date, offset),
+					frequency="Monthly",
+					qty=100,
+				)
+				for offset in offsets
+			]
+			with patch.object(MaterialRequirementsPlanningReport, "get_mps_data", return_value=mps_data):
+				report.consume_forecast(forecast)
+
+			self.assertEqual([row.qty for row in forecast], [0, 0])
 
 	def test_detailed_chart_distinguishes_delivery_dates_across_years(self):
 		with freeze_time("2026-08-12"):
@@ -144,8 +197,40 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 			}
 		).insert()
 
-		lead_time = get_item_lead_time(item, "Manufacture")
+		lead_time = get_manufacture_lead_time(get_item_lead_times([item])[item], 1)
 		self.assertAlmostEqual(lead_time, 7 / 1440 + 2, places=8)
+
+	def test_purchase_lead_time_uses_supplier_and_item_lead_times(self):
+		rm_a = make_item("_Test MRP Supplier Lead RM A", {"is_stock_item": 1, "lead_time_days": 4}).name
+		rm_b = make_item("_Test MRP Supplier Lead RM B", {"is_stock_item": 1, "lead_time_days": 9}).name
+		frappe.get_doc(
+			{
+				"doctype": "Item Lead Time",
+				"item_code": rm_a,
+				"supplier_lead_times": [
+					{"supplier": SUPPLIER, "purchase_time": 20, "buffer_time": 1, "is_default": 1}
+				],
+			}
+		).insert()
+
+		lead_days = get_purchase_lead_days([rm_a, rm_b], get_item_lead_times([rm_a, rm_b]))
+		self.assertEqual(lead_days[rm_a], 21)
+		self.assertEqual(lead_days[rm_b], 9)
+
+	def test_purchase_lead_time_uses_ordering_supplier(self):
+		rm = make_item("_Test MRP Ordering Supplier Lead RM", {"is_stock_item": 1}).name
+		frappe.get_doc(
+			{
+				"doctype": "Item Lead Time",
+				"item_code": rm,
+				"purchase_time": 3,
+				"supplier_lead_times": [{"supplier": SUPPLIER, "purchase_time": 10, "buffer_time": 1}],
+			}
+		).insert()
+
+		lead_times = get_item_lead_times([rm])
+		self.assertEqual(get_purchase_lead_days([rm], lead_times)[rm], 3)
+		self.assertEqual(get_purchase_lead_days([rm], lead_times, {rm: SUPPLIER})[rm], 11)
 
 	@freeze_time("2026-09-01 10:00:00.123456")
 	def test_manufacturing_buffer_moves_release_date_earlier(self):
@@ -595,6 +680,20 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 		self.assertEqual(rows[plan.rm_item].planned_qty, 20)
 		self.assertEqual(rows[plan.rm_item].required_qty, 20)
 
+	def test_bom_selected_on_the_mps_row_is_used(self):
+		plan = make_mrp_plan(self)
+		default_rm = make_item(properties={"is_stock_item": 1, "is_purchase_item": 1}).name
+		make_bom(item=plan.fg_item, raw_materials=[default_rm], rate=100)
+		mps = frappe.get_doc("Master Production Schedule", plan.mps)
+		mps.items[0].bom_no = plan.bom
+		mps.save()
+
+		rows = get_mrp_rows(mps)
+
+		self.assertEqual(rows[plan.fg_item].bom_no, plan.bom)
+		self.assertEqual(rows[plan.rm_item].planned_qty, 20)
+		self.assertNotIn(default_rm, rows)
+
 	def test_sales_order_in_the_mps_is_not_added_again(self):
 		plan = make_mrp_plan(self)
 		make_mrp_sales_order(plan.fg_item, 10, add_days(today(), 30))
@@ -623,6 +722,47 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 		self.assertEqual(
 			[(row.qty, row.uom, row.conversion_factor, row.stock_qty) for row in purchase_order.items],
 			[(2, "Box", 12, 24)],
+		)
+
+	def test_mps_qty_in_another_uom_is_ordered_in_that_uom(self):
+		uom = frappe.get_doc(
+			{"doctype": "UOM", "uom_name": "_Test MRP Tenth Pack", "must_be_whole_number": 1}
+		).insert(ignore_if_duplicate=True)
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"is_purchase_item": 1,
+				"stock_uom": "Kg",
+				"uoms": [{"uom": uom.name, "conversion_factor": 0.1}],
+				"item_defaults": [
+					{"company": COMPANY, "default_warehouse": WAREHOUSE, "default_supplier": SUPPLIER}
+				],
+			}
+		).name
+		mps = frappe.get_doc(
+			{
+				"doctype": "Master Production Schedule",
+				"company": COMPANY,
+				"posting_date": today(),
+				"from_date": today(),
+				"parent_warehouse": WAREHOUSE,
+				"items": [
+					{
+						"item_code": item,
+						"warehouse": WAREHOUSE,
+						"delivery_date": add_days(today(), 30),
+						"planned_qty": 3,
+						"uom": uom.name,
+					}
+				],
+			}
+		).insert()
+
+		make_order(get_mrp_row_list(mps), COMPANY, warehouse=WAREHOUSE, mps=mps.name)
+
+		purchase_order = get_created_order(mps.name, "Purchase Order")
+		self.assertEqual(
+			[(row.qty, row.uom, row.stock_qty) for row in purchase_order.items], [(3, uom.name, 0.3)]
 		)
 
 	def test_safety_stock_is_ordered_once_and_only_when_stock_is_short(self):
@@ -683,6 +823,17 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 		rm_row = get_mrp_rows(mps)[plan.rm_item]
 		self.assertEqual((rm_row.planned_qty, rm_row.adhoc_qty, rm_row.required_qty), (24, 14, 24))
 
+	def test_bundle_sales_orders_count_only_undelivered_components(self):
+		plan = make_mrp_plan(self, rm_qty=1)
+		bundle = make_item(properties={"is_stock_item": 0, "uoms": [{"uom": "Box", "conversion_factor": 2}]})
+		make_product_bundle(bundle.name, [plan.rm_item])
+		sales_order = make_sales_order(item_code=bundle.name, qty=5, uom="Box", warehouse=WAREHOUSE)
+		create_dn_against_so(sales_order.name, delivered_qty=2)
+
+		rm_row = get_mrp_rows(frappe.get_doc("Master Production Schedule", plan.mps))[plan.rm_item]
+
+		self.assertEqual((rm_row.planned_qty, rm_row.adhoc_qty), (16, 6))
+
 	def test_open_orders_booked_before_from_date_are_demand(self):
 		plan = make_mrp_plan(self)
 		make_mrp_sales_order(plan.fg_item, 6, add_days(today(), 20), transaction_date=add_days(today(), -10))
@@ -693,26 +844,37 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 		self.assertEqual(sum(flt(row.adhoc_qty) for row in rows if row.item_code == plan.fg_item), 10)
 
 	def test_sub_assembly_work_order_uses_the_stock_uom(self):
-		plan = make_mrp_plan(self)
+		plan = make_sub_assembly_plan(self)
 		sub_assembly = frappe.get_doc("Item", plan.fg_item)
 		sub_assembly.append("uoms", {"uom": "Box", "conversion_factor": 12})
 		sub_assembly.purchase_uom = "Box"
 		sub_assembly.save()
-		parent_item = make_item(
-			properties={
-				"is_stock_item": 1,
-				"item_defaults": [{"company": COMPANY, "default_warehouse": WAREHOUSE}],
-			}
-		).name
-		make_bom(item=parent_item, raw_materials=[plan.fg_item], rate=100)
-		mps = frappe.get_doc("Master Production Schedule", plan.mps)
-		mps.items[0].item_code = parent_item
-		mps.save()
 
-		make_order(get_mrp_row_list(mps), COMPANY, warehouse=WAREHOUSE, mps=plan.mps)
+		make_order(get_mrp_row_list(plan.mps_doc), COMPANY, warehouse=WAREHOUSE, mps=plan.mps)
 
 		work_order = frappe.get_doc("Work Order", {"mps": plan.mps, "production_item": plan.fg_item})
 		self.assertEqual(work_order.stock_uom, sub_assembly.stock_uom)
+
+	def test_only_the_parent_ordered_with_its_sub_assembly_skips_its_materials(self):
+		plan = make_sub_assembly_plan(self)
+		# a second demand for the parent on the same date, so both parent rows have the same dates
+		plan.mps_doc.append("items", plan.mps_doc.items[0].as_dict(no_default_fields=True))
+		plan.mps_doc.save()
+		# both parents and the first parent's sub-assembly
+		rows = [row for row in get_mrp_row_list(plan.mps_doc) if row.type_of_material == "Manufacture"][:3]
+
+		make_order(rows, COMPANY, warehouse=WAREHOUSE, mps=plan.mps)
+
+		work_orders = frappe.get_all(
+			"Work Order",
+			filters={"mps": plan.mps, "production_item": plan.parent_item},
+			order_by="name",
+			pluck="name",
+		)
+		required_items = [
+			[d.item_code for d in frappe.get_doc("Work Order", name).required_items] for name in work_orders
+		]
+		self.assertEqual(required_items, [[plan.fg_item], [plan.rm_item]])
 
 	def test_planned_purchase_order_shows_every_order_used(self):
 		plan = make_mrp_plan(self, rm_qty=1)
@@ -725,6 +887,150 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 		rm_row = get_mrp_rows(frappe.get_doc("Master Production Schedule", plan.mps))[plan.rm_item]
 
 		self.assertEqual((rm_row.po_ordered_qty, rm_row.required_qty), (8, 2))
+
+	def test_mps_data_matches_any_selected_warehouse(self):
+		plan = make_mrp_plan(self)
+		mps = frappe.get_doc("Master Production Schedule", plan.mps)
+
+		for warehouses, expected in (([WAREHOUSE, WIP_WAREHOUSE], [plan.fg_item]), ([WIP_WAREHOUSE], [])):
+			with self.subTest(warehouses=warehouses):
+				report = MaterialRequirementsPlanningReport(
+					{
+						"from_date": mps.from_date,
+						"to_date": mps.to_date,
+						"warehouse": warehouses,
+						"mps": mps.name,
+					}
+				)
+				self.assertEqual([row.item_code for row in report.get_mps_data()], expected)
+
+	def test_rows_carry_a_single_warehouse_with_multiple_selected(self):
+		# a list in the hidden Link column breaks the link title lookup of the whole report
+		from frappe.desk.query_report import run
+
+		plan = make_mrp_plan(self)
+		mps = frappe.get_doc("Master Production Schedule", plan.mps)
+		result = run(
+			"Material Requirements Planning Report",
+			filters={
+				"company": COMPANY,
+				"from_date": mps.from_date,
+				"to_date": mps.to_date,
+				"warehouse": [WAREHOUSE, WIP_WAREHOUSE],
+				"mps": mps.name,
+				"type_of_material": "All",
+				"add_safety_stock": 0,
+			},
+		)
+		rows = {row.item_code: row for row in result["result"] if row.get("item_code")}
+		self.assertEqual(rows[plan.rm_item].warehouse, WAREHOUSE)
+
+	def test_daily_forecast_buckets_keep_the_forecast_warehouse(self):
+		for frequency in ("Monthly", "Weekly"):
+			with self.subTest(frequency=frequency):
+				row = frappe._dict(
+					frequency=frequency,
+					item_code="_Test Item",
+					delivery_date=today(),
+					qty=30,
+					parent_warehouse=WAREHOUSE,
+				)
+				buckets = convert_to_daily_bucket_data([row])
+				self.assertTrue(buckets)
+				self.assertEqual({bucket.parent_warehouse for bucket in buckets}, {WAREHOUSE})
+
+	def test_monthly_forecast_is_spread_from_its_own_date(self):
+		row = frappe._dict(frequency="Monthly", item_code="_Test Item", delivery_date="2026-10-27", qty=31)
+
+		buckets = convert_to_daily_bucket_data([row])
+
+		self.assertEqual(getdate(buckets[0].delivery_date), getdate("2026-10-27"))
+		self.assertEqual(getdate(buckets[-1].delivery_date), getdate("2026-11-26"))
+		self.assertAlmostEqual(sum(bucket.qty for bucket in buckets), 31)
+
+	def test_forecast_is_limited_to_the_report_dates(self):
+		forecast = make_sales_forecast(from_date=add_days(today(), 10), demand_number=1)
+		from_date, to_date = add_days(today(), 20), add_days(today(), 30)
+		report = MaterialRequirementsPlanningReport(frappe._dict(from_date=from_date, to_date=to_date))
+
+		dates = [
+			row.delivery_date
+			for row in report.get_sales_forecast_data()
+			if row.sales_forecast == forecast.name
+		]
+
+		self.assertEqual(min(dates), getdate(from_date))
+		self.assertEqual(max(dates), getdate(to_date))
+
+	def test_float_noise_in_qty_does_not_round_up_chart_and_lead_time(self):
+		qty = 7 / 3 * 27  # 63.00000000000001
+		report = MaterialRequirementsPlanningReport(frappe._dict())
+		chart = report.get_detailed_view_chart_data([make_chart_row(add_days(today(), 1), planned_qty=qty)])
+		self.assertEqual(chart["data"]["datasets"][0]["values"], [63])
+
+		item = make_item(properties={"is_stock_item": 1}).name
+		frappe.get_doc(
+			{"doctype": "Item Lead Time", "item_code": item, "manufacturing_time_in_mins": 160}
+		).insert()
+		row = frappe._dict(
+			item_code=item, type_of_material="Manufacture", required_qty=qty, delivery_date=today()
+		)
+		report.lead_times = get_item_lead_times([item])
+		report.set_lead_time(row)
+		self.assertEqual(row.lead_time, 7)
+
+	def test_sales_orders_of_other_items_are_left_out_when_no_mps_row_is_in_range(self):
+		plan = make_mrp_plan(self)
+		other_item = make_item(properties={"is_stock_item": 1}).name
+		make_mrp_sales_order(other_item, 3, add_days(today(), 15))
+
+		rows = get_mrp_row_list(
+			frappe.get_doc("Master Production Schedule", plan.mps),
+			from_date=add_days(today(), 11),
+			to_date=add_days(today(), 20),
+		)
+		self.assertFalse([row for row in rows if row.item_code == other_item])
+
+	def test_sales_order_of_an_mps_item_used_in_a_bom_is_counted_once(self):
+		plan = make_mrp_plan(self, rm_qty=1)
+		delivery_date = add_days(today(), 30)
+		make_mrp_sales_order(plan.rm_item, 5, delivery_date)
+		mps = frappe.get_doc("Master Production Schedule", plan.mps)
+		mps.append(
+			"items",
+			{
+				"item_code": plan.rm_item,
+				"warehouse": WAREHOUSE,
+				"delivery_date": delivery_date,
+				"planned_qty": 5,
+				"uom": frappe.get_cached_value("Item", plan.rm_item, "stock_uom"),
+			},
+		)
+		mps.save()
+
+		rows = get_mrp_row_list(mps)
+		rm_rows = sorted((row.indent, row.required_qty) for row in rows if row.item_code == plan.rm_item)
+		self.assertEqual(rm_rows, [(0, 5), (1, 10)])
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_closed_sales_order_rows_are_not_planned(self):
+		from erpnext.controllers.item_close import update_closed_status
+
+		plan = make_mrp_plan(self, rm_qty=1)
+		order = make_sales_order(
+			item_list=[
+				{"item_code": item, "qty": qty, "rate": 100, "warehouse": WAREHOUSE}
+				for item, qty in ((plan.fg_item, 3), (plan.rm_item, 2), (plan.rm_item, 4))
+			]
+		)
+		update_closed_status("Sales Order", order.name, [order.items[0].name, order.items[2].name], 1)
+
+		rows = get_mrp_row_list(frappe.get_doc("Master Production Schedule", plan.mps))
+		demand = {
+			item: sum(row.planned_qty for row in rows if row.item_code == item)
+			for item in (plan.fg_item, plan.rm_item)
+		}
+		self.assertEqual(demand, {plan.fg_item: 10, plan.rm_item: 12})
 
 
 def make_chart_row(delivery_date, planned_qty=1):
@@ -820,7 +1126,6 @@ def make_mrp_plan(test_case, planned_qty=10, rm_qty=2):
 			],
 		}
 	)
-	# left in draft: on_submit enqueues MRP Log creation in a background job
 	mps.insert()
 
 	_, data, _, _ = execute(
@@ -850,6 +1155,38 @@ def make_mrp_plan(test_case, planned_qty=10, rm_qty=2):
 		rm_qty=rm_qty,
 		rows=rows,
 	)
+
+
+def make_sub_assembly_plan(test_case):
+	"""Return an MRP plan whose finished good is a sub-assembly of the item the MPS demands."""
+	plan = make_mrp_plan(test_case)
+	plan.parent_item = make_item(
+		properties={
+			"is_stock_item": 1,
+			"item_defaults": [{"company": COMPANY, "default_warehouse": WAREHOUSE}],
+		}
+	).name
+	make_bom(item=plan.parent_item, raw_materials=[plan.fg_item], rate=100)
+	plan.mps_doc = frappe.get_doc("Master Production Schedule", plan.mps)
+	plan.mps_doc.items[0].item_code = plan.parent_item
+	plan.mps_doc.save()
+	return plan
+
+
+def make_forecast_with_mps_demand(planned_qty):
+	"""Return an item with a monthly forecast of 100 and an MPS for it with demand in that month."""
+	item = make_item(properties={"is_stock_item": 1}).name
+	start_date = add_days(today(), 1)
+	forecast = make_sales_forecast(item_code=item, from_date=start_date, demand_number=1, do_not_submit=True)
+	forecast.items[0].demand_qty = 100
+	forecast.submit()
+
+	mps = make_mps(
+		parent_warehouse="All Warehouses - _TC",
+		sales_forecast=forecast.name,
+		items=[make_mps_row(item, delivery_date=add_days(start_date, 14), planned_qty=planned_qty)],
+	)
+	return item, mps
 
 
 def get_mrp_rows(mps):

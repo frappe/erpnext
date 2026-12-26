@@ -241,7 +241,11 @@ frappe.ui.form.on("Pick List", {
 		frm.clear_table("locations");
 		frm.trigger("add_get_items_button");
 	},
-	create_delivery(frm, doctype) {
+	async create_delivery(frm, doctype) {
+		if (!(await erpnext.utils.confirm_if_drafts_exist(frm.doc, doctype))) {
+			return;
+		}
+
 		frappe.model.open_mapped_doc({
 			method: "erpnext.stock.doctype.pick_list.mapper.create_delivery",
 			args: {
@@ -600,11 +604,15 @@ function get_holding_tree_rows_html(row) {
 
 function get_item_details(item_code, uom = null, warehouse = null, company = null) {
 	if (item_code) {
-		return frappe.xcall("erpnext.stock.doctype.pick_list.pick_list.get_item_details", {
-			item_code,
-			uom,
-			warehouse,
-			company,
-		});
+		return frappe.xcall(
+			"erpnext.stock.doctype.pick_list.pick_list.get_item_details",
+			{
+				item_code,
+				uom,
+				warehouse,
+				company,
+			},
+			"GET"
+		);
 	}
 }

@@ -6,8 +6,8 @@ import frappe
 from frappe import _
 from frappe.permissions import get_user_permissions
 from frappe.query_builder import Case
-from frappe.query_builder.functions import Count, CurDate, DateDiff, Max, Sum
-from frappe.utils import cint
+from frappe.query_builder.functions import Count, DateDiff, Max, Sum
+from frappe.utils import cint, get_user_display_id, nowdate
 from pypika import Order
 from pypika.analytics import RowNumber
 
@@ -65,7 +65,9 @@ def get_sales_details(doctype):
 		num_of_order = Count(Case().when(not_return, sales.name)).distinct()
 		last_order_date = Max(Case().when(not_return, date_col))
 
-	days_since_last_order = DateDiff(CurDate(), last_order_date)
+	# Use the application's today (nowdate, System Settings timezone) rather than the database
+	# server's CURRENT_DATE, which may differ when the DB session timezone does not match.
+	days_since_last_order = DateDiff(nowdate(), last_order_date)
 
 	query = (
 		frappe.qb.from_(customer)
@@ -134,7 +136,7 @@ def check_doctype_access(doctype):
 	# roles fit Sales Order, but the report also offers Sales Invoice: block a mode the role cannot read
 	if not (frappe.has_permission(doctype, "select") or frappe.has_permission(doctype, "read")):
 		frappe.throw(
-			_("User {0} has no read or select permission on {1}").format(frappe.session.user, _(doctype)),
+			_("User {0} has no read or select permission on {1}").format(get_user_display_id(), _(doctype)),
 			frappe.PermissionError,
 		)
 

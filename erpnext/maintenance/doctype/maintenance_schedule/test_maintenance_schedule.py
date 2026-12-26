@@ -246,12 +246,16 @@ class TestMaintenanceSchedule(ERPNextTestSuite):
 		frappe.db.set_value("Company", ms.company, "default_holiday_list", hl.name)
 
 		# a date on the holiday is shifted back one day...
-		shifted = ms.validate_schedule_date_for_holiday_list(getdate(holiday), sp.name, today())
+		shifted = ms.validate_schedule_date_for_holiday_list(
+			getdate(holiday), ms.get_holidays(sp.name), today()
+		)
 		self.assertEqual(getdate(shifted), getdate(add_days(holiday, -1)))
 
 		# ...a non-holiday date is returned unchanged
 		non_holiday = add_days(today(), 7)
-		unchanged = ms.validate_schedule_date_for_holiday_list(getdate(non_holiday), sp.name, today())
+		unchanged = ms.validate_schedule_date_for_holiday_list(
+			getdate(non_holiday), ms.get_holidays(sp.name), today()
+		)
 		self.assertEqual(getdate(unchanged), getdate(non_holiday))
 
 	def test_schedule_refused_when_every_day_is_a_holiday(self):

@@ -6,6 +6,7 @@ frappe.listview_settings["Sales Invoice"] = {
 	add_fields: [
 		"customer",
 		"customer_name",
+		"debit_to",
 		"base_grand_total",
 		"outstanding_amount",
 		"due_date",
@@ -28,15 +29,7 @@ frappe.listview_settings["Sales Invoice"] = {
 			"Internal Transfer": "darkgrey",
 		};
 
-		if (doc.status === "Credit Note Issued" && flt(doc.outstanding_amount) === 0) {
-			return [
-				__("Settled with Credit Note"),
-				"green",
-				`status,=,Credit Note Issued|outstanding_amount,=,0`,
-			];
-		}
-
-		return [__(doc.status), status_colors[doc.status], "status,=," + doc.status];
+		return [__(doc.status, null, "Sales Invoice"), status_colors[doc.status], "status,=," + doc.status];
 	},
 	right_column: "grand_total",
 
@@ -49,7 +42,7 @@ frappe.listview_settings["Sales Invoice"] = {
 
 		if (frappe.model.can_create("Payment Entry")) {
 			listview.page.add_action_item(__("Payment"), () => {
-				erpnext.bulk_transaction_processing.create(listview, "Sales Invoice", "Payment Entry");
+				erpnext.accounts.RecordPaymentDialog.record_from_list(listview);
 			});
 		}
 	},

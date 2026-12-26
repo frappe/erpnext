@@ -220,6 +220,7 @@ erpnext.setup.slides_settings = [
 			if (country) {
 				frappe.call({
 					method: "erpnext.accounts.doctype.account.chart_of_accounts.chart_of_accounts.get_charts_for_country",
+					type: "GET",
 					args: { country: country, with_standard: true },
 					callback: function (r) {
 						if (r.message) {

@@ -31,7 +31,7 @@ from erpnext.stock.get_item_details import (
 	get_item_warehouse_,
 )
 from erpnext.stock.stock_ledger import get_previous_sle
-from erpnext.stock.utils import _get_incoming_rate, check_warehouse_company
+from erpnext.stock.utils import _get_incoming_rate, check_company, check_warehouse_company
 
 force_fields = [
 	"target_item_name",
@@ -101,6 +101,8 @@ class AssetCapitalization(StockController):
 		self.set_asset_values()
 		self.calculate_totals()
 		self.set_title()
+		# validate() does not call super(), so the shared check runs here
+		self.validate_inventory_dimension_mandatory()
 
 	def on_update(self):
 		if self.stock_items:
@@ -119,12 +121,16 @@ class AssetCapitalization(StockController):
 		self.update_target_asset()
 
 	def before_cancel(self):
-		if frappe.db.get_value("Asset", self.target_asset, "docstatus") == 1:
-			frappe.throw(
-				_("Cancel the submitted Target Asset {0} before cancelling this Asset Capitalization").format(
-					get_link_to_form("Asset", self.target_asset)
-				)
-			)
+		self.cancel_target_asset()
+
+	def cancel_target_asset(self):
+		"""A submitted target asset carries the capitalised value, so it is cancelled together with this."""
+		target_asset = frappe.get_doc("Asset", self.target_asset)
+		if target_asset.docstatus != 1:
+			return
+
+		target_asset.flags.cancelled_by_asset_capitalization = self.name
+		target_asset.cancel()
 
 	def on_cancel(self):
 		self.ignore_linked_doctypes = (
@@ -191,7 +197,7 @@ class AssetCapitalization(StockController):
 	def split_valuation_rate_for_grouped_stock_items(self):
 		groups = {}
 		for d in self.stock_items:
-			if d.item_code and d.warehouse and not (d.serial_no or d.batch_no or d.serial_and_batch_bundle):
+			if d.item_code and d.warehouse and self.is_valued_from_shared_queue(d):
 				groups.setdefault((d.item_code, d.warehouse), []).append(d)
 
 		for rows in groups.values():
@@ -211,6 +217,22 @@ class AssetCapitalization(StockController):
 				d.valuation_rate = flt(row_value / d.stock_qty) if flt(d.stock_qty) else 0.0
 				d.amount = flt(flt(d.stock_qty) * d.valuation_rate, d.precision("amount"))
 				prev_cumulative_value = cumulative_value
+
+	def is_valued_from_shared_queue(self, row):
+		"""Rows without serial or batch nos, and serial no rows of an item without serial no wise valuation,
+		take their rate from the item's shared FIFO/LIFO queue."""
+		if not (row.serial_no or row.batch_no or row.serial_and_batch_bundle):
+			return True
+
+		item = frappe.get_cached_value(
+			"Item",
+			row.item_code,
+			["has_serial_no", "has_batch_no", "use_serial_no_wise_valuation"],
+			as_dict=True,
+		)
+		return bool(
+			item and item.has_serial_no and not item.has_batch_no and not item.use_serial_no_wise_valuation
+		)
 
 	def validate_target_item(self):
 		target_item = frappe.get_cached_doc("Item", self.target_item_code)
@@ -624,9 +646,9 @@ def get_target_asset_details(asset: str | None = None, company: str | None = Non
 	# Get Asset Details
 	asset_details = frappe._dict()
 	if asset:
-		asset_details = frappe.db.get_value("Asset", asset, ["asset_name", "item_code"], as_dict=1)
-		if not asset_details:
-			frappe.throw(_("Asset {0} does not exist").format(asset))
+		erpnext.require_permission("Asset", asset, "select")
+		asset_details = frappe.db.get_value("Asset", asset, ["asset_name", "item_code", "company"], as_dict=1)
+		check_capitalization_access(asset_details.company)
 
 		# Re-set item code from Asset
 		out.target_item_code = asset_details.item_code
@@ -723,6 +745,7 @@ def _get_warehouse_details(ctx: ItemDetailsCtx) -> frappe._dict:
 
 	# inherited from get_incoming_rate before the split; _get_incoming_rate does not scope
 	check_warehouse_company(ctx.warehouse)
+	check_company(ctx.company)
 	return frappe._dict(
 		{
 			"actual_qty": get_previous_sle(ctx).get("qty_after_transaction") or 0,
@@ -740,11 +763,11 @@ def get_consumed_asset_details(ctx: ItemDetailsCtx) -> frappe._dict:
 
 	asset_details = frappe._dict()
 	if ctx.asset:
+		erpnext.require_permission("Asset", ctx.asset, "select")
 		asset_details = frappe.db.get_value(
-			"Asset", ctx.asset, ["asset_name", "item_code", "item_name"], as_dict=1
+			"Asset", ctx.asset, ["asset_name", "item_code", "item_name", "company"], as_dict=1
 		)
-		if not asset_details:
-			frappe.throw(_("Asset {0} does not exist").format(ctx.asset))
+		check_capitalization_access(asset_details.company)
 
 	out.item_code = asset_details.item_code
 	out.asset_name = asset_details.asset_name
@@ -840,12 +863,12 @@ def get_items_tagged_to_wip_composite_asset(params: dict | str):
 
 	stock_items = []
 	asset_items = []
+	capitalized_pr_items = get_capitalized_pr_items(pr_items)
 
 	for d in pr_items:
 		if not d.is_fixed_asset:
-			stock_item = process_stock_item(d)
-			if stock_item:
-				stock_items.append(stock_item)
+			if d.purchase_receipt_item not in capitalized_pr_items:
+				stock_items.append(frappe._dict(d))
 		else:
 			asset_item = process_fixed_asset(d)
 			if asset_item:
@@ -854,23 +877,23 @@ def get_items_tagged_to_wip_composite_asset(params: dict | str):
 	return stock_items, asset_items
 
 
-def process_stock_item(d):
-	stock_capitalized = frappe.db.exists(
-		"Asset Capitalization Stock Item",
-		{
-			"purchase_receipt_item": d.purchase_receipt_item,
-			"parentfield": "stock_items",
-			"parenttype": "Asset Capitalization",
-			"docstatus": 1,
-		},
+def get_capitalized_pr_items(pr_items):
+	stock_pr_items = [d.purchase_receipt_item for d in pr_items if not d.is_fixed_asset]
+	if not stock_pr_items:
+		return set()
+
+	return set(
+		frappe.get_all(
+			"Asset Capitalization Stock Item",
+			filters={
+				"purchase_receipt_item": ["in", stock_pr_items],
+				"parentfield": "stock_items",
+				"parenttype": "Asset Capitalization",
+				"docstatus": 1,
+			},
+			pluck="purchase_receipt_item",
+		)
 	)
-
-	if stock_capitalized:
-		return None
-
-	stock_item_data = frappe._dict(d)
-	stock_item_data.purchase_receipt_item = d.purchase_receipt_item
-	return stock_item_data
 
 
 def process_fixed_asset(d):

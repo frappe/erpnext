@@ -64,6 +64,7 @@ frappe.ui.form.on("POS Settings", {
 	add_search_options: function (frm) {
 		frappe.call({
 			method: "erpnext.accounts.doctype.pos_settings.pos_settings.get_pos_search_field_options",
+			type: "GET",
 			callback: ({ message }) => {
 				const fields = message || [];
 

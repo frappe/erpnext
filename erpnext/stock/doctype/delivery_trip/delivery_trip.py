@@ -10,6 +10,8 @@ from frappe.contacts.doctype.address.address import get_address_display
 from frappe.model.document import Document
 from frappe.utils import cint, cstr, flt, get_datetime, get_link_to_form, getdate
 
+from erpnext.setup.doctype.employee.employee import get_linked_user_email
+
 
 class DeliveryTrip(Document):
 	# begin: auto-generated types
@@ -382,8 +384,11 @@ class DeliveryTrip(Document):
 
 		try:
 			directions = maps_client.directions(**directions_data)
-		except Exception as e:
-			frappe.throw(_(str(e)))
+		except googlemaps.exceptions.ApiError as e:
+			frappe.throw(str(e))
+		except Exception:
+			frappe.log_error(_("Google Maps directions request failed"))
+			frappe.throw(_("Could not get directions from Google Maps. Please check the Error Log."))
 
 		return directions[0] if directions else False
 
@@ -501,7 +506,10 @@ def check_contact_customer_permission(contact):
 		)
 		.run(pluck=True)
 	)
-	if not any(frappe.has_permission("Customer", "select", doc=customer) for customer in customers):
+	if not (
+		frappe.has_permission("Delivery Trip", "read")
+		and any(frappe.has_permission("Customer", "select", doc=customer) for customer in customers)
+	):
 		frappe.throw(_("Not permitted to view Contact {0}").format(contact), frappe.PermissionError)
 
 
@@ -531,6 +539,9 @@ def notify_customers(delivery_trip: str):
 	delivery_trip.check_permission()
 	if delivery_trip.docstatus != 1:
 		frappe.throw(_("Customers can be notified only for a submitted Delivery Trip"))
+
+	for delivery_note in {stop.delivery_note for stop in delivery_trip.delivery_stops if stop.delivery_note}:
+		frappe.has_permission("Delivery Note", "read", doc=delivery_note, throw=True)
 
 	dispatch_template_name = frappe.db.get_single_value("Delivery Settings", "dispatch_template")
 	if not dispatch_template_name:
@@ -600,7 +611,7 @@ def get_driver_email(driver: str):
 	frappe.has_permission("Driver", "select", doc=driver, throw=True)
 
 	driver_data = frappe.db.get_value("Driver", driver, ["user", "employee"], as_dict=True)
-	email = driver_data.user
+	email = get_linked_user_email(driver_data.user)
 	if (
 		not email
 		and driver_data.employee

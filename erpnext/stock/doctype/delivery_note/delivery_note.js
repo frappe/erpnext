@@ -25,7 +25,7 @@ frappe.ui.form.on("Delivery Note", {
 				if (doc.closed) {
 					return "gray";
 				}
-				return doc.docstatus == 1 || doc.qty <= doc.actual_qty ? "green" : "orange";
+				return doc.docstatus == 1 || doc.stock_qty <= doc.actual_qty ? "green" : "orange";
 			});
 
 		erpnext.queries.setup_queries(frm, "Warehouse", function () {
@@ -305,10 +305,6 @@ erpnext.stock.DeliveryNoteController = class DeliveryNoteController extends (
 					__("Create")
 				);
 			}
-
-			if (!doc.__islocal && doc.docstatus == 1) {
-				this.frm.page.set_inner_btn_group_as_primary(__("Create"));
-			}
 		}
 
 		erpnext.accounts.ledger_preview.show_accounting_ledger_preview(this.frm);
@@ -353,6 +349,11 @@ erpnext.stock.DeliveryNoteController = class DeliveryNoteController extends (
 					__("Create")
 				);
 			}
+		}
+
+		// after every Create button, as the group is hidden if it is still empty here
+		if (doc.docstatus == 1 && !doc.is_return && doc.status != "Closed") {
+			this.frm.page.set_inner_btn_group_as_primary(__("Create"));
 		}
 
 		if (
