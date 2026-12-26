@@ -629,10 +629,17 @@ class RepostItemValuation(Document):
 		if not old_entries:
 			return
 
-		for idx, entry in enumerate(self.get_stock_ledger_entries()):
+		new_entries = self.get_stock_ledger_entries()
+		for idx, entry in enumerate(new_entries):
 			extra = max(idx - len(old_entries) + 1, 0)
 			creation = old_entries[idx - extra].creation + timedelta(microseconds=extra)
 			frappe.db.set_value("Stock Ledger Entry", entry.name, "creation", creation, update_modified=False)
+
+		# Valuation Rate Breakdown would count both entries as entered at that time
+		for old, new in zip(old_entries, new_entries, strict=False):
+			frappe.db.set_value(
+				"Stock Ledger Entry", old.name, "creation", new.creation, update_modified=False
+			)
 
 
 @frappe.whitelist(methods=["POST"])
