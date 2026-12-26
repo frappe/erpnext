@@ -236,6 +236,25 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 			frappe.db.get_value("Stock Ledger Entry", {"voucher_no": receipt.name}, "stock_value"), 4200
 		)
 
+	def test_return_keeps_its_rate_after_its_receipt_is_recreated(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		item_code = make_item(properties={"valuation_method": "FIFO"}).name
+		make_purchase_receipt(item_code=item_code, qty=1, rate=100, posting_date=add_days(today(), -3))
+		receipt = make_purchase_receipt(
+			item_code=item_code, qty=1, rate=150, posting_date=add_days(today(), -2)
+		)
+		purchase_return = make_return_doc("Purchase Receipt", receipt.name).submit()
+
+		self.make_recreate_repost(receipt).submit()
+
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry", {"voucher_no": purchase_return.name}, "stock_value_difference"
+			),
+			-150,
+		)
+
 	def make_recreate_repost(self, voucher):
 		return frappe.get_doc(
 			doctype="Repost Item Valuation",
