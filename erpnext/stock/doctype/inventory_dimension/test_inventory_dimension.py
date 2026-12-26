@@ -1436,6 +1436,21 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 		self.assertEqual(_get_stock_balance(item_code, warehouse), 15)
 
+	def test_empty_dimension_has_no_valuation_rate(self):
+		_item_code, warehouse = setup_site_dimension_with_negative_stock_check()
+		item_code = make_item().name
+		receipt = make_stock_entry(item_code=item_code, target=warehouse, qty=5, rate=100, do_not_submit=True)
+		receipt.items[0].to_inv_site = "Site 1"
+		receipt.submit()
+		issue = make_stock_entry(item_code=item_code, source=warehouse, qty=5, do_not_submit=True)
+		issue.items[0].inv_site = "Site 1"
+		issue.submit()
+
+		balance = _get_stock_balance(
+			item_code, warehouse, with_valuation_rate=True, inventory_dimensions_dict={"inv_site": "Site 1"}
+		)
+		self.assertEqual(balance, (0, 0))
+
 	def test_serial_nos_of_a_dimension(self):
 		_item_code, warehouse = setup_site_dimension_with_negative_stock_check()
 		item_code = make_item(properties={"has_serial_no": 1}).name
