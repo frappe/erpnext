@@ -18,24 +18,16 @@ frappe.ui.form.on("Code List", {
 					[frm.docname.bold()]
 				),
 				function () {
-					return frappe.call({
-						method: "frappe.client.delete",
-						args: {
-							doctype: frm.doctype,
-							name: frm.docname,
-						},
-						freeze: true,
-						freeze_message: __("Deleting {0} and all associated Common Code documents...", [
-							frm.docname,
-						]),
-						callback: function (r) {
-							if (!r.exc) {
-								frappe.utils.play_sound("delete");
-								frappe.model.clear_doc(frm.doctype, frm.docname);
-								window.history.back();
-							}
-						},
-					});
+					frappe.dom.freeze(
+						__("Deleting {0} and all associated Common Code documents...", [frm.docname])
+					);
+					return frappe.db
+						.delete_doc(frm.doctype, frm.docname)
+						.then(() => {
+							frappe.utils.play_sound("delete");
+							window.history.back();
+						})
+						.finally(() => frappe.dom.unfreeze());
 				}
 			);
 		};

@@ -7,6 +7,7 @@ import re
 
 import frappe
 from frappe.utils import nowdate
+from frappe.utils.nestedset import get_ancestors_of
 
 from erpnext.accounts.doctype.account.account import (
 	InvalidAccountMergeError,
@@ -128,6 +129,37 @@ class TestAccount(ERPNextTestSuite):
 			"Receivable INR - _TC",
 			"Receivable USD - _TC",
 		)
+
+	def test_merge_group_account_into_direct_child(self):
+		parent = create_account(
+			account_name="_Test Merge Parent",
+			is_group=1,
+			parent_account="Current Assets - _TC",
+			company="_Test Company",
+		)
+		target = create_account(
+			account_name="_Test Merge Child",
+			is_group=1,
+			parent_account=parent,
+			company="_Test Company",
+		)
+		leaf = create_account(account_name="_Test Merge Leaf", parent_account=parent, company="_Test Company")
+		user = frappe.get_doc(
+			doctype="User",
+			email="account-merge@example.com",
+			first_name="Account Merge",
+			send_welcome_email=0,
+			roles=[{"role": "Accounts Manager"}],
+		).insert()
+		with self.set_user(user.name):
+			merge_account(parent, target)
+		self.assertFalse(frappe.db.exists("Account", parent))
+		target_doc = frappe.get_doc("Account", target)
+		leaf_doc = frappe.get_doc("Account", leaf)
+		self.assertEqual(target_doc.parent_account, "Current Assets - _TC")
+		self.assertEqual(leaf_doc.parent_account, target)
+		self.assertLess(target_doc.lft, leaf_doc.lft)
+		self.assertLess(leaf_doc.rgt, target_doc.rgt)
 
 	def test_account_sync(self):
 		frappe.local.flags.pop("ignore_root_company_validation", None)
@@ -364,6 +396,321 @@ class TestAccount(ERPNextTestSuite):
 		]
 		self.assertEqual(payable_ledgers, ["Accounts Payable - Trade"])
 
+	def test_merge_group_into_its_grandchild(self):
+		company = "_Test Company"
+		top = create_account(
+			account_name="Merge Top", is_group=1, parent_account="Current Assets - _TC", company=company
+		)
+		middle = create_account(account_name="Merge Middle", is_group=1, parent_account=top, company=company)
+		bottom = create_account(
+			account_name="Merge Bottom", is_group=1, parent_account=middle, company=company
+		)
+		ledger = create_account(account_name="Merge Ledger", parent_account=bottom, company=company)
+
+		merge_account(top, bottom)
+
+		self.assertEqual(frappe.db.get_value("Account", bottom, "parent_account"), "Current Assets - _TC")
+		self.assertEqual(frappe.db.get_value("Account", middle, "parent_account"), bottom)
+		self.assertEqual(get_ancestors_of("Account", middle)[0], bottom)
+		self.assertEqual(
+			get_ancestors_of("Account", ledger)[:3],
+			[bottom, "Current Assets - _TC", "Application of Funds (Assets) - _TC"],
+		)
+
+	def test_move_account_with_ledger_entries_to_another_report_type(self):
+		from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
+
+		company = "_Test Company"
+		group = create_account(
+			account_name="Root Type Group", is_group=1, parent_account="Current Assets - _TC", company=company
+		)
+		ledger = create_account(account_name="Root Type Ledger", parent_account=group, company=company)
+		make_journal_entry(ledger, "Cash - _TC", 500, submit=True)
+
+		account = frappe.get_doc("Account", group)
+		account.parent_account = "Indirect Expenses - _TC"
+		account.save()
+		self.assertEqual(
+			frappe.db.get_value("Account", ledger, ["root_type", "report_type"]),
+			("Expense", "Profit and Loss"),
+		)
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"use_legacy_controller_for_pcv": 1})
+	def test_move_account_with_ledger_entries_in_closed_period(self):
+		from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
+		from erpnext.accounts.doctype.period_closing_voucher.test_period_closing_voucher import (
+			create_cost_center,
+		)
+
+		company = "Test PCV Company"
+		cost_center = create_cost_center("Test Cost Center 1")
+		group = create_account(
+			account_name="Closed Period Group",
+			is_group=1,
+			parent_account="Current Assets - TPC",
+			company=company,
+		)
+		ledger = create_account(account_name="Closed Period Ledger", parent_account=group, company=company)
+		open_ledger = create_account(
+			account_name="Open Period Ledger", parent_account="Current Assets - TPC", company=company
+		)
+		for account, posting_date in ((ledger, "2021-03-15"), (open_ledger, "2022-03-15")):
+			make_journal_entry(
+				account, "Cash - TPC", 500, cost_center, posting_date, company=company, submit=True
+			)
+		closing_voucher = make_period_closing_voucher(company, "2021-12-31", cost_center)
+
+		account = frappe.get_doc("Account", group)
+		account.parent_account = "Indirect Income - TPC"
+		self.assertRaisesRegex(frappe.ValidationError, closing_voucher.name, account.save)
+
+		account = frappe.get_doc("Account", group)
+		account.parent_account = "Current Liabilities - TPC"
+		account.save()
+		self.assertEqual(frappe.db.get_value("Account", ledger, "root_type"), "Liability")
+
+		account = frappe.get_doc("Account", open_ledger)
+		account.parent_account = "Indirect Income - TPC"
+		account.save()
+		self.assertEqual(frappe.db.get_value("Account", open_ledger, "report_type"), "Profit and Loss")
+
+		closing_voucher.cancel()
+		account = frappe.get_doc("Account", group)
+		account.parent_account = "Indirect Income - TPC"
+		account.save()
+		self.assertEqual(frappe.db.get_value("Account", ledger, "report_type"), "Profit and Loss")
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"use_legacy_controller_for_pcv": 1})
+	def test_move_account_with_opening_entry_dated_after_closed_period(self):
+		from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
+		from erpnext.accounts.doctype.period_closing_voucher.test_period_closing_voucher import (
+			create_cost_center,
+		)
+
+		company = "Test PCV Company"
+		cost_center = create_cost_center("Test Cost Center 1")
+		ledger = create_account(
+			account_name="Opening Balance Ledger", parent_account="Current Assets - TPC", company=company
+		)
+		opening_entry = make_journal_entry(
+			ledger, "Cash - TPC", 500, cost_center, "2022-01-15", company=company, save=False
+		)
+		opening_entry.is_opening = "Yes"
+		opening_entry.submit()
+		closing_voucher = make_period_closing_voucher(company, "2021-12-31", cost_center)
+		self.assertTrue(
+			frappe.db.exists(
+				"Account Closing Balance", {"period_closing_voucher": closing_voucher.name, "account": ledger}
+			)
+		)
+
+		account = frappe.get_doc("Account", ledger)
+		account.parent_account = "Indirect Income - TPC"
+		self.assertRaisesRegex(frappe.ValidationError, closing_voucher.name, account.save)
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"use_legacy_controller_for_pcv": 1})
+	def test_move_account_with_closed_entries_that_net_to_zero(self):
+		from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
+		from erpnext.accounts.doctype.period_closing_voucher.test_period_closing_voucher import (
+			create_cost_center,
+		)
+
+		company = "Test PCV Company"
+		cost_center = create_cost_center("Test Cost Center 1")
+		ledger = create_account(
+			account_name="Zero Balance Ledger", parent_account="Current Assets - TPC", company=company
+		)
+		for debit_account, credit_account in ((ledger, "Cash - TPC"), ("Cash - TPC", ledger)):
+			make_journal_entry(
+				debit_account, credit_account, 500, cost_center, "2021-03-15", company=company, submit=True
+			)
+		make_period_closing_voucher(company, "2021-12-31", cost_center)
+
+		account = frappe.get_doc("Account", ledger)
+		account.parent_account = "Indirect Income - TPC"
+		account.save()
+		self.assertEqual(frappe.db.get_value("Account", ledger, "report_type"), "Profit and Loss")
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"use_legacy_controller_for_pcv": 1})
+	def test_move_account_while_period_closing_failed(self):
+		from erpnext.accounts.doctype.period_closing_voucher.test_period_closing_voucher import (
+			create_cost_center,
+		)
+
+		company = "Test PCV Company"
+		cost_center = create_cost_center("Test Cost Center 1")
+		ledger = create_account(
+			account_name="Failed Closing Ledger", parent_account="Current Assets - TPC", company=company
+		)
+		closing_voucher = make_period_closing_voucher(company, "2021-12-31", cost_center)
+		closing_voucher.db_set("gle_processing_status", "Failed")
+
+		account = frappe.get_doc("Account", ledger)
+		account.parent_account = "Indirect Income - TPC"
+		self.assertRaisesRegex(frappe.ValidationError, "GL Entry Processing Status", account.save)
+
+	def test_company_of_account_cannot_be_changed(self):
+		from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
+
+		ledger = create_account(
+			account_name="Company Change Ledger",
+			parent_account="Current Assets - _TC",
+			company="_Test Company",
+		)
+		make_journal_entry(ledger, "Cash - _TC", 300, submit=True)
+
+		account = frappe.get_doc("Account", ledger)
+		account.company = "_Test Company 1"
+		account.parent_account = "Current Assets - _TC1"
+		self.assertRaises(frappe.CannotChangeConstantError, account.save)
+
+	def test_merge_ledgers_with_different_account_type(self):
+		company = "_Test Company"
+		receivable = create_account(
+			account_name="Merge Receivable",
+			parent_account="Accounts Receivable - _TC",
+			company=company,
+			account_type="Receivable",
+		)
+		deposit = create_account(
+			account_name="Merge Deposit", parent_account="Current Assets - _TC", company=company
+		)
+
+		self.assertRaises(InvalidAccountMergeError, merge_account, receivable, deposit)
+		self.assertTrue(frappe.db.exists("Account", receivable))
+
+	def test_child_company_account_rename_from_request_ignores_from_descendant(self):
+		frappe.local.flags.pop("ignore_root_company_validation", None)
+
+		acc = frappe.new_doc("Account")
+		acc.account_name = "Test Request Rename Account"
+		acc.parent_account = "Temporary Accounts - _TC3"
+		acc.company = "_Test Company 3"
+		acc.insert()
+
+		child_account = frappe.db.get_value(
+			"Account", {"account_name": "Test Request Rename Account", "company": "_Test Company 4"}
+		)
+		self.assertRaises(
+			frappe.ValidationError,
+			frappe.call,
+			update_account_number,
+			name=child_account,
+			account_name="Local Name",
+			from_descendant=1,
+		)
+		self.assertTrue(frappe.db.exists("Account", child_account))
+
+	def test_update_account_number_with_spaces(self):
+		company = "_Test Company"
+		owner = create_account(
+			account_name="Number Owner", parent_account="Current Assets - _TC", company=company
+		)
+		owner = update_account_number(owner, "Number Owner", "9627011")
+		other = create_account(
+			account_name="Number Taker", parent_account="Current Assets - _TC", company=company
+		)
+
+		self.assertRaises(frappe.ValidationError, update_account_number, other, "Number Taker", " 9627011")
+		self.assertRaises(frappe.ValidationError, update_account_number, other, "   ")
+		self.assertEqual(frappe.get_all("Account", {"account_number": "9627011"}, pluck="name"), [owner])
+		self.assertEqual(frappe.db.get_value("Account", other, "account_name"), "Number Taker")
+
+	def test_freeze_account_without_frozen_entries_role(self):
+		account = frappe.get_doc("Account", "Cash - _TC")
+		account.run_method("onload")
+		self.assertFalse(account.get_onload().get("can_freeze_account"))
+
+		frappe.db.set_value("Company", "_Test Company", "role_allowed_for_frozen_entries", "Accounts Manager")
+		account = frappe.get_doc("Account", "Cash - _TC")
+		account.run_method("onload")
+		self.assertTrue(account.get_onload().get("can_freeze_account"))
+
+	def test_freeze_parent_company_account_syncs_to_child_company(self):
+		frappe.local.flags.pop("ignore_root_company_validation", None)
+		frappe.db.set_value(
+			"Company", "_Test Company 3", "role_allowed_for_frozen_entries", "Accounts Manager"
+		)
+
+		account = frappe.new_doc("Account")
+		account.account_name = "Test Freeze Sync Account"
+		account.parent_account = "Temporary Accounts - _TC3"
+		account.company = "_Test Company 3"
+		account.insert()
+
+		account.freeze_account = "Yes"
+		account.save()
+
+		self.assertEqual(
+			frappe.db.get_value(
+				"Account",
+				{"account_name": "Test Freeze Sync Account", "company": "_Test Company 4"},
+				"freeze_account",
+			),
+			"Yes",
+		)
+
+	def test_merge_into_account_with_balance_must_be(self):
+		from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
+
+		company = "_Test Company"
+		source = create_account(
+			account_name="Merge Debit Source", parent_account="Current Assets - _TC", company=company
+		)
+		target = create_account(
+			account_name="Merge Credit Target", parent_account="Current Assets - _TC", company=company
+		)
+		frappe.db.set_value("Account", target, "balance_must_be", "Credit")
+		make_journal_entry(source, "Cash - _TC", 100, submit=True)
+
+		self.assertRaises(InvalidAccountMergeError, merge_account, source, target)
+		self.assertTrue(frappe.db.exists("Account", source))
+
+		frappe.db.set_value("Account", target, "balance_must_be", "Debit")
+		merge_account(source, target)
+		self.assertFalse(frappe.db.exists("Account", source))
+
+	def test_update_account_number_with_deprecated_from_descendant(self):
+		account = create_account(
+			account_name="Deprecated Argument Account",
+			parent_account="Current Assets - _TC",
+			company="_Test Company",
+		)
+
+		with self.assertWarns(Warning):
+			new_name = update_account_number(account, "Deprecated Argument Renamed", from_descendant=True)
+
+		self.assertEqual(new_name, "Deprecated Argument Renamed - _TC")
+
+	def test_parent_company_account_checks_run_before_child_company_rename(self):
+		frappe.local.flags.pop("ignore_root_company_validation", None)
+
+		number_holder = frappe.new_doc("Account")
+		number_holder.account_name = "Test Number Holder Account"
+		number_holder.account_number = "8800"
+		number_holder.parent_account = "Temporary Accounts - _TC3"
+		number_holder.company = "_Test Company 3"
+		number_holder.flags.ignore_root_company_validation = True
+		number_holder.insert()
+
+		account = frappe.new_doc("Account")
+		account.account_name = "Test Rename Order Account"
+		account.parent_account = "Temporary Accounts - _TC3"
+		account.company = "_Test Company 3"
+		account.insert()
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"already used",
+			update_account_number,
+			account.name,
+			"Test Rename Order Account",
+			"8800",
+		)
+		self.assertFalse(
+			frappe.db.exists("Account", {"account_number": "8800", "company": "_Test Company 4"})
+		)
+
 
 def walk_chart_tree(tree):
 	"""Yield (account_name, details) for every account in a chart of accounts tree"""
@@ -412,3 +759,25 @@ def create_account(**kwargs):
 
 		account.save()
 		return account.name
+
+
+def make_period_closing_voucher(company, period_end_date, cost_center):
+	from erpnext.accounts.doctype.period_closing_voucher.test_period_closing_voucher import (
+		create_account as create_closing_account,
+	)
+	from erpnext.accounts.utils import get_fiscal_year
+
+	fiscal_year, start_date, end_date = get_fiscal_year(period_end_date, company=company)
+	return frappe.get_doc(
+		{
+			"doctype": "Period Closing Voucher",
+			"transaction_date": period_end_date,
+			"period_start_date": start_date,
+			"period_end_date": end_date,
+			"company": company,
+			"fiscal_year": fiscal_year,
+			"cost_center": cost_center,
+			"closing_account_head": create_closing_account(),
+			"remarks": "test",
+		}
+	).submit()

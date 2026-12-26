@@ -9,6 +9,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
+from frappe.query_builder import Order
 from frappe.query_builder.functions import IfNull
 from frappe.utils import cint, flt, get_link_to_form
 from frappe.utils.number_format import NUMBER_FORMAT_MAP, NumberFormat
@@ -74,6 +75,8 @@ class QualityInspection(Document):
 		self.db_set("status", "Cancelled")
 
 	def validate(self):
+		self.validate_reference_permission()
+
 		if not self.readings and self.item_code:
 			self.get_item_specification_details()
 
@@ -88,6 +91,14 @@ class QualityInspection(Document):
 		self.validate_status()
 		self.set_child_row_reference()
 		self.set_company()
+
+	def validate_reference_permission(self):
+		"""Only users who can read the reference document may inspect it."""
+		if self.flags.ignore_permissions or not (self.reference_type and self.reference_name):
+			return
+
+		if self.has_value_changed("reference_type") or self.has_value_changed("reference_name"):
+			frappe.has_permission(self.reference_type, "read", self.reference_name, throw=True)
 
 	def set_acceptance_criteria_from_template(self):
 		template = self.quality_inspection_template or frappe.db.get_value(
@@ -137,12 +148,12 @@ class QualityInspection(Document):
 				& (child_doc.docstatus < 2)
 				& (qi_doc.name.isnull())
 			)
-			.orderby(child_doc.idx)
 		)
 		if self.batch_no and frappe.get_meta(doctype).has_field("batch_no"):
-			query = query.where(child_doc.batch_no == self.batch_no)
+			has_batch, has_no_batch = self.get_row_batch_conditions(doctype)
+			query = query.where(has_batch | has_no_batch).orderby(has_batch, order=Order.desc)
 
-		if child_row_references := query.run(pluck=True):
+		if child_row_references := query.orderby(child_doc.idx).run(pluck=True):
 			self.child_row_reference = child_row_references[0]
 		elif frappe.get_meta(doctype).has_field("quality_inspection") and self.has_inspected_rows(doctype):
 			frappe.throw(
@@ -150,6 +161,28 @@ class QualityInspection(Document):
 					frappe.bold(self.item_code), _(self.reference_type), frappe.bold(self.reference_name)
 				)
 			)
+
+	def get_row_batch_conditions(self, doctype):
+		"""Rows holding this batch (on the row or in its bundle), and rows holding no batch."""
+		child_doc = frappe.qb.DocType(doctype)
+		bundle_entry = frappe.qb.DocType("Serial and Batch Entry")
+		batch_bundles = (
+			frappe.qb.from_(bundle_entry)
+			.select(bundle_entry.parent)
+			.where(bundle_entry.batch_no == self.batch_no)
+		)
+		row_batch = IfNull(child_doc.batch_no, "")
+		row_bundle = IfNull(child_doc.serial_and_batch_bundle, "")
+		has_batch = (row_batch == self.batch_no) | row_bundle.isin(batch_bundles)
+		has_no_batch = (row_batch == "") & (row_bundle == "")
+		if frappe.get_meta(doctype).has_field("rejected_serial_and_batch_bundle"):
+			# a fully rejected row holds its batch only in its rejected bundle
+			rejected_bundle = IfNull(child_doc.rejected_serial_and_batch_bundle, "")
+			fully_rejected = has_no_batch & (child_doc.qty == 0) & (rejected_bundle != "")
+			has_batch |= fully_rejected & rejected_bundle.isin(batch_bundles)
+			has_no_batch &= ~fully_rejected
+
+		return has_batch, has_no_batch
 
 	def has_inspected_rows(self, doctype):
 		return frappe.db.exists(
@@ -284,17 +317,23 @@ class QualityInspection(Document):
 			if not reading.status:
 				frappe.throw(_("Row #{0}: Status is mandatory").format(reading.idx))
 
+	def get_job_card_produced_item(self):
+		finished_good, production_item = frappe.db.get_value(
+			"Job Card", self.reference_name, ["finished_good", "production_item"]
+		) or (None, None)
+		return finished_good or production_item
+
 	def update_qc_reference(self, remove_reference=False):
 		quality_inspection = self.name if self.docstatus < 2 and not remove_reference else ""
 
 		if self.reference_type == "Job Card":
-			if self.reference_name:
+			if self.reference_name and self.item_code == self.get_job_card_produced_item():
 				ref = frappe.qb.DocType(self.reference_type)
 				(
 					frappe.qb.update(ref)
 					.set(ref.quality_inspection, quality_inspection)
 					.set(ref.modified, self.modified)
-					.where((ref.name == self.reference_name) & (ref.production_item == self.item_code))
+					.where(ref.name == self.reference_name)
 				).run()
 
 		else:
@@ -315,7 +354,11 @@ class QualityInspection(Document):
 				)
 
 				if self.batch_no and self.docstatus < 2:
-					query = query.where(child_doc.batch_no == self.batch_no)
+					if self.child_row_reference:
+						has_batch, has_no_batch = self.get_row_batch_conditions(doctype)
+						query = query.where(has_batch | has_no_batch)
+					else:
+						query = query.where(child_doc.batch_no == self.batch_no)
 
 				if self.docstatus == 2 or remove_reference:
 					query = query.where(child_doc.quality_inspection == self.name)
@@ -334,7 +377,11 @@ class QualityInspection(Document):
 					self.modified,
 				)
 
-		if self.reference_type and self.reference_name:
+		if (
+			self.reference_type
+			and self.reference_name
+			and frappe.db.exists(self.reference_type, self.reference_name)
+		):
 			frappe.get_lazy_doc(self.reference_type, self.reference_name).notify_update()
 
 	def inspect_and_set_status(self):
@@ -487,19 +534,22 @@ class QualityInspection(Document):
 @frappe.validate_and_sanitize_search_inputs
 def item_query(doctype: Any, txt: str | None, searchfield: Any, start: int, page_len: int, filters: dict):
 	reference_doctype = filters.get("reference_doctype")
+	reference_name = filters.get("reference_name")
 
-	if not reference_doctype:
+	if not reference_doctype or not reference_name or not isinstance(reference_name, str):
 		return []
 	elif reference_doctype == "Job Card":
-		return frappe.get_list(
-			"Job Card",
-			filters={"name": filters.get("reference_name")},
-			fields=["production_item", "item_name"],
-			as_list=True,
+		job_cards = frappe.get_list(
+			"Job Card", filters={"name": reference_name}, fields=["finished_good", "production_item"]
 		)
+		if not job_cards:
+			return []
+
+		item_code = job_cards[0].finished_good or job_cards[0].production_item
+		return [[item_code, frappe.get_cached_value("Item", item_code, "item_name")]]
 	else:
 		my_filters = [
-			["items.parent", "=", filters.get("reference_name")],
+			["items.parent", "=", reference_name],
 			"and",
 			["items.item_code", "like", f"%{txt}%"],
 			"and",
@@ -511,7 +561,8 @@ def item_query(doctype: Any, txt: str | None, searchfield: Any, start: int, page
 		require_distinct_warehouse = False
 
 		if reference_doctype == "Stock Entry":
-			purpose = frappe.get_cached_value("Stock Entry", filters.get("reference_name"), "purpose")
+			purposes = frappe.get_list("Stock Entry", filters={"name": reference_name}, pluck="purpose")
+			purpose = purposes[0] if purposes else None
 			my_filters.extend(
 				[
 					"and",

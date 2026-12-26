@@ -14,6 +14,7 @@ from frappe.query_builder.functions import Abs, IfNull, Round, Sum
 from frappe.utils import cint, flt, get_link_to_form, getdate
 from pypika import Order
 
+from erpnext.accounts.doctype.pricing_rule.utils import validate_coupon_code
 from erpnext.accounts.doctype.sales_invoice.sales_invoice import (
 	unlink_inter_company_doc,
 	update_linked_doc,
@@ -22,9 +23,13 @@ from erpnext.accounts.doctype.sales_invoice.sales_invoice import (
 from erpnext.accounts.utils import pre_submit_validation
 from erpnext.controllers.selling_controller import SellingController
 from erpnext.manufacturing.doctype.blanket_order.blanket_order import (
+	clear_unticked_blanket_orders,
 	validate_against_blanket_order,
 )
-from erpnext.selling.doctype.customer.customer import check_credit_limit
+from erpnext.selling.doctype.customer.customer import (
+	check_credit_limit,
+	is_sales_order_credit_check_bypassed,
+)
 from erpnext.selling.doctype.sales_order.services.delivery_schedule import DeliveryScheduleService
 from erpnext.selling.doctype.sales_order.services.reservation import SalesOrderStockReservation
 from erpnext.selling.doctype.sales_order.services.status import StatusService
@@ -32,6 +37,9 @@ from erpnext.selling.doctype.sales_order.services.subcontracting import Subcontr
 from erpnext.stock.doctype.packed_item.packed_item import make_packing_list
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import has_reserved_stock
 from erpnext.stock.get_item_details import get_default_bom
+from erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom import (
+	sync_service_and_finished_good_qty,
+)
 
 form_grid_templates = {"items": "templates/form_grid/item_grid.html"}
 
@@ -211,11 +219,15 @@ class SalesOrder(SellingController):
 				"target_field": "ordered_qty",
 				"target_ref_field": "stock_qty",
 				"source_field": "stock_qty",
+				# a quotation is a price offer, so the customer may order more than quoted
+				"validate_overflow": False,
+				"warn_on_overflow": True,
 			}
 		]
 
 	def onload(self) -> None:
 		super().onload()
+		self.set_proforma_onload()
 
 		if self.get("is_subcontracted"):
 			self.set_onload("can_update_items", self.can_update_items())
@@ -235,6 +247,20 @@ class SalesOrder(SellingController):
 			)
 			self.set_onload("has_over_deliverable_rows", self.has_over_deliverable_rows())
 
+	def set_proforma_onload(self) -> None:
+		"""Pass proforma settings to the form, since Sales Users cannot read Selling Settings."""
+		if self.docstatus == 0:
+			return
+
+		if not frappe.db.get_single_value("Selling Settings", "enable_proforma_invoice"):
+			return
+
+		self.set_onload("enable_proforma_invoice", True)
+		self.set_onload(
+			"default_proforma_print_format",
+			frappe.db.get_single_value("Selling Settings", "default_proforma_print_format"),
+		)
+
 	def can_update_items(self) -> bool:
 		return SubcontractingService(self).can_update_items()
 
@@ -247,8 +273,10 @@ class SalesOrder(SellingController):
 		)
 
 	def before_validate(self):
+		sync_service_and_finished_good_qty(self)
 		self.set_has_unit_price_items()
 		self.flags.allow_zero_qty = self.has_unit_price_items
+		clear_unticked_blanket_orders(self)
 
 	def validate(self):
 		super().validate()
@@ -263,14 +291,14 @@ class SalesOrder(SellingController):
 		self.validate_drop_ship()
 		SalesOrderStockReservation(self).validate_reserved_stock()
 		validate_against_blanket_order(self)
+		if self.docstatus.is_draft():
+			self.warn_about_overflow()
 		validate_inter_company_party(
 			self.doctype, self.customer, self.company, self.inter_company_order_reference
 		)
 
 		if self.coupon_code:
-			from erpnext.accounts.doctype.pricing_rule.utils import validate_coupon_code
-
-			validate_coupon_code(self.coupon_code)
+			validate_coupon_code(self.coupon_code, self.customer)
 
 		if not self.get("is_subcontracted"):
 			SalesOrderStockReservation(self).enable_auto_reserve_stock()
@@ -340,7 +368,7 @@ class SalesOrder(SellingController):
 							frappe.bold(
 								_("'Allow Multiple Sales Orders Against a Customer's Purchase Order'")
 							),
-							get_link_to_form("Selling Settings", "Selling Settings"),
+							get_link_to_form("Selling Settings", "Selling Settings", _("Selling Settings")),
 						)
 					)
 
@@ -499,6 +527,9 @@ class SalesOrder(SellingController):
 			}
 		)
 
+		self.validate_maintain_same_rate()
+
+	def validate_maintain_same_rate(self):
 		if cint(frappe.get_single_value("Selling Settings", "maintain_same_sales_rate")):
 			self.validate_rate_with_reference_doc([["Quotation", "prevdoc_docname", "quotation_item"]])
 
@@ -507,7 +538,12 @@ class SalesOrder(SellingController):
 		if opportunity_name:
 			frappe.db.set_value("Opportunity", opportunity_name, "status", flag)
 
-	def update_prevdoc_status(self, flag=None):
+	def update_prevdoc_status(self, flag=None, update_quotation_qty=False):
+		# Update Items edits ordered rows without going through on_submit/on_cancel,
+		# so recompute the quotation's ordered_qty and re-run the over-order check here.
+		if update_quotation_qty:
+			super().update_prevdoc_status()
+
 		for quotation in set(d.prevdoc_docname for d in self.get("items")):
 			if quotation:
 				doc = frappe.get_doc("Quotation", quotation)
@@ -522,6 +558,33 @@ class SalesOrder(SellingController):
 
 				doc.set_status(update=True)
 				doc.update_opportunity("Converted" if flag == "submit" else "Quotation")
+
+	def update_ordered_qty_in_quotation_for_removed_items(self, removed_items):
+		"""Recompute Quotation Item ordered_qty for rows removed via Update Items.
+
+		`update_qty` on the surviving rows never visits a removed row's quotation_item,
+		so without this it keeps counting as ordered even after the row (or the SO) is gone.
+		"""
+		soi = frappe.qb.DocType("Sales Order Item")
+		quotations = set()
+		for item in removed_items:
+			quotation_item = item.get("quotation_item")
+			if not quotation_item:
+				continue
+
+			ordered_qty = (
+				frappe.qb.from_(soi)
+				.select(Sum(soi.stock_qty))
+				.where((soi.quotation_item == quotation_item) & (soi.docstatus == 1))
+			).run()[0][0]
+			frappe.db.set_value("Quotation Item", quotation_item, "ordered_qty", flt(ordered_qty))
+
+			quotation = frappe.db.get_value("Quotation Item", quotation_item, "parent")
+			if quotation:
+				quotations.add(quotation)
+
+		for quotation in quotations:
+			frappe.get_doc("Quotation", quotation).set_status(update=True)
 
 	def validate_drop_ship(self):
 		for d in self.get("items"):
@@ -560,11 +623,12 @@ class SalesOrder(SellingController):
 			"Unreconcile Payment",
 			"Unreconcile Payment Entries",
 		)
-		super().on_cancel()
-		super().update_prevdoc_status()
 		# Cannot cancel closed SO
 		if self.status == "Closed":
 			frappe.throw(_("Closed order cannot be cancelled. Unclose to cancel."))
+
+		super().on_cancel()
+		super().update_prevdoc_status()
 
 		DeliveryScheduleService(self).delete_delivery_schedule_items()
 		self.check_nextdoc_docstatus()
@@ -575,7 +639,7 @@ class SalesOrder(SellingController):
 		self.db_set("status", "Cancelled")
 
 		self.update_blanket_order()
-		self.cancel_stock_reservation_entries()
+		SalesOrderStockReservation(self).cancel_stock_reservation_entries()
 
 		unlink_inter_company_doc(self.doctype, self.name, self.inter_company_order_reference)
 		if self.coupon_code:
@@ -586,25 +650,23 @@ class SalesOrder(SellingController):
 	def on_trash(self):
 		DeliveryScheduleService(self).delete_delivery_schedule_items()
 
-	def update_project(self):
+	def update_project(self, previous_projects: set[str] | None = None):
+		"""Refresh the sales amount of every project the order names, and of `previous_projects`: the
+		ones it named before an update after submit."""
 		if frappe.get_single_value("Selling Settings", "sales_update_frequency") != "Each Transaction":
 			return
 
-		if self.project:
-			project = frappe.get_lazy_doc("Project", self.project)
+		for name in self.get_projects() | (previous_projects or set()):
+			project = frappe.get_lazy_doc("Project", name)
 			project.update_sales_amount()
 			project.db_update()
 
+	def get_projects(self) -> set[str]:
+		"""The order's project and the projects its rows name."""
+		return {project for project in (self.project, *(row.project for row in self.items)) if project}
+
 	def check_credit_limit(self):
-		# if bypass credit limit check is set to true (1) at sales order level,
-		# then we need not to check credit limit and vise versa
-		if not cint(
-			frappe.db.get_value(
-				"Customer Credit Limit",
-				{"parent": self.customer, "parenttype": "Customer", "company": self.company},
-				"bypass_credit_limit_check",
-			)
-		):
+		if not is_sales_order_credit_check_bypassed(self.customer, self.company):
 			check_credit_limit(self.customer, self.company)
 
 	def check_nextdoc_docstatus(self):
@@ -632,9 +694,10 @@ class SalesOrder(SellingController):
 		return flt(item.delivered_qty) < flt(item.qty) or super().is_item_closable(item)
 
 	def validate_item_close(self, items):
-		"""Reserved stock has to be released deliberately before a row is closed."""
+		"""Reserved stock, a bundle's on its packed items, has to be released deliberately before a row is closed."""
 		for item in items:
-			if has_reserved_stock(self.doctype, self.name, item.name):
+			packed_rows = [row.name for row in self.packed_items if row.parent_detail_docname == item.name]
+			if any(has_reserved_stock(self.doctype, self.name, name) for name in [item.name, *packed_rows]):
 				frappe.throw(
 					_("Row #{0}: {1} has reserved stock. Unreserve it before closing the row.").format(
 						item.idx, frappe.bold(item.item_code)
@@ -646,6 +709,9 @@ class SalesOrder(SellingController):
 
 	def on_update_after_submit(self):
 		self.check_credit_limit()
+		# a row's project can change after submit
+		doc_before_save = self.get_doc_before_save()
+		self.update_project(doc_before_save.get_projects() if doc_before_save else None)
 
 	def before_update_after_submit(self):
 		super().before_update_after_submit()
@@ -656,11 +722,22 @@ class SalesOrder(SellingController):
 
 	def validate_supplier_after_submit(self):
 		"""Check that supplier is the same after submit if PO is already made"""
+		if not any(item.supplier for item in self.items):
+			return
+
 		exc_list = []
+		suppliers = dict(
+			frappe.get_all(
+				"Sales Order Item",
+				filters={"parent": self.name, "parenttype": self.doctype},
+				fields=["name", "supplier"],
+				as_list=True,
+			)
+		)
 
 		for item in self.items:
 			if item.supplier:
-				supplier = frappe.db.get_value("Sales Order Item", item.name, "supplier")
+				supplier = suppliers.get(item.name)
 				if item.ordered_qty > 0.0 and item.supplier != supplier:
 					exc_list.append(
 						_("Row #{0}: Not allowed to change Supplier as Purchase Order already exists").format(
@@ -677,6 +754,9 @@ class SalesOrder(SellingController):
 
 	def update_picking_status(self):
 		StatusService(self).update_picking_status()
+
+	def update_billing_percentage(self, update_modified=True):
+		StatusService(self).update_billing_percentage(update_modified)
 
 	def set_indicator(self):
 		"""Set indicator for portal"""
@@ -701,13 +781,9 @@ class SalesOrder(SellingController):
 			),
 		)
 
+		reference_delivery_dates = {(d.item_code, d.idx): d.delivery_date for d in reference_doc.items}
 		for d in self.get("items"):
-			reference_delivery_date = frappe.db.get_value(
-				"Sales Order Item",
-				{"parent": reference_doc.name, "item_code": d.item_code, "idx": d.idx},
-				"delivery_date",
-			)
-
+			reference_delivery_date = reference_delivery_dates.get((d.item_code, d.idx))
 			d.set(
 				"delivery_date",
 				_get_delivery_date(
@@ -736,6 +812,7 @@ class SalesOrder(SellingController):
 	@frappe.whitelist()
 	def cancel_stock_reservation_entries(self, sre_list: list | None = None, notify: bool = True) -> None:
 		"""Cancel Stock Reservation Entries for Sales Order Items."""
+		self.check_permission("write")
 		SalesOrderStockReservation(self).cancel_stock_reservation_entries(sre_list, notify)
 
 	def set_missing_values(self, for_validate=False):
@@ -752,6 +829,7 @@ class SalesOrder(SellingController):
 
 	@frappe.whitelist()
 	def create_delivery_schedule(self, child_row: dict | frappe._dict, schedules: str | list[dict]):
+		self.check_permission("write")
 		DeliveryScheduleService(self).create_delivery_schedule(child_row, schedules)
 
 
@@ -765,7 +843,6 @@ def get_list_context(context=None):
 			"show_search": True,
 			"no_breadcrumbs": True,
 			"title": _("Orders"),
-			"list_template": "templates/includes/list/list.html",
 		}
 	)
 
@@ -812,6 +889,8 @@ def get_events(start: str, end: str, filters: str | dict | None = None):
 	:param end: End date-time.
 	:param filters: Filters (JSON).
 	"""
+	if frappe.only_has_select_perm("Sales Order"):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
 	SalesOrder = frappe.qb.DocType("Sales Order")
 	SalesOrderItem = frappe.qb.DocType("Sales Order Item")
@@ -851,7 +930,13 @@ def get_events(start: str, end: str, filters: str | dict | None = None):
 
 @frappe.whitelist(methods=["POST"])
 def update_status(status: str, name: str):
+	if status not in ("Draft", "On Hold", "Closed"):
+		frappe.throw(_("Sales Order status cannot be set to {0}").format(status))
+
 	so = frappe.get_doc("Sales Order", name, check_permission="submit")
+	if so.docstatus != 1:
+		frappe.throw(_("Only a submitted Sales Order can be put On Hold, Closed or re-opened"))
+
 	so.update_status(status)
 
 
@@ -876,13 +961,13 @@ def update_produced_qty_in_so_item(sales_order, sales_order_item):
 @frappe.whitelist()
 def get_work_order_items(sales_order: str, for_raw_material_request: int = 0):
 	"""Returns items with BOM that already do not have a linked work order"""
-	from erpnext.manufacturing.doctype.work_order.services.status import qty_against_sales_order
+	from erpnext.controllers.item_close import is_bundle_of_closed_row
 
 	if sales_order:
 		so = frappe.get_doc("Sales Order", sales_order)
 		so.check_permission("read")
 
-		wo = qb.DocType("Work Order")
+		precision = frappe.get_precision("Work Order", "qty")
 
 		items = []
 		item_codes = [i.item_code for i in so.items]
@@ -895,28 +980,23 @@ def get_work_order_items(sales_order: str, for_raw_material_request: int = 0):
 			)
 		]
 
+		work_order_qty = {} if for_raw_material_request else get_work_order_qty_by_row(so.name)
 		overproduction_percentage_for_sales_order = (
 			frappe.get_single_value("Manufacturing Settings", "overproduction_percentage_for_sales_order")
 			/ 100
 		)
 		for table in [so.items, so.packed_items]:
 			for i in table:
+				row_closed = is_bundle_of_closed_row(i) if i.doctype == "Packed Item" else i.closed
+				if row_closed:
+					continue
+
 				bom = get_default_bom(i.item_code)
 				stock_qty = i.qty if i.doctype == "Packed Item" else i.stock_qty
 
 				if not for_raw_material_request:
-					total_work_order_qty = flt(
-						qb.from_(wo)
-						.select(Sum(qty_against_sales_order(wo, wo.qty - wo.process_loss_qty)))
-						.where(
-							(wo.production_item == i.item_code)
-							& (wo.sales_order == so.name)
-							& (wo.sales_order_item == i.name)
-							& (wo.docstatus == 1)
-						)
-						.run()[0][0]
-					)
-					pending_qty = stock_qty - total_work_order_qty
+					total_work_order_qty = flt(work_order_qty.get((i.name, i.item_code)))
+					pending_qty = flt(stock_qty - total_work_order_qty, precision)
 				else:
 					pending_qty = stock_qty
 
@@ -939,6 +1019,28 @@ def get_work_order_items(sales_order: str, for_raw_material_request: int = 0):
 					)
 
 		return items
+
+
+def get_work_order_qty_by_row(sales_order: str) -> dict:
+	"""Submitted Work Order qty against each Sales Order row, keyed by (row name, item code)."""
+	from erpnext.manufacturing.doctype.work_order.services.status import qty_against_sales_order
+
+	wo = qb.DocType("Work Order")
+	plan_item = qb.DocType("Production Plan Item")
+	rows = (
+		qb.from_(wo)
+		.left_join(plan_item)
+		.on(plan_item.name == wo.production_plan_item)
+		.select(
+			wo.sales_order_item,
+			wo.production_item,
+			Sum(qty_against_sales_order(wo, plan_item)).as_("qty"),
+		)
+		.where((wo.sales_order == sales_order) & (wo.docstatus == 1))
+		.groupby(wo.sales_order_item, wo.production_item)
+		.run(as_dict=True)
+	)
+	return {(row.sales_order_item, row.production_item): row.qty for row in rows}
 
 
 @frappe.whitelist()
@@ -1078,10 +1180,11 @@ def get_potentially_billable_sales_orders(
 		ignore_permissions=False,
 	)
 
+	if not query.is_joined(so_item):
+		query = query.inner_join(so_item).on(so_item.parent == so.name)
+
 	return (
-		query.inner_join(so_item)
-		.on(so_item.parent == so.name)
-		.left_join(item)
+		query.left_join(item)
 		.on(item.name == so_item.item_code)
 		.where(get_potentially_billable_item_criterion(so, so_item, item))
 		.distinct()

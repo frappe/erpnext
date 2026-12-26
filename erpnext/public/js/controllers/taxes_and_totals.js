@@ -8,22 +8,27 @@ const NOT_APPLICABLE_TAX = "N/A";
 // base, so the client preview matches the server for custom charge types.
 erpnext.taxable_base_resolvers = erpnext.taxable_base_resolvers || {};
 
-erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
+erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.stock.StockController {
 	setup() {
 		this.fetch_round_off_accounts();
 	}
 
 	apply_pricing_rule_on_item(item) {
-		let effective_item_rate = item.price_list_rate;
-		if (["Sales Order", "Quotation"].includes(item.parenttype) && item.blanket_order_rate) {
+		let effective_item_rate = flt(item.price_list_rate);
+		if (
+			["Sales Order", "Quotation", "Purchase Order"].includes(item.parenttype) &&
+			item.blanket_order_rate
+		) {
 			effective_item_rate = flt(item.blanket_order_rate) * (flt(item.conversion_factor) || 1);
 		}
 
+		// a newly added row has no margin yet
+		const margin = flt(item.margin_rate_or_amount);
 		let rate_with_margin;
 		if (item.margin_type == "Percentage") {
-			rate_with_margin = effective_item_rate * (1 + item.margin_rate_or_amount / 100);
+			rate_with_margin = effective_item_rate * (1 + margin / 100);
 		} else {
-			rate_with_margin = effective_item_rate + item.margin_rate_or_amount;
+			rate_with_margin = effective_item_rate + margin;
 		}
 		item.rate_with_margin = flt(rate_with_margin, precision("rate_with_margin", item));
 
@@ -43,19 +48,7 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 	}
 
 	async calculate_taxes_and_totals(update_paid_amount) {
-		this.discount_amount_applied = false;
-		this._calculate_taxes_and_totals();
-		this.calculate_discount_amount();
-
-		// # Update grand total as per cash and non trade discount
-		if (this.frm.doc.apply_discount_on == "Grand Total" && this.frm.doc.is_cash_or_non_trade_discount) {
-			this.frm.doc.grand_total -= this.frm.doc.discount_amount;
-			this.frm.doc.base_grand_total -= this.frm.doc.base_discount_amount;
-			this.frm.doc.rounding_adjustment = 0;
-			this.frm.doc.base_rounding_adjustment = 0;
-			this.set_rounded_total();
-		}
-
+		this.calculate_discounted_totals();
 		await this.calculate_shipping_charges();
 
 		// Advance calculation applicable to Sales/Purchase Invoice
@@ -93,6 +86,21 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 		}
 
 		this.frm.refresh_fields();
+	}
+
+	calculate_discounted_totals() {
+		this.discount_amount_applied = false;
+		this._calculate_taxes_and_totals();
+		this.calculate_discount_amount();
+
+		// # Update grand total as per cash and non trade discount
+		if (this.frm.doc.apply_discount_on == "Grand Total" && this.frm.doc.is_cash_or_non_trade_discount) {
+			this.frm.doc.grand_total -= this.frm.doc.discount_amount;
+			this.frm.doc.base_grand_total -= this.frm.doc.base_discount_amount;
+			this.frm.doc.rounding_adjustment = 0;
+			this.frm.doc.base_rounding_adjustment = 0;
+			this.set_rounded_total();
+		}
 	}
 
 	calculate_discount_amount() {
@@ -234,6 +242,24 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 		return flt(item.qty) + flt(item.rejected_qty);
 	}
 
+	get_qty_for_amount(item) {
+		// Mirrors the server: a zero-qty return or debit note row adjusts the rate.
+		const doc = this.frm.doc;
+		if (
+			!(flt(item.qty) || flt(item.rejected_qty)) &&
+			doc.is_return &&
+			doc.doctype !== "Purchase Receipt"
+		) {
+			return -1;
+		}
+
+		if (!flt(item.qty) && doc.is_debit_note) {
+			return 1;
+		}
+
+		return this.get_billed_qty(item);
+	}
+
 	get_billed_stock_qty(item) {
 		return this.get_billed_qty(item) * (flt(item.conversion_factor) || 1);
 	}
@@ -248,24 +274,10 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 				item.net_rate = item.rate;
 				item.qty = item.qty === undefined ? (me.frm.doc.is_return ? -1 : 1) : item.qty;
 
-				if (!(me.frm.doc.is_return || me.frm.doc.is_debit_note)) {
-					item.net_amount = item.amount = flt(
-						item.rate * me.get_billed_qty(item),
-						precision("amount", item)
-					);
-				} else {
-					// allow for '0' qty on Credit/Debit notes
-					let qty = flt(item.qty);
-					if (!qty) {
-						qty = me.frm.doc.is_debit_note ? 1 : -1;
-						if (me.frm.doc.doctype !== "Purchase Receipt" && me.frm.doc.is_return === 1) {
-							// In case of Purchase Receipt, qty can be 0 if all items are rejected
-							qty = flt(item.qty);
-						}
-					}
-
-					item.net_amount = item.amount = flt(item.rate * qty, precision("amount", item));
-				}
+				item.net_amount = item.amount = flt(
+					item.rate * me.get_qty_for_amount(item),
+					precision("amount", item)
+				);
 
 				item.item_tax_amount = 0.0;
 				item.total_weight = flt(item.weight_per_unit * item.stock_qty);
@@ -319,9 +331,9 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 				tax[fieldname] = 0.0;
 			});
 
-			if (!this.discount_amount_applied) {
+			if (!me.discount_amount_applied) {
 				erpnext.accounts.taxes.validate_taxes_and_charges(tax.doctype, tax.name);
-				erpnext.accounts.taxes.validate_inclusive_tax(tax, this.frm);
+				erpnext.accounts.taxes.validate_inclusive_tax(tax, me.frm);
 			}
 			frappe.model.round_floats_in(tax);
 		});
@@ -334,6 +346,7 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 		if (me.frm.doc.company) {
 			frappe.call({
 				method: "erpnext.controllers.taxes_and_totals.get_round_off_applicable_accounts",
+				type: "QUERY",
 				args: {
 					company: me.frm.doc.company,
 					account_list: frappe.flags.round_off_applicable_accounts,
@@ -350,6 +363,7 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 
 		frappe.call({
 			method: "erpnext.controllers.taxes_and_totals.get_rounding_tax_settings",
+			type: "GET",
 			callback: function (r) {
 				frappe.flags.round_row_wise_tax = r.message;
 			},
@@ -365,8 +379,9 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 		});
 		if (has_inclusive_tax == false) return;
 
+		const net_totals = {};
 		$.each(this.frm.doc.items || [], function (n, item) {
-			item._unrounded_net_amount = null;
+			if (!me.discount_amount_applied) item._unrounded_net_amount = null;
 			var item_tax_map = me._load_item_tax_rate(item.item_tax_rate);
 			var total_tax_slope = 0.0;
 			var total_tax_intercept = 0;
@@ -400,7 +415,25 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 				var amount = flt(item.amount) - total_tax_intercept;
 				item._unrounded_net_amount = amount / (1 + total_tax_slope);
 				item.net_amount = flt(item._unrounded_net_amount, precision("net_amount", item));
-				item.net_rate = item.qty ? flt(item.net_amount / item.qty, precision("net_rate", item)) : 0;
+				if (
+					!frappe.flags.round_row_wise_tax &&
+					!(me.frm.doc.doctype === "Quotation" && item.is_alternative)
+				) {
+					// Carry rounding between items with the same taxes, without mixing tax groups.
+					const tax_key = JSON.stringify(Object.entries(item_tax_map).sort());
+					const net_total = (net_totals[tax_key] ||= { unrounded: 0, rounded: 0 });
+					net_total.unrounded += item._unrounded_net_amount;
+					item.net_amount = flt(
+						flt(net_total.unrounded, precision("net_amount", item)) - net_total.rounded,
+						precision("net_amount", item)
+					);
+					net_total.rounded += item.net_amount;
+				}
+
+				const billed_qty = me.get_billed_qty(item);
+				item.net_rate = billed_qty
+					? flt(item.net_amount / billed_qty, precision("net_rate", item))
+					: 0;
 
 				me.set_in_company_currency(item, ["net_rate", "net_amount"]);
 			}
@@ -540,6 +573,7 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 				actual_tax_dict[tax.idx] = flt(tax.tax_amount, precision("tax_amount", tax));
 			}
 		});
+		this.set_actual_tax_distribution();
 
 		$.each(this.frm._items || [], function (n, item) {
 			var item_tax_map = me._load_item_tax_rate(item.item_tax_rate);
@@ -558,7 +592,7 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 				// Adjust divisional loss to the last item
 				if (tax.charge_type == "Actual") {
 					actual_tax_dict[tax.idx] -= current_tax_amount;
-					if (n == me.frm._items.length - 1) {
+					if (n == me._actual_tax_distribution[tax.idx].last_idx) {
 						current_tax_amount += actual_tax_dict[tax.idx];
 					}
 				}
@@ -663,6 +697,31 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 		return item_tax_rate ? JSON.parse(item_tax_rate) : {};
 	}
 
+	set_actual_tax_distribution() {
+		// Actual taxes are split only over the items they apply to
+		const items = this.frm._items || [];
+		const item_tax_maps = items.map((item) => this._load_item_tax_rate(item.item_tax_rate));
+		this._actual_tax_distribution = {};
+
+		for (const tax of this.frm.doc.taxes || []) {
+			if (tax.charge_type != "Actual") continue;
+
+			let net_total = 0.0;
+			let last_idx = null;
+			items.forEach((item, n) => {
+				if (this._get_tax_rate(tax, item_tax_maps[n]) !== NOT_APPLICABLE_TAX) {
+					net_total += flt(item.net_amount);
+					last_idx = n;
+				}
+			});
+
+			// no applicable item: keep the remainder on the last item as before
+			if (last_idx === null) last_idx = items.length - 1;
+
+			this._actual_tax_distribution[tax.idx] = { net_total, last_idx };
+		}
+	}
+
 	get_current_tax_amount(item, tax, item_tax_map) {
 		var tax_rate = this._get_tax_rate(tax, item_tax_map);
 		var current_tax_amount = 0.0;
@@ -689,18 +748,20 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 			current_net_amount = item.net_amount;
 			// distribute the tax amount proportionally to each item row
 			var actual = flt(tax.tax_amount, precision("tax_amount", tax));
-			current_tax_amount = this.frm.doc.net_total
-				? (item.net_amount / this.frm.doc.net_total) * actual
-				: 0.0;
+			var distribution = this._actual_tax_distribution[tax.idx];
+			if (distribution.net_total) {
+				current_tax_amount = (item.net_amount / distribution.net_total) * actual;
+			} else if (item === this.frm._items[distribution.last_idx]) {
+				// nothing to distribute over, allocate to the last applicable item
+				current_tax_amount = actual;
+			}
 		} else if (tax.charge_type == "On Net Total") {
 			if (tax.account_head in item_tax_map) {
 				current_net_amount = item.net_amount;
 			}
 			// Use unrounded net for inclusive taxes to avoid double rounding
 			var net_for_tax =
-				cint(tax.included_in_print_rate) &&
-				!this.discount_amount_applied &&
-				item._unrounded_net_amount !== null
+				cint(tax.included_in_print_rate) && item._unrounded_net_amount !== null
 					? item._unrounded_net_amount
 					: item.net_amount;
 			current_tax_amount = (tax_rate / 100.0) * net_for_tax;
@@ -727,8 +788,8 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 
 	round_off_totals(tax) {
 		if (frappe.flags.round_off_applicable_accounts.includes(tax.account_head)) {
-			tax.tax_amount = Math.round(tax.tax_amount);
-			tax.tax_amount_after_discount_amount = Math.round(tax.tax_amount_after_discount_amount);
+			tax.tax_amount = flt(tax.tax_amount, 0);
+			tax.tax_amount_after_discount_amount = flt(tax.tax_amount_after_discount_amount, 0);
 		}
 
 		tax.tax_amount = flt(tax.tax_amount, precision("tax_amount", tax));
@@ -741,8 +802,8 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 
 	round_off_base_values(tax) {
 		if (frappe.flags.round_off_applicable_accounts.includes(tax.account_head)) {
-			tax.base_tax_amount = Math.round(tax.base_tax_amount);
-			tax.base_tax_amount_after_discount_amount = Math.round(tax.base_tax_amount_after_discount_amount);
+			tax.base_tax_amount = flt(tax.base_tax_amount, 0);
+			tax.base_tax_amount_after_discount_amount = flt(tax.base_tax_amount_after_discount_amount, 0);
 		}
 	}
 
@@ -756,6 +817,9 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 
 	adjust_grand_total_for_inclusive_tax() {
 		var me = this;
+
+		// a net total discount also lowers the tax, so the inclusive total has nothing to match
+		if (me.discount_amount_applied && me.frm.doc.apply_discount_on === "Net Total") return;
 
 		// if any inclusive taxes and diff
 		if (this.frm.doc["taxes"] && this.frm.doc["taxes"].length) {
@@ -897,6 +961,20 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 			}
 
 			this.set_in_company_currency(this.frm.doc, ["rounding_adjustment", "rounded_total"]);
+
+			if (this.frm.doc.rounding_adjustment) {
+				// Preserve the converted payable/receivable when the transaction currency rounds.
+				this.frm.doc.base_rounding_adjustment = flt(
+					this.frm.doc.base_rounded_total - this.frm.doc.base_grand_total,
+					precision("base_rounding_adjustment")
+				);
+			} else if (this.frm.doc.rounded_total) {
+				// keep the base rounded total tied to the base totals the ledger is posted with
+				this.frm.doc.base_rounded_total = flt(
+					this.frm.doc.base_grand_total + this.frm.doc.base_rounding_adjustment,
+					precision("base_rounded_total")
+				);
+			}
 		}
 	}
 
@@ -951,8 +1029,8 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 
 	apply_discount_amount() {
 		var me = this;
-		var distributed_amount = 0.0;
 		this.frm.doc.base_discount_amount = 0.0;
+		this.clear_distributed_discount();
 
 		if (this.frm.doc.discount_amount) {
 			if (!this.frm.doc.apply_discount_on) frappe.throw(__("Please select Apply Discount On"));
@@ -970,32 +1048,58 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 			}
 
 			const total_for_discount_amount = this.get_total_for_discount_amount();
-			let net_total = 0;
-			let expected_net_total = 0;
+			const net_totals = {};
+			const use_unrounded_net =
+				this.frm.doc.apply_discount_on == "Grand Total" &&
+				!frappe.flags.round_row_wise_tax &&
+				(this.frm.doc.taxes || []).some((tax) => cint(tax.included_in_print_rate));
 
 			// calculate item amount after Discount Amount
 			if (total_for_discount_amount) {
 				$.each(this.frm._items || [], function (i, item) {
-					distributed_amount =
-						(flt(me.frm.doc.discount_amount) * item.net_amount) / total_for_discount_amount;
-
-					const adjusted_net_amount = item.net_amount - distributed_amount;
-					expected_net_total += adjusted_net_amount;
+					const tax_key = use_unrounded_net
+						? JSON.stringify(Object.entries(me._load_item_tax_rate(item.item_tax_rate)).sort())
+						: "";
+					const net_total = (net_totals[tax_key] ||= { unrounded: 0, rounded: 0 });
+					const net_amount =
+						use_unrounded_net && item._unrounded_net_amount != null
+							? item._unrounded_net_amount
+							: item.net_amount;
+					const adjusted_net_amount =
+						net_amount -
+						(flt(me.frm.doc.discount_amount) * net_amount) / total_for_discount_amount;
+					item._unrounded_net_amount = use_unrounded_net ? adjusted_net_amount : null;
+					net_total.unrounded += adjusted_net_amount;
+					const distributed_amount =
+						item.net_amount - flt(adjusted_net_amount, precision("net_amount", item));
 					item.net_amount = flt(adjusted_net_amount, precision("net_amount", item));
-					net_total += item.net_amount;
+					item.distributed_discount_amount = flt(
+						distributed_amount,
+						precision("distributed_discount_amount", item)
+					);
+					net_total.rounded += item.net_amount;
 
 					// discount amount rounding adjustment
 					// assignment to rounding_difference is intentional
-					const rounding_difference = flt(expected_net_total - net_total, precision("net_total"));
+					const rounding_difference = flt(
+						net_total.unrounded - net_total.rounded,
+						precision("net_total")
+					);
 					if (rounding_difference) {
 						item.net_amount = flt(
 							item.net_amount + rounding_difference,
 							precision("net_amount", item)
 						);
-						net_total += rounding_difference;
+						// net_amount went up by rounding_difference, so its discount share goes down
+						item.distributed_discount_amount = flt(
+							distributed_amount - rounding_difference,
+							precision("distributed_discount_amount", item)
+						);
+						net_total.rounded += rounding_difference;
 					}
-					item.net_rate = item.qty
-						? flt(item.net_amount / item.qty, precision("net_rate", item))
+					const billed_qty = me.get_billed_qty(item);
+					item.net_rate = billed_qty
+						? flt(item.net_amount / billed_qty, precision("net_rate", item))
 						: 0;
 					me.set_in_company_currency(item, ["net_rate", "net_amount"]);
 				});
@@ -1003,6 +1107,12 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 				this.discount_amount_applied = true;
 				this._calculate_taxes_and_totals();
 			}
+		}
+	}
+
+	clear_distributed_discount() {
+		for (const item of this.frm._items || []) {
+			item.distributed_discount_amount = 0;
 		}
 	}
 
@@ -1030,8 +1140,17 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 				return;
 			}
 
-			const base_row = actual_taxes_dict[tax.row_id];
-			if (!base_row) return;
+			// record every row: a Previous Row Total row can refer to any row whose
+			// running total holds an actual charge
+			let base_row;
+			if (["On Previous Row Amount", "On Previous Row Total"].includes(tax.charge_type)) {
+				base_row = actual_taxes_dict[cint(tax.row_id)];
+			}
+
+			if (!base_row) {
+				update_actual_taxes_dict(tax, 0);
+				return;
+			}
 
 			// if charge type is 'On Previous Row Amount', calculate tax on previous row amount
 			// else (On Previous Row Total) calculate tax on cumulative total
@@ -1110,26 +1229,30 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 			}
 
 			if (["Sales Invoice", "POS Invoice"].includes(this.frm.doc.doctype)) {
+				// loyalty_amount is in company currency
+				let loyalty_amount =
+					this.frm.doc.party_account_currency == this.frm.doc.currency
+						? this.frm.doc.loyalty_amount / this.frm.doc.conversion_rate
+						: this.frm.doc.loyalty_amount;
 				let total_amount_for_payment =
 					this.frm.doc.redeem_loyalty_points && this.frm.doc.loyalty_amount
-						? flt(
-								total_amount_to_pay - this.frm.doc.loyalty_amount,
-								precision("base_grand_total")
-						  )
+						? flt(total_amount_to_pay - loyalty_amount, precision("base_grand_total"))
 						: total_amount_to_pay;
 				this.set_default_payment(total_amount_for_payment, update_paid_amount);
 				this.calculate_paid_amount();
 			}
 			this.calculate_change_amount();
 
-			var paid_amount =
-				this.frm.doc.party_account_currency == this.frm.doc.currency
-					? this.frm.doc.paid_amount
-					: this.frm.doc.base_paid_amount;
+			let in_party_currency = this.frm.doc.party_account_currency == this.frm.doc.currency;
+			let paid_amount = in_party_currency ? this.frm.doc.paid_amount : this.frm.doc.base_paid_amount;
+			let change_amount = in_party_currency
+				? this.frm.doc.change_amount
+				: this.frm.doc.base_change_amount;
+			let change_adjustment = in_party_currency
+				? this.frm.doc.change_adjustment
+				: this.frm.doc.base_change_adjustment;
 			this.frm.doc.outstanding_amount = flt(
-				total_amount_to_pay -
-					flt(paid_amount) +
-					flt(this.frm.doc.change_amount * this.frm.doc.conversion_rate),
+				total_amount_to_pay - flt(paid_amount) + flt(change_amount) + flt(change_adjustment),
 				precision("outstanding_amount")
 			);
 		}
@@ -1137,22 +1260,16 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 
 	async set_total_amount_to_default_mop() {
 		let grand_total = this.frm.doc.rounded_total || this.frm.doc.grand_total;
-		let base_grand_total = this.frm.doc.base_rounded_total || this.frm.doc.base_grand_total;
-		let total_amount_to_pay;
-
-		if (this.frm.doc.party_account_currency == this.frm.doc.currency) {
-			total_amount_to_pay = flt(
-				grand_total - this.frm.doc.total_advance - this.frm.doc.write_off_amount,
-				precision("grand_total")
-			);
-		} else {
-			total_amount_to_pay = flt(
-				flt(base_grand_total, precision("base_grand_total")) -
-					this.frm.doc.total_advance -
-					this.frm.doc.base_write_off_amount,
-				precision("base_grand_total")
-			);
-		}
+		// payment rows are in invoice currency; total_advance is in party account currency
+		let total_advance =
+			this.frm.doc.party_account_currency == this.frm.doc.currency
+				? this.frm.doc.total_advance
+				: this.frm.doc.total_advance / this.frm.doc.conversion_rate;
+		let amount_precision = precision("grand_total");
+		let total_amount_to_pay = flt(
+			grand_total - total_advance - this.frm.doc.write_off_amount,
+			amount_precision
+		);
 
 		/*
 		During returns, if an user select mode of payment other than
@@ -1165,7 +1282,7 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 			payment_amount += payment.amount;
 		});
 
-		if (payment_amount == total_amount_to_pay) {
+		if (flt(payment_amount, amount_precision) == total_amount_to_pay) {
 			return;
 		}
 
@@ -1177,6 +1294,7 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 		if (this.frm.doc.return_against) {
 			let { message: return_against_mop } = await frappe.call({
 				method: "erpnext.controllers.sales_and_purchase_return.get_payment_data",
+				type: "GET",
 				args: {
 					invoice: this.frm.doc.return_against,
 				},
@@ -1277,25 +1395,43 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 	calculate_change_amount() {
 		this.frm.doc.change_amount = 0.0;
 		this.frm.doc.base_change_amount = 0.0;
+		var grand_total = this.frm.doc.rounded_total || this.frm.doc.grand_total;
+		var base_grand_total = this.frm.doc.base_rounded_total || this.frm.doc.base_grand_total;
+
+		// a POS Invoice gives change out of the write-off as well, as it does on the server
+		let write_off = 0.0;
+		let base_write_off = 0.0;
+		if (this.frm.doc.doctype == "POS Invoice") {
+			write_off = flt(this.frm.doc.write_off_amount);
+			base_write_off = flt(this.frm.doc.base_write_off_amount);
+		}
+
 		if (
 			["Sales Invoice", "POS Invoice"].includes(this.frm.doc.doctype) &&
-			this.frm.doc.paid_amount > this.frm.doc.grand_total &&
+			this.frm.doc.paid_amount + write_off > grand_total &&
 			!this.frm.doc.is_return
 		) {
 			var payment_types = $.map(this.frm.doc.payments, function (d) {
 				return d.type;
 			});
 			if (payment_types.includes("Cash")) {
-				var grand_total = this.frm.doc.rounded_total || this.frm.doc.grand_total;
-				var base_grand_total = this.frm.doc.base_rounded_total || this.frm.doc.base_grand_total;
+				// change kept by the store (positive) or extra change given (negative)
+				let change_adjustment = flt(this.frm.doc.change_adjustment);
+				this.frm.doc.base_change_adjustment = flt(
+					change_adjustment * this.frm.doc.conversion_rate,
+					precision("base_change_adjustment")
+				);
 
 				this.frm.doc.change_amount = flt(
-					this.frm.doc.paid_amount - grand_total,
+					this.frm.doc.paid_amount - grand_total + write_off - change_adjustment,
 					precision("change_amount")
 				);
 
 				this.frm.doc.base_change_amount = flt(
-					this.frm.doc.base_paid_amount - base_grand_total,
+					this.frm.doc.base_paid_amount -
+						base_grand_total +
+						base_write_off -
+						this.frm.doc.base_change_adjustment,
 					precision("base_change_amount")
 				);
 			}

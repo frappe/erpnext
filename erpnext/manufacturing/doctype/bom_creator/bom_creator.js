@@ -12,6 +12,13 @@ frappe.ui.form.on("BOM Creator", {
 			filters: { item: locals[cdt][cdn].item_code, docstatus: 1 },
 		}));
 		frm.set_query("default_warehouse", (doc) => ({ filters: { company: doc.company, is_group: 0 } }));
+		frm.set_query("raw_material_warehouse", (doc) => ({
+			filters: { company: doc.company, is_group: 0 },
+		}));
+		frm.set_query("workstation", "operations", () => ({ filters: { disabled: 0 } }));
+		frm.set_query("output_item", "operations", (doc) => ({
+			filters: { is_stock_item: 1, name: ["!=", doc.item_code] },
+		}));
 		frm.get_field("design_file").df.options = {
 			restrictions: { allowed_file_types: [".step", ".stp", ".csv"] },
 		};
@@ -30,8 +37,9 @@ frappe.ui.form.on("BOM Creator", {
 		frm.events.add_actions(frm);
 		frm.toggle_enable(
 			frm.meta.fields.filter((df) => df.allow_on_submit && !df.read_only).map((df) => df.fieldname),
-			frm.doc.docstatus !== 1 || ["Submitted", "Failed"].includes(frm.doc.status)
+			frm.events.is_design_editable(frm)
 		);
+		frm.events.toggle_operations(frm);
 		frm.previous_item_name = frm.doc.item_name;
 		if (frm.doc.status === "Failed") {
 			frm.dashboard.set_headline(
@@ -41,13 +49,56 @@ frappe.ui.form.on("BOM Creator", {
 		}
 	},
 
+	toggle_operations(frm) {
+		if (cint(frappe.boot.sysdefaults.enable_operations_and_job_cards)) {
+			return;
+		}
+
+		if (!frm.doc.with_operations) {
+			frm.toggle_enable(["manufacturing_type", "with_operations"], false);
+		}
+
+		frm.set_df_property("with_operations", "show_description_on_click", 0);
+		frm.set_df_property(
+			"with_operations",
+			"description",
+			__("To use operations, enable {0} in {1}.", [
+				`<b>${__("Enable Operations & Job Cards")}</b>`,
+				frappe.utils.get_form_link(
+					"Manufacturing Settings",
+					"Manufacturing Settings",
+					true,
+					__("Manufacturing Settings")
+				),
+			])
+		);
+	},
+
 	company(frm) {
 		if (frm.doc.company) {
 			frm.set_value("currency", erpnext.get_currency(frm.doc.company));
 		}
 	},
 
-	track_semi_finished_goods(frm) {
+	async manufacturing_type(frm) {
+		const is_process = frm.doc.manufacturing_type === "Process";
+		await frm.set_value({
+			with_operations: is_process ? 1 : frm.doc.with_operations,
+			skip_semi_finished_goods: is_process ? 1 : 0,
+		});
+		frm.design_view?.refresh();
+	},
+
+	async with_operations(frm) {
+		if (!frm.doc.with_operations) await frm.set_value("skip_semi_finished_goods", 0);
+		frm.design_view?.refresh();
+	},
+
+	skip_semi_finished_goods(frm) {
+		frm.design_view?.operations.update();
+	},
+
+	raw_material_warehouse(frm) {
 		frm.design_view?.render();
 	},
 
@@ -55,7 +106,12 @@ frappe.ui.form.on("BOM Creator", {
 		frm.design_view?.render();
 	},
 
+	formula_tolerance(frm) {
+		frm.design_view?.render();
+	},
+
 	item_code(frm) {
+		if (frm.doc.with_operations) frm.design_view?.operations.update();
 		frm.design_view?.render();
 		if (frm.is_new()) frm.events.read_design_file(frm);
 	},
@@ -71,6 +127,12 @@ frappe.ui.form.on("BOM Creator", {
 
 	design_name(frm) {
 		frm.design_view?.render();
+	},
+
+	is_design_editable(frm) {
+		if (frm.doc.docstatus === 0) return true;
+
+		return frm.doc.manufacturing_type !== "Process" && ["Submitted", "Failed"].includes(frm.doc.status);
 	},
 
 	design_file(frm) {
@@ -103,7 +165,7 @@ frappe.ui.form.on("BOM Creator", {
 
 		if (frm.doc.docstatus !== 1 || frm.doc.status === "Superseded") return;
 
-		if (["Submitted", "Failed"].includes(frm.doc.status)) {
+		if (frm.events.is_design_editable(frm)) {
 			frm.add_custom_button(__("Suggest Items"), () => frm.events.suggest_items(frm), __("Map Items"));
 			frm.add_custom_button(
 				__("Create Missing Items"),
@@ -113,9 +175,7 @@ frappe.ui.form.on("BOM Creator", {
 		}
 
 		if (["Submitted", "Failed", "In Progress"].includes(frm.doc.status)) {
-			frm.add_custom_button(__("Create BOMs"), () => frm.events.create_boms(frm)).addClass(
-				"btn-primary"
-			);
+			frm.add_custom_button(__("Create BOMs"), () => frm.events.create_boms(frm), null, "primary");
 		}
 
 		frm.add_custom_button(__("New Revision"), () =>
@@ -328,6 +388,42 @@ frappe.ui.form.on("BOM Creator", {
 		dialog.$body.html(sections.map(([title, rows]) => get_changes_table(title, rows)).join(""));
 		dialog.show();
 	},
+});
+
+const render_design = (frm) => frm.design_view?.render();
+
+frappe.ui.form.on("BOM Creator Operation", {
+	operations_add(frm, cdt, cdn) {
+		frm.design_view?.operations.add(locals[cdt][cdn]);
+	},
+	operations_remove(frm) {
+		frm.design_view?.operations.update();
+	},
+	operations_move(frm) {
+		frm.design_view?.operations.update();
+	},
+	operation: render_design,
+	workstation: render_design,
+	workstation_type: render_design,
+	output_item: render_design,
+	yield_percentage: render_design,
+	time_in_mins: render_design,
+	is_subcontracted: render_design,
+	is_parallel(frm) {
+		frm.design_view?.operations.update();
+	},
+});
+
+frappe.ui.form.on("BOM Creator Secondary Item", {
+	secondary_items_add(frm, cdt, cdn) {
+		if (frm.design_view && !frm.design_view.is_process) {
+			frm.design_view.part_operations.add_secondary_item(locals[cdt][cdn]);
+		}
+	},
+	secondary_items_remove: render_design,
+	item_code: render_design,
+	qty: render_design,
+	process_loss_per: render_design,
 });
 
 function get_changes_table(title, rows) {

@@ -2,6 +2,7 @@
 # See license.txt
 
 import frappe
+from frappe.utils import nowdate
 
 from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
@@ -21,6 +22,42 @@ class TestBankReconciliationStatement(ERPNextTestSuite):
 			account_type="Bank",
 			company="_Test Company",
 		)
+
+	def test_gl_balance_outside_fiscal_year(self):
+		from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import (
+			get_account_balance,
+		)
+
+		opening = make_journal_entry(self.bank, "Cash - _TC", 1000, posting_date="2025-09-01", submit=True)
+		self.clear(opening, "2025-09-01")
+		withdrawal = make_journal_entry(self.bank, "Cash - _TC", -300, posting_date="2025-09-05", submit=True)
+		self.clear(withdrawal, "2025-09-05")
+
+		bank = frappe.get_doc(doctype="Bank", bank_name="_Test BRS Finance Books").insert()
+		bank_account = frappe.get_doc(
+			doctype="Bank Account",
+			account_name="_Test BRS Finance Books",
+			bank=bank.name,
+			is_company_account=1,
+			company="_Test Company",
+			account=self.bank,
+		).insert()
+
+		fiscal_years = frappe.get_all(
+			"Fiscal Year",
+			filters={"year_start_date": ["<=", "2025-09-08"], "year_end_date": [">=", "2025-09-08"]},
+			pluck="name",
+		)
+		for fiscal_year in fiscal_years:
+			frappe.db.set_value("Fiscal Year", fiscal_year, "disabled", 1)
+		frappe.cache.delete_value(["fiscal_years"])
+		self.addCleanup(frappe.cache.delete_value, ["fiscal_years"])
+
+		rows = self.get_summary_rows("2025-09-08")
+
+		self.assertEqual(rows["Bank Statement balance as per General Ledger"].debit, 700)
+		self.assertEqual(rows["Calculated Bank Statement balance"].debit, 700)
+		self.assertEqual(get_account_balance(bank_account.name, "2025-09-08", "_Test Company"), 700)
 
 	def test_finance_books_match_the_ledger_balance(self):
 		from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import (
@@ -74,6 +111,72 @@ class TestBankReconciliationStatement(ERPNextTestSuite):
 				self.assertEqual(get_account_balance(bank_account.name, "2025-09-08", "_Test Company"), 990)
 				filters = frappe._dict(company="_Test Company", account=self.bank, report_date="2025-09-08")
 				self.assertCountEqual([row.payment_entry for row in build_data(filters)], incorrectly_cleared)
+
+	def test_finance_book_filter_includes_selected_book(self):
+		from erpnext.accounts.report.cheques_and_deposits_incorrectly_cleared.cheques_and_deposits_incorrectly_cleared import (
+			build_data,
+		)
+
+		books = [
+			frappe.get_doc(doctype="Finance Book", finance_book_name=name).insert().name
+			for name in ("_Test BRS Filter Default Book", "_Test BRS Filter Other Book")
+		]
+		frappe.db.set_value("Company", "_Test Company", "default_finance_book", books[0])
+		opening = make_journal_entry(self.bank, "Cash - _TC", 1000, posting_date="2025-09-01", submit=True)
+		self.clear(opening, "2025-09-01")
+
+		incorrectly_cleared = {}
+		for book in books:
+			for posting_date, amount, clearance_date in (
+				("2025-09-05", -10, None),
+				("2025-09-10", -5, "2025-09-05"),
+			):
+				journal = make_journal_entry(
+					self.bank, "Cash - _TC", amount, posting_date=posting_date, save=False
+				)
+				journal.finance_book = book
+				journal.submit()
+				frappe.db.set_value("Journal Entry", journal.name, "finance_book", book)
+				if clearance_date:
+					self.clear(journal, clearance_date)
+					incorrectly_cleared[book] = journal.name
+
+		for book in books:
+			with self.subTest(finance_book=book):
+				rows = self.get_summary_rows("2025-09-08", finance_book=book)
+				self.assertEqual(rows["Bank Statement balance as per General Ledger"].debit, 990)
+				self.assertEqual(rows["Outstanding Cheques and Deposits to clear"].credit, 10)
+				self.assertEqual(rows["Cheques and Deposits incorrectly cleared"].credit, 5)
+				self.assertEqual(rows["Calculated Bank Statement balance"].debit, 995)
+				filters = frappe._dict(
+					company="_Test Company", account=self.bank, report_date="2025-09-08", finance_book=book
+				)
+				self.assertEqual(
+					[row.payment_entry for row in build_data(filters)], [incorrectly_cleared[book]]
+				)
+
+		with self.subTest(finance_book=None):
+			rows = self.get_summary_rows("2025-09-08")
+			self.assertEqual(rows["Bank Statement balance as per General Ledger"].debit, 1000)
+			self.assertEqual(rows["Calculated Bank Statement balance"].debit, 1000)
+
+	def test_report_rejects_an_account_the_picker_does_not_offer(self):
+		disabled_bank = create_account(
+			account_name="_Test Disabled Bank",
+			parent_account="Bank Accounts - _TC",
+			account_type="Bank",
+			company="_Test Company",
+		)
+		frappe.db.set_value("Account", disabled_bank, "disabled", 1)
+
+		for account in ("Debtors - _TC", "Bank Accounts - _TC", disabled_bank, "_Test Bank - _TC1"):
+			with self.subTest(account=account):
+				filters = frappe._dict(company="_Test Company", account=account, report_date=nowdate())
+				self.assertRaises(frappe.ValidationError, execute, filters)
+
+	def test_report_accepts_a_cash_account(self):
+		filters = frappe._dict(company="_Test Company", account="Cash - _TC", report_date=nowdate())
+		self.assertTrue(execute(filters)[1])
 
 	def test_vouchers_cleared_before_posting_date_are_signed(self):
 		opening = make_journal_entry(self.bank, "Cash - _TC", 10000, posting_date="2025-09-01", submit=True)

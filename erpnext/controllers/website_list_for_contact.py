@@ -1,18 +1,14 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
-
-import json
-
 import frappe
 from frappe import _
 from frappe.modules.utils import get_module_app
 from frappe.query_builder import Criterion
 from frappe.query_builder.functions import Lower, Max
-from frappe.utils import cint, flt, has_common
+from frappe.utils import cint, flt, get_email_addresses, has_common
 from frappe.utils.user import is_website_user
 
-# fields read by templates/includes/transaction_row.html
 PORTAL_ROW_FIELDS = (
 	"name",
 	"docstatus",
@@ -33,23 +29,7 @@ PORTAL_ROW_DISPLAY_KEYS = (
 
 
 def get_list_context(context=None):
-	return {
-		"global_number_format": frappe.db.get_default("number_format") or "#,###.##",
-		"currency": frappe.db.get_default("currency"),
-		"currency_symbols": json.dumps(
-			dict(
-				frappe.get_all(
-					"Currency",
-					filters={"enabled": 1},
-					fields=["name", "symbol"],
-					as_list=True,
-					limit_page_length=0,  # all enabled currencies are needed for the symbol map
-				)
-			)
-		),
-		"row_template": "templates/includes/transaction_row.html",
-		"get_list": get_transaction_list,
-	}
+	return {"get_list": get_transaction_list}
 
 
 def get_webform_list_context(module):
@@ -62,7 +42,7 @@ def get_webform_transaction_list(
 	doctype, txt=None, filters=None, limit_start=0, limit_page_length=20, order_by="creation"
 ):
 	"""Get List of transactions for custom doctypes"""
-	from frappe.www.list import get_list
+	from frappe.website.doctype.web_form.web_form import get_list
 
 	if not filters:
 		filters = []
@@ -159,7 +139,7 @@ def get_list_for_transactions(
 	order_by=None,
 ):
 	"""Get List of transactions like Invoices, Orders"""
-	from frappe.www.list import get_list
+	from frappe.website.doctype.web_form.web_form import get_list
 
 	meta = frappe.get_meta(doctype)
 	data = []
@@ -181,9 +161,10 @@ def get_list_for_transactions(
 		if meta.get_field("items"):
 			if meta.get_field("items").options:
 				child_doctype = meta.get_field("items").options
-				for item in frappe.get_all(child_doctype, {"item_name": ["like", "%" + txt + "%"]}):
-					child = frappe.get_doc(child_doctype, item.name)
-					or_filters.append([doctype, "name", "=", child.parent])
+				for parent in frappe.get_all(
+					child_doctype, {"item_name": ["like", "%" + txt + "%"]}, pluck="parent", distinct=True
+				):
+					or_filters.append([doctype, "name", "=", parent])
 
 	if or_filters:
 		for r in frappe.get_list(
@@ -218,6 +199,7 @@ def rfq_transaction_list(parties_doctype, doctype, parties, limit_start, limit_p
 
 def post_process(doctype, data):
 	result = []
+	web_form_fields = get_web_form_list_fields(doctype)
 	for d in data:
 		doc = frappe.get_doc(doctype, d.name)
 
@@ -243,21 +225,46 @@ def post_process(doctype, data):
 
 		doc.status_display = ", ".join(doc.status_display)
 		doc.items_preview = ", ".join(d.item_name for d in doc.items if d.item_name)
-		result.append(get_portal_row(doc))
+		result.append(get_portal_row(doc, web_form_fields))
 
 	return result
 
 
-def get_portal_row(doc):
+def get_portal_row(doc, extra_fields=()):
 	"""Return a copy of `doc` with only the values the portal row shows.
 
 	The list is also returned as JSON, so the full document would expose cost and margin fields.
 	"""
-	row = frappe.get_doc({"doctype": doc.doctype, **{f: doc.get(f) for f in PORTAL_ROW_FIELDS}})
+	fields = PORTAL_ROW_FIELDS + tuple(extra_fields)
+	row = frappe.get_doc({"doctype": doc.doctype, **{f: doc.get(f) for f in fields}})
 	for key in PORTAL_ROW_DISPLAY_KEYS:
 		row.set(key, doc.get(key))
 
 	return row
+
+
+def get_web_form_list_fields(doctype):
+	web_form_name = frappe.form_dict.get("web_form_name")
+	if not web_form_name or not frappe.db.exists("Web Form", web_form_name):
+		return ()
+
+	web_form = frappe.get_cached_doc("Web Form", web_form_name)
+	if web_form.doc_type != doctype or not web_form.published or not web_form.show_list:
+		return ()
+
+	meta = frappe.get_meta(doctype)
+	fields = []
+	for column in web_form.list_columns:
+		df = meta.get_field(column.fieldname)
+		if (
+			df
+			and not df.permlevel
+			and df.fieldtype not in frappe.model.no_value_fields
+			and df.fieldtype != "Password"
+		):
+			fields.append(df.fieldname)
+
+	return tuple(fields)
 
 
 def get_customers_suppliers(doctype, user):
@@ -267,8 +274,8 @@ def get_customers_suppliers(doctype, user):
 
 	customer_field_name = get_customer_field_name(doctype)
 
-	has_customer_field = meta.has_field(customer_field_name)
 	has_supplier_field = meta.has_field("supplier")
+	has_customer_field = meta.has_field(customer_field_name) and not has_supplier_field
 
 	if has_common(["Supplier", "Customer"], frappe.get_roles(user)):
 		suppliers = get_parents_for_user("Supplier", user)
@@ -342,18 +349,20 @@ def add_role_for_portal_user(portal_user, role):
 
 	if "System Manager" not in frappe.get_roles():
 		frappe.msgprint(
-			_("Please add {1} role to user {0}.").format(portal_user.user, role),
+			_("Please add {1} role to user {0}.").format(user_doc.email, role),
 			alert=True,
 		)
 		return
 
 	user_doc.add_roles(role)
-	frappe.msgprint(_("Added {1} role to user {0}.").format(frappe.bold(user_doc.name), role), alert=True)
+	frappe.msgprint(
+		_("Added {1} role to user {0}.").format(frappe.bold(user_doc.email), role),
+		alert=True,
+	)
 
 
 def link_portal_users_to_contacts(doc):
 	"""When portal users are added to Supplier/Customer, link them to the Contact profile."""
-	# a User's name is its (lowercased) email, so portal_users are already the emails
 	portal_users = {p.user for p in doc.get("portal_users") or [] if p.user}
 	if not portal_users:
 		return
@@ -364,6 +373,7 @@ def link_portal_users_to_contacts(doc):
 		if portal_users == previous_users:
 			return
 
+	emails = list(get_email_addresses(portal_users, enabled=None))
 	portal_users = list(portal_users)
 
 	contact = frappe.qb.DocType("Contact")
@@ -379,9 +389,9 @@ def link_portal_users_to_contacts(doc):
 
 	conditions = [
 		contact.user.isin(portal_users),
-		Lower(contact.email_id).isin(portal_users),
-		Lower(contact_email.email_id).isin(portal_users),
 	]
+	if emails:
+		conditions += [Lower(contact.email_id).isin(emails), Lower(contact_email.email_id).isin(emails)]
 
 	query = query.where(Criterion.any(conditions))
 	contacts = query.run(pluck=True)

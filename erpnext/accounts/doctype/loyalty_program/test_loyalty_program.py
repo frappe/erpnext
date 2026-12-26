@@ -4,11 +4,12 @@ from unittest.mock import patch
 
 import frappe
 from frappe.query_builder.functions import Sum
-from frappe.utils import cint, flt, getdate, today
+from frappe.utils import add_days, cint, flt, getdate, today
 
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	get_loyalty_details,
 	get_loyalty_program_details_with_points,
+	get_redeemption_factor,
 )
 from erpnext.accounts.party import get_dashboard_info
 from erpnext.tests.utils import ERPNextTestSuite
@@ -44,6 +45,10 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		si_redeem.redeem_loyalty_points = 1
 		si_redeem.loyalty_points = earned_points
 		si_redeem.insert()
+		self.assertEqual(
+			si_redeem.outstanding_amount,
+			(si_redeem.rounded_total or si_redeem.grand_total) - si_redeem.loyalty_amount,
+		)
 		si_redeem.submit()
 
 		earned_after_redemption = get_points_earned(si_redeem)
@@ -259,6 +264,60 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 
 		# Clean up
 		loyalty_program.delete()
+
+	def test_points_never_expire_when_expiry_duration_is_zero(self):
+		frappe.db.set_value("Customer", "Test Loyalty Customer", "loyalty_program", "Test Single Loyalty")
+		frappe.db.set_value(
+			"Loyalty Program",
+			"Test Single Loyalty",
+			{"expiry_duration": 0, "from_date": add_days(today(), -30)},
+		)
+		before = get_loyalty_program_details_with_points(
+			"Test Loyalty Customer", company="_Test Company", loyalty_program="Test Single Loyalty"
+		)
+
+		si = create_sales_invoice_record()
+		si.set_posting_time = 1
+		si.posting_date = add_days(today(), -1)
+		si.insert()
+		si.submit()
+
+		after = get_loyalty_program_details_with_points(
+			"Test Loyalty Customer", company="_Test Company", loyalty_program="Test Single Loyalty"
+		)
+		self.assertEqual(after.loyalty_points, before.loyalty_points + 10)
+		self.assertEqual(
+			getdate(frappe.db.get_value("Loyalty Point Entry", {"invoice": si.name}, "expiry_date")),
+			getdate("9999-12-31"),
+		)
+
+	def test_portal_user_gets_redeemption_factor_of_own_customer(self):
+		frappe.db.set_value("Customer", "Test Loyalty Customer", "loyalty_program", "Test Single Loyalty")
+		user = make_portal_customer_user("loyalty_portal_customer@example.com", "Test Loyalty Customer")
+
+		with self.set_user(user):
+			factor = get_redeemption_factor(customer="Test Loyalty Customer")
+
+		self.assertEqual(
+			factor, frappe.db.get_value("Loyalty Program", "Test Single Loyalty", "conversion_factor")
+		)
+
+	def test_portal_user_cannot_get_redeemption_factor_of_other_customer(self):
+		frappe.db.set_value("Customer", "Test Loyalty Customer", "loyalty_program", "Test Single Loyalty")
+		user = make_portal_customer_user("loyalty_portal_other@example.com", "_Test Customer")
+
+		with self.set_user(user), self.assertRaises(frappe.PermissionError):
+			get_redeemption_factor(customer="Test Loyalty Customer")
+
+
+def make_portal_customer_user(email, customer):
+	from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+	user = create_user(email, "Customer").name
+	frappe.new_doc(
+		"Portal User", user=user, parent=customer, parentfield="portal_users", parenttype="Customer"
+	).insert()
+	return user
 
 
 def get_points_earned(self):

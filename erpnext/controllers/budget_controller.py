@@ -6,7 +6,13 @@ from frappe.query_builder import Criterion
 from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import flt, fmt_money
 
-from erpnext.accounts.doctype.budget.budget import BudgetError, get_accumulated_monthly_budget
+from erpnext.accounts.doctype.budget.budget import (
+	BudgetError,
+	claim_budgets,
+	get_accumulated_monthly_budget,
+	get_unbilled_order_amount,
+	has_stop_action,
+)
 from erpnext.accounts.utils import get_fiscal_year
 
 
@@ -37,6 +43,7 @@ class BudgetValidation:
 
 	def validate(self):
 		self.build_validation_map()
+		claim_budgets([v.budget_doc for v in self.to_validate.values() if has_stop_action(v.budget_doc)])
 		self.validate_for_overbooking()
 
 	def build_validation_map(self):
@@ -79,6 +86,9 @@ class BudgetValidation:
 	def build_to_validate_map(self):
 		self.to_validate = frappe._dict()
 		for key in self.overlap:
+			# Refunds and reversals lower the expense, so allow them even when the budget is already exceeded
+			if self.document_type == "GL Map" and not self.raises_expense(self.item_map[key]):
+				continue
 			self.to_validate[key] = self.initialize_dict(key)
 
 	def validate_for_overbooking(self):
@@ -93,10 +103,16 @@ class BudgetValidation:
 			# Material Request and so will be included in the query
 			# result. so no need to set current document amount
 			if self.document_type == "GL Map":
-				v.current_actual_exp_amount = sum([x.debit - x.credit for x in v.get("gl_to_process", [])])
+				v.current_actual_exp_amount = self.get_current_expense(v.gl_to_process)
 
 			self.get_actual_expense(key)
 			self.handle_actions(key, v)
+
+	def raises_expense(self, gl_rows) -> bool:
+		return flt(self.get_current_expense(gl_rows), self.amount_precision) > 0
+
+	def get_current_expense(self, gl_rows) -> float:
+		return sum(x.debit - x.credit for x in gl_rows)
 
 	def get_child_nodes(self, budget_against, dimension):
 		lft, rgt = frappe.db.get_all(
@@ -228,11 +244,7 @@ class BudgetValidation:
 				qb.from_(po)
 				.inner_join(poi)
 				.on(po.name == poi.parent)
-				.select(
-					Sum(
-						(IfNull(poi.amount, 0) - IfNull(poi.billed_amt, 0)) * IfNull(po.conversion_rate, 1)
-					).as_("amount")
-				)
+				.select(Sum(get_unbilled_order_amount(poi, po)).as_("amount"))
 				.where(Criterion.all(conditions))
 				.run(as_dict=True)
 			):

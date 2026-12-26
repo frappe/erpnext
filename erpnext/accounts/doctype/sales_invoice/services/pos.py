@@ -5,8 +5,9 @@
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, get_link_to_form
+from frappe.utils import cint, cstr, flt, get_datetime, get_link_to_form, getdate, strip_html
 
+from erpnext.accounts.default_accounts import CASH, get_default_account
 from erpnext.accounts.doctype.mode_of_payment.mode_of_payment import validate_enabled_mode_of_payment
 
 
@@ -38,9 +39,7 @@ class POSService:
 	def _set_default_change_amount_account(self) -> None:
 		doc = self.doc
 		if not doc.account_for_change_amount:
-			doc.account_for_change_amount = frappe.get_cached_value(
-				"Company", doc.company, "default_cash_account"
-			)
+			doc.account_for_change_amount = get_default_account(doc.company, CASH)
 
 	def _ensure_pos_profile(self) -> bool:
 		"""Auto-pick a POS Profile for the company; return False if none could be found."""
@@ -89,6 +88,7 @@ class POSService:
 
 	def _copy_pos_profile_fields(self, pos, for_validate: bool) -> None:
 		doc = self.doc
+		previous_currency = doc.currency
 		for fieldname in (
 			"currency",
 			"letter_head",
@@ -96,13 +96,18 @@ class POSService:
 			"company",
 			"select_print_heading",
 			"write_off_account",
+			"change_adjustment_account",
 			"taxes_and_charges",
 			"write_off_cost_center",
 			"apply_discount_on",
 			"cost_center",
 		):
+			if fieldname == "taxes_and_charges" and doc.flags.is_consolidated:
+				continue
 			if (not for_validate) or (for_validate and not doc.get(fieldname)):
 				doc.set(fieldname, pos.get(fieldname))
+		if doc.currency != previous_currency:
+			doc.conversion_rate = 0
 
 	def _set_selling_price_list(self, pos) -> None:
 		doc = self.doc
@@ -145,7 +150,7 @@ class POSService:
 		if doc.tc_name and not doc.terms:
 			doc.terms = frappe.db.get_value("Terms and Conditions", doc.tc_name, "terms")
 
-		if doc.taxes_and_charges and not len(doc.get("taxes")):
+		if not doc.flags.is_consolidated and doc.taxes_and_charges and not len(doc.get("taxes")):
 			from erpnext.accounts.services.taxes import TaxService
 
 			TaxService(doc).set_taxes()
@@ -165,8 +170,13 @@ class POSService:
 			data.base_amount = flt(data.amount * doc.conversion_rate, doc.precision("base_paid_amount"))
 			paid_amount += data.amount
 			base_paid_amount += data.base_amount
-		doc.paid_amount = paid_amount
-		doc.base_paid_amount = base_paid_amount
+
+		if doc.redeem_loyalty_points and doc.loyalty_amount:
+			base_paid_amount += flt(doc.loyalty_amount)
+			paid_amount += flt(doc.loyalty_amount) / flt(doc.conversion_rate)
+
+		doc.paid_amount = flt(paid_amount, doc.precision("paid_amount"))
+		doc.base_paid_amount = flt(base_paid_amount, doc.precision("base_paid_amount"))
 
 	def set_account_for_mode_of_payment(self) -> None:
 		for payment in self.doc.payments:
@@ -200,7 +210,7 @@ class POSService:
 		"""Validate payment modes and the amount paid on POS returns."""
 		doc = self.doc
 		# Consolidation posts payments already accepted on submitted POS invoices.
-		if not doc.get("is_consolidated"):
+		if not doc.flags.is_consolidated:
 			for payment in doc.get("payments") or []:
 				validate_enabled_mode_of_payment(payment.mode_of_payment)
 
@@ -210,6 +220,43 @@ class POSService:
 				10.0 ** (doc.precision("grand_total") + 1.0)
 			):
 				frappe.throw(_("Paid amount + Write Off Amount can not be greater than Grand Total"))
+
+	def validate_mandatory_pos_fields(self) -> None:
+		doc = self.doc
+		if frappe.db.get_single_value("POS Settings", "invoice_type") != doc.doctype or (
+			doc.doctype == "Sales Invoice" and doc.flags.is_consolidated
+		):
+			return
+
+		mandatory_fields = frappe.get_all(
+			"POS Field",
+			filters={"parent": "POS Settings", "parenttype": "POS Settings", "reqd": 1},
+			fields=["fieldname", "label", "fieldtype"],
+		)
+		missing_fields = []
+		for field in mandatory_fields:
+			if field.fieldtype == "Check" or not doc.meta.has_field(field.fieldname):
+				continue
+
+			value = doc.get(field.fieldname)
+			value = "" if value in (None, []) else cstr(value)
+			if field.fieldtype == "Text Editor" and "<img" in value:
+				continue
+
+			if not strip_html(value).strip():
+				missing_fields.append(_(field.label))
+		if not missing_fields:
+			return
+
+		message = _("{0} is mandatory in POS Settings")
+		if len(missing_fields) > 1:
+			message = _("{0} are mandatory in POS Settings")
+
+		frappe.throw(
+			message.format(", ".join(map(frappe.bold, missing_fields))),
+			frappe.MandatoryError,
+			title=_("Missing POS Fields"),
+		)
 
 	def validate_created_using_pos(self) -> None:
 		doc = self.doc
@@ -232,7 +279,8 @@ class POSService:
 			doc.docstatus == 1
 			and not doc.is_return
 			and not allow_partial_payment
-			and doc.paid_amount < invoice_total
+			and flt(flt(doc.paid_amount) + flt(doc.write_off_amount), doc.precision("grand_total"))
+			< invoice_total
 		):
 			frappe.throw(
 				msg=_("Partial Payment in POS Transactions are not allowed."),
@@ -240,7 +288,7 @@ class POSService:
 			)
 
 	def validate_pos_opening_entry(self) -> None:
-		"""Require exactly one current, open POS Opening Entry for the profile."""
+		"""Require an open session matching the invoice's posting date."""
 		doc = self.doc
 		opening_entries = frappe.get_all(
 			"POS Opening Entry",
@@ -262,7 +310,21 @@ class POSService:
 					"POS Profile - {0} has multiple open POS Opening Entries. Please close or cancel the existing entries before proceeding."
 				).format(doc.pos_profile),
 			)
-		if frappe.utils.get_date_str(opening_entries[0].get("period_start_date")) != frappe.utils.today():
+		opening_entry = opening_entries[0]
+		if doc.set_posting_time:
+			posting_datetime = get_datetime(f"{doc.posting_date} {doc.posting_time or '00:00:00'}")
+			if getdate(posting_datetime) != getdate(opening_entry.period_start_date) or (
+				posting_datetime < get_datetime(opening_entry.period_start_date)
+			):
+				frappe.throw(
+					_(
+						"Posting date and time must be on the same day as, and at or after, the start of POS Opening Entry {0}: {1}."
+					).format(opening_entry.name, opening_entry.period_start_date)
+				)
+			if getdate(posting_datetime) < getdate():
+				return
+
+		if getdate(opening_entry.period_start_date) != getdate():
 			frappe.throw(
 				title=_("Outdated POS Opening Entry"),
 				msg=_(
@@ -273,18 +335,35 @@ class POSService:
 	def check_if_consolidated_invoice(self) -> None:
 		doc = self.doc
 		if doc.doctype == "Sales Invoice" and doc.is_consolidated:
-			invoice_or_credit_note = "consolidated_credit_note" if doc.is_return else "consolidated_invoice"
-			pos_closing_entry = frappe.get_all(
-				"POS Invoice Merge Log",
-				filters={invoice_or_credit_note: doc.name},
-				pluck="pos_closing_entry",
-			)
-			if pos_closing_entry and pos_closing_entry[0]:
+			pos_closing_entry = self.get_pos_closing_entry_of_consolidated_invoice()
+			if pos_closing_entry:
 				msg = _("To cancel a {0} you need to cancel the POS Closing Entry {1}.").format(
 					frappe.bold(_("Consolidated Sales Invoice")),
-					get_link_to_form("POS Closing Entry", pos_closing_entry[0]),
+					get_link_to_form("POS Closing Entry", pos_closing_entry),
 				)
 				frappe.throw(msg, title=_("Not Allowed"))
+
+	def get_pos_closing_entry_of_consolidated_invoice(self) -> str | None:
+		merge_log = frappe.qb.DocType("POS Invoice Merge Log")
+		query = frappe.qb.from_(merge_log).select(merge_log.pos_closing_entry).limit(1)
+
+		if self.doc.is_return:
+			merge_log_item = frappe.qb.DocType("POS Invoice Reference")
+			pos_invoice = frappe.qb.DocType("POS Invoice")
+			query = (
+				query.join(merge_log_item)
+				.on(merge_log_item.parent == merge_log.name)
+				.join(pos_invoice)
+				.on(pos_invoice.name == merge_log_item.pos_invoice)
+				.where(pos_invoice.consolidated_invoice == self.doc.name)
+			)
+		else:
+			query = query.where(merge_log.consolidated_invoice == self.doc.name)
+
+		result = query.where(
+			merge_log.pos_closing_entry.isnotnull() & (merge_log.pos_closing_entry != "")
+		).run()
+		return result[0][0] if result else None
 
 	def check_if_created_using_pos_and_pos_closing_entry_generated(self) -> None:
 		doc = self.doc
@@ -325,6 +404,16 @@ class POSService:
 		for entry in self.doc.payments:
 			if entry.amount > 0:
 				frappe.throw(_("Row #{0} (Payment Table): Amount must be negative").format(entry.idx))
+
+
+def check_mode_of_payment_permission(mode_of_payment: str) -> None:
+	if not frappe.get_list("Mode of Payment", filters={"name": mode_of_payment}, pluck="name", limit=1):
+		frappe.throw(
+			_("You do not have permission to select Mode of Payment {0}").format(
+				frappe.bold(mode_of_payment)
+			),
+			frappe.PermissionError,
+		)
 
 
 def get_bank_cash_account(mode_of_payment: str, company: str) -> dict:

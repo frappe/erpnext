@@ -37,6 +37,7 @@ frappe.ui.form.on("Journal Entry", {
 		erpnext.journal_entry.toggle_fields_based_on_currency(frm);
 		erpnext.accounts.unreconcile_payment.add_unreconcile_btn(frm);
 
+		frm.exchange_rate_date = frm.doc.posting_date;
 		if (frm.doc.voucher_type !== "Exchange Gain Or Loss") {
 			(frm.doc.accounts || []).forEach((row) =>
 				erpnext.journal_entry.set_exchange_rate(frm, row.doctype, row.name)
@@ -82,6 +83,7 @@ frappe.ui.form.on("Journal Entry", {
 
 		return frappe.call({
 			method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_default_bank_cash_account",
+			type: "GET",
 			args: {
 				account_type: frm.doc.voucher_type == "Bank Entry" ? "Bank" : "Cash",
 				company: frm.doc.company,
@@ -95,11 +97,21 @@ frappe.ui.form.on("Journal Entry", {
 	},
 
 	posting_date(frm) {
-		if (!frm.doc.multi_currency || !frm.doc.posting_date) return;
+		if (!frm.doc.posting_date) return;
 
-		(frm.doc.accounts || []).forEach((row) =>
-			erpnext.journal_entry.set_exchange_rate(frm, row.doctype, row.name)
-		);
+		// one date change at a time: each compares the rates with those of the date before it
+		const docname = frm.doc.name;
+		const update = () =>
+			frm.doc.name === docname ? erpnext.journal_entry.update_exchange_rates(frm) : null;
+		const request = frm.exchange_rate_update ? frm.exchange_rate_update.then(update) : update();
+		if (!request) return;
+
+		const pending = Promise.resolve(request)
+			.catch(() => {})
+			.then(() => {
+				if (frm.exchange_rate_update === pending) frm.exchange_rate_update = null;
+			});
+		frm.exchange_rate_update = pending;
 	},
 
 	multi_currency(frm) {
@@ -205,6 +217,7 @@ frappe.ui.form.on("Journal Entry Account", {
 					row.account = d.account;
 					row.party = d.party;
 					row.party_type = d.party_type;
+					row.account_currency = d.account_currency;
 					row.exchange_rate = d.exchange_rate;
 				}
 			});
@@ -247,6 +260,11 @@ Object.assign(erpnext.journal_entry, {
 				() => erpnext.journal_entry.show_general_ledger(frm),
 				__("View")
 			);
+		}
+
+		if ((frm.doc.accounts || []).some((row) => ["Receivable", "Payable"].includes(row.account_type))) {
+			erpnext.accounts.show_payment_ledger(frm);
+			erpnext.accounts.ledger_preview.show_payment_ledger_preview(frm);
 		}
 
 		if (frm.doc.docstatus == 1 && !frm.doc.reversal_of) {
@@ -308,6 +326,7 @@ Object.assign(erpnext.journal_entry, {
 			dialog.hide();
 			frappe.call({
 				method: "erpnext.accounts.doctype.journal_entry.mapper.make_inter_company_journal_entry",
+				type: "GET",
 				args: {
 					name: frm.doc.name,
 					voucher_type: frm.doc.voucher_type,
@@ -417,6 +436,7 @@ Object.assign(erpnext.journal_entry, {
 	get_outstanding(frm, reference_type, reference_name, child) {
 		return frappe.call({
 			method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_outstanding",
+			type: "GET",
 			args: {
 				doctype: reference_type,
 				docname: reference_name,
@@ -443,18 +463,23 @@ Object.assign(erpnext.journal_entry, {
 		if (!frm.doc.company) frappe.throw(__("Please select Company first"));
 		if (!frm.doc.posting_date) frappe.throw(__("Please select Posting Date first"));
 
+		const { account_currency, exchange_rate } = row;
 		return frappe.call({
 			method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_account_details_and_party_type",
+			type: "GET",
 			args: {
 				account: row.account,
 				date: frm.doc.posting_date,
 				company: frm.doc.company,
 				debit: flt(row.debit_in_account_currency),
 				credit: flt(row.credit_in_account_currency),
-				exchange_rate: row.exchange_rate,
 			},
 			callback: ({ message }) => {
 				if (!message) return;
+				// keep a set rate only while the currency stays the same
+				if (message.account_currency == account_currency && ![0, 1].includes(flt(exchange_rate))) {
+					message.exchange_rate = exchange_rate;
+				}
 				$.extend(row, message);
 				erpnext.journal_entry.set_amount_on_last_row(frm, cdt, cdn);
 				erpnext.journal_entry.set_debit_credit_in_company_currency(frm, cdt, cdn);
@@ -647,16 +672,44 @@ Object.assign(erpnext.journal_entry, {
 		erpnext.journal_entry.update_totals(frm);
 	},
 
-	set_exchange_rate(frm, cdt, cdn) {
+	update_exchange_rates(frm) {
+		// for a duplicate, this is still the date of the entry it was copied from
+		const previous_posting_date = frm.exchange_rate_date;
+		frm.exchange_rate_date = frm.doc.posting_date;
+
+		if (!frm.doc.multi_currency || frm.doc.voucher_type === "Exchange Gain Or Loss") return;
+
+		// these entries keep the rates of the document they were made from
+		const keep_rates = frm.doc.reversal_of || frm.doc.voucher_type === "Exchange Rate Revaluation";
+		return Promise.all(
+			(frm.doc.accounts || []).map((row) =>
+				erpnext.journal_entry.set_exchange_rate(
+					frm,
+					row.doctype,
+					row.name,
+					keep_rates ? null : previous_posting_date
+				)
+			)
+		);
+	},
+
+	set_exchange_rate(frm, cdt, cdn, previous_posting_date) {
+		let request;
 		const row = frappe.get_doc(cdt, cdn);
 		const company_currency = erpnext.get_currency(frm.doc.company);
 
 		if (row.account_currency == company_currency || !frm.doc.multi_currency) {
 			row.exchange_rate = 1;
 			erpnext.journal_entry.set_debit_credit_in_company_currency(frm, cdt, cdn);
-		} else if (!row.exchange_rate || row.exchange_rate == 1 || row.account_type == "Bank") {
-			frappe.call({
+		} else if (
+			!row.exchange_rate ||
+			row.exchange_rate == 1 ||
+			row.account_type == "Bank" ||
+			previous_posting_date
+		) {
+			request = frappe.call({
 				method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_exchange_rate",
+				type: "GET",
 				args: {
 					posting_date: frm.doc.posting_date,
 					account: row.account,
@@ -667,6 +720,7 @@ Object.assign(erpnext.journal_entry, {
 					debit: flt(row.debit_in_account_currency),
 					credit: flt(row.credit_in_account_currency),
 					exchange_rate: row.exchange_rate,
+					previous_posting_date: cstr(previous_posting_date),
 				},
 				callback: ({ message }) => {
 					if (!message) return;
@@ -678,5 +732,6 @@ Object.assign(erpnext.journal_entry, {
 			erpnext.journal_entry.set_debit_credit_in_company_currency(frm, cdt, cdn);
 		}
 		frm.get_field("accounts").grid.refresh_row(cdn);
+		return request;
 	},
 });

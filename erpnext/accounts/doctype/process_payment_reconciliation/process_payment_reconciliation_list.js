@@ -10,6 +10,6 @@ frappe.listview_settings["Process Payment Reconciliation"] = {
 			Failed: "red",
 		};
 		let status = doc.status;
-		return [__(status), colors[status], "status,=," + status];
+		return [__(status, null, "Process Payment Reconciliation"), colors[status], "status,=," + status];
 	},
 };

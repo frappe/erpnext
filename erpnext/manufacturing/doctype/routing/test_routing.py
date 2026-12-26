@@ -21,7 +21,9 @@ class TestRouting(ERPNextTestSuite):
 		setup_operations(operations)
 		routing_doc = create_routing(routing_name="Testing Route", operations=operations)
 		bom_doc = setup_bom(item_code=self.item_code, routing=routing_doc.name)
-		wo_doc = make_wo_order_test_record(production_item=self.item_code, bom_no=bom_doc.name)
+		wo_doc = make_wo_order_test_record(
+			production_item=self.item_code, bom_no=bom_doc.name, source_warehouse="_Test Warehouse - _TC"
+		)
 
 		for row in routing_doc.operations:
 			self.assertEqual(row.sequence_id, row.idx)

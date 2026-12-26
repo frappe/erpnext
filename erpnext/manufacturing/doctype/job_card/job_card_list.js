@@ -13,6 +13,6 @@ frappe.listview_settings["Job Card"] = {
 		const status = doc.status || "Open";
 		const color = status_colors[status] || "blue";
 
-		return [__(status), color, `status,=,${status}`];
+		return [__(status, null, "Job Card"), color, `status,=,${status}`];
 	},
 };

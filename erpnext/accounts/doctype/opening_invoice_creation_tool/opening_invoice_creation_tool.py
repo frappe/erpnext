@@ -287,8 +287,11 @@ class OpeningInvoiceCreationTool(Document):
 			}
 		)
 
-		if self.invoice_type == "Purchase" and row.supplier_invoice_date:
-			invoice.update({"bill_date": row.supplier_invoice_date})
+		if self.invoice_type == "Purchase":
+			if row.supplier_invoice_no:
+				invoice.update({"bill_no": row.supplier_invoice_no})
+			if row.supplier_invoice_date:
+				invoice.update({"bill_date": row.supplier_invoice_date})
 
 		accounting_dimension = get_accounting_dimensions()
 		for dimension in accounting_dimension:
@@ -296,7 +299,7 @@ class OpeningInvoiceCreationTool(Document):
 
 		return invoice
 
-	@frappe.whitelist()
+	@frappe.whitelist(methods=["POST"])
 	def make_invoices(self):
 		self.validate_company()
 		invoices = self.get_invoices()
@@ -311,6 +314,7 @@ class OpeningInvoiceCreationTool(Document):
 			job_id = f"opening_invoice::{self.name}"
 
 			if not is_job_enqueued(job_id):
+				# nosemgrep: frappe-semgrep-rules.rules.frappe-enqueue-without-after-commit -- user action, invoices are passed to the job
 				enqueue(
 					start_import,
 					queue="default",

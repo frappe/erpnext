@@ -7,6 +7,10 @@ import frappe
 from frappe.desk.query_report import export_query
 from frappe.utils import add_days, getdate, today
 
+from erpnext.accounts.default_accounts import INCOME, get_default_account
+from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
+	BLANK_ACCOUNTING_DIMENSION,
+)
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.accounts.report.financial_statements import (
@@ -116,7 +120,7 @@ class TestProfitAndLossStatement(ERPNextTestSuite, AccountsTestMixin):
 		columns, data, *_ = execute(filters)
 		self.assertLessEqual({self.cost_center, second_cc}, {c.get("dimension_value") for c in columns})
 
-		income_account = frappe.db.get_value("Company", self.company, "default_income_account")
+		income_account = get_default_account(self.company, INCOME)
 		income_row = next((r for r in data if r.get("account") == income_account), None)
 		self.assertIsNotNone(income_row)
 
@@ -138,6 +142,35 @@ class TestProfitAndLossStatement(ERPNextTestSuite, AccountsTestMixin):
 		data = execute(filters)[1]
 		income_row = next(r for r in data if r.get("account") == income_account)
 		self.assertEqual(income_row["total"], 300.0)
+
+	def test_group_by_dimension_with_blank_filter(self):
+		sales_invoice = self.create_sales_invoice(rate=125)
+		frappe.db.set_value(
+			"GL Entry",
+			{"voucher_no": sales_invoice.name},
+			"cost_center",
+			None,
+		)
+
+		filters = self.get_report_filters()
+		filters.group_by_dimension = "Cost Center"
+		filters.cost_center = [BLANK_ACCOUNTING_DIMENSION]
+		period_list = build_period_list(filters)
+
+		self.assertEqual(
+			{period.dimension_value for period in period_list},
+			{BLANK_ACCOUNTING_DIMENSION},
+		)
+
+		posting_date = getdate()
+		blank_period_key = next(
+			period.key for period in period_list if period.from_date <= posting_date <= period.to_date
+		)
+		income_account = get_default_account(self.company, INCOME)
+		income_row = next(row for row in execute(filters)[1] if row.get("account") == income_account)
+
+		self.assertEqual(income_row[blank_period_key], 125)
+		self.assertEqual(income_row["total"], 125)
 
 	def test_profit_and_loss_output_and_summary(self):
 		self.create_sales_invoice(qty=1, rate=150)
@@ -184,7 +217,7 @@ class TestProfitAndLossStatement(ERPNextTestSuite, AccountsTestMixin):
 		)
 		export_query()
 		contents = frappe.response["filecontent"].decode()
-		sales_account = frappe.db.get_value("Company", self.company, "default_income_account")
+		sales_account = get_default_account(self.company, INCOME)
 
 		self.assertIn(sales_account, contents)
 
@@ -288,6 +321,17 @@ class TestProfitAndLossStatement(ERPNextTestSuite, AccountsTestMixin):
 		self.assertEqual(margin("'Total Income"), 100)
 		self.assertEqual(margin("'Total Expense"), 20)
 		self.assertEqual(margin("'Profit for the year"), 80)
+
+	def test_snapshot_total_with_accumulated_monthly_values(self):
+		self.create_sales_invoice(qty=1, rate=150)
+		filters = self.get_report_filters()
+		filters.accumulated_values = True
+		with patch("frappe.database.duckdb.database.get_latest_sync", return_value=get_gl_entry_snapshot()):
+			snapshot = execute_snapshot_report(frappe._dict(filters))[1][-1]
+
+		expected = execute(frappe._dict(filters))[1][-1]
+		self.assertEqual(expected["account"], "'Profit for the year'")
+		self.assertEqual(snapshot["total"], expected["total"])
 
 
 def get_gl_entry_snapshot():

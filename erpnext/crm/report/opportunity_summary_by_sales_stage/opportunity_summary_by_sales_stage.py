@@ -8,6 +8,7 @@ from frappe import _
 from frappe.utils import flt
 
 import erpnext
+from erpnext.accounts.report.utils import validate_date_range
 from erpnext.setup.utils import get_exchange_rate
 
 # internal key for opportunities without a sales stage, distinct from any real stage name
@@ -15,6 +16,8 @@ NO_SALES_STAGE = "__no_sales_stage"
 
 
 def execute(filters=None):
+	validate_date_range(filters)
+
 	return OpportunitySummaryBySalesStage(filters).run()
 
 
@@ -38,7 +41,14 @@ class OpportunitySummaryBySalesStage:
 
 		if self.filters.get("based_on") == "Opportunity Owner":
 			self.columns.append(
-				{"label": _("Opportunity Owner"), "fieldname": "opportunity_owner", "width": 200}
+				{
+					"label": _("Opportunity Owner"),
+					"fieldname": "opportunity_owner",
+					"fieldtype": "Link",
+					"options": "User",
+					"ignore_user_permissions": 1,
+					"width": 200,
+				}
 			)
 
 		if self.filters.get("based_on") == "Source":
