@@ -184,6 +184,45 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 			frappe.db.get_value("Repost Item Valuation", queued_during_run.name, "status"), "Queued"
 		)
 
+	def test_resumed_repost_keeps_the_recreated_ledger(self):
+		args = {
+			"item_code": make_item().name,
+			"rate": 100,
+			"posting_date": add_days(today(), -1),
+			"posting_time": "10:00:00",
+		}
+		receipt = make_stock_entry(target="_Test Warehouse - _TC", qty=20, **args)
+		make_stock_entry(target="_Test Warehouse - _TC", qty=5, **args)
+
+		riv = frappe.get_doc(
+			doctype="Repost Item Valuation",
+			based_on="Transaction",
+			voucher_type=receipt.doctype,
+			voucher_no=receipt.name,
+			posting_date=receipt.posting_date,
+			posting_time=receipt.posting_time,
+			company=receipt.company,
+			recreate_stock_ledgers=1,
+		)
+		riv.flags.dont_run_in_test = True
+		riv.submit()
+
+		repost_gl_entries = (
+			"erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.repost_gl_entries"
+		)
+		with patch(repost_gl_entries, side_effect=frappe.QueryTimeoutError):
+			self.assertRaises(frappe.QueryTimeoutError, repost, riv)
+
+		riv.reload()
+		repost(riv)
+
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry", {"voucher_no": receipt.name, "is_cancelled": 0}, "qty_after_transaction"
+			),
+			20,
+		)
+
 	def test_dependant_repost_keeps_requests_queued_after_start(self):
 		item_code = make_item(properties={"is_stock_item": 1}).name
 		running = self.make_queued_item_repost(item_code, add_days(today(), -18))
