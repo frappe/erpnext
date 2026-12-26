@@ -1,3 +1,4 @@
+import "../../selling/page/point_of_sale/pos_utils.js";
 import "../../selling/page/point_of_sale/pos_item_selector.js";
 import "../../selling/page/point_of_sale/pos_item_cart.js";
 import "../../selling/page/point_of_sale/pos_item_details.js";
