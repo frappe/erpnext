@@ -212,11 +212,15 @@ class StockLedgerService:
 		if not row.current_qty or self.doc.flags.via_item_standard_cost:
 			return False
 
-		# only a dimension of all documents is checked against the ledger
-		return bool(
-			dimension.apply_to_all_doctypes
-			and not frappe.get_cached_value("Item", row.item_code, "has_serial_no")
+		has_serial_no, has_batch_no = frappe.get_cached_value(
+			"Item", row.item_code, ["has_serial_no", "has_batch_no"]
 		)
+		# only a dimension of all documents is checked against the ledger
+		if dimension.apply_to_all_doctypes:
+			return not has_serial_no
+
+		# an entry with a dimension adds its qty, but a count without a bundle sets the total
+		return not (has_serial_no or has_batch_no)
 
 	def make_sl_entries(self, sl_entries, allow_negative_stock=False, via_landed_cost_voucher=False):
 		from erpnext.stock.serial_batch_bundle import update_batch_qty
