@@ -238,7 +238,7 @@ def get_history(item_code, warehouse, start, upto, valuation_method):
 		history_query(sle, item_code, warehouse, start, upto)
 		.select(sle.name, sle.voucher_type, sle.voucher_no, sle.posting_datetime, sle.creation, sle.modified)
 		.select(sle.voucher_detail_no, sle.is_cancelled)
-		.select(sle.actual_qty, sle.incoming_rate, sle.stock_value_difference)
+		.select(sle.actual_qty, sle.incoming_rate, sle.outgoing_rate, sle.stock_value_difference)
 		.select(sle.qty_after_transaction, sle.valuation_rate, sle.stock_value, sle.is_adjustment_entry)
 		.orderby(sle.posting_datetime)
 		.orderby(sle.creation)
@@ -294,10 +294,18 @@ def replay_until(target, start, history, valuation_method, return_rate=None):
 
 		if row.modified <= target.creation and not row.is_cancelled:
 			book.sync(row)
+		elif is_outward_return(row):
+			# went out at a rate of its receipt that may have changed since
+			return None
 		else:
 			book.apply(row)
 
 	return None
+
+
+def is_outward_return(row):
+	# only a return has its own outgoing rate
+	return flt(row.actual_qty) < 0 and (row.voucher_type in PURCHASE_VOUCHERS or flt(row.outgoing_rate) != 0)
 
 
 def existed_when_entered(row, entered_on):
