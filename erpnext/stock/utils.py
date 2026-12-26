@@ -190,6 +190,9 @@ def _get_stock_balance(
 			extra_cond += f" and {field} = %({field})s"
 
 	last_entry = get_previous_sle(args, extra_cond=extra_cond)
+	if last_entry and inventory_dimensions_dict:
+		# the entry holds the balance of the whole warehouse
+		last_entry.qty_after_transaction = get_qty_of_dimensions(args, inventory_dimensions_dict)
 
 	if with_valuation_rate:
 		if with_serial_no:
@@ -220,6 +223,27 @@ def _get_stock_balance(
 			return (last_entry.qty_after_transaction, last_entry.valuation_rate) if last_entry else (0.0, 0.0)
 	else:
 		return last_entry.qty_after_transaction if last_entry else 0.0
+
+
+def get_qty_of_dimensions(args: dict, dimensions: dict) -> float:
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	query = (
+		frappe.qb.from_(sle)
+		.select(Sum(sle.actual_qty))
+		.where(
+			(sle.item_code == args["item_code"])
+			& (sle.is_cancelled == 0)
+			& (sle.posting_datetime <= get_combine_datetime(args["posting_date"], args["posting_time"]))
+		)
+	)
+	if args["warehouse"]:
+		query = query.where(sle.warehouse == args["warehouse"])
+
+	for fieldname, value in dimensions.items():
+		query = query.where(sle[fieldname] == value)
+
+	precision = frappe.get_precision("Stock Ledger Entry", "qty_after_transaction")
+	return flt(query.run()[0][0], precision)
 
 
 def get_serial_nos_data(serial_nos):
