@@ -1399,8 +1399,10 @@ class PaymentEntry(AccountsController):
 		)
 
 	def set_unallocated_amount(self):
+		# Without an exchange rate for the posting date the user enters it, and save requires it
+		exchange_rate = self.get_exchange_rate()
 		self.unallocated_amount = flt(
-			max(0, self.get_base_unallocated_amount()) / self.get_exchange_rate(),
+			max(0, self.get_base_unallocated_amount()) / exchange_rate if exchange_rate else 0,
 			get_field_precision(
 				self.meta.get_field("unallocated_amount"), self, currency=self.party_account_currency
 			),
