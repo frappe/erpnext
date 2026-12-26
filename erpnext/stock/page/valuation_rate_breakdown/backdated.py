@@ -223,7 +223,8 @@ def get_history(item_code, warehouse, start, upto, valuation_method):
 	query = (
 		history_query(sle, item_code, warehouse, start, upto)
 		.select(sle.name, sle.voucher_type, sle.voucher_no, sle.posting_datetime, sle.creation, sle.modified)
-		.select(sle.is_cancelled, sle.actual_qty, sle.incoming_rate, sle.stock_value_difference)
+		.select(sle.voucher_detail_no, sle.is_cancelled)
+		.select(sle.actual_qty, sle.incoming_rate, sle.stock_value_difference)
 		.select(sle.qty_after_transaction, sle.valuation_rate, sle.stock_value, sle.is_adjustment_entry)
 		.orderby(sle.posting_datetime)
 		.orderby(sle.creation)
@@ -256,6 +257,7 @@ def get_return_rate(entry, row, history):
 		source
 		for source in history
 		if source.voucher_no == entry.return_against
+		and source.voucher_detail_no == (entry.original_row or source.voucher_detail_no)
 		and source.actual_qty > 0
 		and existed_when_entered(source, row.creation)
 	]
