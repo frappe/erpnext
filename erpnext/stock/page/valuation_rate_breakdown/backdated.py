@@ -5,6 +5,7 @@ from frappe.query_builder import Order
 from frappe.query_builder.functions import Max
 from frappe.utils import flt
 
+from erpnext.stock.utils import is_serial_no_wise_valuation_disabled
 from erpnext.stock.valuation import FIFOValuation, LIFOValuation
 
 REPLAY_LIMIT = 2000
@@ -186,8 +187,11 @@ def set_rates_when_entered(affected, item_code, warehouse, valuation_method, rec
 
 	history = get_history(item_code, warehouse, start, upto, valuation_method)
 	set_active_from(history, recreated_on)
+	# the ledger uses no receipt rate for these items
+	ignores_receipt_rate = is_serial_no_wise_valuation_disabled(item_code)
 	for entry, row in affected:
-		replayed = replay_until(row, start, history, valuation_method, get_return_rate(entry, row, history))
+		return_rate = None if ignores_receipt_rate else get_return_rate(entry, row, history)
+		replayed = replay_until(row, start, history, valuation_method, return_rate)
 		if replayed:
 			entry.rate_when_entered = replayed.rate
 			entry.rate_after_when_entered = replayed.rate_after
