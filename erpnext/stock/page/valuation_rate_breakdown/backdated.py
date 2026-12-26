@@ -10,6 +10,7 @@ from erpnext.stock.valuation import FIFOValuation, LIFOValuation
 REPLAY_LIMIT = 2000
 MA_METHOD = "Moving Average"
 QUEUE_CLASSES = {"FIFO": FIFOValuation, "LIFO": LIFOValuation}
+PURCHASE_VOUCHERS = ("Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt")
 
 
 def set_backdated_details(entries, rows, item_code, warehouse, valuation_method):
@@ -375,7 +376,10 @@ class QueueBook:
 			self.queue.add_stock(qty, rate)
 		else:
 			used = self.queue.remove_stock(
-				abs(qty), outgoing_rate=return_rate or 0.0, is_return_purchase_entry=return_rate is not None
+				abs(qty),
+				outgoing_rate=return_rate or 0.0,
+				# as in the ledger, a return between own warehouses is not a purchase return
+				is_return_purchase_entry=return_rate is not None and row.voucher_type in PURCHASE_VOUCHERS,
 			)
 			rate = sum(flt(lot_qty) * flt(lot_rate) for lot_qty, lot_rate in used) / abs(qty)
 
