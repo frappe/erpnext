@@ -208,11 +208,13 @@ def _get_stock_balance(
 				)
 			)
 
-			serial_nos = "\n".join(
-				SerialBatchIdentity("Serial No").get_numbers(
-					item_code, [d.serial_no for d in serial_no_details]
-				)
-			)
+			available = [d.serial_no for d in serial_no_details]
+			if available and last_entry and inventory_dimensions_dict:
+				# compare with the values of the ledger, as the database can match another spelling
+				dimensions = {field: last_entry[field] for field in inventory_dimensions_dict}
+				available = get_serial_nos_of_dimensions(args, available, dimensions)
+
+			serial_nos = "\n".join(SerialBatchIdentity("Serial No").get_numbers(item_code, available))
 
 			return (
 				(last_entry.qty_after_transaction, last_entry.valuation_rate, serial_nos)
@@ -233,7 +235,7 @@ def get_qty_of_dimensions(args: dict, dimensions: dict) -> float:
 		.where(
 			(sle.item_code == args["item_code"])
 			& (sle.is_cancelled == 0)
-			& (sle.posting_datetime <= get_combine_datetime(args["posting_date"], args["posting_time"]))
+			& (sle.posting_datetime <= args["posting_datetime"])
 		)
 	)
 	if args["warehouse"]:
@@ -244,6 +246,20 @@ def get_qty_of_dimensions(args: dict, dimensions: dict) -> float:
 
 	precision = frappe.get_precision("Stock Ledger Entry", "qty_after_transaction")
 	return flt(query.run()[0][0], precision)
+
+
+def get_serial_nos_of_dimensions(args: dict, serial_nos: list[str], dimensions: dict) -> list[str]:
+	entry = frappe.get_doc(
+		{
+			"doctype": "Stock Ledger Entry",
+			"item_code": args["item_code"],
+			"posting_datetime": args["posting_datetime"],
+		}
+	)
+	last_inward = entry.get_last_inward_dimensions(
+		serial_nos, [frappe._dict(fieldname=fieldname) for fieldname in dimensions]
+	)
+	return [name for name in serial_nos if dimensions.items() <= last_inward.get(name, {}).items()]
 
 
 def get_serial_nos_data(serial_nos):
