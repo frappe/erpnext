@@ -194,16 +194,7 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 		receipt = make_stock_entry(target="_Test Warehouse - _TC", qty=20, **args)
 		make_stock_entry(target="_Test Warehouse - _TC", qty=5, **args)
 
-		riv = frappe.get_doc(
-			doctype="Repost Item Valuation",
-			based_on="Transaction",
-			voucher_type=receipt.doctype,
-			voucher_no=receipt.name,
-			posting_date=receipt.posting_date,
-			posting_time=receipt.posting_time,
-			company=receipt.company,
-			recreate_stock_ledgers=1,
-		)
+		riv = self.make_recreate_repost(receipt)
 		riv.flags.dont_run_in_test = True
 		riv.submit()
 
@@ -221,6 +212,40 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 				"Stock Ledger Entry", {"voucher_no": receipt.name, "is_cancelled": 0}, "qty_after_transaction"
 			),
 			20,
+		)
+
+	def test_cancelling_a_recreated_entry_reverses_its_latest_cost(self):
+		item_code = make_item(properties={"valuation_method": "Moving Average"}).name
+		warehouse = "_Test Warehouse - _TC"
+
+		def make_entry(days, **args):
+			return make_stock_entry(item_code=item_code, posting_date=add_days(today(), days), **args)
+
+		make_entry(-4, target=warehouse, qty=10, rate=100)
+		issue = make_entry(-2, source=warehouse, qty=2)
+		with patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}):
+			make_entry(-3, target=warehouse, qty=10, rate=300)
+
+		self.make_recreate_repost(issue).submit()
+		receipt = make_entry(-1, target=warehouse, qty=1, rate=200)
+		with patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}):
+			issue.reload()
+			issue.cancel()
+
+		self.assertEqual(
+			frappe.db.get_value("Stock Ledger Entry", {"voucher_no": receipt.name}, "stock_value"), 4200
+		)
+
+	def make_recreate_repost(self, voucher):
+		return frappe.get_doc(
+			doctype="Repost Item Valuation",
+			based_on="Transaction",
+			voucher_type=voucher.doctype,
+			voucher_no=voucher.name,
+			posting_date=voucher.posting_date,
+			posting_time=voucher.posting_time,
+			company=voucher.company,
+			recreate_stock_ledgers=1,
 		)
 
 	def test_dependant_repost_keeps_requests_queued_after_start(self):
