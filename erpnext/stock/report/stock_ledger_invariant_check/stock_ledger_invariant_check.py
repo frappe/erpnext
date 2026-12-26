@@ -7,7 +7,9 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, get_link_to_form, parse_json
 
+from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.report.utils import prepare_serial_batch_report
+from erpnext.stock.stock_ledger import adds_qty_of_dimension
 from erpnext.stock.utils import get_stock_value_precision, get_valuation_method
 
 SLE_FIELDS = (
@@ -47,19 +49,24 @@ def get_data(filters):
 def get_stock_ledger_entries(filters):
 	return frappe.get_all(
 		"Stock Ledger Entry",
-		fields=SLE_FIELDS,
+		fields=get_sle_fields(),
 		filters={"item_code": filters.item_code, "warehouse": filters.warehouse, "is_cancelled": 0},
 		order_by="posting_datetime, creation",
 	)
 
 
+def get_sle_fields():
+	return [*SLE_FIELDS, *(dimension.fieldname for dimension in get_inventory_dimensions())]
+
+
 def is_reco_balance_entry(sle):
-	# the reset of an Adjustment Entry moves stock, it does not set a balance
+	# the reset of an Adjustment Entry and a count with a dimension move stock, they do not set a balance
 	return (
 		sle.voucher_type == "Stock Reconciliation"
 		and not sle.batch_no
 		and not sle.serial_and_batch_bundle
 		and not sle.is_adjustment_entry
+		and not adds_qty_of_dimension(sle)
 	)
 
 

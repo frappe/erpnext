@@ -14,7 +14,7 @@ from itertools import count
 import frappe
 from frappe import _, bold, scrub
 from frappe.model.meta import get_field_precision
-from frappe.query_builder import Case, Order
+from frappe.query_builder import Case, Criterion, Order
 from frappe.query_builder.functions import Coalesce, CombineDatetime, Concat, Lower, NullIf, Sum
 from frappe.utils import (
 	cint,
@@ -1593,12 +1593,13 @@ class update_entries_after:
 				).format(bold(sle.item_code), bold(self.company), bold(sle.posting_date))
 			)
 
-		# an adjustment entry or a bundle leg moves stock rather than setting a balance
+		# an adjustment entry, a bundle leg or a dimension moves stock rather than setting a balance
 		if (
 			sle.voucher_type == "Stock Reconciliation"
 			and sle.get("qty_after_transaction") is not None
 			and not sle.is_adjustment_entry
 			and not sle.serial_and_batch_bundle
+			and not adds_qty_of_dimension(sle)
 		):
 			self.wh_data.qty_after_transaction = flt(sle.qty_after_transaction)
 		else:
@@ -3307,7 +3308,7 @@ def update_qty_in_future_sle(args, allow_negative_stock=False):
 	)
 
 	# find the next nearest stock reco so that we only recalculate SLEs till that point
-	next_stock_reco_detail = get_next_stock_reco(args)
+	next_stock_reco_detail = get_next_stock_reco(args, sets_balance=True)
 	if next_stock_reco_detail:
 		query = query.where(get_datetime_limit_condition(sle, next_stock_reco_detail[0]))
 
@@ -3388,6 +3389,14 @@ def get_stock_value_difference_of_cancelled_entry(args):
 	return flt(entry[0][0]) if entry else 0.0
 
 
+def adds_qty_of_dimension(sle) -> bool:
+	"""A count with a dimension adds its qty to the balance, a count without one sets the balance."""
+	return bool(
+		flt(sle.get("actual_qty"))
+		and any(sle.get(dimension.fieldname) for dimension in get_inventory_dimensions())
+	)
+
+
 def get_stock_reco_qty_shift(kwargs):
 	stock_reco_qty_shift = 0
 	if kwargs.get("serial_and_batch_bundle"):
@@ -3397,6 +3406,9 @@ def get_stock_reco_qty_shift(kwargs):
 	if kwargs.get("is_adjustment_entry") and not kwargs.get("is_cancelled"):
 		# an adjustment entry moves stock rather than setting a balance, which the reset of an
 		# Adjustment Entry does in several entries of one voucher
+		return flt(kwargs.actual_qty)
+
+	if adds_qty_of_dimension(kwargs) and not kwargs.get("is_cancelled"):
 		return flt(kwargs.actual_qty)
 
 	if kwargs.get("is_cancelled"):
@@ -3432,8 +3444,10 @@ def get_next_reco_datetime_condition(sle, kwargs):
 	)
 
 
-def get_next_stock_reco(kwargs):
-	"""Returns next nearest stock reconciliaton's details."""
+def get_next_stock_reco(kwargs, sets_balance=False):
+	"""Returns next nearest stock reconciliaton's details.
+
+	With `sets_balance`, skip a count that only adds its qty under a dimension."""
 
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 
@@ -3463,6 +3477,12 @@ def get_next_stock_reco(kwargs):
 		.orderby(sle.creation)
 		.limit(1)
 	)
+
+	if sets_balance and (dimensions := get_inventory_dimensions()):
+		has_no_dimension = Criterion.all(Coalesce(sle[d.fieldname], "") == "" for d in dimensions)
+		query = query.where(
+			(sle.actual_qty == 0) | (sle.has_batch_no == 1) | (sle.has_serial_no == 1) | has_no_dimension
+		)
 
 	if frappe.db.db_type == "mariadb":
 		query = query.force_index("item_code_warehouse_posting_datetime_creation_index").for_update()
