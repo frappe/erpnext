@@ -139,7 +139,7 @@ def late_rows_query(sle, rows, item_code, warehouse):
 		.where(
 			(sle.item_code == item_code)
 			& (sle.warehouse == warehouse)
-			& (sle.posting_datetime < max(row.posting_datetime for row in rows))
+			& (sle.posting_datetime <= max(row.posting_datetime for row in rows))
 		)
 	)
 
@@ -147,7 +147,7 @@ def late_rows_query(sle, rows, item_code, warehouse):
 def get_changed_by(row, late_rows):
 	changes = {}
 	for late in late_rows:
-		if late.voucher_no == row.voucher_no or late.posting_datetime >= row.posting_datetime:
+		if late.voucher_no == row.voucher_no or not is_before(late, row):
 			continue
 
 		kind = get_change_kind(late, row.creation)
@@ -166,6 +166,10 @@ def get_changed_by(row, late_rows):
 			)
 
 	return list(changes.values())
+
+
+def is_before(late, row):
+	return (late.posting_datetime, late.creation) < (row.posting_datetime, row.creation)
 
 
 def get_change_kind(late, entered_on):
