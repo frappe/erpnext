@@ -960,6 +960,39 @@ class TestInventoryDimension(ERPNextTestSuite):
 			self.assertEqual({entry.reco_cost_center or None for entry in entries}, {expected})
 			self.assertEqual(entries[-1].qty_after_transaction, total_qty)
 
+	def test_opening_count_with_the_dimension_of_the_parent_posts_its_qty(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		dimension = create_inventory_dimension(
+			reference_document="Cost Center", dimension_name="Reco Cost Center", apply_to_all_doctypes=1
+		)
+		# set in the database only, so that the rollback keeps it out of other tests
+		dimension.db_set("fetch_from_parent", "Cost Center")
+		frappe.local.request_cache.clear()
+
+		cost_center = "_Test Cost Center - _TC"
+		reconciliation = create_stock_reconciliation(
+			item_code=make_item().name, qty=8, rate=100, cost_center=cost_center
+		)
+		entry = get_voucher_sl_entries(
+			reconciliation.name, ["reco_cost_center", "actual_qty", "qty_after_transaction", "stock_value"]
+		)[0]
+		self.assertEqual(entry.reco_cost_center, cost_center)
+		self.assertEqual((entry.actual_qty, entry.qty_after_transaction, entry.stock_value), (8, 8, 800))
+
+		# a receipt that another user posts after the count was validated
+		reconciliation = create_stock_reconciliation(
+			item_code=make_item().name, qty=8, rate=100, cost_center=cost_center, do_not_submit=True
+		)
+		with patch.object(
+			type(reconciliation),
+			"get_earlier_entries",
+			lambda self, row, for_update=False: [("New Entry", 5)] if for_update else [],
+		):
+			self.assertRaisesRegex(frappe.ValidationError, "in the meantime", reconciliation.submit)
+
 	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,

@@ -1405,6 +1405,21 @@ class StockReconciliation(StockController):
 			}
 		)
 
+	def get_earlier_entries(self, row, for_update=False) -> list[tuple]:
+		"""All of them, because a back-dated entry may not be the last one."""
+		return frappe.db.get_values(
+			"Stock Ledger Entry",
+			{
+				"item_code": row.item_code,
+				"warehouse": row.warehouse,
+				"is_cancelled": 0,
+				"posting_datetime": ("<=", get_combine_datetime(self.posting_date, self.posting_time)),
+			},
+			["name", "qty_after_transaction"],
+			order_by="name",
+			for_update=for_update,
+		)
+
 	def get_stranded_stock_value(self, row, previous_sle=None) -> float:
 		"""Stock value the ledger still carries for an item-warehouse that has no quantity on hand.
 
@@ -1530,16 +1545,51 @@ class StockReconciliation(StockController):
 				data.valuation_rate = flt(row.valuation_rate)
 				data.stock_value_difference = -1 * flt(row.amount_difference)
 
-		elif self.docstatus == 1 and has_dimensions and (not row.batch_no or not row.serial_and_batch_bundle):
-			data.actual_qty = row.qty
-			data.qty_after_transaction = 0.0
-			data.incoming_rate = flt(row.valuation_rate)
+		elif self.docstatus == 1 and has_dimensions:
+			self.set_qty_of_dimension(row, data)
 
 		from erpnext.stock.services.stock_ledger_service import StockLedgerService
 
 		StockLedgerService(self).update_inventory_dimensions(row, data)
+		# new stock can take its dimension from the parent
+		if (
+			self.docstatus == 1
+			and not has_dimensions
+			and not row.current_qty
+			and any(data.get(dimension.fieldname) for dimension in dimensions)
+			# the ledger sets the balance of these items to the count
+			and not is_standard_cost_item(row.item_code, self.company)
+		):
+			self.validate_no_new_stock_entry(row)
+			self.set_qty_of_dimension(row, data)
+			# later entries move by this balance, there was no stock before
+			data.qty_after_transaction = flt(row.qty, row.precision("qty"))
 
 		return data
+
+	def validate_no_new_stock_entry(self, row):
+		"""Stock posted since the row was validated would be added to the count."""
+		# a bundle counts only its own batches and serial numbers
+		if row.serial_and_batch_bundle:
+			return
+
+		# a plain read sees the ledger as the validation did, a locking read sees it as it is now
+		if self.get_earlier_entries(row) != self.get_earlier_entries(row, for_update=True):
+			frappe.throw(
+				_(
+					"Row #{0}: stock of Item {1} was posted in {2} in the meantime. Submit the Stock Reconciliation again."
+				).format(row.idx, bold(row.item_code), bold(row.warehouse))
+			)
+
+	@staticmethod
+	def set_qty_of_dimension(row, data):
+		"""An entry with a dimension adds its qty, it does not set the balance of the warehouse."""
+		if row.batch_no and row.serial_and_batch_bundle:
+			return
+
+		data.actual_qty = row.qty
+		data.qty_after_transaction = 0.0
+		data.incoming_rate = flt(row.valuation_rate)
 
 	def make_sle_on_cancel(self, allow_negative_stock=False):
 		sl_entries = []
