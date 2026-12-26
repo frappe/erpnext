@@ -229,17 +229,33 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		self.assertEqual((issued.rate, issued.rate_when_entered), (150, 100))
 
 	def test_return_is_replayed_at_the_rate_of_its_receipt_when_entered(self):
-		item_code = self.make_item("Moving Average")
-		self.receive(item_code, 100, 6)
-		receipt = self.receive(item_code, 100, 5)
-		purchase_return = make_return_doc("Purchase Receipt", receipt.name).submit()
-		receipt.items[0].db_set({"base_net_amount": 150, "net_rate": 150})
-		self.recreate_ledger(receipt, recalculate_valuation_rate=1)
-		self.recreate_ledger(purchase_return)
+		for method, rate, corrected_rate, rates_when_entered in (
+			("Moving Average", 100, 150, (100, 100)),
+			("Moving Average", 100, 0, (100, 100)),
+			# a return at a zero rate goes out at the average
+			("Moving Average", 0, 150, (50, 50)),
+			("FIFO", 0, 150, (0, 100)),
+		):
+			with self.subTest(method=method, rate=rate, corrected_rate=corrected_rate):
+				item_code = self.make_item(method)
+				self.receive(item_code, 100, 6)
+				receipt = self.receive(item_code, rate, 5)
+				purchase_return = make_return_doc("Purchase Receipt", receipt.name).submit()
+				receipt.items[0].db_set(
+					{
+						"base_net_amount": corrected_rate,
+						"net_rate": corrected_rate,
+						"allow_zero_valuation_rate": 1,
+					}
+				)
+				self.recreate_ledger(receipt, recalculate_valuation_rate=1)
+				self.recreate_ledger(purchase_return)
 
-		returned = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+				returned = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
 
-		self.assertEqual((returned.rate_when_entered, returned.rate_after_when_entered), (100, 100))
+				self.assertEqual(
+					(returned.rate_when_entered, returned.rate_after_when_entered), rates_when_entered
+				)
 
 	def test_return_has_the_rate_of_its_own_receipt_row(self):
 		item_code = self.make_item("Moving Average")
