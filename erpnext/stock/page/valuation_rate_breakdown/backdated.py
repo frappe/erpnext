@@ -187,9 +187,14 @@ def set_rates_when_entered(affected, item_code, warehouse, valuation_method, rec
 
 	history = get_history(item_code, warehouse, start, upto, valuation_method)
 	set_active_from(history, recreated_on)
-	# the ledger uses no receipt rate for these items
+	# the ledger uses no receipt rate for a purchase return of these items
 	ignores_receipt_rate = is_serial_no_wise_valuation_disabled(item_code)
 	for entry, row in affected:
+		is_sales_return = entry.is_return and entry.qty < 0 and row.voucher_type not in PURCHASE_VOUCHERS
+		if ignores_receipt_rate and is_sales_return:
+			# depends on how the serial nos were entered, which the ledger does not keep
+			continue
+
 		return_rate = None if ignores_receipt_rate else get_return_rate(entry, row, history)
 		replayed = replay_until(row, start, history, valuation_method, return_rate)
 		if replayed:
