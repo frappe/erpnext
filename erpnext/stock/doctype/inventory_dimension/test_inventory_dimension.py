@@ -1289,14 +1289,20 @@ class TestInventoryDimension(ERPNextTestSuite):
 		create_stock_reconciliation(
 			item_code=item_code, qty=8, rate=100, posting_date=add_days(nowdate(), -1)
 		)
-		# the rows of a Stock Reconciliation have a standard field with the same name
-		create_inventory_dimension(
-			reference_document="Item Group",
-			dimension_name="Item Group",
-			apply_to_all_doctypes=0,
-			document_type="Stock Entry Detail",
-			istable=1,
+		dimension = create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
 		)
+		# the rows of a Stock Reconciliation have a standard field with the same name
+		# set in the database only, so that the rollback keeps it out of other tests
+		dimension.db_set(
+			{
+				"apply_to_all_doctypes": 0,
+				"document_type": "Stock Entry Detail",
+				"source_fieldname": "item_group",
+			}
+		)
+		frappe.local.request_cache.clear()
+
 		create_stock_reconciliation(item_code=item_code, qty=0, rate=120)
 		self.assertEqual(get_stock_balance(item_code, "_Test Warehouse - _TC"), 0)
 
