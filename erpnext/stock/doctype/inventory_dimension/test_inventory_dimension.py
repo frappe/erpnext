@@ -1436,6 +1436,33 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 		self.assertEqual(_get_stock_balance(item_code, warehouse), 15)
 
+	def test_stock_balance_of_a_dimension_that_issues_do_not_record(self):
+		create_inventory_dimension(
+			reference_document="Store",
+			dimension_name="Inward Store",
+			type_of_transaction="Inward",
+			apply_to_all_doctypes=0,
+			document_type="Stock Entry Detail",
+		)
+		item_code = make_item().name
+		warehouse = "_Test Warehouse - _TC"
+
+		def receive(qty):
+			receipt = make_stock_entry(
+				item_code=item_code, target=warehouse, qty=qty, rate=100, do_not_submit=True
+			)
+			receipt.items[0].to_inward_store = "Store 1"
+			receipt.submit()
+
+		receive(5)
+		make_stock_entry(item_code=item_code, source=warehouse, qty=5)
+		receive(3)
+
+		balance = _get_stock_balance(
+			item_code, warehouse, inventory_dimensions_dict={"inward_store": "Store 1"}
+		)
+		self.assertEqual(balance, 3)
+
 	def test_empty_dimension_has_no_valuation_rate(self):
 		_item_code, warehouse = setup_site_dimension_with_negative_stock_check()
 		item_code = make_item().name
