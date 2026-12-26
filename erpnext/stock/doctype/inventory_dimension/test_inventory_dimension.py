@@ -1147,8 +1147,12 @@ class TestInventoryDimension(ERPNextTestSuite):
 			item_code=item_code, qty=10, rate=120, cost_center=cost_center
 		)
 		recreate_reconciliation_ledger(reconciliation.name)
-		entry = get_voucher_sl_entries(reconciliation.name, ["reco_cost_center", "actual_qty"])[-1]
-		self.assertEqual((entry.reco_cost_center, entry.actual_qty), (cost_center, 0))
+		entry = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": reconciliation.name, "is_cancelled": 0},
+			["reco_cost_center", "actual_qty"],
+		)
+		self.assertEqual(entry, (cost_center, 0))
 		self.assertEqual(get_stock_balance(item_code, warehouse), 10)
 
 	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
