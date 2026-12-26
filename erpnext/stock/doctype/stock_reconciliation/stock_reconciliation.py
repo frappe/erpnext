@@ -628,7 +628,7 @@ class StockReconciliation(StockController):
 
 		if total_current_qty:
 			reco_obj.set("entries", entries_in_stock)
-			reco_obj.save()
+			reco_obj.save(ignore_permissions=True)
 
 			row.current_qty = total_current_qty
 
@@ -658,9 +658,10 @@ class StockReconciliation(StockController):
 
 	def delete_current_bundle(self, row) -> None:
 		"""Drop the bundle of an earlier save, as the stock or the row can have changed since."""
-		if bundle := row.current_serial_and_batch_bundle:
-			row.current_serial_and_batch_bundle = None
-			frappe.delete_doc("Serial and Batch Bundle", bundle)
+		bundle, row.current_serial_and_batch_bundle = row.current_serial_and_batch_bundle, None
+		own_draft = {"name": bundle, "voucher_type": self.doctype, "voucher_no": self.name, "docstatus": 0}
+		if bundle and frappe.db.exists("Serial and Batch Bundle", own_draft):
+			frappe.delete_doc("Serial and Batch Bundle", bundle, ignore_permissions=True)
 
 	def round_row_qty(self):
 		"""Leave a blank qty (the current qty) blank, and a negative one unrounded for validate_data to reject."""
