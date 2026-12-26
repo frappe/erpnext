@@ -214,6 +214,26 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 
 	def test_recreated_receipt_replays_its_lines_in_order(self):
 		item_code = self.make_item("Moving Average")
+		self.recreate_ledger(self.receive_two_lines(item_code))
+		self.receive(item_code, 300, 4)
+
+		last_line = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertEqual((last_line.rate_after, last_line.rate_after_when_entered), (200, 150))
+
+	def test_recreated_line_does_not_show_the_rate_of_another_line(self):
+		item_code = self.make_item("FIFO")
+		receipt = self.receive_two_lines(item_code)
+		frappe.db.delete("Stock Ledger Entry", {"voucher_detail_no": receipt.items[0].name})
+		self.recreate_ledger(receipt)
+		self.receive(item_code, 300, 4)
+
+		first_line = get_valuation_steps(item_code, WAREHOUSE).entries[1]
+
+		self.assertEqual(first_line.rate, 100)
+		self.assertNotIn("rate_when_entered", first_line)
+
+	def receive_two_lines(self, item_code):
 		receipt = make_stock_entry(
 			item_code=item_code,
 			target=WAREHOUSE,
@@ -223,13 +243,7 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 			do_not_save=True,
 		)
 		receipt.append("items", {**receipt.items[0].as_dict(), "idx": 2, "basic_rate": 200})
-		receipt.submit()
-		self.recreate_ledger(receipt)
-		self.receive(item_code, 300, 4)
-
-		last_line = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
-
-		self.assertEqual((last_line.rate_after, last_line.rate_after_when_entered), (200, 150))
+		return receipt.submit()
 
 	def test_recreated_issue_keeps_its_rate_when_entered(self):
 		item_code = self.make_item("Moving Average")
