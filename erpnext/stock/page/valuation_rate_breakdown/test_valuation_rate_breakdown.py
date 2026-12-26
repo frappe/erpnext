@@ -273,6 +273,21 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 					(returned.rate_when_entered, returned.rate_after_when_entered), rates_when_entered
 				)
 
+	def test_issue_after_a_return_has_no_rate_when_entered(self):
+		item_code = self.make_item("FIFO")
+		self.receive(item_code, 100, 6, qty=2)
+		receipt = self.receive(item_code, 150, 5)
+		purchase_return = make_return_doc("Purchase Receipt", receipt.name)
+		purchase_return.update({"set_posting_time": 1, "posting_date": add_days(today(), -4)})
+		purchase_return.submit()
+		self.issue(item_code, 3)
+		self.receive(item_code, 300, 7)
+
+		issued = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertTrue(issued.changed_by)
+		self.assertNotIn("rate_when_entered", issued)
+
 	def test_return_has_the_rate_of_its_own_receipt_row(self):
 		item_code = self.make_item("Moving Average")
 		receipt = make_purchase_receipt(
