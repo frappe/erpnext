@@ -27,6 +27,7 @@ from erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry import (
 	SerialNoInventoryDimensionError,
 )
 from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+from erpnext.stock.utils import _get_stock_balance
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -1418,6 +1419,22 @@ class TestInventoryDimension(ERPNextTestSuite):
 			"Site 1",
 		)
 		self.assertFalse(frappe.flags.recreating_stock_ledger)
+
+	def test_stock_balance_of_a_dimension(self):
+		_item_code, warehouse = setup_site_dimension_with_negative_stock_check()
+		item_code = make_item().name
+		for site, qty in (("Site 1", 5), ("Site 2", 10)):
+			receipt = make_stock_entry(
+				item_code=item_code, target=warehouse, qty=qty, rate=100, do_not_submit=True
+			)
+			receipt.items[0].to_inv_site = site
+			receipt.submit()
+
+		for site, qty in (("Site 1", 5), ("Site 2", 10)):
+			balance = _get_stock_balance(item_code, warehouse, inventory_dimensions_dict={"inv_site": site})
+			self.assertEqual(balance, qty)
+
+		self.assertEqual(_get_stock_balance(item_code, warehouse), 15)
 
 	def test_validate_negative_stock_with_multiple_dimension(self):
 		item_code = "Test Negative Multi Inventory Dimension Item"
