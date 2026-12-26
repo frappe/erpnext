@@ -998,6 +998,29 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			flt(total_difference, reco.precision("difference_amount")),
 		)
 
+	def test_batch_in_a_batch_no_row_and_a_bundle_row_is_refused(self):
+		item_code = self.make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "RTW-.#####"}
+		).name
+		batches = []
+		for _receipt in range(2):
+			receipt = make_purchase_receipt(item_code=item_code, warehouse="_Test Warehouse - _TC", qty=10)
+			batches.append(get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle))
+
+		def reconcile(bundle_batch):
+			args = {"item_code": item_code, "rate": 100, "reconcile_all_serial_batch": 0, "do_not_save": 1}
+			reconciliation = create_stock_reconciliation(
+				qty=8, batch_no=batches[0], use_serial_batch_fields=1, **args
+			)
+			bundle_row = create_stock_reconciliation(qty=12, batch_no=bundle_batch, **args).items[0]
+			reconciliation.append("items", bundle_row.as_dict(no_default_fields=True))
+			return reconciliation.insert()
+
+		self.assertRaisesRegex(
+			frappe.ValidationError, "is already entered in another row", reconcile, batches[0]
+		)
+		self.assertEqual(len(reconcile(batches[1]).items), 2)
+
 	def test_recreate_stock_ledgers(self):
 		reco = create_stock_reconciliation(
 			item_code=self.make_item().name, warehouse="_Test Warehouse - _TC", qty=10, rate=100

@@ -106,6 +106,7 @@ class StockReconciliation(StockController):
 		self.validate_serial_and_batch_bundle()
 		self.validate_data()
 		self.change_row_indexes()
+		self.validate_batches_counted_once()
 		self.validate_expense_account()
 		self.validate_opening_stock()
 		self.validate_customer_provided_item()
@@ -159,8 +160,8 @@ class StockReconciliation(StockController):
 		for dimension in dimensions:
 			values_by_stock = self.get_dimension_values(rows, dimension.fieldname)
 			refused, other_values = [], []
-			for row in rows:
-				values = set().union(*(values_by_stock[stock] for stock in counted_stock[row.idx]))
+			for row, stocks in zip(rows, counted_stock, strict=True):
+				values = set().union(*(values_by_stock[stock] for stock in stocks))
 				if selected := row.get(dimension.source_fieldname):
 					if values - {selected}:
 						other_values.append(str(row.idx))
@@ -209,10 +210,13 @@ class StockReconciliation(StockController):
 		if dimension.fetch_from_parent and frappe.get_cached_value("Item", row.item_code, "has_batch_no"):
 			return StockLedgerService(self).get_dimension_from_parent(dimension)
 
-	def get_counted_stock(self, rows) -> dict[int, set[tuple[str, str, str | None]]]:
-		"""Return the (item, warehouse, batch) each row counts, by row index.
+	def get_counted_stock(
+		self, rows, bundle_fields=("current_serial_and_batch_bundle", "serial_and_batch_bundle")
+	) -> list[set[tuple[str, str, str | None]]]:
+		"""Return the (item, warehouse, batch) each row counts, in the order of the rows.
 		The batch is None for a row that selects no batch."""
-		bundles = [row.current_serial_and_batch_bundle for row in rows]
+		# a batch with a qty of zero is only in the new bundle
+		bundles = [row.get(field) for row in rows for field in bundle_fields]
 		bundle_batches = defaultdict(set)
 		for entry in frappe.get_all(
 			"Serial and Batch Entry",
@@ -221,15 +225,13 @@ class StockReconciliation(StockController):
 		):
 			bundle_batches[entry.parent].add(entry.batch_no)
 
-		counted_stock = {}
+		counted_stock = []
 		for row in rows:
-			batches = bundle_batches[row.current_serial_and_batch_bundle]
+			batches = set().union(*(bundle_batches[row.get(field)] for field in bundle_fields))
 			# otherwise the batch is a leftover that the entries do not use
 			if row.use_serial_batch_fields and row.batch_no:
 				batches = batches | {row.batch_no}
-			counted_stock[row.idx] = {
-				(row.item_code, row.warehouse, batch_no) for batch_no in batches or {None}
-			}
+			counted_stock.append({(row.item_code, row.warehouse, batch_no) for batch_no in batches or {None}})
 
 		return counted_stock
 
@@ -1139,6 +1141,34 @@ class StockReconciliation(StockController):
 				msgprint(msg)
 
 			raise frappe.ValidationError(self.validation_messages)
+
+	def validate_batches_counted_once(self):
+		"""Refuse a batch with stock in two rows, also when only one of them has it in a bundle."""
+		rows = [row for row in self.items if self.has_only_batch_no(row)]
+		if len(rows) < 2:
+			return
+
+		rows_with_stock = [row for row in rows if row.current_qty]
+		current_stock = self.get_counted_stock(rows_with_stock, ("current_serial_and_batch_bundle",))
+		stock_on_hand = set().union(*current_stock)
+		counted_stock = self.get_counted_stock(rows)
+		already_counted = set()
+		for row, stocks in zip(rows, counted_stock, strict=True):
+			if repeated := stocks & stock_on_hand & already_counted:
+				batch_no = repeated.pop()[-1]
+				frappe.throw(
+					_("Row #{0}: Batch No {1} is already entered in another row.").format(
+						row.idx, bold(SerialBatchIdentity("Batch").get_label(batch_no))
+					)
+				)
+			already_counted |= stocks
+
+	@staticmethod
+	def has_only_batch_no(row) -> bool:
+		has_serial_no, has_batch_no = frappe.get_cached_value(
+			"Item", row.item_code, ["has_serial_no", "has_batch_no"]
+		)
+		return bool(has_batch_no and not has_serial_no)
 
 	def change_row_indexes(self):
 		if getattr(self, "change_idx", False):
