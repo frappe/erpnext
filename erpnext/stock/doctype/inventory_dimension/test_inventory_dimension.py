@@ -27,6 +27,7 @@ from erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry import (
 	SerialNoInventoryDimensionError,
 )
 from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+from erpnext.stock.utils import _get_stock_balance
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -1418,6 +1419,91 @@ class TestInventoryDimension(ERPNextTestSuite):
 			"Site 1",
 		)
 		self.assertFalse(frappe.flags.recreating_stock_ledger)
+
+	def test_stock_balance_of_a_dimension(self):
+		_item_code, warehouse = setup_site_dimension_with_negative_stock_check()
+		item_code = make_item().name
+		for site, qty in (("Site 1", 5), ("Site 2", 10)):
+			receipt = make_stock_entry(
+				item_code=item_code, target=warehouse, qty=qty, rate=100, do_not_submit=True
+			)
+			receipt.items[0].to_inv_site = site
+			receipt.submit()
+
+		for site, qty in (("Site 1", 5), ("Site 2", 10)):
+			balance = _get_stock_balance(item_code, warehouse, inventory_dimensions_dict={"inv_site": site})
+			self.assertEqual(balance, qty)
+
+		self.assertEqual(_get_stock_balance(item_code, warehouse), 15)
+
+	def test_stock_balance_of_a_dimension_that_issues_do_not_record(self):
+		create_inventory_dimension(
+			reference_document="Store",
+			dimension_name="Inward Store",
+			type_of_transaction="Inward",
+			apply_to_all_doctypes=0,
+			document_type="Stock Entry Detail",
+		)
+		item_code = make_item().name
+		warehouse = "_Test Warehouse - _TC"
+
+		def receive(qty):
+			receipt = make_stock_entry(
+				item_code=item_code, target=warehouse, qty=qty, rate=100, do_not_submit=True
+			)
+			receipt.items[0].to_inward_store = "Store 1"
+			receipt.submit()
+
+		receive(5)
+		make_stock_entry(item_code=item_code, source=warehouse, qty=5)
+		receive(3)
+
+		balance = _get_stock_balance(
+			item_code, warehouse, inventory_dimensions_dict={"inward_store": "Store 1"}
+		)
+		self.assertEqual(balance, 3)
+
+	def test_empty_dimension_has_no_valuation_rate(self):
+		_item_code, warehouse = setup_site_dimension_with_negative_stock_check()
+		item_code = make_item().name
+		receipt = make_stock_entry(item_code=item_code, target=warehouse, qty=5, rate=100, do_not_submit=True)
+		receipt.items[0].to_inv_site = "Site 1"
+		receipt.submit()
+		issue = make_stock_entry(item_code=item_code, source=warehouse, qty=5, do_not_submit=True)
+		issue.items[0].inv_site = "Site 1"
+		issue.submit()
+
+		balance = _get_stock_balance(
+			item_code, warehouse, with_valuation_rate=True, inventory_dimensions_dict={"inv_site": "Site 1"}
+		)
+		self.assertEqual(balance, (0, 0))
+
+	def test_serial_nos_of_a_dimension(self):
+		_item_code, warehouse = setup_site_dimension_with_negative_stock_check()
+		item_code = make_item(properties={"has_serial_no": 1}).name
+		serial_nos = {"Site 1": f"{item_code}-1", "Site 2": f"{item_code}-2"}
+		for site, serial_no in serial_nos.items():
+			receipt = make_stock_entry(
+				item_code=item_code,
+				target=warehouse,
+				qty=1,
+				rate=100,
+				serial_no=serial_no,
+				use_serial_batch_fields=1,
+				do_not_submit=True,
+			)
+			receipt.items[0].to_inv_site = site
+			receipt.submit()
+
+		for site, serial_no in serial_nos.items():
+			balance = _get_stock_balance(
+				item_code,
+				warehouse,
+				with_valuation_rate=True,
+				with_serial_no=True,
+				inventory_dimensions_dict={"inv_site": site},
+			)
+			self.assertEqual(balance, (1, 100, serial_no))
 
 	def test_validate_negative_stock_with_multiple_dimension(self):
 		item_code = "Test Negative Multi Inventory Dimension Item"
