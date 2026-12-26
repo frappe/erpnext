@@ -111,6 +111,19 @@ class TestAssetShiftAllocation(ERPNextTestSuite):
 		post_depreciation_entries(date="2023-01-31")
 		self.assertRaisesRegex(frappe.ValidationError, "depreciation has been posted", allocation.cancel)
 
+	def test_cancel_of_allocation_without_recorded_schedule_keeps_schedule(self):
+		asset = create_shift_based_asset()
+		allocation = make_shift_allocation(asset.name, {0: "Triple"})
+		allocation.submit()
+		allocated_schedule = get_active_schedule(asset.name)
+		# allocations submitted before the replaced schedule was recorded
+		allocation.db_set("previous_depreciation_schedule", None)
+
+		allocation.reload()
+		allocation.cancel()
+		self.assertEqual(allocation.docstatus, 2)
+		self.assertEqual(get_active_schedule(asset.name), allocated_schedule)
+
 	def test_cancel_in_reverse_order_restores_each_previous_schedule(self):
 		asset = create_shift_based_asset()
 		original_schedule = get_active_schedule(asset.name)
@@ -164,6 +177,28 @@ class TestAssetShiftAllocation(ERPNextTestSuite):
 			frappe.ValidationError, "cannot be balanced", make_shift_allocation, asset.name, {0: "Double"}
 		)
 
+	def test_pro_rata_schedule_unchanged_on_resave(self):
+		asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date="2026-04-01",
+			purchase_date="2026-04-01",
+			net_purchase_amount=120000,
+			depreciation_start_date="2026-04-30",
+			total_number_of_depreciations=6,
+			frequency_of_depreciation=1,
+			shift_based=1,
+		)
+		pro_rata_amounts = [10666.67] + [20000.0] * 5 + [9333.33]
+		for available_for_use_date, expected_amounts in (
+			("2026-04-15", pro_rata_amounts),
+			("2026-04-15", pro_rata_amounts),
+			("2026-04-01", [20000.0] * 6),
+		):
+			asset.reload()
+			asset.available_for_use_date = available_for_use_date
+			asset.save()
+			self.assertEqual(get_draft_schedule_amounts(asset.name), expected_amounts)
+
 
 def create_shift_based_asset():
 	return create_asset(
@@ -193,6 +228,10 @@ def get_active_schedule(asset: str) -> list[tuple]:
 		(cstr(d.schedule_date), d.depreciation_amount, d.shift, d.journal_entry)
 		for d in get_depr_schedule(asset, "Active")
 	]
+
+
+def get_draft_schedule_amounts(asset: str) -> list[float]:
+	return [d.depreciation_amount for d in get_depr_schedule(asset, "Draft")]
 
 
 def create_asset_shift_factors():

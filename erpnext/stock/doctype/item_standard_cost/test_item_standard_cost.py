@@ -4,7 +4,22 @@
 import frappe
 from frappe.utils import add_days, flt, nowtime, today
 
+from erpnext.accounts.default_accounts import (
+	COST_OF_GOODS_SOLD,
+	INVENTORY,
+	MANUFACTURING_VARIANCE,
+	PURCHASE_PRICE_VARIANCE,
+	STOCK_ADJUSTMENT,
+	STOCK_RECEIVED_BUT_NOT_BILLED,
+	get_default_account,
+	set_default_account,
+)
+from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+	get_batch_from_bundle,
+	get_serial_nos_from_bundle,
+)
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -38,14 +53,14 @@ def create_item_standard_cost(item_code, rate, company=TEST_COMPANY, effective_d
 def ensure_ppv_account(company):
 	"""Ensure `company` has a Default Purchase Price Variance Account so receipts/invoices of
 	Standard Cost items can book the receipt-rate-vs-standard difference."""
-	account = frappe.get_cached_value("Company", company, "default_purchase_price_variance_account")
+	account = get_default_account(company, PURCHASE_PRICE_VARIANCE)
 	if account:
 		return account
 
 	from erpnext.accounts.doctype.account.test_account import create_account
 
 	# Place it under the same group as the company's default expense account.
-	expense_account = frappe.get_cached_value("Company", company, "default_expense_account")
+	expense_account = get_default_account(company, COST_OF_GOODS_SOLD)
 	parent_account = frappe.db.get_value("Account", expense_account, "parent_account")
 	account = create_account(
 		account_name="Purchase Price Variance",
@@ -54,21 +69,21 @@ def ensure_ppv_account(company):
 		company=company,
 		account_currency=frappe.get_cached_value("Company", company, "default_currency"),
 	)
-	frappe.db.set_value("Company", company, "default_purchase_price_variance_account", account)
+	set_default_account(company, PURCHASE_PRICE_VARIANCE, account)
 	return account
 
 
 def ensure_mfg_variance_account(company):
 	"""Ensure `company` has a Default Manufacturing Variance Account so Manufacture/Repack entries of
 	Standard Cost finished goods can book the consumed-cost-vs-standard difference."""
-	account = frappe.get_cached_value("Company", company, "default_manufacturing_variance_account")
+	account = get_default_account(company, MANUFACTURING_VARIANCE)
 	if account:
 		return account
 
 	from erpnext.accounts.doctype.account.test_account import create_account
 
 	# Place it under the same group as the company's default expense account.
-	expense_account = frappe.get_cached_value("Company", company, "default_expense_account")
+	expense_account = get_default_account(company, COST_OF_GOODS_SOLD)
 	parent_account = frappe.db.get_value("Account", expense_account, "parent_account")
 	account = create_account(
 		account_name="Manufacturing Variance",
@@ -77,7 +92,7 @@ def ensure_mfg_variance_account(company):
 		company=company,
 		account_currency=frappe.get_cached_value("Company", company, "default_currency"),
 	)
-	frappe.db.set_value("Company", company, "default_manufacturing_variance_account", account)
+	set_default_account(company, MANUFACTURING_VARIANCE, account)
 	return account
 
 
@@ -342,7 +357,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 		)
 		self.assertEqual(flt(sle), 100)
 
-		stock_adjustment = frappe.get_cached_value("Company", PI_COMPANY, "stock_adjustment_account")
+		stock_adjustment = get_default_account(PI_COMPANY, STOCK_ADJUSTMENT)
 		booked = flt(
 			frappe.db.sql(
 				"select sum(debit - credit) from `tabGL Entry` where voucher_no=%s and account=%s and is_cancelled=0",
@@ -350,6 +365,123 @@ class TestItemStandardCost(ERPNextTestSuite):
 			)[0][0]
 		)
 		self.assertEqual(booked, 200)
+
+	def reconciliation_difference(self, reco):
+		# the reconciliation's value difference as the ledger, the document and the GL carry it
+		sle_difference = frappe.db.get_value(
+			"Stock Ledger Entry", {"voucher_no": reco.name, "is_cancelled": 0}, "stock_value_difference"
+		)
+		stock_adjustment = get_default_account(PI_COMPANY, STOCK_ADJUSTMENT)
+		booked = sum(
+			flt(gle.credit) - flt(gle.debit)
+			for gle in frappe.get_all(
+				"GL Entry",
+				{"voucher_no": reco.name, "account": stock_adjustment, "is_cancelled": 0},
+				["debit", "credit"],
+			)
+		)
+		return (
+			flt(sle_difference),
+			flt(frappe.db.get_value("Stock Reconciliation", reco.name, "difference_amount")),
+			booked,
+		)
+
+	def test_backdated_entry_before_reconciliation_is_reposted(self):
+		# the in-place shift stops at the next Stock Reconciliation, whose value difference and GL
+		# depend on the balance before it, so that case still needs a repost
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		item = create_standard_cost_item()
+		create_item_standard_cost(
+			item.name, rate=100, company=PI_COMPANY, effective_date=add_days(today(), -10)
+		)
+		make_stock_entry(
+			item_code=item.name,
+			target=PI_STORES,
+			company=PI_COMPANY,
+			qty=10,
+			basic_rate=100,
+			posting_date=add_days(today(), -8),
+		)
+		reco = create_stock_reconciliation(
+			item_code=item.name,
+			warehouse=PI_STORES,
+			qty=12,
+			rate=100,
+			company=PI_COMPANY,
+			posting_date=add_days(today(), -4),
+		)
+		self.assertEqual(self.reconciliation_difference(reco), (200, 200, 200))
+
+		make_stock_entry(
+			item_code=item.name,
+			target=PI_STORES,
+			company=PI_COMPANY,
+			qty=5,
+			basic_rate=100,
+			posting_date=add_days(today(), -6),
+		)
+
+		# a repost is queued for the item and warehouse; in tests it runs on submit
+		repost = frappe.db.get_value(
+			"Repost Item Valuation",
+			{"item_code": item.name, "warehouse": PI_STORES, "docstatus": 1},
+			"status",
+		)
+		self.assertEqual(repost, "Completed")
+
+		# the count of 12 now follows a balance of 15, so it writes off 300
+		self.assertEqual(self.reconciliation_difference(reco), (-300, -300, -300))
+
+	def test_cancel_before_reconciliation_is_reposted(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		item = create_standard_cost_item()
+		create_item_standard_cost(
+			item.name, rate=100, company=PI_COMPANY, effective_date=add_days(today(), -10)
+		)
+		make_stock_entry(
+			item_code=item.name,
+			target=PI_STORES,
+			company=PI_COMPANY,
+			qty=12,
+			basic_rate=100,
+			posting_date=add_days(today(), -8),
+		)
+		issue = make_stock_entry(
+			item_code=item.name,
+			source=PI_STORES,
+			company=PI_COMPANY,
+			qty=2,
+			posting_date=add_days(today(), -3),
+		)
+		reco = create_stock_reconciliation(
+			item_code=item.name,
+			warehouse=PI_STORES,
+			qty=15,
+			rate=100,
+			company=PI_COMPANY,
+			posting_date=add_days(today(), -1),
+		)
+		self.assertEqual(self.reconciliation_difference(reco), (500, 500, 500))
+
+		issue.reload()
+		issue.cancel()
+
+		# a repost is queued for the item and warehouse; in tests it runs on submit
+		repost = frappe.db.get_value(
+			"Repost Item Valuation",
+			{"item_code": item.name, "warehouse": PI_STORES, "docstatus": 1},
+			"status",
+		)
+		self.assertEqual(repost, "Completed")
+
+		# without the issue the count of 15 follows a balance of 12, so it adds 300
+		self.assertEqual(self.reconciliation_difference(reco), (300, 300, 300))
 
 	def test_opening_reconciliation_creates_standard_cost(self):
 		# With no Item Standard Cost yet, an opening Stock Reconciliation may set the rate; that rate is
@@ -705,7 +837,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 		# The 50 variance is reclassified to the Manufacturing Variance account...
 		self.assertEqual(gl_net(mfg_variance), 50)
 		# ...leaving the generic Stock Adjustment account untouched.
-		stock_adj = frappe.get_cached_value("Company", PI_COMPANY, "stock_adjustment_account")
+		stock_adj = get_default_account(PI_COMPANY, STOCK_ADJUSTMENT)
 		self.assertEqual(gl_net(stock_adj), 0)
 
 	def test_manufacturing_variance_includes_additional_costs(self):
@@ -763,7 +895,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 		# stock) should be booked.
 		ensure_mfg_variance_account(PI_COMPANY)
 		additional_cost_account = "Expenses Included In Valuation - TCP1"
-		stock_adjustment = frappe.get_cached_value("Company", PI_COMPANY, "stock_adjustment_account")
+		stock_adjustment = get_default_account(PI_COMPANY, STOCK_ADJUSTMENT)
 		rm = create_standard_cost_item()
 		fg = create_standard_cost_item()
 		create_item_standard_cost(rm.name, rate=50, company=PI_COMPANY)
@@ -793,8 +925,8 @@ class TestItemStandardCost(ERPNextTestSuite):
 
 	def test_manufacturing_variance_account_required(self):
 		# Without a Manufacturing Variance account, submitting a Standard Cost Manufacture/Repack must fail.
-		previous = frappe.get_cached_value("Company", PI_COMPANY, "default_manufacturing_variance_account")
-		frappe.db.set_value("Company", PI_COMPANY, "default_manufacturing_variance_account", None)
+		previous = get_default_account(PI_COMPANY, MANUFACTURING_VARIANCE)
+		set_default_account(PI_COMPANY, MANUFACTURING_VARIANCE, None)
 		frappe.clear_cache(doctype="Company")
 		try:
 			rm = create_standard_cost_item()
@@ -814,7 +946,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 			se.insert()
 			self.assertRaises(frappe.ValidationError, se.submit)
 		finally:
-			frappe.db.set_value("Company", PI_COMPANY, "default_manufacturing_variance_account", previous)
+			set_default_account(PI_COMPANY, MANUFACTURING_VARIANCE, previous)
 			frappe.clear_cache(doctype="Company")
 
 	def test_valuation_method_change_blocked_with_stock(self):
@@ -932,6 +1064,123 @@ class TestItemStandardCost(ERPNextTestSuite):
 				"Bin", {"item_code": item.name, "warehouse": warehouse}, "stock_value"
 			)
 			self.assertEqual(flt(stock_value), qty * 150)
+			# the revaluation moves no serial: each one stays active where it was
+			self.assertEqual(
+				frappe.db.count(
+					"Serial No", {"item_code": item.name, "warehouse": warehouse, "status": "Active"}
+				),
+				qty,
+			)
+
+		# and the revalued serials can still be issued, at the new standard rate
+		issue = make_stock_entry(
+			item_code=item.name,
+			from_warehouse=PI_FG,
+			company=PI_COMPANY,
+			qty=2,
+			use_serial_batch_fields=1,
+		)
+		self.assertEqual(flt(issue.items[0].basic_rate), 150)
+
+	def test_serialized_item_counted_down_keeps_the_entered_serials(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		item = create_standard_cost_item(has_serial_no=1, serial_no_series="SC-CNT-.####")
+		create_item_standard_cost(item.name, rate=100, company=PI_COMPANY)
+		make_stock_entry(
+			item_code=item.name,
+			to_warehouse=PI_STORES,
+			company=PI_COMPANY,
+			qty=3,
+			basic_rate=100,
+			use_serial_batch_fields=1,
+		)
+		serial_nos = frappe.get_all(
+			"Serial No", {"item_code": item.name}, pluck="serial_no", order_by="serial_no"
+		)
+
+		# count 2 of the 3: the row names which serials are still there
+		reco = create_stock_reconciliation(
+			item_code=item.name,
+			warehouse=PI_STORES,
+			qty=2,
+			rate=100,
+			company=PI_COMPANY,
+			use_serial_batch_fields=1,
+			reconcile_all_serial_batch=0,
+			serial_no="\n".join(serial_nos[:2]),
+		)
+
+		status = {
+			row.serial_no: row.status
+			for row in frappe.get_all("Serial No", {"item_code": item.name}, ["serial_no", "status"])
+		}
+		self.assertEqual([status[serial_no] for serial_no in serial_nos], ["Active", "Active", "Delivered"])
+		bin_data = frappe.db.get_value(
+			"Bin",
+			{"item_code": item.name, "warehouse": PI_STORES},
+			["actual_qty", "stock_value"],
+			as_dict=True,
+		)
+		self.assertEqual((flt(bin_data.actual_qty), flt(bin_data.stock_value)), (2, 200))
+		self.assertEqual(flt(reco.difference_amount), -100)
+
+		# the two counted serials remain issuable
+		issue = make_stock_entry(
+			item_code=item.name,
+			from_warehouse=PI_STORES,
+			company=PI_COMPANY,
+			qty=2,
+			use_serial_batch_fields=1,
+		)
+		issued = frappe.get_all(
+			"Serial No",
+			{"name": ("in", get_serial_nos_from_bundle(issue.items[0].serial_and_batch_bundle))},
+			pluck="serial_no",
+		)
+		self.assertEqual(sorted(issued), serial_nos[:2])
+
+	def test_batched_item_counted_up_follows_the_batch(self):
+		from erpnext.stock.doctype.batch.batch import get_batch_qty
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		item = create_standard_cost_item(
+			has_batch_no=1, create_new_batch=1, batch_number_series="SC-BAT-.####"
+		)
+		create_item_standard_cost(item.name, rate=100, company=PI_COMPANY)
+		receipt = make_stock_entry(
+			item_code=item.name, to_warehouse=PI_STORES, company=PI_COMPANY, qty=3, basic_rate=100
+		)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+
+		reco = create_stock_reconciliation(
+			item_code=item.name,
+			warehouse=PI_STORES,
+			qty=5,
+			rate=100,
+			company=PI_COMPANY,
+			use_serial_batch_fields=1,
+			reconcile_all_serial_batch=0,
+			batch_no=batch_no,
+		)
+
+		self.assertEqual(flt(get_batch_qty(batch_no, PI_STORES, item.name)), 5)
+		self.assertEqual(flt(reco.difference_amount), 200)
+
+		# all five can be issued from the batch
+		issue = make_stock_entry(
+			item_code=item.name,
+			from_warehouse=PI_STORES,
+			company=PI_COMPANY,
+			qty=5,
+			use_serial_batch_fields=1,
+			batch_no=batch_no,
+		)
+		self.assertEqual(flt(issue.items[0].basic_rate), 100)
 
 	def test_standard_rate_cache_invalidated_after_submit(self):
 		from erpnext.stock.doctype.item_standard_cost.item_standard_cost import get_item_standard_rate
@@ -981,7 +1230,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
 		ppv_account = ensure_ppv_account(PI_COMPANY)
-		cogs_account = frappe.get_cached_value("Company", PI_COMPANY, "default_expense_account")
+		cogs_account = get_default_account(PI_COMPANY, COST_OF_GOODS_SOLD)
 
 		item = create_standard_cost_item()
 		create_item_standard_cost(item.name, rate=130, company=PI_COMPANY)
@@ -1002,12 +1251,82 @@ class TestItemStandardCost(ERPNextTestSuite):
 		self.assertEqual(booked(ppv_account), 70)
 		self.assertEqual(booked(cogs_account), 0)
 
+	def test_zero_price_purchases_book_standard_cost(self):
+		ppv_account = "Stock Adjustment - TCP1"
+		stock_account = get_default_account(PI_COMPANY, INVENTORY)
+		item = create_standard_cost_item(
+			item_defaults=[
+				{
+					"company": PI_COMPANY,
+					"default_warehouse": PI_STORES,
+					"purchase_price_variance_account": ppv_account,
+				}
+			]
+		)
+		create_item_standard_cost(
+			item.name, rate=100, company=PI_COMPANY, effective_date=add_days(today(), -1)
+		)
+
+		for doctype, qty in (("Purchase Receipt", 5), ("Purchase Invoice", 3)):
+			with self.subTest(doctype=doctype):
+				purchase = frappe.get_doc(
+					{
+						"doctype": doctype,
+						"company": PI_COMPANY,
+						"supplier": "_Test Supplier",
+						"posting_date": today(),
+						"items": [
+							{
+								"item_code": item.name,
+								"warehouse": PI_STORES,
+								"qty": qty,
+								"rate": 0,
+								"allow_zero_valuation_rate": 1,
+							}
+						],
+					}
+				)
+				if doctype == "Purchase Invoice":
+					purchase.update_stock = 1
+				purchase.insert()
+				purchase.submit()
+
+				for sign in (1, -1):
+					doc = purchase
+					if sign == -1:
+						doc = make_return_doc(doctype, purchase.name)
+						doc.insert()
+						doc.submit()
+
+					filters = {"voucher_type": doctype, "voucher_no": doc.name, "is_cancelled": 0}
+					self.assertEqual(doc.items[0].valuation_rate, 0)
+					self.assertEqual(
+						frappe.db.get_value("Stock Ledger Entry", filters, "stock_value_difference"),
+						sign * qty * 100,
+					)
+					gl_entries = frappe.get_all(
+						"GL Entry", filters=filters, fields=["account", "debit", "credit"]
+					)
+					self.assertEqual(
+						{entry.account: entry.debit - entry.credit for entry in gl_entries},
+						{stock_account: sign * qty * 100, ppv_account: -sign * qty * 100},
+					)
+					if doc.is_return:
+						doc.cancel()
+						self.assertFalse(frappe.db.exists("GL Entry", filters))
+
+				purchase.reload()
+				purchase.cancel()
+				filters["voucher_no"] = purchase.name
+				self.assertFalse(frappe.db.exists("GL Entry", filters))
+				self.assertFalse(frappe.db.exists("Stock Ledger Entry", filters))
+
 	def test_pr_throws_without_ppv_account(self):
 		# Receiving a Standard Cost item with a variance but no PPV account configured must error.
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
-		previous = frappe.get_cached_value("Company", PI_COMPANY, "default_purchase_price_variance_account")
-		frappe.db.set_value("Company", PI_COMPANY, "default_purchase_price_variance_account", None)
+		previous = get_default_account(PI_COMPANY, PURCHASE_PRICE_VARIANCE)
+		set_default_account(PI_COMPANY, PURCHASE_PRICE_VARIANCE, None)
 		frappe.clear_cache(doctype="Company")
 		try:
 			item = create_standard_cost_item()
@@ -1022,7 +1341,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 				rate=200,
 			)
 		finally:
-			frappe.db.set_value("Company", PI_COMPANY, "default_purchase_price_variance_account", previous)
+			set_default_account(PI_COMPANY, PURCHASE_PRICE_VARIANCE, previous)
 			frappe.clear_cache(doctype="Company")
 
 	def test_pi_without_update_stock_does_not_rebook_variance(self):
@@ -1033,7 +1352,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
 		ppv_account = ensure_ppv_account(PI_COMPANY)
-		srbnb_account = frappe.get_cached_value("Company", PI_COMPANY, "stock_received_but_not_billed")
+		srbnb_account = get_default_account(PI_COMPANY, STOCK_RECEIVED_BUT_NOT_BILLED)
 
 		item = create_standard_cost_item()
 		create_item_standard_cost(item.name, rate=130, company=PI_COMPANY)

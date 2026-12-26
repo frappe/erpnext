@@ -16,6 +16,7 @@ from pypika import Order
 from pypika.analytics import RowNumber
 
 import erpnext
+from erpnext.accounts.report.utils import validate_date_range
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import StockClosing
 from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
@@ -46,13 +47,28 @@ SLEntry = dict[str, Any]
 
 
 def execute(filters: StockBalanceFilter | None = None):
+	validate_date_range(filters)
+
 	return StockBalanceReport(filters).run()
 
 
 def execute_snapshot_report(filters: StockBalanceFilter | None = None):
 	from erpnext.stock.report.stock_balance.stock_balance_snapshot import execute as execute_from_snapshot
 
+	validate_date_range(filters)
+
 	return execute_from_snapshot(filters)
+
+
+def formatter(value, column, data, default_formatter):
+	value = default_formatter(value, column, data)
+
+	if column.fieldname == "out_qty" and data.out_qty > 0:
+		value = f"<span style='color:red'>{value}</span>"
+	elif column.fieldname == "in_qty" and data.in_qty > 0:
+		value = f"<span style='color:green'>{value}</span>"
+
+	return value
 
 
 class StockBalanceReport:
@@ -127,6 +143,12 @@ class StockBalanceReport:
 		# The SLE query then starts from the very first entry, so loading the closing balance as
 		# opening too would count everything up to the closing date twice.
 		if self.filters.get("ignore_closing_balance"):
+			return []
+
+		# Dimension-wise rows need the balance of each combination of dimension values, including
+		# stock with none. The closing balance keeps only item-warehouse and per-dimension totals,
+		# so the SLE query starts from the very first entry instead.
+		if self.filters.get("show_dimension_wise_stock"):
 			return []
 
 		stk_cl_obj = StockClosing(self.filters.company, self.from_date, self.from_date)
@@ -231,13 +253,13 @@ class StockBalanceReport:
 
 		# HACK: This is required to avoid causing db query in flt
 		_system_settings = frappe.get_cached_doc("System Settings")
-		adjustment_netting = AdjustmentNetting()
+		self.adjustment_netting = AdjustmentNetting()
 		track_rates = self.shows_whole_pools
 		with frappe.db.unbuffered_cursor():
 			if not self.filters.get("show_stock_ageing_data"):
 				self.sle_entries = self.sle_query.run(as_dict=True, as_iterator=True)
 
-			for entry in adjustment_netting.net(self.sle_entries):
+			for entry in self.adjustment_netting.net(self.sle_entries):
 				group_by_key = self.get_group_by_key(entry)
 				if group_by_key not in self.item_warehouse_map:
 					self.initialize_data(group_by_key, entry)
@@ -415,20 +437,17 @@ class StockBalanceReport:
 			if childrens:
 				query = query.where(doctype.warehouse.isin(childrens))
 
-		data = query.run(as_dict=True)
-		if not data:
+		voucher_detail_nos = [row.voucher_detail_no for row in query.run(as_dict=True) if row.count == 1]
+		if not voucher_detail_nos:
 			return
 
-		for row in data:
-			if row.count != 1:
-				continue
-
-			sr_item = frappe.db.get_value(
-				"Stock Reconciliation Item", row.voucher_detail_no, ["current_qty", "qty"], as_dict=True
-			)
-
+		for sr_item in frappe.get_all(
+			"Stock Reconciliation Item",
+			filters={"name": ("in", voucher_detail_nos)},
+			fields=["name", "current_qty", "qty"],
+		):
 			if sr_item.qty and sr_item.current_qty:
-				self.stock_reco_voucher_wise_count[row.voucher_detail_no] = sr_item.current_qty
+				self.stock_reco_voucher_wise_count[sr_item.name] = sr_item.current_qty
 
 	def prepare_new_data(self):
 		if self.filters.get("show_stock_ageing_data"):
@@ -480,13 +499,9 @@ class StockBalanceReport:
 		for field in self.inventory_dimensions:
 			qty_dict[field] = entry.get(field)
 
-		# An adjustment entry only writes off stock value that is stranded on an item with no
-		# quantity left; it moves nothing. Its qty_after_transaction and stock_value are therefore
-		# not a statement of the balance the way a real reconciliation's are, and the write-off it
-		# carries lives solely in stock_value_difference. Treat it as the plain delta it is.
 		if (
 			entry.voucher_type == "Stock Reconciliation"
-			and not entry.is_adjustment_entry
+			and self.is_reconciled_balance(entry)
 			and (not entry.batch_no or entry.serial_no or entry.serial_and_batch_bundle)
 			and len(group_by_key) == 2
 		):
@@ -506,6 +521,14 @@ class StockBalanceReport:
 		qty_dict.val_rate = entry.valuation_rate
 		self.add_to_balance(qty_dict, entry, qty_diff, value_diff)
 		self.add_to_item_warehouse_balance(balance, qty_dict, qty_diff, value_diff)
+
+	def is_reconciled_balance(self, entry) -> bool:
+		"""A write-off of stranded value moves nothing, so it is a plain delta. An Adjustment Entry
+		resets the item and warehouse to the stock its rows hold, so its balance is the new balance."""
+		if entry.is_adjustment_entry:
+			return self.adjustment_netting.is_adjustment(entry)
+
+		return True
 
 	def get_item_warehouse_balance(self, entry, qty_dict) -> frappe._dict:
 		"""Balance of the whole item and warehouse, which a dimension-wise row holds only part of."""
@@ -985,12 +1008,13 @@ def filter_items_with_no_transactions(
 				"project",
 				"stock_uom",
 				"company",
+				"val_rate",
 			]:
 				continue
 
 			val = flt(val, float_precision)
 			qty_dict[key] = val
-			if key != "val_rate" and val:
+			if val:
 				no_transactions = False
 
 		if no_transactions:

@@ -9,10 +9,11 @@ from frappe import _
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.permissions import get_allowed_docs_for_doctype
 from frappe.query_builder.functions import IfNull, Sum
-from frappe.utils import cint, flt, get_datetime
+from frappe.utils import cint, escape_html, flt, get_datetime
 from pypika import Order
 from pypika.analytics import RowNumber
 
+from erpnext.accounts.report.utils import validate_date_range
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
 from erpnext.stock.report.utils import prepare_serial_batch_report
@@ -23,6 +24,7 @@ from erpnext.stock.utils import (
 
 
 def execute(filters=None):
+	validate_date_range(filters)
 	is_reposting_item_valuation_in_progress()
 	include_uom = filters.get("include_uom")
 	columns = get_columns(filters)
@@ -57,7 +59,7 @@ def execute(filters=None):
 	precision = cint(frappe.db.get_single_value("System Settings", "float_precision"))
 	bundle_details = {}
 
-	if filters.get("segregate_serial_batch_bundle"):
+	if filters.get("segregate_serial_batch_bundle") or filters.get("batch_no"):
 		bundle_details = get_serial_batch_bundle_details(sl_entries, filters)
 
 	data = []
@@ -85,7 +87,10 @@ def execute(filters=None):
 		item_detail = item_details[sle.item_code]
 
 		sle.update(item_detail)
-		if bundle_info := bundle_details.get(sle.serial_and_batch_bundle):
+		bundle_info = bundle_details.get(sle.serial_and_batch_bundle)
+		if bundle_info and not filters.get("segregate_serial_batch_bundle"):
+			set_bundle_qty_and_value(sle, bundle_info)
+		elif bundle_info:
 			segregated_entries = get_segregated_bundle_entries(sle, bundle_info, batch_balance_dict, filters)
 			data.extend(segregated_entries)
 			if include_uom:
@@ -103,7 +108,7 @@ def execute(filters=None):
 					batch_balance_dict[sle.batch_no] = [0, 0]
 
 				batch_balance_dict[sle.batch_no][0] += sle.actual_qty
-				batch_balance_dict[sle.batch_no][1] += stock_value
+				batch_balance_dict[sle.batch_no][1] += sle.stock_value_difference
 
 			if filters.get("segregate_serial_batch_bundle"):
 				actual_qty = batch_balance_dict[sle.batch_no][0]
@@ -123,7 +128,7 @@ def execute(filters=None):
 		sle.update({"in_qty": max(sle.actual_qty, 0), "out_qty": min(sle.actual_qty, 0)})
 
 		if sle.actual_qty < 0:
-			sle["in_out_rate"] = flt(sle.stock_value_difference / sle.actual_qty, precision)
+			sle["in_out_rate"] = flt(sle.stock_value_difference / sle.actual_qty)
 			sle["incoming_rate"] = 0
 
 		elif sle.voucher_type == "Stock Reconciliation" and sle.actual_qty < 0:
@@ -145,6 +150,25 @@ def execute(filters=None):
 
 	update_included_uom_in_report(columns, data, include_uom, conversion_factors)
 	return prepare_serial_batch_report(columns, data, serial_fields=("serial_no",))
+
+
+def formatter(value, column, data, default_formatter):
+	if column.get("serial_batch"):
+		return escape_html(value)
+
+	value = default_formatter(value, column, data)
+	if column.fieldname == "out_qty" and data.out_qty < 0:
+		value = f"<span style='color:red'>{value}</span>"
+	elif column.fieldname == "in_qty" and data.in_qty > 0:
+		value = f"<span style='color:green'>{value}</span>"
+
+	return value
+
+
+def set_bundle_qty_and_value(sle, bundle_info):
+	"""Keep only the qty and value of the filtered batch, as a bundle can hold other batches too."""
+	sle.actual_qty = sum(flt(row.qty) for row in bundle_info)
+	sle.stock_value_difference = sum(flt(row.stock_value_difference) for row in bundle_info)
 
 
 def set_reconciliation_in_out_qty(sle, prev_sle):
@@ -466,7 +490,7 @@ def get_columns(filters):
 
 def get_stock_ledger_entries(filters, items):
 	from_date = get_datetime(filters.from_date + " 00:00:00")
-	to_date = get_datetime(filters.to_date + " 23:59:59")
+	to_date = get_datetime(filters.to_date + " 23:59:59.999999")
 
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 	query = (
@@ -491,6 +515,7 @@ def get_stock_ledger_entries(filters, items):
 			sle.serial_no,
 			sle.project,
 			sle.creation,
+			sle.name.as_("stock_ledger_entry"),
 		)
 		.where((sle.docstatus < 2) & (sle.is_cancelled == 0) & (sle.posting_datetime[from_date:to_date]))
 		.orderby(sle.posting_datetime)

@@ -140,13 +140,19 @@ function repost_differences(report) {
 		method: `${REPORT_METHOD}.get_repost_preview`,
 		args: { company, stock_ledger_entries },
 		callback: (r) => {
-			const to_repost = r.message.filter((row) => !row.pending_repost);
+			const to_repost = r.message.filter((row) => !row.pending_repost && !row.blocked_reason);
 			const pending = r.message.filter((row) => row.pending_repost);
+			const blocked = r.message.filter((row) => row.blocked_reason);
 
 			let message = "";
 			if (pending.length) {
 				message += `<p>${__("These already have a pending repost and are left out:")}</p>`;
 				message += get_item_warehouse_list(pending, (row) => row.pending_repost);
+			}
+
+			if (blocked.length) {
+				message += `<p>${__("These cannot be reposted and are left out:")}</p>`;
+				message += get_item_warehouse_list(blocked, (row) => row.blocked_reason);
 			}
 
 			if (!to_repost.length) {

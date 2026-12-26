@@ -6,7 +6,8 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, flt, nowdate
 
-from erpnext.accounts.doctype.account.test_account import get_inventory_account
+from erpnext.accounts.default_accounts import EXCHANGE_GAIN_LOSS, get_default_account
+from erpnext.accounts.doctype.account.test_account import create_account, get_inventory_account
 from erpnext.accounts.doctype.journal_entry.journal_entry import StockAccountInvalidTransaction
 from erpnext.exceptions import InvalidAccountCurrency
 from erpnext.selling.doctype.customer.test_customer import make_customer, set_credit_limit
@@ -16,6 +17,27 @@ from erpnext.tests.utils import ERPNextTestSuite
 class TestJournalEntry(ERPNextTestSuite):
 	def setUp(self):
 		self.load_test_records("Journal Entry")
+
+	def test_unregistered_party_type_on_untyped_account_is_rejected(self):
+		account = create_account(
+			account_name="_Test Party Type Untyped",
+			parent_account=frappe.get_value("Account", "Debtors - _TC", "parent_account"),
+			company="_Test Company",
+		)
+		journal = make_journal_entry(account, "_Test Cash - _TC", 10, save=False)
+		journal.accounts[0].update({"party_type": "User", "party": "Administrator"})
+		self.assertRaises(frappe.ValidationError, journal.insert)
+
+	def test_registered_party_type_on_untyped_account_is_accepted(self):
+		account = create_account(
+			account_name="_Test Party Type Untyped",
+			parent_account=frappe.get_value("Account", "Debtors - _TC", "parent_account"),
+			company="_Test Company",
+		)
+		journal = make_journal_entry(account, "_Test Cash - _TC", 10, save=False)
+		journal.accounts[0].update({"party_type": "Customer", "party": "_Test Customer"})
+		journal.insert().submit()
+		self.assertTrue(frappe.db.exists("GL Entry", {"voucher_no": journal.name, "party_type": "Customer"}))
 
 	@ERPNextTestSuite.change_settings("Accounts Settings", {"unlink_payment_on_cancellation_of_invoice": 1})
 	def test_journal_entry_with_against_jv(self):
@@ -728,6 +750,37 @@ class TestJournalEntry(ERPNextTestSuite):
 				self.assertEqual(row.credit_in_account_currency, 100)
 				self.assertEqual(row.credit_in_transaction_currency, 100)
 
+	def test_exchange_rate_follows_posting_date_unless_typed(self):
+		from erpnext.accounts.doctype.journal_entry.journal_entry import get_exchange_rate
+
+		for date, rate in (("2026-06-01", 60), ("2026-11-12", 65)):
+			frappe.get_doc(
+				{
+					"doctype": "Currency Exchange",
+					"date": date,
+					"from_currency": "SGD",
+					"to_currency": "INR",
+					"exchange_rate": rate,
+					"for_buying": 1,
+					"for_selling": 1,
+				}
+			).insert()
+
+		def rate_on_first_june(exchange_rate, **kwargs):
+			return get_exchange_rate(
+				"2026-06-01",
+				"_Test Bank USD - _TC",
+				"SGD",
+				"_Test Company",
+				exchange_rate=exchange_rate,
+				**kwargs,
+			)
+
+		self.assertEqual(rate_on_first_june("65", previous_posting_date="2026-11-12"), 60)
+		# a typed rate and a call without the previous date keep the rate
+		self.assertEqual(rate_on_first_june("64.5", previous_posting_date="2026-11-12"), 64.5)
+		self.assertEqual(rate_on_first_june("65"), 65)
+
 	def test_transaction_exchange_rate_on_journals(self):
 		jv = make_journal_entry("_Test Bank - _TC", "_Test Receivable USD - _TC", 100, save=False)
 		jv.accounts[0].update({"debit_in_account_currency": 8500, "exchange_rate": 1})
@@ -852,6 +905,26 @@ class TestJournalEntry(ERPNextTestSuite):
 		self.assertEqual(jv.reference_totals[invoice.name], 100.0)
 		self.assertEqual(jv.reference_types[invoice.name], "Sales Invoice")
 		self.assertEqual(jv.reference_accounts[invoice.name], "Debtors - _TC")
+
+	def test_get_outstanding_requires_read_on_referenced_invoice(self):
+		from erpnext.accounts.doctype.journal_entry.journal_entry import get_outstanding
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		invoice = create_sales_invoice(rate=500)
+		args = {"doctype": "Sales Invoice", "docname": invoice.name, "company": "_Test Company"}
+		self.assertEqual(get_outstanding(**args)["party"], invoice.customer)
+
+		# Sales User reads Account but not Sales Invoice
+		user = "test_je_outstanding_sales_user@example.com"
+		if not frappe.db.exists("User", user):
+			sales_user = frappe.new_doc("User")
+			sales_user.email = user
+			sales_user.first_name = "JE Outstanding"
+			sales_user.append("roles", {"role": "Sales User"})
+			sales_user.insert(ignore_permissions=True)
+
+		with self.set_user(user):
+			self.assertRaises(frappe.PermissionError, get_outstanding, **args)
 
 	def make_jv_against_purchase_invoice(self, invoice, amount=100):
 		jv = make_journal_entry("Creditors - _TC", "_Test Cash - _TC", amount, save=False)
@@ -1014,6 +1087,109 @@ class TestJournalEntry(ERPNextTestSuite):
 		self.assertEqual(party_rows[0].reference_type, "Sales Order")
 		self.assertEqual(party_rows[0].reference_name, sales_order.name)
 		self.assertEqual(party_rows[0].is_advance, "Yes")
+
+	def make_usd_exchange_rate(self, date, exchange_rate):
+		filters = {"date": date, "from_currency": "USD", "to_currency": "INR"}
+		frappe.db.delete("Currency Exchange", filters)
+		frappe.get_doc(
+			{
+				"doctype": "Currency Exchange",
+				"exchange_rate": exchange_rate,
+				"for_buying": 1,
+				"for_selling": 1,
+				**filters,
+			}
+		).insert()
+
+	def test_order_payment_journal_uses_payment_date_rate(self):
+		from erpnext.accounts.doctype.journal_entry.mapper import get_payment_entry_against_order
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		order_date = add_days(nowdate(), -30)
+		self.make_usd_exchange_rate(order_date, 80)
+		self.make_usd_exchange_rate(nowdate(), 83)
+		sales_order = make_sales_order(
+			customer="_Test Customer USD",
+			currency="USD",
+			conversion_rate=80,
+			qty=1,
+			rate=100,
+			transaction_date=order_date,
+		)
+		je = get_payment_entry_against_order(
+			"Sales Order", sales_order.name, journal_entry=True, bank_account="_Test Bank - _TC"
+		)
+
+		self.assertEqual(str(je.posting_date), nowdate())
+		party_row, bank_row = je.accounts
+		self.assertEqual((party_row.exchange_rate, party_row.credit), (83, 8300))
+		self.assertEqual(bank_row.debit, 8300)
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"allow_stale": 0, "stale_days": 1})
+	@ERPNextTestSuite.change_settings("Currency Exchange Settings", {"disabled": 1})
+	def test_order_payment_journal_uses_order_date_rate_if_payment_date_has_none(self):
+		from erpnext.accounts.doctype.journal_entry.mapper import get_payment_entry_against_order
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		for field in ("from_currency", "to_currency"):
+			frappe.db.delete("Currency Exchange", {field: "USD"})
+		order_date = add_days(nowdate(), -30)
+		self.make_usd_exchange_rate(order_date, 80)
+		sales_order = make_sales_order(
+			customer="_Test Customer USD",
+			currency="USD",
+			conversion_rate=80,
+			qty=1,
+			rate=100,
+			transaction_date=order_date,
+		)
+		je = get_payment_entry_against_order(
+			"Sales Order", sales_order.name, journal_entry=True, bank_account="_Test Bank - _TC"
+		)
+
+		party_row, bank_row = je.accounts
+		self.assertEqual((party_row.exchange_rate, party_row.credit, bank_row.debit), (80, 8000, 8000))
+
+	def test_invoice_payment_journal_uses_payment_date_rate_for_foreign_bank(self):
+		from erpnext.accounts.doctype.journal_entry.mapper import get_payment_entry_against_invoice
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		invoice_date = add_days(nowdate(), -30)
+		self.make_usd_exchange_rate(invoice_date, 80)
+		self.make_usd_exchange_rate(nowdate(), 83)
+		invoice = create_sales_invoice(
+			customer="_Test Customer USD",
+			debit_to="_Test Receivable USD - _TC",
+			currency="USD",
+			conversion_rate=80,
+			qty=1,
+			rate=100,
+			posting_date=invoice_date,
+		)
+		je = get_payment_entry_against_invoice(
+			"Sales Invoice", invoice.name, journal_entry=True, bank_account="_Test Bank USD - _TC"
+		)
+		party_row, bank_row, gain_row = je.accounts
+		self.assertEqual((party_row.exchange_rate, party_row.credit), (80, 8000))
+		self.assertEqual((bank_row.exchange_rate, bank_row.debit), (83, 8300))
+		self.assertEqual(
+			(gain_row.account, gain_row.credit),
+			(get_default_account("_Test Company", EXCHANGE_GAIN_LOSS), 300),
+		)
+
+		je.cheque_no, je.cheque_date = "_Test", nowdate()
+		je.submit()
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), 0)
+
+		# a company currency bank row still mirrors the invoice rate
+		invoice = frappe.copy_doc(invoice)
+		invoice.set_posting_time = 1
+		invoice.posting_date = invoice_date
+		invoice.submit()
+		je = get_payment_entry_against_invoice(
+			"Sales Invoice", invoice.name, journal_entry=True, bank_account="_Test Bank - _TC"
+		)
+		self.assertEqual([row.debit for row in je.accounts], [0, 8000])
 
 	def test_make_inter_company_journal_entry_builds_linked_draft(self):
 		"""Characterize the mapper: the counterpart JE carries the company and back-reference."""

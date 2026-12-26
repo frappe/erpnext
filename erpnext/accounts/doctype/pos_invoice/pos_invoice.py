@@ -2,6 +2,8 @@
 # For license information, please see license.txt
 
 
+from collections import defaultdict
+
 import frappe
 from frappe import _, bold
 from frappe.model.document import Document
@@ -11,14 +13,17 @@ from frappe.utils import cint, cstr, escape_html, flt, get_link_to_form, getdate
 from frappe.utils.nestedset import get_descendants_of
 
 from erpnext import _refuse
+from erpnext.accounts.default_accounts import CASH, get_default_account
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import validate_loyalty_points
 from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
+from erpnext.accounts.doctype.pricing_rule.utils import validate_coupon_code
 from erpnext.accounts.doctype.sales_invoice.sales_invoice import (
 	SalesInvoice,
 	get_mode_of_payment_info,
 	update_multi_mode_option,
 )
 from erpnext.accounts.doctype.sales_invoice.services.loyalty import LoyaltyService
+from erpnext.accounts.doctype.sales_invoice.services.pos import POSService
 from erpnext.accounts.doctype.sales_invoice.services.status import get_discounting_status
 from erpnext.accounts.party import get_due_date, get_party_account
 from erpnext.controllers.queries import item_query as _item_query
@@ -27,6 +32,8 @@ from erpnext.selling.doctype.product_bundle.product_bundle import get_active_pro
 from erpnext.stock.serial_batch_bundle import get_serial_batch_list_from_item
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.stock_ledger import is_negative_stock_allowed
+from erpnext.stock.utils import get_bin_qty_map
+from erpnext.utilities import payment_app_import_guard
 
 
 class ProductBundleStockValidationError(frappe.ValidationError):
@@ -67,6 +74,7 @@ class POSInvoice(SalesInvoice):
 		amount_eligible_for_commission: DF.Currency
 		apply_discount_on: DF.Literal["", "Grand Total", "Net Total"]
 		auto_repeat: DF.Link | None
+		base_change_adjustment: DF.Currency
 		base_change_amount: DF.Currency
 		base_discount_amount: DF.Currency
 		base_grand_total: DF.Currency
@@ -79,6 +87,8 @@ class POSInvoice(SalesInvoice):
 		base_total_taxes_and_charges: DF.Currency
 		base_write_off_amount: DF.Currency
 		cash_bank_account: DF.Link | None
+		change_adjustment: DF.Currency
+		change_adjustment_account: DF.Link | None
 		change_amount: DF.Currency
 		commission_rate: DF.Float
 		company: DF.Link
@@ -213,34 +223,36 @@ class POSInvoice(SalesInvoice):
 
 		# run on validate method of selling controller
 		super(SalesInvoice, self).validate()
+		self.validate_auto_set_posting_time()
 		self.validate_pos_opening_entry()
 		self.validate_is_pos_using_sales_invoice()
-		self.validate_auto_set_posting_time()
 		self.validate_mode_of_payment()
 		self.validate_uom_is_integer("stock_uom", "stock_qty")
 		self.validate_uom_is_integer("uom", "qty")
 		self.validate_debit_to_acc()
 		self.validate_write_off_account()
+		self.validate_loyalty_transaction()
+		POSService(self).update_paid_amount()
 		self.validate_change_amount()
+		self.validate_change_adjustment()
 		self.validate_change_account()
 		self.validate_item_cost_centers()
 		self.validate_warehouse()
+		self.validate_dropship_item()
 		self.validate_serialised_or_batched_item()
 		self.validate_stock_availablility()
 		self.validate_return_items_qty()
 		self.set_status()
 		self.validate_pos()
 		self.validate_payment_amount()
-		self.validate_loyalty_transaction()
 		self.validate_company_with_pos_company()
 		self.validate_full_payment()
 		self.update_packing_list()
-		if self.coupon_code:
-			from erpnext.accounts.doctype.pricing_rule.utils import validate_coupon_code
-
-			validate_coupon_code(self.coupon_code)
+		if self.coupon_code and self.counts_coupon_use():
+			validate_coupon_code(self.coupon_code, self.customer)
 
 	def before_submit(self):
+		POSService(self).validate_mandatory_pos_fields()
 		self.set_outstanding_amount()
 
 	def on_submit(self):
@@ -255,12 +267,16 @@ class POSInvoice(SalesInvoice):
 			LoyaltyService(self).apply_loyalty_points()
 		self.check_phone_payments()
 		self.set_status(update=True)
+		self.update_status_of_return_against()
 		self.make_bundle_for_sales_purchase_return()
 		for table_name in ["items", "packed_items"]:
 			self.make_bundle_using_old_serial_batch_fields(table_name)
+
+		self.make_packed_item_bundles()
+		for table_name in ["items", "packed_items"]:
 			self.submit_serial_batch_bundle(table_name)
 
-		if self.coupon_code:
+		if self.coupon_code and self.counts_coupon_use():
 			from erpnext.accounts.doctype.pricing_rule.utils import update_coupon_code_count
 
 			update_coupon_code_count(self.coupon_code, "used")
@@ -281,12 +297,16 @@ class POSInvoice(SalesInvoice):
 				pluck="parent",
 				limit=1,
 			)
-			frappe.throw(
-				_("You need to cancel POS Closing Entry {0} to be able to cancel this document.").format(
-					get_link_to_form("POS Closing Entry", pos_closing_entry[0])
-				),
-				title=_("Not Allowed"),
-			)
+			if pos_closing_entry:
+				msg = _(
+					"You need to cancel POS Closing Entry {0} to be able to cancel this document."
+				).format(get_link_to_form("POS Closing Entry", pos_closing_entry[0]))
+			else:
+				msg = _("You need to cancel Sales Invoice {0} to be able to cancel this document.").format(
+					get_link_to_form("Sales Invoice", self.consolidated_invoice)
+				)
+
+			frappe.throw(msg, title=_("Not Allowed"))
 
 	def on_cancel(self):
 		self.ignore_linked_doctypes = ["Payment Ledger Entry", "Serial and Batch Bundle"]
@@ -300,13 +320,18 @@ class POSInvoice(SalesInvoice):
 			LoyaltyService(against_psi_doc).make_loyalty_point_entry()
 
 		self.db_set("status", "Cancelled")
+		self.update_status_of_return_against()
 
-		if self.coupon_code:
+		if self.coupon_code and self.counts_coupon_use():
 			from erpnext.accounts.doctype.pricing_rule.utils import update_coupon_code_count
 
 			update_coupon_code_count(self.coupon_code, "cancelled")
 
 		self.delink_serial_and_batch_bundle()
+
+	def update_status_of_return_against(self):
+		if self.is_return and self.return_against:
+			frappe.get_doc("POS Invoice", self.return_against).set_status(update=True)
 
 	def clear_unallocated_mode_of_payments(self):
 		self.set("payments", self.get("payments", {"amount": ["not in", [0, None, ""]]}))
@@ -326,6 +351,7 @@ class POSInvoice(SalesInvoice):
 		map_doc(self, return_sales_invoice, table_map={"doctype": return_sales_invoice.doctype})
 		return_sales_invoice.is_created_using_pos = 1
 		return_sales_invoice.is_consolidated = 1
+		return_sales_invoice.flags.is_consolidated = True
 		return_sales_invoice.return_against = frappe.db.get_value(
 			"POS Invoice", self.return_against, "consolidated_invoice"
 		)
@@ -397,7 +423,7 @@ class POSInvoice(SalesInvoice):
 					)
 
 	def validate_stock_availablility(self):
-		if self.is_return:
+		if self.is_return or frappe.get_cached_doc("Stock Settings").allow_negative_stock:
 			return
 
 		if self.docstatus.is_draft() and not frappe.db.get_value(
@@ -405,69 +431,71 @@ class POSInvoice(SalesInvoice):
 		):
 			return
 
-		for d in self.get("items"):
-			if not d.serial_and_batch_bundle:
-				if get_active_product_bundle(d.item_code):
-					(
-						availability,
-						is_stock_item,
-						is_negative_stock_allowed,
-					) = get_product_bundle_stock_availability(d.item_code, d.warehouse, d.stock_qty)
+		rows = [d for d in self.get("items") if d.item_code and not d.serial_and_batch_bundle]
+		if not rows:
+			return
 
-				else:
-					availability, is_stock_item, is_negative_stock_allowed = get_stock_availability(
-						d.item_code, d.warehouse
+		bundle_items = get_active_bundle_items({d.item_code for d in rows})
+		required_qty = get_required_stock_qty(rows, bundle_items)
+		available_qty, reserved_stock_keys = get_available_stock_qty(required_qty)
+		items = get_stock_item_details({item_code for item_code, warehouse in required_qty})
+		keys_to_check = {
+			key
+			for key in required_qty
+			if is_stock_check_needed(items.get(key[0]), key in reserved_stock_keys)
+		}
+
+		for d in rows:
+			if d.item_code in bundle_items:
+				self.validate_bundle_stock(
+					d, bundle_items[d.item_code], required_qty, available_qty, keys_to_check
+				)
+			elif (d.item_code, d.warehouse) in keys_to_check:
+				self.validate_item_stock(d, required_qty, available_qty)
+
+	def validate_item_stock(self, row, required_qty, available_qty):
+		key = (row.item_code, row.warehouse)
+		item_code, warehouse = frappe.bold(row.item_code), frappe.bold(row.warehouse)
+		if available_qty[key] <= 0:
+			frappe.throw(
+				_("Row #{0}: Item {1} has no stock in warehouse {2}.").format(row.idx, item_code, warehouse),
+				title=_("Item Out of Stock"),
+			)
+		elif available_qty[key] < required_qty[key]:
+			frappe.throw(
+				_("Row #{0}: Item {1} in warehouse {2}: Available {3}, Needed {4}.").format(
+					row.idx,
+					item_code,
+					warehouse,
+					frappe.bold(flt(available_qty[key], 2)),
+					frappe.bold(flt(required_qty[key], 2)),
+				),
+				title=_("Insufficient Stock"),
+			)
+
+	def validate_bundle_stock(self, row, components, required_qty, available_qty, keys_to_check):
+		error_msgs = []
+		for component in components:
+			key = (component.item_code, row.warehouse)
+			if key in keys_to_check and available_qty[key] < required_qty[key]:
+				error_msgs.append(
+					_("<li>Packed Item {0}: Required {1}, Available {2}</li>").format(
+						frappe.bold(component.item_code),
+						frappe.bold(flt(required_qty[key], 2)),
+						frappe.bold(flt(available_qty[key], 2)),
 					)
+				)
 
-				if is_negative_stock_allowed:
-					continue
-
-				if isinstance(availability, list):
-					error_msgs = []
-					for item in availability:
-						if flt(item["available"]) < flt(item["required"]):
-							error_msgs.append(
-								_("<li>Packed Item {0}: Required {1}, Available {2}</li>").format(
-									frappe.bold(item["item_code"]),
-									frappe.bold(flt(item["required"], 2)),
-									frappe.bold(flt(item["available"], 2)),
-								)
-							)
-
-					if error_msgs:
-						frappe.throw(
-							_(
-								"<b>Row #{0}:</b> Bundle {1} in warehouse {2} has insufficient packed items:<br><div style='margin-top: 15px;'><ul style='line-height: 0.8;'>{3}</ul></div>"
-							).format(
-								d.idx,
-								frappe.bold(d.item_code),
-								frappe.bold(d.warehouse),
-								"<br>".join(error_msgs),
-							),
-							title=_("Insufficient Stock for Product Bundle Items"),
-							exc=ProductBundleStockValidationError,
-						)
-
-				else:
-					item_code, warehouse = frappe.bold(d.item_code), frappe.bold(d.warehouse)
-					if is_stock_item and flt(availability) <= 0:
-						frappe.throw(
-							_("Row #{0}: Item {1} has no stock in warehouse {2}.").format(
-								d.idx, item_code, warehouse
-							),
-							title=_("Item Out of Stock"),
-						)
-					elif is_stock_item and flt(availability) < flt(d.stock_qty):
-						frappe.throw(
-							_("Row #{0}: Item {1} in warehouse {2}: Available {3}, Needed {4}.").format(
-								d.idx,
-								item_code,
-								warehouse,
-								frappe.bold(flt(availability, 2)),
-								frappe.bold(flt(d.stock_qty, 2)),
-							),
-							title=_("Insufficient Stock"),
-						)
+		if error_msgs:
+			frappe.throw(
+				_(
+					"<b>Row #{0}:</b> Bundle {1} in warehouse {2} has insufficient packed items:<br><div style='margin-top: 15px;'><ul style='line-height: 0.8;'>{3}</ul></div>"
+				).format(
+					row.idx, frappe.bold(row.item_code), frappe.bold(row.warehouse), "<br>".join(error_msgs)
+				),
+				title=_("Insufficient Stock for Product Bundle Items"),
+				exc=ProductBundleStockValidationError,
+			)
 
 	def validate_is_pos_using_sales_invoice(self):
 		self.invoice_type_in_pos = frappe.db.get_single_value("POS Settings", "invoice_type")
@@ -501,6 +529,14 @@ class POSInvoice(SalesInvoice):
 		if not self.get("is_return"):
 			return
 
+		original_items = {}
+		for row in frappe.get_all(
+			"POS Invoice Item",
+			filters={"parent": self.return_against},
+			fields=["item_code", "serial_no", "batch_no", "serial_and_batch_bundle"],
+		):
+			original_items.setdefault(row.item_code, []).append(row)
+
 		for d in self.get("items"):
 			if d.get("qty") > 0:
 				frappe.throw(
@@ -509,18 +545,14 @@ class POSInvoice(SalesInvoice):
 					).format(d.idx, frappe.bold(d.item_code)),
 					title=_("Invalid Item"),
 				)
-			self.validate_return_serial_nos(d)
+			self.validate_return_serial_nos(d, original_items.get(d.item_code, []))
 
-	def validate_return_serial_nos(self, item):
+	def validate_return_serial_nos(self, item, original_items):
 		serial_ids = get_serial_batch_list_from_item(item)[0]
 		if not serial_ids:
 			return
 		original_serials = set()
-		for row in frappe.get_all(
-			"POS Invoice Item",
-			filters={"parent": self.return_against, "item_code": item.item_code},
-			fields=["item_code", "serial_no", "batch_no", "serial_and_batch_bundle"],
-		):
+		for row in original_items:
 			original_serials.update(get_serial_batch_list_from_item(row)[0])
 
 		invalid_serials = [name for name in serial_ids if name not in original_serials]
@@ -547,13 +579,29 @@ class POSInvoice(SalesInvoice):
 				)
 			)
 
+	def get_change_before_adjustment(self) -> float:
+		# a POS Invoice gives change out of the write-off as well
+		return flt(
+			super().get_change_before_adjustment() + flt(self.write_off_amount),
+			self.precision("change_amount"),
+		)
+
 	def validate_change_amount(self):
 		grand_total = flt(self.rounded_total) or flt(self.grand_total)
-		base_grand_total = flt(self.base_rounded_total) or flt(self.base_grand_total)
-		if not flt(self.change_amount) and grand_total < flt(self.paid_amount):
-			self.change_amount = flt(self.paid_amount - grand_total + flt(self.write_off_amount))
-			self.base_change_amount = (
-				flt(self.base_paid_amount) - base_grand_total + flt(self.base_write_off_amount)
+		self.change_amount = self.base_change_amount = 0
+		self.change_adjustment = flt(self.change_adjustment, self.precision("change_adjustment"))
+		self.base_change_adjustment = flt(
+			self.change_adjustment * flt(self.conversion_rate), self.precision("base_change_adjustment")
+		)
+		if grand_total < flt(
+			flt(self.paid_amount) + flt(self.write_off_amount), self.precision("grand_total")
+		):
+			self.change_amount = flt(
+				self.paid_amount - grand_total + flt(self.write_off_amount) - self.change_adjustment,
+				self.precision("change_amount"),
+			)
+			self.base_change_amount = flt(
+				self.change_amount * flt(self.conversion_rate), self.precision("base_change_amount")
 			)
 
 		if flt(self.change_amount) and not self.account_for_change_amount:
@@ -583,8 +631,12 @@ class POSInvoice(SalesInvoice):
 			)
 
 	def set_outstanding_amount(self):
-		total = flt(self.rounded_total) or flt(self.grand_total)
-		self.outstanding_amount = total - flt(self.paid_amount) if total > flt(self.paid_amount) else 0
+		precision = self.precision("outstanding_amount")
+		total = flt(
+			(flt(self.rounded_total) or flt(self.grand_total)) - flt(self.write_off_amount), precision
+		)
+		paid_amount = flt(self.paid_amount, precision)
+		self.outstanding_amount = flt(total - paid_amount, precision) if total > paid_amount else 0
 
 	def validate_loyalty_transaction(self):
 		if self.redeem_loyalty_points and (
@@ -701,6 +753,7 @@ class POSInvoice(SalesInvoice):
 				"company",
 				"select_print_heading",
 				"write_off_account",
+				"change_adjustment_account",
 				"taxes_and_charges",
 				"write_off_cost_center",
 				"apply_discount_on",
@@ -753,9 +806,7 @@ class POSInvoice(SalesInvoice):
 				TaxService(self).set_taxes()
 
 		if not self.account_for_change_amount:
-			self.account_for_change_amount = frappe.get_cached_value(
-				"Company", self.company, "default_cash_account"
-			)
+			self.account_for_change_amount = get_default_account(self.company, CASH)
 
 		return profile
 
@@ -800,7 +851,7 @@ class POSInvoice(SalesInvoice):
 			update_multi_mode_option(self, pos_profile)
 			self.paid_amount = 0
 
-	@frappe.whitelist()
+	@frappe.whitelist(methods=["POST"])
 	def create_payment_request(self):
 		for pay in self.payments:
 			if pay.type == "Phone":
@@ -810,30 +861,55 @@ class POSInvoice(SalesInvoice):
 				if not self.contact_mobile:
 					frappe.throw(_("Please enter the phone number first"))
 
-				pay_req = self.get_existing_payment_request(pay)
+				with payment_app_import_guard():
+					pay_req = self.get_existing_payment_request(pay)
+
 				if not pay_req:
 					pay_req = self.get_new_payment_request(pay)
 					pay_req.submit()
 				else:
+					pay_req.check_permission("email")
 					pay_req.request_phone_payment()
 
 				return pay_req
 
+	def validate_payments_to_collect(self, payments):
+		allowed_modes = frappe.get_all(
+			"POS Payment Method", filters={"parent": self.pos_profile}, pluck="mode_of_payment"
+		)
+		for payment in payments:
+			payment = frappe._dict(payment)
+			if flt(payment.amount) <= 0:
+				frappe.throw(_("Payment amount must be greater than 0."))
+
+			if payment.mode_of_payment not in allowed_modes:
+				frappe.throw(
+					_("Mode of Payment {0} is not allowed in POS Profile {1}.").format(
+						bold(payment.mode_of_payment), bold(self.pos_profile)
+					)
+				)
+
 	def get_new_payment_request(self, mop):
-		payment_gateway_account = frappe.db.get_value(
+		payment_gateway_details = frappe.db.get_value(
 			"Payment Gateway Account",
 			{
 				"payment_account": mop.account,
 			},
-			["name"],
+			["parent", "payment_account"],
+			as_dict=1,
 		)
+
+		if not payment_gateway_details:
+			frappe.throw(_("No Payment Gateway Account is configured for account {0}").format(mop.account))
 
 		args = {
 			"dt": "POS Invoice",
 			"dn": self.name,
-			"recipient_id": self.contact_mobile,
+			"recipient_id": self.contact_email,
+			"phone_number": self.contact_mobile,
 			"mode_of_payment": mop.mode_of_payment,
-			"payment_gateway_account": payment_gateway_account,
+			"payment_gateway": payment_gateway_details.parent,
+			"payment_account": payment_gateway_details.payment_account,
 			"payment_request_type": "Inward",
 			"party_type": "Customer",
 			"party": self.customer,
@@ -842,31 +918,30 @@ class POSInvoice(SalesInvoice):
 		return make_payment_request(**args)
 
 	def get_existing_payment_request(self, pay):
-		payment_gateway_account = frappe.db.get_value(
-			"Payment Gateway Account",
-			{
-				"payment_account": pay.account,
-			},
-			["name"],
-		)
-
 		filters = {
 			"reference_doctype": "POS Invoice",
 			"reference_name": self.name,
-			"payment_gateway_account": payment_gateway_account,
-			"email_to": self.contact_mobile,
+			"payment_account": pay.account,
 		}
-		pr = frappe.db.get_value("Payment Request", filters=filters)
+		# requests made before the phone number field was used carry the number in email_to
+		pr = frappe.db.get_value(
+			"Payment Request", filters={**filters, "phone_number": self.contact_mobile}
+		) or frappe.db.get_value("Payment Request", filters={**filters, "email_to": self.contact_mobile})
 		if pr:
 			return frappe.get_doc("Payment Request", pr)
 
-	@frappe.whitelist()
+	@frappe.whitelist(methods=["POST"])
 	def update_payments(self, payments: list):
 		if self.status == "Consolidated":
 			frappe.throw(_("Create Payment Entry for Consolidated POS Invoices."))
 
-		paid_amount = flt(self.paid_amount)
-		total = flt(self.rounded_total) or flt(self.grand_total)
+		self.validate_payments_to_collect(payments)
+
+		paid_amount = flt(self.paid_amount, self.precision("paid_amount"))
+		total = flt(
+			(flt(self.rounded_total) or flt(self.grand_total)) - flt(self.write_off_amount),
+			self.precision("grand_total"),
+		)
 
 		if paid_amount >= total:
 			frappe.throw(title=_("Invoice Paid"), msg=_("This invoice has already been paid."))
@@ -892,6 +967,7 @@ class POSInvoice(SalesInvoice):
 		change_amount = (
 			flt(flt(paid_amount - total), self.precision("change_amount")) if paid_amount > total else 0
 		)
+		base_change_amount = flt(change_amount * self.conversion_rate, self.precision("base_change_amount"))
 
 		pi = frappe.qb.DocType("POS Invoice")
 		query = (
@@ -900,6 +976,7 @@ class POSInvoice(SalesInvoice):
 			.set(pi.base_paid_amount, base_paid_amount)
 			.set(pi.outstanding_amount, outstanding_amount)
 			.set(pi.change_amount, change_amount)
+			.set(pi.base_change_amount, base_change_amount)
 			.where(pi.name == self.name)
 		)
 		query.run()
@@ -936,10 +1013,15 @@ def get_stock_availability(item_code: str | None, warehouse: str):
 
 	if frappe.db.get_value("Item", item_code, "is_stock_item"):
 		is_stock_item = True
-		bin_qty = get_bin_qty(item_code, warehouse)
+		bin_data = get_bin_data(item_code, warehouse)
+		bin_qty = flt(bin_data.actual_qty) - flt(bin_data.reserved_stock)
 		pos_sales_qty = get_pos_reserved_qty(item_code, warehouse)
 
-		return bin_qty - pos_sales_qty, is_stock_item, is_negative_stock_allowed(item_code=item_code)
+		return (
+			bin_qty - pos_sales_qty,
+			is_stock_item,
+			is_negative_stock_allowed_in_pos(item_code, bin_data.reserved_stock),
+		)
 	else:
 		is_stock_item = True
 		if get_active_product_bundle(item_code):
@@ -948,26 +1030,6 @@ def get_stock_availability(item_code: str | None, warehouse: str):
 			is_stock_item = False
 			# Is a service item or non_stock item
 			return 0, is_stock_item, False
-
-
-def get_product_bundle_stock_availability(item_code, warehouse, item_qty):
-	is_stock_item = True
-	bundle = frappe.get_doc("Product Bundle", get_active_product_bundle(item_code))
-	availabilities = []
-	for bundle_item in bundle.items:
-		if frappe.get_value("Item", bundle_item.item_code, "is_stock_item"):
-			bin_qty = get_bin_qty(bundle_item.item_code, warehouse)
-			reserved_qty = get_pos_reserved_qty(bundle_item.item_code, warehouse)
-			available = bin_qty - reserved_qty
-			availabilities.append(
-				{
-					"item_code": bundle_item.item_code,
-					"required": bundle_item.qty * item_qty,
-					"available": available,
-				}
-			)
-
-	return availabilities, is_stock_item, is_negative_stock_allowed(item_code=item_code)
 
 
 def get_bundle_availability(bundle_item_code, warehouse):
@@ -988,65 +1050,119 @@ def get_bundle_availability(bundle_item_code, warehouse):
 
 
 def get_bin_qty(item_code, warehouse):
-	actual_qty = frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty")
+	bin_data = get_bin_data(item_code, warehouse)
+	return flt(bin_data.actual_qty) - flt(bin_data.reserved_stock)
 
-	return actual_qty or 0
+
+def get_bin_data(item_code, warehouse):
+	return (
+		frappe.db.get_value(
+			"Bin",
+			{"item_code": item_code, "warehouse": warehouse},
+			["actual_qty", "reserved_stock"],
+			as_dict=True,
+		)
+		or frappe._dict()
+	)
+
+
+def is_negative_stock_allowed_in_pos(item_code, reserved_stock):
+	if frappe.get_cached_doc("Stock Settings").allow_negative_stock:
+		return True
+
+	return flt(reserved_stock) <= 0 and is_negative_stock_allowed(item_code=item_code)
 
 
 def get_pos_reserved_qty(item_code, warehouse):
-	"""
-	Calculate total quantity reserved for the given item and warehouse.
+	return get_pos_reserved_qty_map({item_code}, {warehouse}).get((item_code, warehouse), 0.0)
 
-	Includes:
-	- Direct sales of the item in submitted POS Invoices
-	- Sales of the item as a component of a Product Bundle
 
-	Excludes consolidated invoices (already merged into Sales Invoices via
-	POS Closing Entry). Used to reflect near real-time availability in the
-	POS UI and to prevent overselling while multiple sessions may be active.
-	"""
-	pinv_item_reserved_qty = get_pos_reserved_qty_from_table("POS Invoice Item", item_code, warehouse)
-	packed_item_reserved_qty = get_pos_reserved_qty_from_table("Packed Item", item_code, warehouse)
-
-	reserved_qty = pinv_item_reserved_qty + packed_item_reserved_qty
+def get_pos_reserved_qty_map(item_codes, warehouses):
+	reserved_qty = defaultdict(float)
+	for child_table, qty_column in (("POS Invoice Item", "stock_qty"), ("Packed Item", "qty")):
+		for row in get_pos_reserved_qty_from_table(child_table, qty_column, item_codes, warehouses):
+			reserved_qty[(row.item_code, row.warehouse)] += flt(row.qty)
 
 	return reserved_qty
 
 
-def get_pos_reserved_qty_from_table(child_table, item_code, warehouse):
-	"""
-	Get the total reserved quantity for a given item in POS Invoices
-	from a specific child table.
-
-	Args:
-	  child_table (str): Name of the child table to query
-	                (e.g., "POS Invoice Item", "Packed Item").
-	  item_code (str): The Item Code to filter by.
-	  warehouse (str): The Warehouse to filter by.
-
-	Returns:
-	  float: The total reserved quantity for the item in the given
-	                warehouse from submitted, unconsolidated POS Invoices.
-	"""
+def get_pos_reserved_qty_from_table(child_table, qty_column, item_codes, warehouses):
 	p_inv = frappe.qb.DocType("POS Invoice")
 	p_item = frappe.qb.DocType(child_table)
 
-	qty_column = "qty" if child_table == "Packed Item" else "stock_qty"
-
-	reserved_qty = (
+	return (
 		frappe.qb.from_(p_inv)
 		.from_(p_item)
-		.select(Sum(p_item[qty_column]).as_("stock_qty"))
+		.select(p_item.item_code, p_item.warehouse, Sum(p_item[qty_column]).as_("qty"))
 		.where(
 			(p_inv.name == p_item.parent)
 			& (IfNull(p_inv.consolidated_invoice, "") == "")
 			& (p_item.docstatus == 1)
-			& (p_item.item_code == item_code)
-			& (p_item.warehouse == warehouse)
+			& (p_item.item_code.isin(list(item_codes)))
+			& (p_item.warehouse.isin(list(warehouses)))
+		)
+		.groupby(p_item.item_code, p_item.warehouse)
+	).run(as_dict=True)
+
+
+def get_active_bundle_items(item_codes):
+	bundle = frappe.qb.DocType("Product Bundle")
+	bundle_item = frappe.qb.DocType("Product Bundle Item")
+	rows = (
+		frappe.qb.from_(bundle)
+		.join(bundle_item)
+		.on(bundle_item.parent == bundle.name)
+		.select(bundle.new_item_code, bundle_item.item_code, bundle_item.qty)
+		.where(
+			bundle.new_item_code.isin(list(item_codes))
+			& (bundle.is_active == 1)
+			& (bundle.docstatus == 1)
+			& (bundle.disabled == 0)
 		)
 	).run(as_dict=True)
 
-	return flt(reserved_qty[0].stock_qty) if reserved_qty else 0
+	bundle_items = defaultdict(list)
+	for row in rows:
+		bundle_items[row.new_item_code].append(row)
+
+	return bundle_items
+
+
+def get_required_stock_qty(rows, bundle_items):
+	required_qty = defaultdict(float)
+	for row in rows:
+		for component in bundle_items.get(row.item_code) or [frappe._dict(item_code=row.item_code, qty=1)]:
+			required_qty[(component.item_code, row.warehouse)] += flt(component.qty) * flt(row.stock_qty)
+
+	return required_qty
+
+
+def get_available_stock_qty(required_qty):
+	keys = [frappe._dict(item_code=item_code, warehouse=warehouse) for item_code, warehouse in required_qty]
+	bin_qty = get_bin_qty_map(keys)
+	reserved_qty = get_pos_reserved_qty_map({d.item_code for d in keys}, {d.warehouse for d in keys})
+
+	available_qty, reserved_stock_keys = {}, set()
+	for key in required_qty:
+		bin_data = bin_qty.get(key) or frappe._dict()
+		available_qty[key] = flt(bin_data.actual_qty) - flt(bin_data.reserved_stock) - reserved_qty[key]
+		if flt(bin_data.reserved_stock) > 0:
+			reserved_stock_keys.add(key)
+
+	return available_qty, reserved_stock_keys
+
+
+def get_stock_item_details(item_codes):
+	items = frappe.get_all(
+		"Item",
+		filters={"name": ["in", list(item_codes)]},
+		fields=["name", "is_stock_item", "allow_negative_stock"],
+	)
+	return {item.name: item for item in items}
+
+
+def is_stock_check_needed(item, has_reserved_stock):
+	return bool(item and item.is_stock_item and (has_reserved_stock or not item.allow_negative_stock))
 
 
 @frappe.whitelist()
@@ -1070,12 +1186,19 @@ def make_merge_log(invoices: str | list):
 		if not inv["name"] or not frappe.has_permission("POS Invoice", "read", doc=inv["name"]):
 			_refuse()
 
+	invoice_data = {
+		d.name: d
+		for d in frappe.get_all(
+			"POS Invoice",
+			filters={"name": ["in", [inv["name"] for inv in invoices]]},
+			fields=["name", "customer", "posting_date", "grand_total"],
+		)
+	}
+
 	merge_log = frappe.new_doc("POS Invoice Merge Log")
 	merge_log.posting_date = getdate(nowdate())
 	for inv in invoices:
-		inv_data = frappe.db.get_values(
-			"POS Invoice", inv.get("name"), ["customer", "posting_date", "grand_total"], as_dict=1
-		)[0]
+		inv_data = invoice_data[inv.get("name")]
 		merge_log.customer = inv_data.customer
 		merge_log.append(
 			"pos_invoices",
@@ -1120,17 +1243,27 @@ def item_query(
 	filters: dict,
 	as_dict: bool = False,
 ):
-	if pos_profile := filters.get("pos_profile")[1]:
-		pos_profile = frappe.get_cached_doc("POS Profile", pos_profile)
+	if pos_profile := get_permitted_pos_profile(filters.pop("pos_profile", None)):
 		if item_groups := get_item_group(pos_profile):
 			filters["item_group"] = ["in", tuple(item_groups)]
 
-		del filters["pos_profile"]
-
-	else:
-		filters.pop("pos_profile", None)
-
 	return _item_query(doctype, txt, searchfield, start, page_len, filters, as_dict)
+
+
+def get_permitted_pos_profile(condition):
+	if not condition or not condition[1]:
+		return
+
+	pos_profile = condition[1]
+	# doctype check first, so an unentitled caller can't tell missing names from existing ones
+	if not (
+		isinstance(pos_profile, str)
+		and frappe.has_permission("POS Profile", "select")
+		and frappe.has_permission("POS Profile", "select", doc=pos_profile)
+	):
+		_refuse()
+
+	return frappe.get_cached_doc("POS Profile", pos_profile)
 
 
 def get_item_group(pos_profile):
@@ -1145,7 +1278,7 @@ def get_item_group(pos_profile):
 
 
 def create_payments_on_invoice(doc, idx, payment_details):
-	from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+	from erpnext.accounts.doctype.sales_invoice.services.pos import get_bank_cash_account
 
 	payment = frappe.new_doc("Sales Invoice Payment")
 	payment.idx = idx

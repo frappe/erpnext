@@ -7,9 +7,10 @@ import copy
 import frappe
 from frappe import _
 from frappe.query_builder.functions import IfNull, Sum
-from frappe.utils import date_diff, flt, getdate
+from frappe.utils import flt, getdate
 
 import erpnext
+from erpnext.accounts.report.utils import validate_date_range
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 	get_invoiced_qty_against_po_items,
 )
@@ -39,6 +40,15 @@ def execute(filters=None):
 	return columns, data, None, chart_data
 
 
+def formatter(value, column, data, default_formatter):
+	value = default_formatter(value, column, data)
+	format_fields = ["received_qty", "billed_amount"]
+
+	if column.fieldname in format_fields and data[column.fieldname] > 0:
+		value = f"<span style='color:green'>{value}</span>"
+	return value
+
+
 def validate_filters(filters):
 	if not filters.get("company"):
 		frappe.throw(_("{0} is mandatory").format(_("Company")))
@@ -47,8 +57,8 @@ def validate_filters(filters):
 
 	if not from_date and to_date:
 		frappe.throw(_("From and To Dates are required."))
-	elif date_diff(to_date, from_date) < 0:
-		frappe.throw(_("To Date cannot be before From Date."))
+
+	validate_date_range({"from_date": getdate(from_date), "to_date": getdate(to_date)})
 
 	if filters.get("group_by_po") and filters.get("group_by_item"):
 		frappe.throw(_("Group the report by Purchase Order or by Item, not both."))
@@ -82,6 +92,7 @@ def get_data(filters):
 			po.set_warehouse.as_("warehouse"),
 			po.company,
 			po_item.name,
+			po_item.closed,
 		)
 		.where((po_item.parent == po.name) & (po.status.notin(("Stopped", "On Hold"))) & (po.docstatus == 1))
 		.where(po.company == filters.get("company"))
@@ -169,7 +180,7 @@ def prepare_data(data, filters):
 
 	for row in data:
 		row["qty_to_bill"] = flt(row["qty"]) - flt(row["billed_qty"])
-		if row["status"] == "Closed":
+		if row["status"] == "Closed" or row["closed"]:
 			row.update(pending_qty=0, qty_to_bill=0, pending_amount=0)
 
 		completed += row["billed_amount"]

@@ -1,16 +1,27 @@
 # Copyright (c) 2021, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+import copy
 import unittest
 from contextlib import contextmanager
 from typing import Any, NewType
+from unittest.mock import patch
 
 import frappe
+import requests
 from frappe import _
 from frappe.core.doctype.report.report import get_report_module_dotted_path
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.tests.utils import load_test_records_for
 from frappe.utils import now_datetime, today
+
+from erpnext.accounts.default_accounts import (
+	ACCUMULATED_DEPRECIATION,
+	ASSET_DISPOSAL,
+	DEPRECIATION_EXPENSE,
+	UNREALIZED_PROFIT_LOSS,
+	set_default_account,
+)
 
 ReportFilters = dict[str, Any]
 ReportName = NewType("ReportName", str)
@@ -172,6 +183,7 @@ class BootStrapTestData:
 		self.make_asset_maintenance_team()
 		self.make_asset_category()
 		self.update_stock_settings()
+		self.update_manufacturing_settings()
 		self.make_item()
 		self.make_putaway_rule_masters()
 		self.make_product_bundle()
@@ -249,9 +261,11 @@ class BootStrapTestData:
 		stock_settings.auto_indent = 1
 		stock_settings.auto_insert_price_list_rate_if_missing = 1
 		stock_settings.update_price_list_based_on = "Rate"
-		stock_settings.set_qty_in_transactions_based_on_serial_no_input = 1
 		stock_settings.enable_serial_and_batch_no_for_item = 1
 		stock_settings.save()
+
+	def update_manufacturing_settings(self):
+		frappe.db.set_single_value("Manufacturing Settings", "enable_operations_and_job_cards", 1)
 
 	def make_stock_ledger_fixtures(self):
 		self.make_unrealized_profit_loss_account()
@@ -314,9 +328,7 @@ class BootStrapTestData:
 			"company": company,
 		}
 		self.make_records(["account_name", "company"], [account])
-		frappe.db.set_value(
-			"Company", company, "unrealized_profit_loss_account", "Unrealized Profit and Loss - TCP1"
-		)
+		set_default_account(company, UNREALIZED_PROFIT_LOSS, "Unrealized Profit and Loss - TCP1")
 
 	def make_records(self, key, records):
 		doctype = records[0].get("doctype")
@@ -400,7 +412,7 @@ class BootStrapTestData:
 				"selling": 0,
 			},
 		]
-		self.make_records(["price_list_name", "enabled", "selling", "buying", "currency"], records)
+		self.make_records(["price_list_name"], records)
 
 	def make_monthly_distribution(self):
 		records = [
@@ -2175,16 +2187,11 @@ class BootStrapTestData:
 					)
 
 	def make_company_depreciation_settings(self):
-		frappe.db.set_value(
-			"Company",
-			"_Test Company",
-			{
-				"accumulated_depreciation_account": "_Test Accumulated Depreciations - _TC",
-				"depreciation_expense_account": "_Test Depreciations - _TC",
-				"disposal_account": "_Test Gain/Loss on Asset Disposal - _TC",
-				"depreciation_cost_center": "Main - _TC",
-			},
-		)
+		company = "_Test Company"
+		set_default_account(company, ACCUMULATED_DEPRECIATION, "_Test Accumulated Depreciations - _TC")
+		set_default_account(company, DEPRECIATION_EXPENSE, "_Test Depreciations - _TC")
+		set_default_account(company, ASSET_DISPOSAL, "_Test Gain/Loss on Asset Disposal - _TC")
+		frappe.db.set_value("Company", company, "depreciation_cost_center", "Main - _TC")
 
 	def make_customer(self):
 		records = [
@@ -3363,6 +3370,10 @@ class BootStrapTestData:
 BootStrapTestData()
 
 
+def refuse_network_call(request, **kwargs):
+	raise requests.ConnectionError(f"Tests must not make network calls: {request.url}")
+
+
 class ERPNextTestSuite(unittest.TestCase):
 	@classmethod
 	def registerAs(cls, _as):
@@ -3375,10 +3386,15 @@ class ERPNextTestSuite(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
 		cls.globalTestRecords = {}
+		cls.enterClassContext(patch("requests.adapters.HTTPAdapter.send", side_effect=refuse_network_call))
+		# flags set in one class must not leak into the next
+		cls.addClassCleanup(setattr, frappe.local, "flags", copy.deepcopy(frappe.local.flags))
 
 	def tearDown(self):
 		frappe.db.rollback()
 		frappe.local.request_cache.clear()
+		# values cached from rolled-back rows, e.g. a party's GL currency
+		frappe.local.cache.clear()
 		if hasattr(frappe.local, "future_sle"):
 			frappe.local.future_sle.clear()
 
@@ -3391,9 +3407,11 @@ class ERPNextTestSuite(unittest.TestCase):
 	def set_user(self, user: str):
 		try:
 			old_user = frappe.session.user
+			# nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser -- test helper restores the user
 			frappe.set_user(user)
 			yield
 		finally:
+			# nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser -- test helper restores the user
 			frappe.set_user(old_user)
 
 
@@ -3401,8 +3419,6 @@ class ERPNextTestSuite(unittest.TestCase):
 @contextmanager
 def change_settings(doctype, settings_dict=None, /, **settings) -> None:
 	"""Temporarily: change settings in a settings doctype."""
-	import copy
-
 	if settings_dict is None:
 		settings_dict = settings
 
@@ -3421,6 +3437,11 @@ def change_settings(doctype, settings_dict=None, /, **settings) -> None:
 	for key, value in previous_settings.items():
 		setattr(settings, key, value)
 	settings.save(ignore_permissions=True)
+
+
+def get_query_texts(sql_mock) -> list[str]:
+	"""Queries a patched `frappe.db.sql` ran, in MariaDB quotes and single spaces, to match them on any database."""
+	return [" ".join(str(call.args[0]).replace('"', "`").split()) for call in sql_mock.call_args_list]
 
 
 def make_email_template(subject: str, response: str) -> str:

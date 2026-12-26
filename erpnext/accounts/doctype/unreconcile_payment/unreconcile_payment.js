@@ -23,6 +23,7 @@ frappe.ui.form.on("Unreconcile Payment", {
 	get_allocations: function (frm) {
 		frm.clear_table("allocations");
 		frappe.call({
+			type: "QUERY",
 			method: "get_allocations_from_payment",
 			doc: frm.doc,
 			callback: function (r) {

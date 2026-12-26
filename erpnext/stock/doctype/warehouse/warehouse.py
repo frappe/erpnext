@@ -75,6 +75,7 @@ class Warehouse(NestedSet):
 		self.validate_inventory_account()
 		self.validate_group_conversion()
 		self.validate_company_change()
+		self.validate_customer_change()
 		self.validate_parent_warehouse()
 		self.validate_disable_with_stock()
 		self.validate_default_in_transit_warehouse()
@@ -138,6 +139,17 @@ class Warehouse(NestedSet):
 		if self.check_if_child_exists():
 			throw(
 				_("Company cannot be changed for Warehouse {0} as it has child warehouses").format(
+					frappe.bold(self.name)
+				)
+			)
+
+	def validate_customer_change(self):
+		if self.is_new() or not self.has_value_changed("customer"):
+			return
+
+		if self.get_doc_before_save().customer and self.check_if_sle_exists(non_cancelled_only=True):
+			throw(
+				_("Customer cannot be changed for Warehouse {0} as it has stock transactions").format(
 					frappe.bold(self.name)
 				)
 			)
@@ -380,6 +392,12 @@ def apply_warehouse_filter(query, sle, filters):
 
 	warehouse_table = frappe.qb.DocType("Warehouse")
 
+	if isinstance(warehouses, str) and warehouses.startswith("["):
+		warehouses = frappe.parse_json(warehouses)
+
+	if not warehouses:
+		return query
+
 	if isinstance(warehouses, str):
 		warehouses = [warehouses]
 
@@ -392,11 +410,17 @@ def apply_warehouse_filter(query, sle, filters):
 		as_list=True,
 	)
 
+	if len(warehouse_range) != len(set(warehouses)):
+		frappe.throw(_("Invalid warehouse filter"))
+
 	child_query = frappe.qb.from_(warehouse_table).select(warehouse_table.name)
 
 	range_conditions = [
 		(warehouse_table.lft >= lft) & (warehouse_table.rgt <= rgt) for lft, rgt in warehouse_range
 	]
+
+	if not range_conditions:
+		frappe.throw(_("Invalid warehouse filter"))
 
 	combined_condition = range_conditions[0]
 	for condition in range_conditions[1:]:

@@ -46,7 +46,7 @@ frappe.ui.form.on("Repost Accounting Ledger", {
 				if (r && r.message) {
 					let content = r.message;
 					let opts = {
-						title: "Preview",
+						title: __("Preview"),
 						subtitle: "preview",
 						content: content,
 						print_settings: { orientation: "landscape" },

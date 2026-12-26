@@ -43,9 +43,9 @@ frappe.ui.form.on("Payment Order", {
 			frm.trigger("remove_button");
 		}
 
-		// payment Entry
-		if (frm.doc.docstatus === 1 && frm.doc.payment_order_type === "Payment Request") {
-			frm.add_custom_button(__("Create Journal Entries"), function () {
+		const is_unpaid = ["Pending", "Partially Paid"].includes(frm.doc.status);
+		if (frm.doc.docstatus === 1 && frm.doc.payment_order_type === "Payment Request" && is_unpaid) {
+			frm.add_custom_button(__("Create Payment Entries"), function () {
 				frm.trigger("make_payment_records");
 			});
 		}
@@ -59,16 +59,12 @@ frappe.ui.form.on("Payment Order", {
 	},
 
 	remove_button: function (frm) {
-		// remove custom button of order type that is not imported
-
-		let label = ["Payment Request", "Payment Entry"];
-
 		if (frm.doc.references.length > 0 && frm.doc.payment_order_type) {
-			label = label.reduce((x) => {
-				x != frm.doc.payment_order_type;
-				return x;
-			});
-			frm.remove_custom_button(label, "Get from");
+			for (const label of ["Payment Request", "Payment Entry"]) {
+				if (label !== frm.doc.payment_order_type) {
+					frm.remove_custom_button(__(label), __("Get Payments from"));
+				}
+			}
 		}
 	},
 
@@ -81,11 +77,10 @@ frappe.ui.form.on("Payment Order", {
 			date_field: "posting_date",
 			setters: {
 				party_type: "Supplier",
-				party: frm.doc.supplier || "",
+				party: "",
 			},
 			get_query_filters: {
 				company: frm.doc.company,
-				bank: frm.doc.bank,
 				docstatus: 1,
 				payment_type: ["!=", "Receive"],
 				bank_account: frm.doc.company_bank_account,
@@ -103,13 +98,13 @@ frappe.ui.form.on("Payment Order", {
 			target: frm,
 			setters: {
 				party_type: "Supplier",
-				party: frm.doc.supplier || "",
+				party: "",
 			},
 			get_query_filters: {
 				company: frm.doc.company,
-				bank: frm.doc.bank,
 				docstatus: 1,
-				status: ["=", "Initiated"],
+				payment_request_type: "Outward",
+				status: ["in", ["Initiated", "Partially Paid"]],
 			},
 		});
 	},
@@ -158,7 +153,8 @@ frappe.ui.form.on("Payment Order", {
 				freeze: true,
 				callback: function (r) {
 					dialog.hide();
-					frm.refresh();
+					// the rows got their payment on the server
+					frm.reload_doc();
 				},
 			});
 		});

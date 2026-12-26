@@ -10,7 +10,7 @@
 {% macro product_image(website_image, css_class="product-image", alt="", no_border=False) %}
 	<div class="{{ 'border' if not no_border else ''}} text-center rounded {{ css_class }}" style="overflow: hidden;">
 		{% if website_image %}
-			<img itemprop="image" class="website-image h-100 w-100" alt="{{ alt | e }}" src="{{ frappe.utils.quoted(website_image) | abs_url }}">
+			<img itemprop="image" class="website-image h-100 w-full" alt="{{ alt | e }}" src="{{ frappe.utils.quoted(website_image) | abs_url }}">
 		{% else %}
 			<div class="card-img-top no-image-item">
 				{{ frappe.utils.get_abbr(alt) or "NA" }}
@@ -35,9 +35,9 @@
 
 {%- macro item_card(item, is_featured=False, is_full_width=False, align="Left") -%}
 {%- set align_items_class = resolve_class({
-	'align-items-end': align == 'Right',
-	'align-items-center': align == 'Center',
-	'align-items-start': align == 'Left',
+	'items-end': align == 'Right',
+	'items-center': align == 'Center',
+	'items-start': align == 'Left',
 }) -%}
 {%- set col_size = 3 if is_full_width else 4 -%}
 {%- set title = item.web_item_name or item.item_name or item.item_code -%}
@@ -160,7 +160,7 @@
 	{% if (item.available and settings.show_stock_availability) or (not settings.show_stock_availability) %}
 		<!-- Show move to cart button if in stock or if showing stock availability is disabled -->
 		<button data-item-code="{{ item.item_code}}"
-			class="btn btn-primary btn-add-to-cart-list btn-add-to-cart mt-2 w-100">
+			class="btn btn-primary btn-add-to-cart-list btn-add-to-cart mt-2 w-full">
 			<span class="mr-2">
 				<svg class="icon icon-md">
 					<use href="#icon-shopping-cart"></use>
@@ -177,7 +177,7 @@
 {%- endmacro -%}
 
 {%- macro ratings_with_title(avg_rating, title, size, rating_header_class, for_summary=False) -%}
-<div class="{{ 'd-flex' if not for_summary else '' }}">
+<div class="{{ 'flex' if not for_summary else '' }}">
 	<p class="mr-4 {{ rating_header_class }}">
 		<span>{{ title }}</span>
 	</p>
@@ -328,7 +328,7 @@
 {%- endmacro -%}
 
 {%- macro recommended_item_row(item)-%}
-<div class="recommended-item mb-6 d-flex">
+<div class="recommended-item mb-6 flex">
 	<div class="r-item-image">
 		{% if item.website_item_thumbnail %}
 			{{ product_image(item.website_item_thumbnail, css_class="r-product-image", alt="item.website_item_name", no_border=True) }}

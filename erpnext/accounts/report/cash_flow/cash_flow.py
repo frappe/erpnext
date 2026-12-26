@@ -10,8 +10,9 @@ from pypika.terms import Bracket, LiteralValue
 
 import erpnext
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
+	BLANK_ACCOUNTING_DIMENSION,
 	get_accounting_dimensions,
-	get_dimension_with_children,
+	get_dimension_filter_condition,
 )
 from erpnext.accounts.doctype.financial_report_template.financial_report_engine import (
 	FinancialReportEngine,
@@ -21,7 +22,6 @@ from erpnext.accounts.report.financial_statements import (
 	build_period_list,
 	get_appropriate_currency,
 	get_columns,
-	get_cost_centers_with_children,
 	get_data,
 	get_filtered_list_for_consolidated_report,
 	get_period_keys_for_total,
@@ -39,7 +39,8 @@ def execute(filters=None):
 	if filters and filters.report_template:
 		return FinancialReportEngine().execute(filters)
 
-	period_list = build_period_list(filters)
+	accumulated = bool(filters.accumulated_values)
+	period_list = build_period_list(filters, split_on_fiscal_year=accumulated, accumulated_values=accumulated)
 
 	if not period_list:
 		return
@@ -324,27 +325,28 @@ def apply_gl_filters(query, gl, company, filters):
 
 	# cost center (with children)
 	if filters.get("cost_center"):
-		cost_centers = get_cost_centers_with_children(filters.cost_center)
-		query = query.where(gl.cost_center.isin(cost_centers))
+		query = query.where(
+			get_dimension_filter_condition(gl.cost_center, filters.cost_center, "Cost Center")
+		)
 
 	# project
 	if filters.get("project"):
-		projects = filters.project
-		if not isinstance(projects, list):
-			projects = frappe.parse_json(projects)
-		query = query.where(gl.project.isin(projects))
+		query = query.where(get_dimension_filter_condition(gl.project, filters.project, "Project"))
 
 	# per-period group-by-dimension filter (always a single exact value)
 	if filters.get("dimension_field") and filters.get("dimension_value"):
-		query = query.where(gl[filters.dimension_field] == filters.dimension_value)
+		query = query.where(
+			get_dimension_filter_condition(gl[filters.dimension_field], [filters.dimension_value])
+		)
 
 	# accounting dimension filters selected in the filter bar
 	for dimension in get_accounting_dimensions(as_list=False):
 		if filters.get(dimension.fieldname):
-			values = filters[dimension.fieldname]
-			if frappe.get_cached_value("DocType", dimension.document_type, "is_tree"):
-				values = get_dimension_with_children(dimension.document_type, values)
-			query = query.where(gl[dimension.fieldname].isin(values))
+			query = query.where(
+				get_dimension_filter_condition(
+					gl[dimension.fieldname], filters[dimension.fieldname], dimension.document_type
+				)
+			)
 
 	# apply permission filters
 	from frappe.desk.reportview import build_match_conditions
@@ -361,7 +363,8 @@ def get_start_date(period, accumulated_values, company):
 
 	start_date = period["year_start_date"]
 	if accumulated_values:
-		start_date = get_fiscal_year(period.to_date, company=company)[1]
+		# a date range can start after its fiscal year, and profit is only counted from the range start
+		start_date = max(start_date, get_fiscal_year(period.to_date, company=company)[1])
 
 	return start_date
 
@@ -385,6 +388,7 @@ def add_total_row_account(
 		f"{name_key}_name": label_str,
 		name_key: label_str,
 		"currency": currency,
+		"is_total_row": 1,
 	}
 
 	# from consolidated financial statement
@@ -419,11 +423,13 @@ def show_opening_and_closing_balance(out, period_list, currency, net_change_in_c
 		"section_name": "Opening",
 		"section": "Opening",
 		"currency": currency,
+		"is_total_row": 1,
 	}
 	closing_balance = {
 		"section_name": "Closing (Opening + Total)",
 		"section": "Closing (Opening + Total)",
 		"currency": currency,
+		"is_total_row": 1,
 	}
 
 	# clear the dimension left by the rows above, else only that one is fetched
@@ -435,21 +441,27 @@ def show_opening_and_closing_balance(out, period_list, currency, net_change_in_c
 		filters,
 		group_by=period_list[0].get("dimension_field"),
 	)
-	running_total = {}
+
+	# per dimension
+	opening, closing, movement_start_date = {}, {}, {}
 
 	for period in period_list:
 		key = period["key"]
 		dimension = period.get("dimension_value")
+		closing.setdefault(dimension, openings.get(dimension, 0.0))
 
-		if dimension not in running_total:
-			running_total[dimension] = openings.get(dimension, 0.0)
+		# accumulated values already include the earlier periods of their fiscal year
+		start_date = get_start_date(period, filters.accumulated_values, filters.company)
+		if start_date != movement_start_date.get(dimension):
+			opening[dimension] = closing[dimension]
+			movement_start_date[dimension] = start_date
 
-		opening_balance[key] = running_total[dimension]
-		running_total[dimension] += net_change_in_cash.get(key, 0.0)
-		closing_balance[key] = running_total[dimension]
+		opening_balance[key] = opening[dimension]
+		closing[dimension] = opening[dimension] + net_change_in_cash.get(key, 0.0)
+		closing_balance[key] = closing[dimension]
 
-	opening_balance["total"] = sum(openings.get(dimension, 0.0) for dimension in running_total)
-	closing_balance["total"] = sum(running_total.values())
+	opening_balance["total"] = sum(openings.get(dimension, 0.0) for dimension in closing)
+	closing_balance["total"] = sum(closing.values())
 
 	out.extend([opening_balance, net_change_in_cash, closing_balance, {}])
 
@@ -485,7 +497,14 @@ def get_opening_balance(company, period_list, filters, group_by=None):
 		return {None: flt(query.run()[0][0])}
 
 	query = query.select(gl[group_by]).groupby(gl[group_by])
-	return {dimension: flt(amount) for amount, dimension in query.run()}
+
+	openings = {}
+	for amount, dimension in query.run():
+		# None and "" both go to the "Not Set" column
+		dimension = dimension or BLANK_ACCOUNTING_DIMENSION
+		openings[dimension] = openings.get(dimension, 0.0) + flt(amount)
+
+	return openings
 
 
 def get_report_summary(summary_data, currency):

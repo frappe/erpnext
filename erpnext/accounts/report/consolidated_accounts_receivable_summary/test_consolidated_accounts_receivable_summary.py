@@ -8,6 +8,9 @@ from frappe.utils import today
 from erpnext.accounts.report.accounts_receivable_summary.accounts_receivable_summary import (
 	execute as execute_summary,
 )
+from erpnext.accounts.report.consolidated_accounts_payable_summary.consolidated_accounts_payable_summary import (
+	execute as execute_payable,
+)
 from erpnext.accounts.report.consolidated_accounts_receivable.test_consolidated_accounts_receivable import (
 	ConsolidatedReportMixin,
 )
@@ -26,6 +29,16 @@ class TestConsolidatedAccountsReceivableSummary(ERPNextTestSuite, ConsolidatedRe
 		self.create_customer("_Test Consolidation Customer")
 		# the mixin would otherwise pass company=None, which Item Default rejects
 		self.create_item("_Test Consolidation Item", company=self.company_a)
+
+	def test_party_type_must_be_of_the_report_account_type(self):
+		# the Desk offers only the party types of the report's account type
+		for party_type in ("Item", "Supplier"):
+			with self.subTest(party_type=party_type):
+				self.assertRaises(
+					frappe.ValidationError, execute, self.filters(party_type=party_type, party=[])
+				)
+
+		self.assertRaises(frappe.ValidationError, execute_payable, self.filters(party=[]))
 
 	def test_party_gets_a_row_per_company_plus_a_total(self):
 		self.create_invoice(self.company_a, "_TUNA", 200)
