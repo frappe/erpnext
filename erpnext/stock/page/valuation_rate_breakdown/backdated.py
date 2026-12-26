@@ -19,7 +19,6 @@ def set_backdated_details(entries, rows, item_code, warehouse, valuation_method)
 	counts = get_later_dated_counts(rows, item_code, warehouse)
 	recreated_on = get_recreated_on(rows, item_code, warehouse)
 	late_rows = get_late_rows(rows, item_code, warehouse, recreated_on)
-	set_active_from(rows, recreated_on)
 	rows_by_name = {row.name: row for row in rows}
 	affected = []
 	for entry in entries:
@@ -149,7 +148,7 @@ def get_changed_by(row, late_rows):
 		if late.voucher_no == row.voucher_no or late.posting_datetime >= row.posting_datetime:
 			continue
 
-		kind = get_change_kind(late, row.active_from)
+		kind = get_change_kind(late, row.creation)
 		if kind:
 			changes.setdefault(
 				(late.voucher_type, late.voucher_no, kind),
@@ -258,13 +257,14 @@ def get_return_rate(entry):
 def replay_until(target, start, history, valuation_method, return_rate=None):
 	book = make_book(start, valuation_method)
 	for row in history:
-		if not existed_when_entered(row, target.active_from):
+		if not existed_when_entered(row, target.creation):
 			continue
 
-		if row.name == target.name:
+		# a recreated target has the creation of the entry that existed then
+		if row.creation == target.creation and row.voucher_no == target.voucher_no:
 			return book.apply(row, return_rate)
 
-		if row.modified <= target.active_from and not row.is_cancelled:
+		if row.modified <= target.creation and not row.is_cancelled:
 			book.sync(row)
 		else:
 			book.apply(row)
