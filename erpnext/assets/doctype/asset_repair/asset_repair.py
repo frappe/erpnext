@@ -86,7 +86,9 @@ class AssetRepair(AccountsController):
 			self.update_status()
 
 	def validate_asset(self):
-		if self.asset_doc.status in ("Sold", "Scrapped"):
+		if self.asset_doc.docstatus != 1:
+			frappe.throw(_("Asset {0} must be submitted").format(get_link_to_form("Asset", self.asset)))
+		if self.asset_doc.status in ("Sold", "Scrapped", "Capitalized"):
 			frappe.throw(
 				_("Asset {0} is in {1} status and cannot be repaired.").format(
 					get_link_to_form("Asset", self.asset), self.asset_doc.status
@@ -181,7 +183,8 @@ class AssetRepair(AccountsController):
 			row.purchase_invoice, row.expense_account, exclude_asset_repair=self.name
 		)
 
-		if flt(row.repair_cost) > available_amount:
+		row.repair_cost = flt(row.repair_cost, row.precision("repair_cost"))
+		if row.repair_cost > available_amount:
 			frappe.throw(
 				_(
 					"Row #{0}: Repair cost {1} exceeds available amount {2} for Purchase Invoice {3} and Account {4}"
@@ -309,6 +312,7 @@ class AssetRepair(AccountsController):
 		self.asset_doc.flags.ignore_validate_update_after_submit = True
 		self.asset_doc.flags.ignore_permissions = True
 		self.asset_doc.save()
+		self.asset_doc.sync_value_after_depreciation()
 
 	def update_value_after_depreciation(self, total_repair_cost: float):
 		# repairs submitted before asset_value_updated existed never raised the value, so don't lower it
@@ -526,11 +530,15 @@ def get_expense_accounts(
 	Get expense accounts for non-stock (service) items from the purchase invoice.
 	Used as a query function for link fields.
 	"""
-	check_asset_repair_access()
-
 	purchase_invoice = filters.get("purchase_invoice")
-	if not purchase_invoice:
+	if not isinstance(purchase_invoice, str) or not purchase_invoice:
 		return []
+
+	company = frappe.db.get_value("Purchase Invoice", purchase_invoice, "company")
+	if not company:
+		return []
+
+	check_asset_repair_access(company)
 
 	expense_accounts = _get_expense_accounts_for_purchase_invoice(purchase_invoice)
 
@@ -599,7 +607,8 @@ def _get_unallocated_repair_cost(
 	used_amount = get_allocated_repair_cost(purchase_invoice, expense_account, exclude_asset_repair)
 	total_amount = get_total_expense_amount(purchase_invoice, expense_account)
 
-	return flt(total_amount - used_amount)
+	precision = frappe.get_precision("Asset Repair Purchase Invoice", "repair_cost")
+	return flt(total_amount - used_amount, precision)
 
 
 def get_allocated_repair_cost(

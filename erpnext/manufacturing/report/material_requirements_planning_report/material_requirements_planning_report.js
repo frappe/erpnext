@@ -41,10 +41,14 @@ frappe.query_reports["Material Requirements Planning Report"] = {
 		{
 			fieldname: "warehouse",
 			label: __("Warehouse"),
-			fieldtype: "Link",
+			fieldtype: "MultiSelectList",
 			options: "Warehouse",
 			reqd: 1,
 			default: frappe.defaults.get_user_default("Warehouse"),
+			get_data: function (txt) {
+				let company = frappe.query_report.get_filter_value("company");
+				return erpnext.utils.get_link_options("Warehouse", txt, company ? { company } : {});
+			},
 		},
 		{
 			fieldname: "mps",
@@ -57,6 +61,7 @@ frappe.query_reports["Material Requirements Planning Report"] = {
 				if (mps) {
 					frappe.call({
 						method: "erpnext.manufacturing.doctype.master_production_schedule.master_production_schedule.get_mps_details",
+						type: "GET",
 						args: {
 							mps: mps,
 						},
@@ -187,6 +192,9 @@ function prompt_and_make_order(selected_rows) {
 			label: __("Warehouse"),
 			fieldtype: "Link",
 			options: "Warehouse",
+			get_query: () => ({
+				filters: { company: frappe.query_report.get_filter_value("company") },
+			}),
 			depends_on: "eval:!doc.use_default_warehouse",
 			mandatory_depends_on: "eval:!doc.use_default_warehouse",
 		},

@@ -7,19 +7,35 @@ erpnext.PointOfSale.Controller = class {
 	}
 
 	fetch_opening_entry() {
-		return frappe.call("erpnext.selling.page.point_of_sale.point_of_sale.check_opening_entry", {
-			user: frappe.session.user,
+		return frappe.call({
+			method: "erpnext.selling.page.point_of_sale.point_of_sale.check_opening_entry",
+			type: "GET",
+			args: {
+				user: frappe.session.user,
+			},
 		});
 	}
 
 	check_opening_entry() {
-		this.fetch_opening_entry().then((r) => {
+		this.fetch_opening_entry().then(async (r) => {
 			if (r.message.length) {
 				// assuming only one opening voucher is available for the current user
 				this.prepare_app_defaults(r.message[0]);
-			} else {
-				this.create_opening_voucher();
+			} else if (await this.get_invoice_doctype()) {
+				// the user may have left the POS while the checks above were running
+				if (frappe.get_route_str() === "point-of-sale") this.create_opening_voucher();
 			}
+		});
+	}
+
+	async get_invoice_doctype() {
+		const invoice_doctype = await frappe.db.get_single_value("POS Settings", "invoice_type");
+		if (frappe.model.can_create(invoice_doctype)) return invoice_doctype;
+
+		frappe.msgprint({
+			title: __("Not Permitted"),
+			message: __("You do not have permission to create {0}.", [__(invoice_doctype)]),
+			indicator: "red",
 		});
 	}
 
@@ -47,8 +63,8 @@ erpnext.PointOfSale.Controller = class {
 			if (!pos_profile) return;
 			frappe.db.get_doc("POS Profile", pos_profile).then(({ payments }) => {
 				dialog.fields_dict.balance_details.df.data = [];
-				payments.forEach((pay) => {
-					const { mode_of_payment } = pay;
+				const modes_of_payment = new Set(payments.map((pay) => pay.mode_of_payment));
+				modes_of_payment.forEach((mode_of_payment) => {
 					dialog.fields_dict.balance_details.df.data.push({ mode_of_payment, opening_amount: "0" });
 				});
 				dialog.fields_dict.balance_details.grid.refresh();
@@ -108,6 +124,13 @@ erpnext.PointOfSale.Controller = class {
 				dialog.hide();
 			},
 			primary_action_label: __("Submit"),
+			// the dialog stays static so it is not closed by accident, but the user can leave the POS
+			secondary_action_label: __("Go Back"),
+			secondary_action: () => {
+				dialog.hide();
+				if (frappe.get_prev_route().length) window.history.back();
+				else frappe.set_route("selling");
+			},
 		});
 		dialog.show();
 		const pos_profile_query = () => {
@@ -126,14 +149,14 @@ erpnext.PointOfSale.Controller = class {
 		this.item_stock_map = {};
 		this.settings = {};
 
-		frappe.db.get_value("Stock Settings", undefined, "allow_negative_stock").then(({ message }) => {
-			this.allow_negative_stock = flt(message.allow_negative_stock) || false;
-		});
+		this.allow_negative_stock = cint(frappe.boot.sysdefaults.allow_negative_stock);
 
-		const invoice_doctype = await frappe.db.get_single_value("POS Settings", "invoice_type");
+		const invoice_doctype = await this.get_invoice_doctype();
+		if (!invoice_doctype) return;
 
 		frappe.call({
 			method: "erpnext.selling.page.point_of_sale.point_of_sale.get_pos_profile_data",
+			type: "GET",
 			args: { pos_profile: this.pos_profile },
 			callback: (res) => {
 				const profile = res.message;
@@ -175,7 +198,7 @@ erpnext.PointOfSale.Controller = class {
 				const msg =
 					data.operation === "Closed"
 						? __("POS has been closed at {0}. Please refresh the page.", [
-								frappe.datetime.str_to_user(data.doc?.creation).bold(),
+								frappe.datetime.str_to_user(data.creation).bold(),
 						  ])
 						: __("POS Opening Entry has been cancelled. Please refresh the page.");
 				frappe.msgprint({
@@ -194,7 +217,8 @@ erpnext.PointOfSale.Controller = class {
 	}
 
 	check_outdated_pos_opening_entry() {
-		if (frappe.datetime.get_day_diff(frappe.datetime.get_today(), this.pos_opening_time.slice(0, 10))) {
+		const today = frappe.datetime.system_datetime().slice(0, 10);
+		if (frappe.datetime.get_day_diff(today, this.pos_opening_time.slice(0, 10))) {
 			frappe.msgprint({
 				title: __("Outdated POS Opening Entry"),
 				message: __(
@@ -258,7 +282,6 @@ erpnext.PointOfSale.Controller = class {
 
 	toggle_recent_order() {
 		const show = this.recent_order_list.$component.is(":hidden");
-		this.page.btn_secondary.get(0).innerText = show ? __("Hide Recent Orders") : __("Recent Orders");
 		this.toggle_recent_order_list(show);
 	}
 
@@ -287,7 +310,7 @@ erpnext.PointOfSale.Controller = class {
 			return;
 		}
 
-		if (this.payment.$component.is(":visible")) {
+		if (this.frm.doc.docstatus === 1 || this.payment.$component.is(":visible")) {
 			this.load_new_invoice_on_pos();
 		}
 	}
@@ -310,7 +333,7 @@ erpnext.PointOfSale.Controller = class {
 		voucher.user = frappe.session.user;
 		voucher.company = this.frm.doc.company;
 		voucher.pos_opening_entry = this.pos_opening;
-		voucher.period_end_date = frappe.datetime.now_datetime();
+		voucher.period_end_date = frappe.datetime.system_datetime();
 		voucher.posting_date = frappe.datetime.now_date();
 		voucher.posting_time = frappe.datetime.now_time();
 		frappe.set_route("Form", "POS Closing Entry", voucher.name);
@@ -382,6 +405,7 @@ erpnext.PointOfSale.Controller = class {
 
 					return Promise.resolve();
 				},
+				add_batch_item: (item, batch_no) => this.add_batch_item(item, batch_no),
 
 				highlight_cart_item: (item) => {
 					const cart_item = this.cart.get_cart_item(item);
@@ -449,7 +473,10 @@ erpnext.PointOfSale.Controller = class {
 				submit_invoice: () => {
 					this.frm.savesubmit().then((r) => {
 						this.toggle_components(false);
-						this.toggle_submitted_invoice_summary(true);
+						this.toggle_submitted_invoice_summary();
+						if (this.settings.print_receipt_on_order_complete) {
+							this.order_summary.print_receipt();
+						}
 						frappe.show_alert({
 							indicator: "green",
 							message: __("POS invoice {0} created successfully", [r.doc.name]),
@@ -478,7 +505,6 @@ erpnext.PointOfSale.Controller = class {
 	init_order_summary() {
 		this.order_summary = new erpnext.PointOfSale.PastOrderSummary({
 			wrapper: this.$components_wrapper,
-			settings: this.settings,
 			events: {
 				get_frm: () => this.frm,
 
@@ -533,12 +559,17 @@ erpnext.PointOfSale.Controller = class {
 	}
 
 	toggle_recent_order_list(show) {
-		this.frm.doc.docstatus === 1
-			? this.toggle_submitted_invoice_summary(!show)
-			: this.toggle_components(!show);
+		this.page.btn_secondary.get(0).innerText = show ? __("Hide Recent Orders") : __("Recent Orders");
+
+		// the recent order list shares the order summary with the submitted invoice
+		if (this.frm.doc.docstatus === 1) {
+			show ? this.order_summary.toggle_component(true) : this.toggle_submitted_invoice_summary();
+		} else {
+			this.toggle_components(!show);
+			this.order_summary.toggle_component(show);
+		}
 
 		this.recent_order_list.toggle_component(show);
-		if (this.frm.doc.docstatus === 0) this.order_summary.toggle_component(show);
 	}
 
 	toggle_components(show) {
@@ -552,8 +583,8 @@ erpnext.PointOfSale.Controller = class {
 		!show ? this.item_details.toggle_component(false) || this.payment.toggle_component(false) : "";
 	}
 
-	toggle_submitted_invoice_summary(show) {
-		this.order_summary.toggle_component(show);
+	toggle_submitted_invoice_summary() {
+		this.order_summary.toggle_component(true);
 		this.order_summary.load_summary_of(this.frm.doc, true);
 	}
 
@@ -643,6 +674,54 @@ erpnext.PointOfSale.Controller = class {
 		this.page.set_indicator(this.pos_profile, "blue");
 	}
 
+	add_batch_item(item, batch_no) {
+		const doc = this.frm.doc;
+		const { item_code, uom, stock_uom, warehouse } = item;
+		return frappe
+			.call({
+				method: "erpnext.stock.get_item_details.get_item_details",
+				freeze: true,
+				args: {
+					doc,
+					ctx: {
+						item_code,
+						batch_no,
+						uom,
+						warehouse,
+						qty: 1,
+						doctype: doc.doctype,
+						company: doc.company,
+						customer: doc.customer,
+						price_list: doc.selling_price_list,
+						currency: doc.currency,
+						price_list_currency: doc.price_list_currency,
+						conversion_rate: doc.conversion_rate,
+						plc_conversion_rate: doc.plc_conversion_rate,
+						is_pos: doc.is_pos,
+						ignore_pricing_rule: doc.ignore_pricing_rule,
+					},
+				},
+			})
+			.then(({ message }) =>
+				frappe.run_serially([
+					() => this.item_details.toggle_item_details_section(null),
+					() =>
+						this.on_cart_update({
+							field: "qty",
+							value: "+1",
+							item: {
+								item_code,
+								batch_no,
+								uom,
+								stock_uom,
+								warehouse,
+								rate: message.price_list_rate,
+							},
+						}),
+				])
+			);
+	}
+
 	async on_cart_update(args) {
 		frappe.dom.freeze();
 		if (this.frm.doc.set_warehouse !== this.settings.warehouse) {
@@ -671,7 +750,7 @@ erpnext.PointOfSale.Controller = class {
 				if (["qty", "conversion_factor"].includes(field) && value > 0 && !this.allow_negative_stock) {
 					const qty_needed =
 						field === "qty" ? value * item_row.conversion_factor : item_row.qty * value;
-					await this.check_stock_availability(item_row, qty_needed, this.frm.doc.set_warehouse);
+					await this.check_stock_availability(item_row, qty_needed, item_row.warehouse);
 				}
 
 				if (this.is_current_item_being_edited(item_row) || from_selector) {
@@ -689,7 +768,7 @@ erpnext.PointOfSale.Controller = class {
 			} else {
 				if (!this.frm.doc.customer) return this.raise_customer_selection_alert();
 
-				const { item_code, batch_no, serial_no, rate, uom, stock_uom } = item;
+				const { item_code, batch_no, serial_no, rate, uom, stock_uom, warehouse } = item;
 
 				if (!item_code) return;
 
@@ -715,27 +794,27 @@ erpnext.PointOfSale.Controller = class {
 				}
 
 				new_item["use_serial_batch_fields"] = 1;
-				new_item["warehouse"] = this.settings.warehouse;
+				new_item["warehouse"] = warehouse || this.settings.warehouse;
 				if (field === "serial_no") new_item["qty"] = value.split(`\n`).length || 0;
 
 				item_row = this.frm.add_child("items", new_item);
 
 				if (field === "qty" && value !== 0 && !this.allow_negative_stock) {
 					const qty_needed = value * item_row.conversion_factor;
-					await this.check_stock_availability(item_row, qty_needed, this.frm.doc.set_warehouse);
+					await this.check_stock_availability(item_row, qty_needed, item_row.warehouse);
 				}
 
 				await this.trigger_new_item_events(item_row);
 
 				this.update_cart_html(item_row);
 
-				if (this.item_details.$component.is(":visible")) this.edit_item_details_of(item_row);
-
 				if (
-					this.check_serial_batch_selection_needed(item_row) &&
-					!this.item_details.$component.is(":visible")
-				)
+					this.item_details.$component.is(":visible") ||
+					(item_row.has_batch_no && !batch_no) ||
+					this.check_serial_batch_selection_needed(item_row)
+				) {
 					this.edit_item_details_of(item_row);
+				}
 			}
 		} catch (error) {
 			console.log(error);
@@ -754,7 +833,7 @@ erpnext.PointOfSale.Controller = class {
 		frappe.utils.play_sound("error");
 	}
 
-	get_item_from_frm({ name, item_code, batch_no, uom, rate }) {
+	get_item_from_frm({ name, item_code, batch_no, serial_no, uom, rate, warehouse }) {
 		let item_row = null;
 		if (name) {
 			item_row = this.frm.doc.items.find((i) => i.name == name);
@@ -762,13 +841,16 @@ erpnext.PointOfSale.Controller = class {
 			// if item is clicked twice from item selector
 			// then "item_code, batch_no, uom, rate" will help in getting the exact item
 			// to increase the qty by one
-			const has_batch_no = batch_no !== "null" && batch_no !== null;
+			const has_batch_no = batch_no && batch_no !== "null";
 			item_row = this.frm.doc.items.find(
 				(i) =>
 					i.item_code === item_code &&
-					(!has_batch_no || (has_batch_no && i.batch_no === batch_no)) &&
+					(!has_batch_no || i.batch_no === batch_no) &&
+					(!warehouse || i.warehouse === warehouse) &&
+					Boolean(i.serial_no) === Boolean(serial_no && serial_no !== "null") &&
 					i.uom === uom &&
-					i.price_list_rate === flt(rate)
+					flt(i.price_list_rate, precision("price_list_rate", i)) ===
+						flt(rate, precision("price_list_rate", i))
 			);
 		}
 
@@ -887,6 +969,7 @@ erpnext.PointOfSale.Controller = class {
 		const me = this;
 		return frappe.call({
 			method: "erpnext.accounts.doctype.pos_invoice.pos_invoice.get_stock_availability",
+			type: "QUERY",
 			args: {
 				item_code: item_code,
 				warehouse: warehouse,

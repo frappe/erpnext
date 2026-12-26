@@ -2,6 +2,7 @@
 # License: GNU General Public License v3. See license.txt
 
 import json
+from collections import defaultdict
 
 import frappe
 from frappe import _
@@ -11,28 +12,31 @@ from frappe.model.mapper import get_mapped_doc
 from frappe.model.utils import get_fetch_values
 from frappe.query_builder import Case
 from frappe.query_builder.functions import Sum
-from frappe.utils import add_days, cint, flt, nowdate, strip_html
+from frappe.utils import add_days, cint, flt, getdate, nowdate, strip_html
 
 from erpnext.accounts.party import CROSS_PARTY_FIELD_NO_MAP, get_party_account
-from erpnext.buying.utils import check_on_hold_or_closed_status
+from erpnext.buying.utils import check_on_hold_or_closed_status, get_qty_to_order
 from erpnext.controllers.item_close import is_bundle_of_closed_row
 from erpnext.controllers.mapper import get_qty_already_mapped
 from erpnext.manufacturing.doctype.production_plan.production_plan import (
 	get_items_for_material_requests,
 	get_sales_orders,
 )
-from erpnext.selling.doctype.product_bundle.product_bundle import get_active_product_bundle
 from erpnext.selling.doctype.sales_order.sales_order import get_credit_note_return_criterion
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock.doctype.item.item import get_item_defaults
-from erpnext.stock.doctype.packed_item.packed_item import is_product_bundle, make_packing_list
+from erpnext.stock.doctype.packed_item.packed_item import (
+	get_order_packed_item_pairs,
+	is_product_bundle,
+	make_packing_list,
+)
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 	get_serial_batch_entries_for_voucher,
 	get_sre_details_for_voucher,
 	get_sre_reserved_qty_details_for_voucher,
 	get_ssb_bundle_for_voucher,
 )
-from erpnext.stock.get_item_details import get_bin_details, get_price_list_rate
+from erpnext.stock.get_item_details import _get_bin_details, get_price_list_rate
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 
 
@@ -42,7 +46,7 @@ def get_requested_item_qty(sales_order: str) -> dict:
 	so = frappe.get_doc("Sales Order", sales_order)
 
 	for item in so.items:
-		if is_product_bundle(item.item_code):
+		if item.is_product_bundle:
 			for packed_item in so.get("packed_items"):
 				if (
 					packed_item.parent_item == item.item_code
@@ -75,28 +79,20 @@ def make_material_request(source_name: str, target_doc: str | dict | Document | 
 		)
 
 	def get_remaining_packed_item_qty(so_item):
-		delivered_qty = frappe.db.get_value(
-			"Sales Order Item", {"name": so_item.parent_detail_docname}, ["delivered_qty"]
+		parent = frappe.db.get_value(
+			"Sales Order Item",
+			so_item.parent_detail_docname,
+			["delivered_qty", "qty"],
+			as_dict=True,
 		)
-
-		bundle_name = get_active_product_bundle(so_item.parent_item)
-		bundle_item_qty = (
-			frappe.db.get_value(
-				"Product Bundle Item",
-				{"parent": bundle_name, "item_code": so_item.item_code},
-				["qty"],
-			)
-			if bundle_name
-			else None
-		)
+		# components per parent qty frozen on the row (delivered_qty is in the row's sales UOM),
+		# so a later bundle edit can't shift the pending qty
+		components_per_unit = flt(so_item.qty) / (flt(parent.qty) or 1)
 
 		return flt(
 			flt(so_item.qty)
 			- flt(requested_item_qty.get(so_item.name, {}).get("qty"))
-			- max(
-				flt(delivered_qty) * flt(bundle_item_qty),
-				0,
-			)
+			- max(flt(parent.delivered_qty) * components_per_unit, 0)
 		)
 
 	def update_item(source, target, source_parent):
@@ -108,7 +104,7 @@ def make_material_request(source_name: str, target_doc: str | dict | Document | 
 			else get_remaining_qty(source)
 		)
 		target.stock_qty = flt(target.qty) * flt(target.conversion_factor)
-		target.actual_qty = get_bin_details(
+		target.actual_qty = _get_bin_details(
 			target.item_code, target.warehouse, source_parent.company, True
 		).get("actual_qty", 0)
 
@@ -149,7 +145,7 @@ def make_material_request(source_name: str, target_doc: str | dict | Document | 
 					"delivery_date": "schedule_date",
 					"bom_no": "bom_no",
 				},
-				"condition": lambda item: not is_product_bundle(item.item_code)
+				"condition": lambda item: not item.is_product_bundle
 				and not item.closed
 				and get_remaining_qty(item) > 0,
 				"postprocess": update_item,
@@ -192,52 +188,35 @@ def make_project(source_name: str, target_doc: str | dict | Document | None = No
 	return doc
 
 
-def set_serial_batch_for_bundle_reservation(source, target, use_serial_batch_fields, packed_sre):
-	for item in source.packed_items:
-		target_item = next(
-			(
-				d
-				for d in target.packed_items
-				if (d.parent_item, d.item_code, d.warehouse)
-				== (item.parent_item, item.item_code, item.warehouse)
-			),
-			None,
-		)
-		if target_item and (sre := [sre for sre in packed_sre if sre.voucher_detail_no == item.name]):
-			if sre[0].reservation_based_on == "Serial and Batch":
-				qty = 0
-				serial_nos = []
-				batch_nos = []
-				if use_serial_batch_fields:
-					target_item.use_serial_batch_fields = 1
-					for item in sre:
-						qty += item.reserved_qty
-						if item.has_serial_no:
-							serial_nos.extend(
-								frappe.get_all(
-									"Serial and Batch Entry",
-									filters={"parent": item.name},
-									pluck="serial_no",
-								)
-							)
-						if item.has_batch_no:
-							batch_nos.extend(
-								frappe.get_all(
-									"Serial and Batch Entry",
-									filters={"parent": item.name},
-									pluck="batch_no",
-								)
-							)
+def set_serial_batch_for_bundle_reservation(target, use_serial_batch_fields, packed_sre):
+	for packed_item, so_packed_item in get_order_packed_item_pairs(target):
+		sre_list = [
+			sre
+			for sre in packed_sre
+			if sre.voucher_detail_no == so_packed_item.name and sre.warehouse == packed_item.warehouse
+		]
+		if sre_list and sre_list[0].reservation_based_on == "Serial and Batch":
+			set_reserved_serial_and_batch(packed_item, sre_list, use_serial_batch_fields)
 
-					if len(batch_nos) == 1:
-						target_item.batch_no = batch_nos[0] if batch_nos else None
-					if serial_nos and len(batch_nos) < 2:
-						target_item.serial_no = "\n".join(
-							SerialBatchIdentity("Serial No").get_numbers(target_item.item_code, serial_nos)
-						)
 
-				if not use_serial_batch_fields or len(batch_nos) > 1:
-					target_item.serial_and_batch_bundle = get_ssb_bundle_for_voucher(sre).name
+def set_reserved_serial_and_batch(row, sre_list, use_serial_batch_fields):
+	"""Carry the undelivered serial/batch of the reservations onto a delivery row."""
+	if not use_serial_batch_fields:
+		row.serial_and_batch_bundle = get_ssb_bundle_for_voucher(sre_list).name
+		return
+
+	# A single field can't hold multiple batches, so fall back to a bundle in that case.
+	row.use_serial_batch_fields = 1
+	sb_entries = get_serial_batch_entries_for_voucher([sre.name for sre in sre_list])
+	serial_nos = [d.serial_no for d in sb_entries if d.serial_no]
+	batch_nos = list({d.batch_no for d in sb_entries if d.batch_no})
+	if serial_nos:
+		row.serial_no = "\n".join(SerialBatchIdentity("Serial No").get_numbers(row.item_code, serial_nos))
+	if len(batch_nos) == 1:
+		row.batch_no = batch_nos[0]
+	elif len(batch_nos) > 1:
+		row.use_serial_batch_fields = 0
+		row.serial_and_batch_bundle = get_ssb_bundle_for_voucher(sre_list).name
 
 
 @frappe.whitelist()
@@ -412,24 +391,7 @@ def make_delivery_note(
 				dn_item.warehouse = sre.warehouse
 
 				if sre.reservation_based_on == "Serial and Batch" and (sre.has_serial_no or sre.has_batch_no):
-					if use_serial_batch_fields:
-						# Carry the reserved serial/batch in the row fields. A single field can't hold
-						# multiple batches, so fall back to a bundle in that case.
-						dn_item.use_serial_batch_fields = 1
-						sb_entries = get_serial_batch_entries_for_voucher([sre.name])
-						serial_nos = [d.serial_no for d in sb_entries if d.serial_no]
-						batch_nos = list({d.batch_no for d in sb_entries if d.batch_no})
-						if serial_nos:
-							dn_item.serial_no = "\n".join(
-								SerialBatchIdentity("Serial No").get_numbers(dn_item.item_code, serial_nos)
-							)
-						if len(batch_nos) == 1:
-							dn_item.batch_no = batch_nos[0]
-						elif len(batch_nos) > 1:
-							dn_item.use_serial_batch_fields = 0
-							dn_item.serial_and_batch_bundle = get_ssb_bundle_for_voucher([sre]).name
-					else:
-						dn_item.serial_and_batch_bundle = get_ssb_bundle_for_voucher([sre]).name
+					set_reserved_serial_and_batch(dn_item, [sre], use_serial_batch_fields)
 
 				target_doc.append("items", dn_item)
 			# Correct rows index.
@@ -444,7 +406,7 @@ def make_delivery_note(
 	# Should be called after mapping items.
 	target_doc.packed_items = []
 	set_missing_values(so, target_doc)
-	set_serial_batch_for_bundle_reservation(so, target_doc, use_serial_batch_fields, packed_sre)
+	set_serial_batch_for_bundle_reservation(target_doc, use_serial_batch_fields, packed_sre)
 
 	return target_doc
 
@@ -539,21 +501,22 @@ def make_sales_invoice(
 		)
 
 	def postprocess(source, target):
+		from erpnext.accounts.services.advances import set_advances
+
 		set_missing_values(source, target)
 		# Get the advance paid Journal Entries in Sales Invoice Advance
 		if target.get("allocate_advances_automatically"):
-			target.set_advances()
+			set_advances(target)
 
 		make_packing_list(target)
 		set_serial_batch_for_bundle_reservation(
-			source,
 			target,
 			frappe.get_single_value("Stock Settings", "use_serial_batch_fields"),
 			get_sre_details_for_voucher("Sales Order", source_name),
 		)
 
 	def set_missing_values(source, target):
-		target.flags.ignore_permissions = True
+		target.flags.ignore_permissions = ignore_permissions
 		target.run_method("set_missing_values")
 		target.run_method("set_po_nos")
 		target.run_method("calculate_taxes_and_totals")
@@ -589,6 +552,9 @@ def make_sales_invoice(
 		if source_parent.project:
 			target.cost_center = frappe.db.get_value("Project", source_parent.project, "cost_center")
 		if target.item_code:
+			target.enable_deferred_revenue = frappe.get_cached_value(
+				"Item", target.item_code, "enable_deferred_revenue"
+			)
 			item = get_item_defaults(target.item_code, source_parent.company)
 			item_group = get_item_group_defaults(target.item_code, source_parent.company)
 			cost_center = item.get("selling_cost_center") or item_group.get("selling_cost_center")
@@ -788,7 +754,6 @@ def make_purchase_order(
 		target.apply_discount_on = ""
 		target.additional_discount_percentage = 0.0
 		target.discount_amount = 0.0
-		target.inter_company_order_reference = ""
 		target.shipping_rule = ""
 		target.tc_name = ""
 		target.terms = ""
@@ -825,9 +790,9 @@ def make_purchase_order(
 		target.run_method("calculate_taxes_and_totals")
 
 	def update_item(source, target, source_parent):
-		target.schedule_date = source.delivery_date
-		target.qty = flt(source.qty) - (flt(source.ordered_qty) / flt(source.conversion_factor))
-		target.stock_qty = flt(source.stock_qty) - flt(source.ordered_qty)
+		target.schedule_date = max(getdate(source.delivery_date or nowdate()), getdate(nowdate()))
+		target.qty = qty_to_order[source.name]
+		target.stock_qty = target.qty * flt(source.conversion_factor)
 		target.project = source_parent.project
 
 	def update_item_for_packed_item(source, target, _):
@@ -835,18 +800,31 @@ def make_purchase_order(
 
 	def filter_items(item, supplier):
 		if (
-			item.ordered_qty < item.stock_qty
-			and not is_product_bundle(item.item_code)
-			and items_to_map.get(item.item_code) == supplier
+			qty_to_order[item.name] > 0
+			and not item.is_product_bundle
+			and item.name in items_to_map
+			and items_to_map[item.name] == supplier
 		):
 			return True
 
 		return False
 
-	items_to_map = {
-		item.get("item_code"): item.get("supplier") for item in selected_items if item.get("item_code")
-	}
-	item_codes = list(set(items_to_map.keys()))
+	sales_order = frappe.get_doc("Sales Order", source_name)
+	sales_order.check_permission("read")
+	qty_to_order = get_qty_to_order(sales_order.items, "sales_order_item")
+	items_to_map = {}
+	for item in selected_items:
+		filters = {"name": item.get("name")} if item.get("name") else {"item_code": item.get("item_code")}
+		rows = sales_order.get("items", filters)
+		if len(rows) != 1:
+			frappe.throw(
+				_("Select a valid Sales Order row for Item {0}.").format(
+					frappe.bold(item.get("item_code") or item.get("name"))
+				),
+				title=_("Invalid Item Selection"),
+			)
+		items_to_map[rows[0].name] = item.get("supplier")
+
 	suppliers = list(set(items_to_map.values()))
 
 	if not suppliers:
@@ -883,6 +861,7 @@ def make_purchase_order(
 						"pricing_rules",
 						"margin_type",
 						"margin_rate_or_amount",
+						"product_bundle",
 					],
 					"postprocess": update_item,
 					"condition": lambda doc, s=supplier: not doc.closed and filter_items(doc, s),
@@ -906,7 +885,8 @@ def make_purchase_order(
 						"pricing_rules",
 					],
 					"postprocess": update_item_for_packed_item,
-					"condition": lambda doc: doc.parent_item in item_codes
+					"condition": lambda doc, s=supplier: doc.parent_detail_docname in items_to_map
+					and items_to_map[doc.parent_detail_docname] == s
 					and flt(doc.ordered_qty) < flt(doc.qty)
 					and not is_bundle_of_closed_row(doc),
 				},
@@ -936,8 +916,11 @@ def set_delivery_date(items: list, sales_order: str) -> None:
 			delivery_by_bundle[date.product_bundle] = date.delivery_date
 
 	for item in items:
-		if item.product_bundle:
-			item.schedule_date = delivery_by_bundle.get(item.product_bundle)
+		# a plain order row whose item became a bundle later gets the active version from item details
+		if item.product_bundle and item.sales_order_packed_item:
+			item.schedule_date = max(
+				getdate(delivery_by_bundle.get(item.product_bundle) or nowdate()), getdate(nowdate())
+			)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -977,6 +960,8 @@ def make_work_orders(items: str | dict, sales_order: str, company: str, project:
 @frappe.whitelist()
 def make_production_plan(source_name: str, target_doc: str | dict | Document | None = None):
 	sales_order = frappe.get_doc("Sales Order", source_name)
+	sales_order.check_permission("read")
+	frappe.has_permission("Production Plan", "create", throw=True)
 
 	production_plan = frappe.new_doc(
 		"Production Plan",
@@ -1049,6 +1034,7 @@ def make_raw_material_request(
 			{
 				"item_code": item.get("item_code"),
 				"qty": item.get("quantity"),
+				"uom": item.get("uom"),
 				"schedule_date": schedule_date,
 				"warehouse": item_wh.get(item.get("main_bom_item")) or item.get("warehouse"),
 				"sales_order": sales_order,
@@ -1075,36 +1061,71 @@ def make_inter_company_purchase_order(source_name: str, target_doc: str | dict |
 
 @frappe.whitelist()
 def create_pick_list(source_name: str, target_doc: str | dict | Document | None = None):
-	def validate_sales_order():
-		so = frappe.get_doc("Sales Order", source_name)
-		for item in so.items:
-			if item.stock_reserved_qty > 0:
-				frappe.throw(
-					_(
-						"Cannot create a pick list for Sales Order {0} because it has reserved stock. Please unreserve the stock in order to create a pick list."
-					).format(frappe.bold(source_name))
-				)
+	from erpnext.stock.doctype.pick_list.pick_list import validate_no_reserved_stock
+
+	source_doc = frappe.get_doc("Sales Order", source_name)
+	so_items = {row.name: row for row in source_doc.items}
+	qty_delivered_by_pick_lists = get_qty_delivered_by_pick_lists(source_name)
+	component_rows = defaultdict(list)
+	for packed_item in source_doc.packed_items:
+		component_rows[(packed_item.parent_detail_docname, packed_item.item_code)].append(packed_item)
+
+	precision = frappe.get_precision("Pick List Item", "stock_qty")
+
+	def get_qty_to_pick(stock_qty, picked_qty, delivered_without_pick_list) -> float:
+		# a pick list's delivery is in its picked qty already, so only a delivery without one is added
+		return flt(stock_qty - flt(picked_qty) - max(delivered_without_pick_list, 0), precision)
+
+	def should_pick_packed_item(packed_item) -> bool:
+		# a bundle component is pickable only while its parent row is open, warehouse-delivered and has qty left
+		parent = so_items.get(packed_item.parent_detail_docname)
+		return bool(
+			parent
+			and not parent.closed
+			and parent.delivered_by_supplier != 1
+			and abs(parent.delivered_qty) < abs(parent.qty)
+			and flt(packed_item.qty) > 0
+			and get_packed_qty_to_pick(packed_item, parent) > 0
+		)
+
+	def get_packed_qty_to_pick(packed_item, parent) -> float:
+		# rows of a repeated component picked or delivered beyond their qty cover its other rows, in order
+		rows = component_rows[(parent.name, packed_item.item_code)]
+		balances = [get_packed_row_balance(row, parent) for row in rows]
+		surplus = -sum(min(balance, 0) for balance in balances)
+		for row, balance in zip(rows, balances, strict=True):
+			qty_to_pick = max(balance, 0) - surplus
+			if row.name == packed_item.name:
+				return flt(qty_to_pick, precision)
+			surplus = max(-qty_to_pick, 0)
+
+	def get_packed_row_balance(packed_item, parent) -> float:
+		"""Qty left to pick on a component row, below zero if picked or delivered beyond its qty."""
+		# a pick list credits a repeated component's delivery to its rows in order, so a row's
+		# delivery without a pick list is below zero when its pick list rows took another row's share
+		delivered_qty = flt(packed_item.qty) * flt(parent.delivered_qty) / flt(parent.qty)
+		delivered_without_pick_list = delivered_qty - qty_delivered_by_pick_lists.get(packed_item.name, 0)
+		return flt(packed_item.qty) - flt(packed_item.picked_qty) - delivered_without_pick_list
+
+	def get_item_stock_qty_to_pick(item) -> float:
+		delivered_qty = flt(item.delivered_qty) * flt(item.conversion_factor)
+		delivered_by_pick_lists = qty_delivered_by_pick_lists.get(item.name, 0)
+		return get_qty_to_pick(flt(item.stock_qty), item.picked_qty, delivered_qty - delivered_by_pick_lists)
 
 	def update_item_quantity(source, target, source_parent) -> None:
-		picked_qty = flt(source.picked_qty) / (flt(source.conversion_factor) or 1)
-		qty_to_be_picked = flt(source.qty) - max(picked_qty, flt(source.delivered_qty))
-
-		target.qty = qty_to_be_picked
-		target.stock_qty = qty_to_be_picked * flt(source.conversion_factor)
+		# worked out in stock UOM, as a remainder rounded in the order's UOM may not convert to whole units
+		target.stock_qty = get_item_stock_qty_to_pick(source)
+		target.qty = target.stock_qty / (flt(source.conversion_factor) or 1)
 
 		# update available qty
-		bin_details = get_bin_details(source.item_code, source.warehouse, source_parent.company)
+		bin_details = _get_bin_details(source.item_code, source.warehouse, source_parent.company)
 		target.actual_qty = bin_details.get("actual_qty")
 		target.company_total_stock = bin_details.get("company_total_stock")
 
 	def update_packed_item_qty(source, target, source_parent) -> None:
-		qty = flt(source.qty)
-		for item in source_parent.items:
-			if source.parent_detail_docname == item.name:
-				picked_qty = flt(item.picked_qty) / (flt(item.conversion_factor) or 1)
-				pending_percent = (item.qty - max(picked_qty, item.delivered_qty)) / item.qty
-				target.qty = target.stock_qty = qty * pending_percent
-				return
+		# packed qty is in the component's stock UOM, not the bundle row's UOM
+		target.qty = target.stock_qty = get_packed_qty_to_pick(source, so_items[source.parent_detail_docname])
+		target.conversion_factor = 1
 
 	def should_pick_order_item(item) -> bool:
 		return (
@@ -1112,10 +1133,11 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 			and item.delivered_by_supplier != 1
 			and not item.closed
 			and not is_product_bundle(item.item_code)
+			and get_item_stock_qty_to_pick(item) > 0
 		)
 
 	# Don't allow a Pick List to be created against a Sales Order that has reserved stock.
-	validate_sales_order()
+	validate_no_reserved_stock(source_name)
 
 	doc = get_mapped_doc(
 		"Sales Order",
@@ -1141,6 +1163,7 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 				},
 				"field_no_map": ["picked_qty"],
 				"postprocess": update_packed_item_qty,
+				"condition": should_pick_packed_item,
 			},
 		},
 		target_doc,
@@ -1152,6 +1175,22 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 		doc.set_item_locations()
 
 	return doc
+
+
+def get_qty_delivered_by_pick_lists(sales_order: str) -> dict:
+	"""Stock qty delivered from what submitted pick lists picked, by order row or bundle component row."""
+	delivered_qty = defaultdict(float)
+	for row in frappe.get_all(
+		"Pick List Item",
+		filters={"sales_order": sales_order, "docstatus": 1, "delivered_qty": (">", 0)},
+		fields=["sales_order_item", "product_bundle_item", "picked_qty", "delivered_qty"],
+	):
+		# a delivery beyond the pick, allowed by over delivery allowance, was not picked
+		delivered_qty[row.product_bundle_item or row.sales_order_item] += min(
+			flt(row.delivered_qty), flt(row.picked_qty)
+		)
+
+	return delivered_qty
 
 
 @frappe.whitelist()

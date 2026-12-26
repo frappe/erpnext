@@ -3,9 +3,10 @@
 
 import copy
 from datetime import timedelta
+from decimal import Decimal
 
 import frappe
-from frappe import qb
+from frappe import _, qb
 from frappe.model.document import Document
 from frappe.query_builder.functions import Count, Max, Min, Sum
 from frappe.utils import flt, get_datetime
@@ -13,6 +14,10 @@ from frappe.utils.scheduler import is_scheduler_inactive
 
 from erpnext.accounts.doctype.account_closing_balance.account_closing_balance import (
 	make_closing_entries,
+)
+from erpnext.accounts.doctype.period_closing_voucher.period_closing_voucher import (
+	get_closing_balance,
+	has_balance,
 )
 
 
@@ -42,8 +47,40 @@ class ProcessPeriodClosingVoucher(Document):
 		self.db_set("status", "Cancelled")
 
 	def validate(self):
+		self.validate_parent_pcv()
+		if frappe.db.get_value(
+			self.doctype,
+			{"parent_pcv": self.parent_pcv, "docstatus": ["!=", 2], "name": ["!=", self.name]},
+			for_update=True,
+		):
+			frappe.throw(_("A Process Period Closing Voucher already exists for {0}").format(self.parent_pcv))
+
 		self.status = "Queued"
 		self.populate_processing_tables()
+
+	def validate_processing(self, statuses):
+		if self.docstatus != 1:
+			frappe.throw(_("Process Period Closing Voucher must be submitted before processing"))
+
+		if self.status not in statuses:
+			return False
+
+		self.validate_parent_pcv()
+		return True
+
+	def validate_parent_pcv(self):
+		pcv = frappe.get_doc("Period Closing Voucher", self.parent_pcv)
+		if pcv.docstatus != 1:
+			frappe.throw(_("Period Closing Voucher {0} must be submitted before processing").format(pcv.name))
+
+		if (
+			pcv.gle_processing_status == "Completed"
+			or frappe.db.exists(
+				"GL Entry", {"voucher_type": pcv.doctype, "voucher_no": pcv.name, "is_cancelled": 0}
+			)
+			or frappe.db.exists("Account Closing Balance", {"period_closing_voucher": pcv.name})
+		):
+			frappe.throw(_("Period Closing Voucher {0} has already been processed").format(pcv.name))
 
 	def populate_processing_tables(self):
 		self.generate_pcv_dates()
@@ -130,7 +167,7 @@ def initialize_parallel_threads(docname: str):
 			if not frappe.in_test:
 				frappe.db.commit()  # nosemgrep
 	else:
-		frappe.db.set_value("Process Period Closing Voucher", docname, "status", "Completed")
+		schedule_next_date(docname)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -139,13 +176,17 @@ def start_pcv_processing(docname: str):
 	# learns the document's status from whether this returns or throws
 	frappe.has_permission("Process Period Closing Voucher", "write", doc=docname, throw=True)
 
-	if frappe.db.get_value("Process Period Closing Voucher", docname, "status") in ["Queued", "Running"]:
+	if frappe.get_lazy_doc("Process Period Closing Voucher", docname).validate_processing(
+		["Queued", "Running"]
+	):
 		initialize_parallel_threads(docname)
 
 
 @frappe.whitelist(methods=["POST"])
 def pause_pcv_processing(docname: str):
 	frappe.has_permission("Process Period Closing Voucher", ptype="write", doc=docname, throw=True)
+	if not frappe.get_lazy_doc("Process Period Closing Voucher", docname).validate_processing(["Running"]):
+		return
 
 	ppcv = qb.DocType("Process Period Closing Voucher")
 	qb.update(ppcv).set(ppcv.status, "Paused").where(ppcv.name.eq(docname)).run()
@@ -163,13 +204,15 @@ def pause_pcv_processing(docname: str):
 @frappe.whitelist(methods=["POST"])
 def cancel_pcv_processing(docname: str):
 	frappe.has_permission("Process Period Closing Voucher", ptype="cancel", doc=docname, throw=True)
+	if frappe.db.get_value("Process Period Closing Voucher", docname, "docstatus") != 2:
+		frappe.throw(_("Cancel the Process Period Closing Voucher document to stop processing"))
 
 	ppcv = qb.DocType("Process Period Closing Voucher")
 	qb.update(ppcv).set(ppcv.status, "Cancelled").where(ppcv.name.eq(docname)).run()
 
 	if queued_dates := frappe.db.get_all(
 		"Process Period Closing Voucher Detail",
-		filters={"parent": docname, "status": "Queued"},
+		filters={"parent": docname, "status": ["in", ["Queued", "Running", "Paused"]]},
 		pluck="name",
 	):
 		ppcvd = qb.DocType("Process Period Closing Voucher Detail")
@@ -179,6 +222,10 @@ def cancel_pcv_processing(docname: str):
 @frappe.whitelist(methods=["POST"])
 def resume_pcv_processing(docname: str):
 	frappe.has_permission("Process Period Closing Voucher", ptype="write", doc=docname, throw=True)
+	if not frappe.get_lazy_doc("Process Period Closing Voucher", docname).validate_processing(
+		["Paused", "Running"]
+	):
+		return
 
 	ppcv = qb.DocType("Process Period Closing Voucher")
 	qb.update(ppcv).set(ppcv.status, "Running").where(ppcv.name.eq(docname)).run()
@@ -243,7 +290,9 @@ def get_gle_for_closing_account(pcv, dimension_balance, dimensions):
 			"company": pcv.company,
 			"posting_date": pcv.period_end_date,
 			"account": pcv.closing_account_head,
-			"account_currency": frappe.db.get_value("Account", pcv.closing_account_head, "account_currency"),
+			"account_currency": frappe.get_cached_value(
+				"Account", pcv.closing_account_head, "account_currency"
+			),
 			"debit_in_account_currency": debit,
 			"debit": debit,
 			"credit_in_account_currency": credit,
@@ -265,6 +314,8 @@ def get_gle_for_closing_account(pcv, dimension_balance, dimensions):
 def schedule_next_date(docname: str):
 	# marks a row Running and enqueues a long job, so it needs the same write check as the sibling controls
 	frappe.has_permission("Process Period Closing Voucher", ptype="write", doc=docname, throw=True)
+	if not frappe.get_lazy_doc("Process Period Closing Voucher", docname).validate_processing(["Running"]):
+		return
 
 	timeout = frappe.db.get_single_value("Accounts Settings", "pcv_job_timeout") or 3600
 	ppcvd = qb.DocType("Process Period Closing Voucher Detail")
@@ -377,12 +428,18 @@ def get_gl_entries(docname):
 	closing_account_gle = []
 
 	for dimensions, account_balances in pl_dimension_wise_acc_balance.items():
-		for acc, balances in account_balances.items():
-			balance_in_company_currency = flt(balances.debit) - flt(balances.credit)
-			if balance_in_company_currency:
-				pl_accounts_reverse_gle.append(get_gle_for_pl_account(pcv, acc, balances, dimensions))
+		pl_entries = [
+			get_gle_for_pl_account(pcv, acc, balances, dimensions)
+			for acc, balances in account_balances.items()
+			if flt(balances.debit) - flt(balances.credit)
+		]
+		if not pl_entries:
+			continue
 
-		closing_account_gle.append(get_gle_for_closing_account(pcv, account_balances["balances"], dimensions))
+		pl_accounts_reverse_gle.extend(pl_entries)
+		closing_account_gle.append(
+			get_gle_for_closing_account(pcv, get_closing_balance(pl_entries, pcv.company), dimensions)
+		)
 
 	return pl_accounts_reverse_gle, closing_account_gle
 
@@ -426,8 +483,7 @@ def get_bs_closing_entries(dimension_wise_balance, pcv):
 	closing_entries = []
 	for dimensions, account_balances in dimension_wise_balance.items():
 		for acc, balances in account_balances.items():
-			balance_in_company_currency = flt(balances.debit) - flt(balances.credit)
-			if acc != "balances" and balance_in_company_currency:
+			if acc != "balances" and has_balance(balances):
 				closing_entries.append(get_closing_entry(pcv, acc, balances, dimensions))
 
 	return closing_entries
@@ -441,6 +497,12 @@ def get_closing_account_closing_entry(closing_account_gle, pcv):
 
 
 def summarize_and_post_ledger_entries(docname):
+	# Serialize summary jobs so a queued retry sees the completed status before posting.
+	ppcv = frappe.get_doc("Process Period Closing Voucher", docname, for_update=True)
+	if not ppcv.validate_processing(["Running"]):
+		return
+	pcv = frappe.get_doc("Period Closing Voucher", ppcv.parent_pcv)
+
 	# P&L accounts
 	pl_accounts_reverse_gle, closing_account_gle = get_gl_entries(docname)
 	gl_entries = pl_accounts_reverse_gle + closing_account_gle
@@ -448,9 +510,6 @@ def summarize_and_post_ledger_entries(docname):
 
 	if gl_entries:
 		make_gl_entries(gl_entries, merge_entries=False)
-
-	pcv_name = frappe.db.get_value("Process Period Closing Voucher", docname, "parent_pcv")
-	pcv = frappe.get_doc("Period Closing Voucher", pcv_name)
 
 	# Balance sheet accounts
 	bs_dimension_wise_acc_balance = calculate_balance_sheet_balance(docname)
@@ -461,11 +520,6 @@ def summarize_and_post_ledger_entries(docname):
 	closing_entries = pl_closing_entries + bs_closing_entries + closing_entries_for_closing_account
 
 	make_closing_entries(closing_entries, pcv.name, pcv.company, pcv.period_end_date)
-
-	# keep transaction on PPCV and PPCVD short
-	# prevents concurrency errors - REPEATABLE READ
-	if not frappe.in_test:
-		frappe.db.commit()  # nosemgrep
 
 	frappe.db.set_value("Period Closing Voucher", pcv.name, "gle_processing_status", "Completed")
 	frappe.db.set_value("Process Period Closing Voucher", docname, "status", "Completed")
@@ -506,53 +560,48 @@ def get_dimension_key(res):
 
 
 def build_dimension_wise_balance_dict(gl_entries):
-	dimension_balances = frappe._dict()
+	grouped_entries = {}
 	for x in gl_entries:
-		dimension_key = get_dimension_key(x)
-		dimension_balances.setdefault(dimension_key, frappe._dict()).setdefault(
-			x.account,
-			frappe._dict(
-				{
-					"debit_in_account_currency": 0,
-					"credit_in_account_currency": 0,
-					"debit": 0,
-					"credit": 0,
-					"account_currency": x.account_currency,
-				}
-			),
-		)
-		dimension_balances[dimension_key][x.account].debit_in_account_currency += flt(
-			x.debit_in_account_currency
-		)
-		dimension_balances[dimension_key][x.account].credit_in_account_currency += flt(
-			x.credit_in_account_currency
-		)
-		dimension_balances[dimension_key][x.account].debit += flt(x.debit)
-		dimension_balances[dimension_key][x.account].credit += flt(x.credit)
+		account_entries = grouped_entries.setdefault(get_dimension_key(x), {})
+		account_entries.setdefault(x.account, []).append(x)
 
-		# dimension-wise total balances
-		dimension_balances[dimension_key].setdefault(
-			"balances",
-			frappe._dict(
-				{
-					"balance_in_account_currency": 0,
-					"balance_in_company_currency": 0,
-				}
-			),
-		)
-		balance_in_account_currency = flt(x.debit_in_account_currency) - flt(x.credit_in_account_currency)
-		balance_in_company_currency = flt(x.debit) - flt(x.credit)
-		dimension_balances[dimension_key][
-			"balances"
-		].balance_in_account_currency += balance_in_account_currency
-		dimension_balances[dimension_key][
-			"balances"
-		].balance_in_company_currency += balance_in_company_currency
+	return frappe._dict(
+		{key: get_account_balances(account_entries) for key, account_entries in grouped_entries.items()}
+	)
 
-	return dimension_balances
+
+def get_account_balances(account_entries):
+	account_balances = frappe._dict()
+	for account, entries in account_entries.items():
+		account_balances[account] = frappe._dict(
+			{
+				"debit_in_account_currency": sum_entries(entries, "debit_in_account_currency"),
+				"credit_in_account_currency": sum_entries(entries, "credit_in_account_currency"),
+				"debit": sum_entries(entries, "debit"),
+				"credit": sum_entries(entries, "credit"),
+				"account_currency": entries[0].account_currency,
+			}
+		)
+
+	balances = list(account_balances.values())
+	account_balances["balances"] = frappe._dict(
+		{
+			"balance_in_account_currency": sum_entries(balances, "debit_in_account_currency")
+			- sum_entries(balances, "credit_in_account_currency"),
+			"balance_in_company_currency": sum_entries(balances, "debit") - sum_entries(balances, "credit"),
+		}
+	)
+	return account_balances
+
+
+def sum_entries(entries, fieldname):
+	return flt(sum(Decimal(str(flt(entry.get(fieldname)))) for entry in entries))
 
 
 def process_individual_date(docname: str, row_name, date, report_type, parentfield):
+	if not frappe.get_lazy_doc("Process Period Closing Voucher", docname).validate_processing(["Running"]):
+		return
+
 	current_date_status = frappe.db.get_value(
 		"Process Period Closing Voucher Detail",
 		row_name,
@@ -585,6 +634,7 @@ def process_individual_date(docname: str, row_name, date, report_type, parentfie
 	).where(
 		(gle.company.eq(company))
 		& (gle.is_cancelled.eq(0))
+		& (gle.voucher_type != "Period Closing Voucher")
 		& (gle.posting_date.eq(date))
 		& (gle.account.isin(accounts))
 	)

@@ -2,7 +2,7 @@
 # See license.txt
 
 import frappe
-from frappe.utils import flt, now_datetime, nowdate
+from frappe.utils import flt, nowdate
 
 from erpnext.accounts.doctype.budget.budget import (
 	BudgetError,
@@ -10,9 +10,12 @@ from erpnext.accounts.doctype.budget.budget import (
 	get_actual_expense,
 	revise_budget,
 )
+from erpnext.accounts.doctype.cost_center.test_cost_center import create_cost_center
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
 from erpnext.accounts.utils import get_fiscal_year
 from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.tests.assertions import assert_raises_with_savepoint
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -170,6 +173,183 @@ class TestBudget(ERPNextTestSuite):
 		budget.cancel()
 		po.cancel()
 
+	def test_budget_includes_other_items(self):
+		for doctype, use_legacy_controller in (
+			("Purchase Order", False),
+			("Purchase Order", True),
+			("Material Request", False),
+			("Material Request", True),
+		):
+			with self.subTest(doctype=doctype, use_legacy_controller=use_legacy_controller):
+				frappe.db.set_single_value(
+					"Accounts Settings", "use_legacy_budget_controller", use_legacy_controller
+				)
+				cost_center = f"_Test Budget Commitments {doctype} {use_legacy_controller}"
+				create_cost_center(cost_center_name=cost_center)
+				budget = make_budget(
+					budget_against="Cost Center",
+					cost_center=f"{cost_center} - _TC",
+					budget_amount=1000,
+					applicable_on_purchase_order=1,
+					applicable_on_material_request=1,
+					action_if_annual_budget_exceeded_on_po="Stop",
+					action_if_annual_budget_exceeded_on_mr="Stop",
+					action_if_accumulated_monthly_budget_exceeded_on_po="Ignore",
+					action_if_accumulated_monthly_budget_exceeded_on_mr="Ignore",
+					submit_budget=True,
+				)
+
+				for item_code in ("_Test Budget Consumable A", "_Test Budget Consumable B"):
+					make_item(item_code, {"is_stock_item": 0, "stock_uom": "Nos"})
+					doc = frappe.new_doc(doctype)
+					doc.company = self.company
+					doc.transaction_date = doc.schedule_date = nowdate()
+					if doctype == "Purchase Order":
+						doc.supplier = "_Test Supplier"
+					else:
+						doc.material_request_type = "Purchase"
+
+					doc.append(
+						"items",
+						{
+							"item_code": item_code,
+							"qty": 1,
+							"uom": "Nos",
+							"conversion_factor": 1,
+							"rate": 600,
+							"schedule_date": nowdate(),
+							"warehouse": "_Test Warehouse - _TC",
+							"expense_account": self.account,
+							"cost_center": budget.cost_center,
+						},
+					)
+					doc.set_missing_values()
+					doc.insert()
+					if item_code == "_Test Budget Consumable A":
+						doc.submit()
+					else:
+						# Each item costs less than the budget, but their combined commitment exceeds it.
+						with assert_raises_with_savepoint(self, BudgetError):
+							doc.submit()
+
+						# The same second item is allowed when the combined commitment equals the budget.
+						doc.reload()
+						doc.items[0].rate = 400
+						doc.save()
+						doc.submit()
+						self.assertEqual(doc.docstatus, 1)
+
+	def test_budget_skips_closed_and_over_ordered_rows(self):
+		cost_center = make_budget_for_new_cost_center("_Test Budget Closed Row")
+		po = make_purchase_commitment("Purchase Order", "_Test Budget Closed Row Item", cost_center, 600)
+		frappe.db.set_value("Purchase Order Item", po.items[0].name, "closed", 1)
+		make_purchase_commitment("Purchase Order", "_Test Budget Open Row Item", cost_center, 500)
+
+		cost_center = make_budget_for_new_cost_center("_Test Budget Over Ordered Row")
+		mr = make_purchase_commitment(
+			"Material Request", "_Test Budget Over Ordered Item", cost_center, 100, 10
+		)
+		frappe.db.set_value("Material Request Item", mr.items[0].name, "ordered_qty", 11)
+		with assert_raises_with_savepoint(self, BudgetError):
+			make_purchase_commitment("Material Request", "_Test Budget Requested Item", cost_center, 1050)
+
+	def test_budget_counts_purchase_order_after_additional_discount(self):
+		for use_legacy_controller in (False, True):
+			frappe.db.set_single_value(
+				"Accounts Settings", "use_legacy_budget_controller", use_legacy_controller
+			)
+			cost_center = make_budget_for_new_cost_center(
+				f"_Test Budget Additional Discount {use_legacy_controller}"
+			)
+
+			# 1100 less a 10% additional discount commits 990, within the budget of 1000
+			order = make_purchase_commitment(
+				"Purchase Order",
+				"_Test Budget Discounted Item",
+				cost_center,
+				1100,
+				additional_discount_percentage=10,
+			)
+			with assert_raises_with_savepoint(self, BudgetError):
+				make_purchase_commitment("Purchase Order", "_Test Budget Open Row Item", cost_center, 20)
+
+			# billing 550 of the order frees its share, so 495 stays committed and only 505 more fits
+			frappe.db.set_value("Purchase Order Item", order.items[0].name, "billed_amt", 550)
+			with assert_raises_with_savepoint(self, BudgetError):
+				make_purchase_commitment("Purchase Order", "_Test Budget Open Row Item", cost_center, 506)
+			make_purchase_commitment("Purchase Order", "_Test Budget Open Row Item", cost_center, 505)
+
+	def test_budget_counts_zero_amount_purchase_order_row_billed_below_zero(self):
+		for use_legacy_controller in (False, True):
+			frappe.db.set_single_value(
+				"Accounts Settings", "use_legacy_budget_controller", use_legacy_controller
+			)
+			cost_center = make_budget_for_new_cost_center(
+				f"_Test Budget Zero Amount Row {use_legacy_controller}"
+			)
+
+			# a return can leave a row without amount billed below zero, it still commits 10
+			order = make_purchase_commitment(
+				"Purchase Order", "_Test Budget Zero Amount Item", cost_center, 0
+			)
+			frappe.db.set_value("Purchase Order Item", order.items[0].name, "billed_amt", -10)
+			with assert_raises_with_savepoint(self, BudgetError):
+				make_purchase_commitment("Purchase Order", "_Test Budget Open Row Item", cost_center, 991)
+			make_purchase_commitment("Purchase Order", "_Test Budget Open Row Item", cost_center, 990)
+
+	def test_budget_counts_requested_amount_in_purchase_uom(self):
+		make_item(
+			"_Test Budget Boxed Item",
+			{"is_stock_item": 0, "stock_uom": "Nos", "uoms": [{"uom": "Box", "conversion_factor": 10}]},
+		)
+		for use_legacy_controller in (False, True):
+			frappe.db.set_single_value(
+				"Accounts Settings", "use_legacy_budget_controller", use_legacy_controller
+			)
+			cost_center = make_budget_for_new_cost_center(
+				f"_Test Budget Purchase UOM {use_legacy_controller}"
+			)
+
+			# one box of 10 at 80 commits 80, so 300 more stays within the budget
+			make_purchase_commitment(
+				"Material Request",
+				"_Test Budget Boxed Item",
+				cost_center,
+				80,
+				uom="Box",
+				conversion_factor=10,
+			)
+			make_purchase_commitment("Material Request", "_Test Budget Loose Item", cost_center, 300)
+
+	def test_budget_allows_request_equal_to_budget_with_fractional_uom(self):
+		frappe.db.set_value("UOM", "Box", "must_be_whole_number", 0)
+		make_item(
+			"_Test Budget Pound Item",
+			{
+				"is_stock_item": 0,
+				"stock_uom": "Kg",
+				"uoms": [{"uom": "Box", "conversion_factor": 0.45359237}],
+			},
+		)
+		for use_legacy_controller in (False, True):
+			frappe.db.set_single_value(
+				"Accounts Settings", "use_legacy_budget_controller", use_legacy_controller
+			)
+			cost_center = make_budget_for_new_cost_center(
+				f"_Test Budget Fractional UOM {use_legacy_controller}"
+			)
+
+			# 1.25 x 800 is exactly the budget once the stored stock qty is converted back
+			make_purchase_commitment(
+				"Material Request",
+				"_Test Budget Pound Item",
+				cost_center,
+				800,
+				qty=1.25,
+				uom="Box",
+				conversion_factor=0.45359237,
+			)
+
 	def test_monthly_budget_crossed_for_po_in_foreign_currency(self):
 		self.assert_foreign_currency_po_budget_crossed()
 
@@ -279,17 +459,15 @@ class TestBudget(ERPNextTestSuite):
 		set_total_expense_zero(nowdate(), "cost_center")
 
 		budget = make_budget(budget_against="Cost Center", do_not_save=False, submit_budget=True)
-		month = now_datetime().month
-		if month > 9:
-			month = 9
+		posting_date = get_fiscal_year(nowdate())[1]
 
-		for _i in range(month + 1):
+		for _i in range(2):
 			jv = make_journal_entry(
 				"_Test Account Cost for Goods Sold - _TC",
 				"_Test Bank - _TC",
 				20000,
 				"_Test Cost Center - _TC",
-				posting_date=nowdate(),
+				posting_date=posting_date,
 				submit=True,
 			)
 
@@ -299,7 +477,24 @@ class TestBudget(ERPNextTestSuite):
 
 		frappe.db.set_value("Budget", budget.name, "action_if_accumulated_monthly_budget_exceeded", "Stop")
 
-		self.assertRaises(BudgetError, jv.cancel)
+		# Lowering an exceeded budget's expense is allowed, raising it is not
+		jv.cancel()
+		make_journal_entry(
+			"_Test Account Cost for Goods Sold - _TC",
+			"_Test Bank - _TC",
+			-1000,
+			"_Test Cost Center - _TC",
+			posting_date=posting_date,
+			submit=True,
+		)
+		jv = make_journal_entry(
+			"_Test Account Cost for Goods Sold - _TC",
+			"_Test Bank - _TC",
+			10,
+			"_Test Cost Center - _TC",
+			posting_date=posting_date,
+		)
+		self.assertRaises(BudgetError, jv.submit)
 
 		budget.load_from_db()
 		budget.cancel()
@@ -308,18 +503,16 @@ class TestBudget(ERPNextTestSuite):
 		set_total_expense_zero(nowdate(), "project")
 
 		budget = make_budget(budget_against="Project", do_not_save=False, submit_budget=True)
-		month = now_datetime().month
-		if month > 9:
-			month = 9
+		posting_date = get_fiscal_year(nowdate())[1]
 
 		project = frappe.get_value("Project", {"project_name": "_Test Project"})
-		for _i in range(month + 1):
+		for _i in range(2):
 			jv = make_journal_entry(
 				"_Test Account Cost for Goods Sold - _TC",
 				"_Test Bank - _TC",
 				20000,
 				"_Test Cost Center - _TC",
-				posting_date=nowdate(),
+				posting_date=posting_date,
 				submit=True,
 				project=project,
 			)
@@ -330,7 +523,7 @@ class TestBudget(ERPNextTestSuite):
 
 		frappe.db.set_value("Budget", budget.name, "action_if_accumulated_monthly_budget_exceeded", "Stop")
 
-		self.assertRaises(BudgetError, jv.cancel)
+		jv.cancel()
 
 		budget.load_from_db()
 		budget.cancel()
@@ -623,6 +816,74 @@ class TestBudget(ERPNextTestSuite):
 		with self.assertRaises(frappe.ValidationError):
 			new_budget.insert()
 
+	def test_concurrent_purchase_orders_respect_stop_budget(self):
+		cost_center = make_budget_for_new_cost_center("_Test Budget Race PO")
+		self.assert_second_purchase_order_rejected(cost_center)
+
+	def test_concurrent_purchase_orders_respect_stop_budget_legacy_controller(self):
+		frappe.db.set_single_value("Accounts Settings", "use_legacy_budget_controller", True)
+		cost_center = make_budget_for_new_cost_center("_Test Budget Race PO Legacy")
+		self.assert_second_purchase_order_rejected(cost_center)
+
+	def assert_second_purchase_order_rejected(self, cost_center):
+		first, second = (make_draft_purchase_order(cost_center, 700) for _ in range(2))
+		self.addCleanup(undo_commits, first, second, get_budget(cost_center))
+		frappe.db.commit()  # nosemgrep
+		primary_connection = frappe.local.db
+		frappe.connect()
+		secondary_connection = frappe.local.db
+		try:
+			disable_snapshot_isolation()
+			frappe.get_doc(second.doctype, second.name)  # starts the snapshot
+			frappe.local.db = primary_connection
+			frappe.get_doc(first.doctype, first.name).submit()
+			frappe.db.commit()  # nosemgrep
+
+			frappe.local.db = secondary_connection
+			with self.assertRaises((BudgetError, frappe.QueryDeadlockError)):
+				frappe.get_doc(second.doctype, second.name).submit()
+			frappe.db.rollback()
+			with self.assertRaises(BudgetError):
+				frappe.get_doc(second.doctype, second.name).submit()
+		finally:
+			secondary_connection.rollback()
+			secondary_connection.close()
+			frappe.local.db = primary_connection
+
+	def test_warn_only_budget_is_not_claimed(self):
+		for legacy in (False, True):
+			with self.subTest(legacy=legacy):
+				frappe.db.set_single_value("Accounts Settings", "use_legacy_budget_controller", legacy)
+				cost_center = make_budget_for_new_cost_center(f"_Test Budget Warn Only {int(legacy)}")
+				budget = get_budget(cost_center)
+				# the hidden Material Request action stays Stop
+				frappe.db.set_value(
+					"Budget",
+					budget.name,
+					{
+						"applicable_on_material_request": 0,
+						"action_if_annual_budget_exceeded": "Warn",
+						"action_if_annual_budget_exceeded_on_po": "Warn",
+					},
+				)
+
+				make_purchase_commitment("Purchase Order", "_Test Budget Warn Only Item", cost_center, 600)
+
+				self.assertEqual(frappe.db.get_value("Budget", budget.name, "commitment_version"), 0)
+
+	def test_budget_opened_before_a_claim_can_be_saved_and_cancelled(self):
+		cost_center = make_budget_for_new_cost_center("_Test Budget Stale Form")
+		budget = get_budget(cost_center)
+		make_purchase_commitment("Purchase Order", "_Test Budget Stale Form Item", cost_center, 100)
+
+		budget.action_if_annual_budget_exceeded_on_po = "Warn"
+		budget.save()
+		self.assertEqual(frappe.db.get_value("Budget", budget.name, "commitment_version"), 1)
+
+		budget.commitment_version = 0
+		budget.cancel()
+		self.assertEqual(frappe.db.get_value("Budget", budget.name, "commitment_version"), 1)
+
 
 def set_total_expense_zero(posting_date, budget_against_field=None, budget_against_CC=None):
 	if budget_against_field == "project":
@@ -679,6 +940,64 @@ def set_total_expense_zero(posting_date, budget_against_field=None, budget_again
 				project=budget_against,
 				posting_date=nowdate(),
 			)
+
+
+def make_budget_for_new_cost_center(cost_center_name):
+	create_cost_center(cost_center_name=cost_center_name)
+	return make_budget(
+		budget_against="Cost Center",
+		cost_center=f"{cost_center_name} - _TC",
+		budget_amount=1000,
+		applicable_on_purchase_order=1,
+		applicable_on_material_request=1,
+		action_if_annual_budget_exceeded_on_po="Stop",
+		action_if_annual_budget_exceeded_on_mr="Stop",
+		action_if_accumulated_monthly_budget_exceeded_on_po="Ignore",
+		action_if_accumulated_monthly_budget_exceeded_on_mr="Ignore",
+		submit_budget=True,
+	).cost_center
+
+
+def make_purchase_commitment(
+	doctype,
+	item_code,
+	cost_center,
+	rate,
+	qty=1,
+	uom="Nos",
+	conversion_factor=1,
+	additional_discount_percentage=0,
+):
+	make_item(item_code, {"is_stock_item": 0, "stock_uom": "Nos"})
+	doc = frappe.new_doc(doctype)
+	doc.company = "_Test Company"
+	doc.transaction_date = doc.schedule_date = nowdate()
+	if doctype == "Purchase Order":
+		doc.supplier = "_Test Supplier"
+		if additional_discount_percentage:
+			doc.apply_discount_on = "Net Total"
+			doc.additional_discount_percentage = additional_discount_percentage
+	else:
+		doc.material_request_type = "Purchase"
+
+	doc.append(
+		"items",
+		{
+			"item_code": item_code,
+			"qty": qty,
+			"uom": uom,
+			"conversion_factor": conversion_factor,
+			"rate": rate,
+			"schedule_date": nowdate(),
+			"warehouse": "_Test Warehouse - _TC",
+			"expense_account": "_Test Account Cost for Goods Sold - _TC",
+			"cost_center": cost_center,
+		},
+	)
+	doc.set_missing_values()
+	doc.insert()
+	doc.submit()
+	return doc
 
 
 def make_budget(**args):
@@ -767,3 +1086,33 @@ def make_budget(**args):
 		budget.submit()
 
 	return budget
+
+
+def get_budget(cost_center):
+	return frappe.get_last_doc("Budget", {"cost_center": cost_center, "docstatus": 1})
+
+
+def make_draft_purchase_order(cost_center, rate):
+	make_item("_Test Budget Race Item", {"is_stock_item": 0, "stock_uom": "Nos"})
+	po = create_purchase_order(item_code="_Test Budget Race Item", qty=1, rate=rate, do_not_save=True)
+	po.items[0].update(
+		{"cost_center": cost_center, "expense_account": "_Test Account Cost for Goods Sold - _TC"}
+	)
+	po.set_missing_values()
+	return po.insert()
+
+
+def disable_snapshot_isolation():
+	# MariaDB rejects a stale locking read by itself when this is on
+	if frappe.db.db_type == "mariadb" and frappe.db.sql("show variables like 'innodb_snapshot_isolation'"):
+		frappe.db.sql("set session innodb_snapshot_isolation = 0")
+
+
+def undo_commits(*docs):
+	frappe.db.rollback()
+	frappe.db.set_single_value("Accounts Settings", "use_legacy_budget_controller", False)
+	for doc in docs:
+		if doc.reload().docstatus == 1:
+			doc.cancel()
+		doc.delete()
+	frappe.db.commit()  # nosemgrep

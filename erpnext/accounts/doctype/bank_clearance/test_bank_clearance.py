@@ -1,6 +1,8 @@
 # Copyright (c) 2020, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
 
+import json
+
 import frappe
 from frappe.utils import add_months, getdate
 
@@ -29,6 +31,21 @@ class TestBankClearance(ERPNextTestSuite):
 		bank_clearance.to_date = getdate()
 		bank_clearance.get_payment_entries()
 		self.assertEqual(len(bank_clearance.payment_entries), 1)
+
+	def test_bank_clearance_needs_access_to_the_account(self):
+		user = make_user_restricted_to_company("_Test Company 1")
+		bank_clearance = frappe.get_doc("Bank Clearance")
+		bank_clearance.account = "_Test Bank Clearance - _TC"
+		bank_clearance.from_date = add_months(getdate(), -1)
+		bank_clearance.to_date = getdate()
+
+		frappe.set_user(user)
+		try:
+			self.assertRaises(frappe.PermissionError, bank_clearance.get_payment_entries)
+		finally:
+			frappe.set_user("Administrator")
+
+		self.assertEqual(bank_clearance.payment_entries, [])
 
 	@if_lending_app_installed
 	def test_bank_clearance_with_loan(self):
@@ -109,6 +126,11 @@ class TestBankClearance(ERPNextTestSuite):
 
 		self.assertEqual(si_clearance_date, date)
 
+		version = frappe.get_last_doc(
+			"Version", filters={"ref_doctype": sales_invoice.doctype, "docname": sales_invoice.name}
+		)
+		self.assertEqual(json.loads(version.data)["updater_reference"]["doctype"], "Bank Clearance")
+
 
 def make_bank_account():
 	if not frappe.db.get_value("Account", "_Test Bank Clearance - _TC"):
@@ -165,3 +187,18 @@ def make_pos_sales_invoice():
 	si.submit()
 
 	return si
+
+
+def make_user_restricted_to_company(company):
+	user = "test_bank_clearance@example.com"
+	if not frappe.db.exists("User", user):
+		frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": user,
+				"first_name": "Bank Clearance",
+				"roles": [{"role": "Accounts User"}],
+			}
+		).insert()
+	frappe.permissions.add_user_permission("Company", company, user)
+	return user

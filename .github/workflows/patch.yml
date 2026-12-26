@@ -2,10 +2,15 @@ name: Patch
 
 on:
   pull_request:
+    types: [opened, reopened, synchronize]
+    paths-ignore:
+      - '**/locale/main.pot'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: patch-develop-${{ github.event_name }}-${{ github.event.number || github.event_name == 'workflow_dispatch' && github.run_id || '' }}
@@ -15,25 +20,36 @@ jobs:
   test:
     if: >-
       (github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'run CI')
       || (github.event.pull_request.user.login == 'mergify[bot]' && startsWith(github.head_ref, 'mergify/merge-queue/'))
       || (startsWith(github.base_ref, 'version-') && !endsWith(github.base_ref, '-hotfix')))
-    runs-on: ubuntu-latest
+    runs-on: erpnext-arc-patch
     timeout-minutes: 60
 
     name: Patch Test
 
-    services:
-      mysql:
-        image: mariadb:11.8
-        env:
-          MARIADB_ROOT_PASSWORD: 'root'
-        ports:
-          - 3306:3306
-        options: --health-cmd="mariadb-admin ping" --health-interval=5s --health-timeout=2s --health-retries=3
+    container:
+      image: ghcr.io/frappe/erpnext-ci-mariadb:py3.14-node24-mariadb11.8
+      credentials:
+        username: ${{ secrets.GHCR_USERNAME || github.actor }}
+        password: ${{ secrets.GHCR_TOKEN || github.token }}
+
+    defaults:
+      run:
+        shell: bash
+
+    env:
+      ERPNEXT_CI_USER: ci
+      CI_DB_DATADIR: /home/ci/db-ram/data
+      PIP_CACHE_DIR: /home/ci/.cache/pip
+      npm_config_cache: /home/ci/.cache/npm
+      YARN_CACHE_FOLDER: /home/ci/.cache/yarn
+      UV_CACHE_DIR: /home/ci/.cache/uv
+      UV_LINK_MODE: copy
 
     steps:
       - name: Clone
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check for valid Python & Merge Conflicts
         run: |
@@ -43,102 +59,80 @@ jobs:
               exit 1
           fi
 
-      - name: Setup Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: |
-            3.11
-            3.13
-            3.14
-
-      - name: Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          check-latest: true
-
       - name: Add to Hosts
         run: echo "127.0.0.1 test_site" | sudo tee -a /etc/hosts
+
+      - name: Start DB
+        run: bash ${GITHUB_WORKSPACE}/.github/helper/start-db.sh
+        env:
+          SKIP_SYSTEM_SETUP: "1"
 
       # The v14 baseline backup is a fixed published file — cache it instead of re-downloading
       # it from the GitHub release every run.
       - name: Cache erpnext v14 backup
         id: cache-v14
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/erpnext-v14.sql.gz
+          path: /tmp/erpnext-v14.sql.gz
           key: erpnext-v14-sql-gz
 
       - name: Download erpnext v14 backup
         if: steps.cache-v14.outputs.cache-hit != 'true'
         run: |
           curl -fSL --retry 5 --retry-all-errors --retry-delay 5 \
-            -o ~/erpnext-v14.sql.gz \
+            -o /tmp/erpnext-v14.sql.gz \
             https://github.com/frappe/erpnext/releases/download/v14-baseline/erpnext-v14.sql.gz
-
-      - name: Cache pip
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('**/*requirements.txt', '**/pyproject.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
-            ${{ runner.os }}-
-
-      - name: Cache node modules
-        uses: actions/cache@v4
-        env:
-          cache-name: cache-node-modules
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-build-${{ env.cache-name }}-${{ hashFiles('**/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-build-${{ env.cache-name }}-
-            ${{ runner.os }}-build-
-            ${{ runner.os }}-
-
-      - name: Get yarn cache directory path
-        id: yarn-cache-dir-path
-        run: echo "dir=$(yarn cache dir)" >> $GITHUB_OUTPUT
-
-      - uses: actions/cache@v4
-        id: yarn-cache
-        with:
-          path: ${{ steps.yarn-cache-dir-path.outputs.dir }}
-          key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-yarn-
 
       - name: Install
         run: |
-          pip install frappe-bench
-          bash ${GITHUB_WORKSPACE}/.github/helper/install.sh
+          chown "$ERPNEXT_CI_USER:$ERPNEXT_CI_USER" "$HOME" "$GITHUB_WORKSPACE"
+          su -m "$ERPNEXT_CI_USER" -s /bin/bash -c 'bash "$GITHUB_WORKSPACE/.github/helper/setup-pilot.sh"'
         env:
           DB: mariadb
-          TYPE: server
-          # Anonymous git to github.com gets throttled to a 401; authenticate the clones.
           CI_GITHUB_TOKEN: ${{ github.token }}
 
       - name: Run Patch Tests
         run: |
-          cd ~/frappe-bench/
-          bench remove-app payments --force
-          jq 'del(.install_apps)' ~/frappe-bench/sites/test_site/site_config.json > tmp.json
-          mv tmp.json ~/frappe-bench/sites/test_site/site_config.json
+          su -m "$ERPNEXT_CI_USER" -s /bin/bash <<'EOF'
+          set -eo pipefail
+          cd "$HOME/pilot/benches/frappe-bench"
+          bench_path="$PWD"
 
-          bench --site test_site --force restore ~/erpnext-v14.sql.gz
+          redis_ports=$(bash "$GITHUB_WORKSPACE/.github/helper/start-redis.sh")
+          read -r cache_port queue_port <<< "$redis_ports"
 
-          git -C "apps/frappe" remote set-url upstream https://github.com/frappe/frappe.git
-          git -C "apps/erpnext" remote set-url upstream https://github.com/frappe/erpnext.git
+          frappe_site() (
+            cd "$bench_path/sites"
+            "$bench_path/env/bin/python" -m frappe.utils.bench_helper frappe --site test_site "$@"
+          )
 
-          # Start every bench process except the background workers. If workers run during a
-          # migrate, they pick up the orphan-link cleanup jobs it enqueues and race its schema
-          # changes, which fails with MySQL 1412 "Table definition has changed". Redis and the
-          # other services stay up; the queued jobs simply wait and are harmless here.
-          function start_bench_without_workers() {
-            local procs
-            procs=$(awk -F: '/^[a-z_]+:/ && $1 !~ /worker/ {print $1}' ~/frappe-bench/Procfile)
-            honcho start -f ~/frappe-bench/Procfile $procs &>> ~/frappe-bench/bench_start.log &
+          frappe_site --force restore --db-root-username root --db-root-password root /tmp/erpnext-v14.sql.gz
+
+          for app in frappe erpnext; do
+            git -C "apps/$app" remote add migration-upstream "https://github.com/frappe/$app.git"
+          done
+          git -C apps/erpnext branch -f ci-head HEAD
+
+          migrate_with_python() {
+            for app in frappe erpnext; do
+              git -C "apps/$app" clean -qxdf
+            done
+            rm -rf env
+            uv venv --python "$1" env
+            uv pip install --python env/bin/python -e apps/frappe -e apps/erpnext
+            redis-cli -p "$cache_port" flushall
+            redis-cli -p "$queue_port" flushall
+            frappe_site clear-cache
+            frappe_site migrate
+          }
+
+          function retry() {
+            for attempt in 1 2 3; do
+              "$@" && return
+              echo "Attempt $attempt failed: $*"
+              sleep 15
+            done
+            return 1
           }
 
           function update_to_version() {
@@ -148,24 +142,17 @@ jobs:
             echo "Updating to v$version"
 
             # Fetch and checkout branches
-            git -C "apps/frappe" fetch --depth 1 upstream $branch_name:$branch_name
-            git -C "apps/erpnext" fetch --depth 1 upstream $branch_name:$branch_name
+            retry git -C "apps/frappe" fetch --depth 1 migration-upstream $branch_name:$branch_name
+            retry git -C "apps/erpnext" fetch --depth 1 migration-upstream $branch_name:$branch_name
             git -C "apps/frappe" checkout -q -f $branch_name
             git -C "apps/erpnext" checkout -q -f $branch_name
 
-            # Resetup env and install apps
-            pgrep honcho | xargs kill
-            sleep 10
-            rm -rf ~/frappe-bench/env
-            bench -v setup env --python python$2
-            bench pip install -e ./apps/erpnext
-            start_bench_without_workers
-
-            bench --site test_site migrate
+            migrate_with_python "$2"
           }
 
-          update_to_version 15 3.13
-          update_to_version 16 3.14
+          uv python install 3.13
+          update_to_version 15 "$(uv python find 3.13)"
+          update_to_version 16 python3.14
 
           echo "Updating to latest version"
           fallback_to_develop=0
@@ -183,7 +170,7 @@ jobs:
           fi
 
           ls_remote_status=0
-          git -C "apps/frappe" ls-remote --exit-code upstream "$frappe_ref" >/dev/null \
+          git -C "apps/frappe" ls-remote --exit-code migration-upstream "$frappe_ref" >/dev/null \
             || ls_remote_status=$?
           if [ "$ls_remote_status" -eq 2 ] && [ "$fallback_to_develop" -eq 1 ]; then
             echo "frappe has no '$frappe_ref'; falling back to develop"
@@ -191,25 +178,19 @@ jobs:
           elif [ "$ls_remote_status" -ne 0 ]; then
             exit "$ls_remote_status"
           fi
-          git -C "apps/frappe" fetch --depth 1 upstream "$frappe_ref"
+          retry git -C "apps/frappe" fetch --depth 1 migration-upstream "$frappe_ref"
           git -C "apps/frappe" checkout -q -f FETCH_HEAD
-          git -C "apps/erpnext" checkout -q -f "$GITHUB_SHA"
+          git -C "apps/erpnext" checkout -q -f ci-head
+          migrate_with_python python3.14
+          EOF
 
-          pgrep honcho | xargs kill
-          rm -rf ~/frappe-bench/env
-          bench -v setup env
-          bench pip install -e ./apps/erpnext
-          start_bench_without_workers
-
-          bench --site test_site migrate
-
-      - name: Show bench output
-        if: ${{ always() }}
+      - name: Show logs
+        if: ${{ failure() }}
         run: |
-          cd ~/frappe-bench
-          cat bench_start.log || true
-          cd logs
-          for f in ./*.log*; do
-            echo "Printing log: $f";
-            cat $f
+          for f in "$HOME"/pilot/benches/frappe-bench/logs/*.log "$HOME/mariadb.log"; do
+            if [ -f "$f" ]; then
+              echo "::group::$f"
+              cat "$f"
+              echo "::endgroup::"
+            fi
           done

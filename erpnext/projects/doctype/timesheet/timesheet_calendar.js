@@ -14,6 +14,14 @@ frappe.views.calendar["Timesheet"] = {
 		2: "danger",
 	},
 	gantt: true,
+	gantt_statuses: {
+		never_late: true,
+	},
+	gantt_note: {
+		field: "total_hours",
+		text: (hours) => __("{0} h", [flt(hours, 2)]),
+		total: true,
+	},
 	filters: [
 		{
 			fieldtype: "Link",

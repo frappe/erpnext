@@ -16,7 +16,7 @@ frappe.query_reports["Downtime Analysis"] = {
 			label: __("To Date"),
 			fieldname: "to_date",
 			fieldtype: "Datetime",
-			default: frappe.datetime.now_datetime(),
+			default: frappe.datetime.system_datetime(),
 			reqd: 1,
 		},
 		{

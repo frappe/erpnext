@@ -4,6 +4,7 @@
 
 import hashlib
 import json
+from itertools import groupby
 
 import frappe
 from frappe import _
@@ -12,6 +13,7 @@ from frappe.model.mapper import map_child_doc, map_doc
 from frappe.query_builder import DocType
 from frappe.utils import cint, flt, get_time, getdate, nowdate, nowtime
 from frappe.utils.background_jobs import enqueue, is_job_enqueued
+from frappe.utils.nestedset import get_descendants_of
 from frappe.utils.scheduler import is_scheduler_inactive
 
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
@@ -47,6 +49,17 @@ class POSInvoiceMergeLog(Document):
 		self.validate_customer()
 		self.validate_pos_invoice_status()
 		self.validate_duplicate_pos_invoices()
+		self.validate_change_adjustment_account()
+
+	def validate_change_adjustment_account(self):
+		"""The consolidated invoice posts all change adjustments to a single account."""
+		if accounts := get_change_adjustment_accounts([d.pos_invoice for d in self.pos_invoices]):
+			if len(accounts) > 1:
+				frappe.throw(
+					_(
+						"POS Invoices with Change Adjustments posted to different accounts ({0}) cannot be merged together."
+					).format(", ".join(frappe.bold(account) for account in accounts))
+				)
 
 	def validate_duplicate_pos_invoices(self):
 		pos_occurences = {}
@@ -65,6 +78,7 @@ class POSInvoiceMergeLog(Document):
 
 	def validate_customer(self):
 		if self.merge_invoices_based_on == "Customer Group":
+			self.validate_customer_group()
 			return
 
 		for d in self.pos_invoices:
@@ -75,10 +89,46 @@ class POSInvoiceMergeLog(Document):
 					)
 				)
 
-	def validate_pos_invoice_status(self):
+	def validate_customer_group(self):
+		if not self.customer_group:
+			frappe.throw(_("Customer Group is mandatory to merge invoices based on Customer Group"))
+
+		customer_groups = [self.customer_group, *get_descendants_of("Customer Group", self.customer_group)]
+		customers_outside_group = frappe.get_all(
+			"Customer",
+			filters={
+				"name": ["in", list({d.customer for d in self.pos_invoices})],
+				"customer_group": ["not in", customer_groups],
+			},
+			pluck="name",
+		)
 		for d in self.pos_invoices:
-			status, docstatus, is_return, return_against = frappe.db.get_value(
-				"POS Invoice", d.pos_invoice, ["status", "docstatus", "is_return", "return_against"]
+			if d.customer in customers_outside_group:
+				frappe.throw(
+					_("Row #{0}: Customer {1} of POS Invoice {2} is not in Customer Group {3}").format(
+						d.idx,
+						frappe.bold(d.customer),
+						frappe.bold(d.pos_invoice),
+						frappe.bold(self.customer_group),
+					)
+				)
+
+	def validate_pos_invoice_status(self):
+		pos_invoice_names = [d.pos_invoice for d in self.pos_invoices]
+		invoices = get_pos_invoice_values(
+			pos_invoice_names, ["status", "docstatus", "is_return", "return_against"]
+		)
+		return_against_invoices = get_pos_invoice_values(
+			[d.return_against for d in invoices.values() if d.is_return and d.return_against], ["status"]
+		)
+
+		for d in self.pos_invoices:
+			invoice = invoices[d.pos_invoice]
+			status, docstatus, is_return, return_against = (
+				invoice.status,
+				invoice.docstatus,
+				invoice.is_return,
+				invoice.return_against,
 			)
 
 			bold_pos_invoice = frappe.bold(d.pos_invoice)
@@ -91,14 +141,9 @@ class POSInvoiceMergeLog(Document):
 				frappe.throw(
 					_("Row #{0}: POS Invoice {1} has been {2}").format(d.idx, bold_pos_invoice, bold_status)
 				)
-			if (
-				is_return
-				and return_against
-				and return_against not in [d.pos_invoice for d in self.pos_invoices]
-			):
+			if is_return and return_against and return_against not in pos_invoice_names:
 				bold_return_against = frappe.bold(return_against)
-				return_against_status = frappe.db.get_value("POS Invoice", return_against, "status")
-				if return_against_status != "Consolidated":
+				if return_against_invoices.get(return_against, {}).get("status") != "Consolidated":
 					# if return entry is not getting merged in the current pos closing and if it is not consolidated
 					msg = _(
 						"Row #{0}: The original Invoice {1} of return invoice {2} is not consolidated."
@@ -134,10 +179,11 @@ class POSInvoiceMergeLog(Document):
 
 	def on_cancel(self):
 		pos_invoice_docs = [frappe.get_cached_doc("POS Invoice", d.pos_invoice) for d in self.pos_invoices]
+		credit_notes = self.get_consolidated_credit_notes()
 
 		self.update_pos_invoices(pos_invoice_docs)
+		self.cancel_linked_invoices(credit_notes)
 		self.serial_and_batch_bundle_reference_for_pos_invoice()
-		self.cancel_linked_invoices()
 		self.delink_serial_and_batch_bundle()
 
 	def process_merging_into_sales_invoice(self, data):
@@ -145,6 +191,7 @@ class POSInvoiceMergeLog(Document):
 		sales_invoice = self.merge_pos_invoice_into(sales_invoice, data)
 
 		sales_invoice.is_consolidated = 1
+		sales_invoice.flags.is_consolidated = True
 		sales_invoice.set_posting_time = 1
 
 		if not sales_invoice.posting_date:
@@ -172,9 +219,8 @@ class POSInvoiceMergeLog(Document):
 			credit_note.return_against = key
 
 			credit_note.is_consolidated = 1
+			credit_note.flags.is_consolidated = True
 			credit_note.set_posting_time = 1
-			credit_note.posting_date = getdate(self.posting_date)
-			credit_note.posting_time = get_time(self.posting_time)
 			# TODO: return could be against multiple sales invoice which could also have been consolidated?
 			# credit_note.return_against = self.consolidated_invoice
 			credit_note.save()
@@ -190,9 +236,12 @@ class POSInvoiceMergeLog(Document):
 
 		return_invoices[sales_invoice_doc.name if sales_invoice_doc else None] = []
 
+		return_against_invoices = get_pos_invoice_values(
+			[doc.return_against for doc in data if doc.return_against], ["consolidated_invoice"]
+		)
 		for doc in data:
-			sales_invoices_of_return_against = frappe.db.get_value(
-				"POS Invoice", doc.return_against, "consolidated_invoice"
+			sales_invoices_of_return_against = return_against_invoices.get(doc.return_against, {}).get(
+				"consolidated_invoice"
 			)
 			if sales_invoices_of_return_against:
 				if sales_invoices_of_return_against in return_invoices:
@@ -206,11 +255,6 @@ class POSInvoiceMergeLog(Document):
 
 	def merge_pos_invoice_into(self, invoice, data):
 		items, payments, taxes, item_tax_details = [], [], [], []
-
-		loyalty_amount_sum, loyalty_points_sum = 0, 0
-
-		rounding_adjustment, base_rounding_adjustment = 0, 0
-		rounded_total, base_rounded_total = 0, 0
 
 		loyalty_amount_sum, loyalty_points_sum, idx = 0, 0, 1
 
@@ -236,7 +280,11 @@ class POSInvoiceMergeLog(Document):
 				item.amount = item.net_amount
 				item.base_amount = item.base_net_amount
 				item.price_list_rate = 0
-				si_item = map_child_doc(item, invoice, {"doctype": "Sales Invoice Item"})
+				si_item = map_child_doc(
+					item,
+					invoice,
+					{"doctype": "Sales Invoice Item", "field_map": {"incoming_rate": "incoming_rate"}},
+				)
 				si_item.pos_invoice = doc.name
 				si_item.pos_invoice_item = item.name
 				if doc.is_return:
@@ -284,11 +332,6 @@ class POSInvoiceMergeLog(Document):
 				if not found:
 					payments.append(payment)
 
-			rounding_adjustment += doc.rounding_adjustment
-			rounded_total += doc.rounded_total
-			base_rounding_adjustment += doc.base_rounding_adjustment
-			base_rounded_total += doc.base_rounded_total
-
 			for d in doc.get("item_wise_tax_details") or []:
 				row = frappe._dict(
 					item=old_new_item_map[d.item_row],
@@ -307,10 +350,29 @@ class POSInvoiceMergeLog(Document):
 		invoice.set("items", items)
 		invoice.set("payments", payments)
 		invoice.set("taxes", taxes)
-		invoice.set("rounding_adjustment", rounding_adjustment)
-		invoice.set("base_rounding_adjustment", base_rounding_adjustment)
-		invoice.set("rounded_total", rounded_total)
-		invoice.set("base_rounded_total", base_rounded_total)
+		set_summed_amounts(
+			invoice,
+			data,
+			[
+				"rounding_adjustment",
+				"base_rounding_adjustment",
+				"rounded_total",
+				"base_rounded_total",
+				"change_amount",
+				"base_change_amount",
+				"change_adjustment",
+				"base_change_adjustment",
+				"write_off_amount",
+				"base_write_off_amount",
+			],
+		)
+		invoice.flags.keep_change_amount = True
+		# map_doc leaves the account of the last invoice, which may have had no adjustment
+		if accounts := get_change_adjustment_accounts([doc.name for doc in data]):
+			invoice.change_adjustment_account = accounts[0]
+		# the write-offs of the POS invoices are summed above, the flag of the last one mapped
+		# would write off the unpaid balance of all of them
+		invoice.write_off_outstanding_amount_automatically = 0
 		invoice.additional_discount_percentage = 0
 		invoice.discount_amount = 0.0
 		invoice.taxes_and_charges = None
@@ -366,6 +428,7 @@ class POSInvoiceMergeLog(Document):
 
 	def get_new_sales_invoice(self):
 		sales_invoice = frappe.new_doc("Sales Invoice")
+		sales_invoice.flags.ignore_permissions = self.flags.ignore_permissions
 		sales_invoice.customer = self.customer
 		sales_invoice.is_pos = 1
 		sales_invoice.posting_date = None
@@ -424,18 +487,58 @@ class POSInvoiceMergeLog(Document):
 
 		return []
 
-	def cancel_linked_invoices(self):
-		invoices = [self.consolidated_invoice, self.consolidated_credit_note]
-		if not invoices:
-			return
+	def get_consolidated_credit_notes(self):
+		return frappe.get_all(
+			"POS Invoice",
+			filters={
+				"name": ["in", [d.pos_invoice for d in self.pos_invoices]],
+				"is_return": 1,
+				"consolidated_invoice": ["is", "set"],
+			},
+			pluck="consolidated_invoice",
+			distinct=True,
+		)
 
-		invoices.reverse()
-		for si_name in invoices:
+	def cancel_linked_invoices(self, credit_notes):
+		for si_name in [*credit_notes, self.consolidated_invoice]:
 			if not si_name:
 				continue
 			si = frappe.get_doc("Sales Invoice", si_name)
+			if self.is_made_by_this_log(si):
+				si.flags.ignore_permissions = self.flags.ignore_permissions
 			si.flags.ignore_validate = True
 			si.cancel()
+
+	def is_made_by_this_log(self, sales_invoice):
+		if not sales_invoice.is_consolidated:
+			return False
+		return bool(
+			frappe.db.exists(
+				"Sales Invoice Item",
+				{
+					"parent": sales_invoice.name,
+					"pos_invoice": ["in", [d.pos_invoice for d in self.pos_invoices]],
+				},
+			)
+		)
+
+
+def get_change_adjustment_accounts(pos_invoices: list[str]) -> list[str]:
+	if not pos_invoices:
+		return []
+
+	accounts = frappe.get_all(
+		"POS Invoice",
+		filters={"name": ["in", pos_invoices], "change_adjustment": ["!=", 0]},
+		pluck="change_adjustment_account",
+		distinct=True,
+	)
+	return sorted(accounts, key=str.casefold)
+
+
+def set_summed_amounts(invoice, data, fieldnames):
+	for fieldname in fieldnames:
+		invoice.set(fieldname, sum(flt(doc.get(fieldname)) for doc in data))
 
 
 def get_reversed_rows(return_against):
@@ -482,6 +585,16 @@ def get_all_unconsolidated_invoices():
 	return pos_invoices
 
 
+def get_pos_invoice_values(names, fields):
+	if not names:
+		return {}
+
+	return {
+		d.name: d
+		for d in frappe.get_all("POS Invoice", filters={"name": ["in", names]}, fields=["name", *fields])
+	}
+
+
 def get_invoice_customer_map(pos_invoices):
 	# pos_invoice_customer_map = { 'Customer 1': [{}, {}, {}], 'Customer 2' : [{}] }
 	pos_invoice_customer_map = {}
@@ -502,11 +615,13 @@ def split_invoices_by_accounting_dimension(pos_invoices):
 	# 	{'dim_field1': 'dim_field1_value2', 'dim_field2': 'dim_field2_value1'}: []
 	# }
 	pos_invoice_accounting_dimensions_map = {}
+	dimension_fields = [d.fieldname for d in get_checks_for_pl_and_bs_accounts()]
+	# invoices posting change adjustments to different accounts are consolidated separately
+	dimension_fields += ["cost_center", "project", "change_adjustment_account"]
+	invoice_dimensions = get_pos_invoice_values([d.pos_invoice for d in pos_invoices], dimension_fields)
 	for invoice in pos_invoices:
-		dimension_fields = [d.fieldname for d in get_checks_for_pl_and_bs_accounts()]
-		accounting_dimensions = frappe.db.get_value(
-			"POS Invoice", invoice.pos_invoice, [*dimension_fields, "cost_center", "project"], as_dict=1
-		)
+		dimensions = invoice_dimensions[invoice.pos_invoice]
+		accounting_dimensions = {field: dimensions[field] for field in dimension_fields}
 
 		accounting_dimensions_dic_hash = hashlib.sha256(
 			json.dumps(accounting_dimensions).encode()
@@ -538,6 +653,7 @@ def unconsolidate_pos_invoices(closing_entry):
 	)
 
 	if len(closing_entry.pos_invoices) >= 10:
+		closing_entry.ignore_linked_doctypes = ("POS Invoice Merge Log", "Sales Invoice")
 		closing_entry.set_status(update=True, status="Queued")
 		enqueue_job(cancel_merge_logs, merge_logs=merge_logs, closing_entry=closing_entry)
 	else:
@@ -545,78 +661,53 @@ def unconsolidate_pos_invoices(closing_entry):
 
 
 def split_invoices(invoices):
-	"""
-	Splits invoices into multiple groups
-	Use-case:
-	If a serial no is sold and later it is returned
-	then split the invoices such that the selling entry is merged first and then the return entry
-	"""
-	# Input
-	# invoices = [
-	# 	{'pos_invoice': 'Invoice with SR#1 & SR#2', 'is_return': 0},
-	# 	{'pos_invoice': 'Invoice with SR#1', 'is_return': 1},
-	# 	{'pos_invoice': 'Invoice with SR#2', 'is_return': 0}
-	# ]
-	# Output
-	# _invoices = [
-	# 	[{'pos_invoice': 'Invoice with SR#1 & SR#2', 'is_return': 0}],
-	# 	[{'pos_invoice': 'Invoice with SR#1', 'is_return': 1}, {'pos_invoice': 'Invoice with SR#2', 'is_return': 0}],
-	# ]
-
-	_invoices = []
-	special_invoices = []
-	pos_return_docs = [
-		frappe.get_cached_doc("POS Invoice", d.pos_invoice)
-		for d in invoices
-		if d.is_return and d.return_against
+	"""Keep returns before later sales that can consume the returned stock."""
+	invoice_rows = {invoice.pos_invoice: invoice for invoice in invoices}
+	ordered_invoices = frappe.get_all(
+		"POS Invoice",
+		filters={"name": ["in", list(invoice_rows)]},
+		fields=["name", "is_return"],
+		order_by="posting_date, posting_time, creation, name",
+	)
+	return [
+		[invoice_rows[invoice.name] for invoice in group]
+		for is_return, group in groupby(ordered_invoices, key=lambda invoice: invoice.is_return)
 	]
-
-	for pos_invoice in pos_return_docs:
-		for item in pos_invoice.items:
-			if not item.serial_no and not item.serial_and_batch_bundle:
-				continue
-
-			return_against_is_added = any(
-				d for d in _invoices if d and d[0].pos_invoice == pos_invoice.return_against
-			)
-			if return_against_is_added:
-				break
-
-			return_against_is_consolidated = (
-				frappe.db.get_value("POS Invoice", pos_invoice.return_against, "status", cache=True)
-				== "Consolidated"
-			)
-			if return_against_is_consolidated:
-				break
-
-			pos_invoice_row = [d for d in invoices if d.pos_invoice == pos_invoice.return_against]
-			_invoices.append(pos_invoice_row)
-			special_invoices.append(pos_invoice.return_against)
-			break
-
-	_invoices.append([d for d in invoices if d.pos_invoice not in special_invoices])
-
-	return _invoices
 
 
 def create_merge_logs(invoice_by_customer, closing_entry=None):
 	def merge_and_close():
-		for customer, invoices_acc_dim in invoice_by_customer.items():
-			for invoices in invoices_acc_dim.values():
-				for _invoices in split_invoices(invoices):
-					merge_log = frappe.new_doc("POS Invoice Merge Log")
-					merge_log.posting_date = (
-						getdate(closing_entry.get("posting_date")) if closing_entry else nowdate()
-					)
-					merge_log.posting_time = (
-						get_time(closing_entry.get("posting_time")) if closing_entry else nowtime()
-					)
-					merge_log.company = closing_entry.get("company") if closing_entry else None
-					merge_log.customer = customer
-					merge_log.pos_closing_entry = closing_entry.get("name") if closing_entry else None
-					merge_log.set("pos_invoices", _invoices)
-					merge_log.save(ignore_permissions=True)
-					merge_log.submit()
+		invoice_groups = {
+			invoice.pos_invoice: (customer, dimension)
+			for customer, dimensions in invoice_by_customer.items()
+			for dimension, invoices in dimensions.items()
+			for invoice in invoices
+		}
+		invoices = [
+			invoice
+			for dimensions in invoice_by_customer.values()
+			for invoices in dimensions.values()
+			for invoice in invoices
+		]
+		for batch in split_invoices(invoices):
+			grouped_invoices = {}
+			for invoice in batch:
+				grouped_invoices.setdefault(invoice_groups[invoice.pos_invoice], []).append(invoice)
+
+			for group, invoices in grouped_invoices.items():
+				merge_log = frappe.new_doc("POS Invoice Merge Log")
+				merge_log.posting_date = (
+					getdate(closing_entry.get("posting_date")) if closing_entry else nowdate()
+				)
+				merge_log.posting_time = (
+					get_time(closing_entry.get("posting_time")) if closing_entry else nowtime()
+				)
+				merge_log.company = closing_entry.get("company") if closing_entry else None
+				merge_log.customer = group[0]
+				merge_log.pos_closing_entry = closing_entry.get("name") if closing_entry else None
+				merge_log.set("pos_invoices", [{"pos_invoice": invoice.pos_invoice} for invoice in invoices])
+				merge_log.save(ignore_permissions=True)
+				merge_log.submit()
 		if closing_entry:
 			closing_entry.set_status(update=True, status="Submitted")
 			closing_entry.db_set("error_message", "")
@@ -633,18 +724,24 @@ def create_merge_logs(invoice_by_customer, closing_entry=None):
 			error_message = get_error_message(message_log)
 
 			if closing_entry:
-				closing_entry.set_status(update=True, status="Failed")
-				if isinstance(error_message, list):
-					error_message = json.dumps(error_message)
-				closing_entry.db_set("error_message", error_message)
+				set_closing_entry_status_after_failure(closing_entry, "Failed", error_message)
 			raise
 
 		finally:
+			# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
 			frappe.db.commit()
 			frappe.publish_realtime("closing_process_complete", user=frappe.session.user)
 
 
 def cancel_merge_logs(merge_logs, closing_entry=None):
+	# Undo later resales before their stock returns and the original sales.
+	merge_logs = frappe.get_all(
+		"POS Invoice Merge Log",
+		filters={"name": ["in", merge_logs]},
+		order_by="creation desc, name desc",
+		pluck="name",
+	)
+
 	def merge_cancel_and_close():
 		for log in merge_logs:
 			merge_log = frappe.get_doc("POS Invoice Merge Log", log)
@@ -670,13 +767,24 @@ def cancel_merge_logs(merge_logs, closing_entry=None):
 			error_message = get_error_message(message_log)
 
 			if closing_entry:
-				closing_entry.set_status(update=True, status="Submitted")
-				closing_entry.db_set("error_message", error_message)
+				set_closing_entry_status_after_failure(closing_entry, "Submitted", error_message)
 			raise
 
 		finally:
+			# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
 			frappe.db.commit()
 			frappe.publish_realtime("closing_process_complete", user=frappe.session.user)
+
+
+def set_closing_entry_status_after_failure(closing_entry, status, error_message):
+	docstatus = frappe.db.get_value("POS Closing Entry", closing_entry.name, "docstatus")
+	if not docstatus:
+		return
+
+	if isinstance(error_message, list):
+		error_message = json.dumps(error_message)
+
+	closing_entry.db_set({"status": "Failed" if docstatus == 2 else status, "error_message": error_message})
 
 
 def enqueue_job(job, **kwargs):
@@ -684,7 +792,7 @@ def enqueue_job(job, **kwargs):
 
 	closing_entry = kwargs.get("closing_entry") or {}
 
-	job_id = "pos_invoice_merge::" + str(closing_entry.get("name"))
+	job_id = get_merge_job_id(closing_entry.get("name"))
 	if not is_job_enqueued(job_id):
 		enqueue(
 			job,
@@ -694,6 +802,7 @@ def enqueue_job(job, **kwargs):
 			event="processing_merge_logs",
 			job_id=job_id,
 			now=frappe.conf.developer_mode or frappe.in_test,
+			enqueue_after_commit=True,
 		)
 
 		if job == create_merge_logs:
@@ -702,6 +811,14 @@ def enqueue_job(job, **kwargs):
 			msg = _("POS Invoices will be unconsolidated in a background process")
 
 		frappe.msgprint(msg, alert=1)
+
+
+def is_merge_job_running(closing_entry_name):
+	return is_job_enqueued(get_merge_job_id(closing_entry_name))
+
+
+def get_merge_job_id(closing_entry_name):
+	return "pos_invoice_merge::" + str(closing_entry_name)
 
 
 def check_scheduler_status():

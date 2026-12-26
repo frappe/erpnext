@@ -5,7 +5,6 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from pyyoutube import Api, PyYouTubeException
 
 
 class VideoSettings(Document):
@@ -45,6 +44,8 @@ class VideoSettings(Document):
 
 	def validate_youtube_api_key(self):
 		if self.enable_youtube_tracking and self.api_key:
+			from pyyoutube import Api
+
 			try:
 				Api(api_key=self.api_key).get_i18n_languages(parts="snippet")
 			except Exception:

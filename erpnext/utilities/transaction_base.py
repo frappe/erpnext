@@ -5,11 +5,23 @@
 import frappe
 import frappe.share
 from frappe import _
+from frappe.contacts.doctype.address.address import get_default_address
 from frappe.utils import cint, flt, get_time, now_datetime
 
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimensions
+from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
+	reset_pricing_rule_details,
+	validate_pricing_context,
+)
+from erpnext.accounts.party import complete_contact_details, get_default_contact, render_address
 from erpnext.controllers.status_updater import StatusUpdater
-from erpnext.stock.get_item_details import NOT_APPLICABLE_TAX, _get_item_details
+from erpnext.manufacturing.doctype.blanket_order.blanket_order_pricing import get_effective_base_rate
+from erpnext.setup.doctype.uom.uom import validate_uoms_are_enabled
+from erpnext.stock.get_item_details import (
+	NOT_APPLICABLE_TAX,
+	_get_item_details,
+	has_source_doc_permission,
+)
 from erpnext.stock.utils import _get_incoming_rate
 
 
@@ -43,6 +55,9 @@ class TransactionBase(StatusUpdater):
 
 	def validate_uom_is_integer(self, uom_field, qty_fields, child_dt=None):
 		validate_uom_is_integer(self, uom_field, qty_fields, child_dt)
+
+	def validate_item_stock_uom_is_integer(self, item_field, qty_fields, child_dt, row_filter=None):
+		validate_item_stock_uom_is_integer(self, item_field, qty_fields, child_dt, row_filter)
 
 	def copy_terms_and_conditions_attachments(self):
 		if (
@@ -101,11 +116,12 @@ class TransactionBase(StatusUpdater):
 			is_child = val.get("is_child_table")
 			ref_doc = {}
 			item_ref_dn = []
+			child_rows = []
 			for d in self.get_all_children(self.doctype + " Item"):
 				ref_dn = d.get(val["ref_dn_field"])
 				if ref_dn:
 					if is_child:
-						self.compare_values({key: [ref_dn]}, val["compare_fields"], d)
+						child_rows.append((ref_dn, d))
 						if ref_dn not in item_ref_dn:
 							item_ref_dn.append(ref_dn)
 						elif not val.get("allow_duplicate_prev_row_id"):
@@ -114,6 +130,12 @@ class TransactionBase(StatusUpdater):
 						ref_doc.setdefault(key, [])
 						if ref_dn not in ref_doc[key]:
 							ref_doc[key].append(ref_dn)
+			if child_rows:
+				prev_doc_detail_map = self.get_prev_doc_reference_details(
+					item_ref_dn, key, val["compare_fields"]
+				)
+				for ref_dn, d in child_rows:
+					self.compare_prev_doc_values(prev_doc_detail_map, key, ref_dn, val["compare_fields"], d)
 			if ref_doc:
 				self.compare_values(ref_doc, val["compare_fields"])
 
@@ -121,13 +143,20 @@ class TransactionBase(StatusUpdater):
 		for reference_doctype, ref_dn_list in ref_doc.items():
 			prev_doc_detail_map = self.get_prev_doc_reference_details(ref_dn_list, reference_doctype, fields)
 			for reference_name in ref_dn_list:
-				prevdoc_values = prev_doc_detail_map.get(reference_name)
-				if not prevdoc_values:
-					frappe.throw(_("Invalid reference {0} {1}").format(reference_doctype, reference_name))
+				self.compare_prev_doc_values(
+					prev_doc_detail_map, reference_doctype, reference_name, fields, doc
+				)
 
-				for field, condition in fields:
-					if prevdoc_values[field] not in [None, ""] and field not in self.exclude_fields:
-						self.validate_value(field, condition, prevdoc_values[field], doc)
+	def compare_prev_doc_values(
+		self, prev_doc_detail_map, reference_doctype, reference_name, fields, doc=None
+	):
+		prevdoc_values = prev_doc_detail_map.get(reference_name)
+		if not prevdoc_values:
+			frappe.throw(_("Invalid reference {0} {1}").format(reference_doctype, reference_name))
+
+		for field, condition in fields:
+			if prevdoc_values[field] not in [None, ""] and field not in self.exclude_fields:
+				self.validate_value(field, condition, prevdoc_values[field], doc)
 
 	def get_prev_doc_reference_details(self, reference_names, reference_doctype, fields):
 		prev_doc_detail_map = {}
@@ -143,46 +172,63 @@ class TransactionBase(StatusUpdater):
 		return prev_doc_detail_map
 
 	def validate_rate_with_reference_doc(self, ref_details):
-		if self.get("is_internal_supplier"):
+		# a Quotation's rate binds the Sales Order even for an internal transfer
+		if self.doctype != "Sales Order" and self.is_internal_transfer():
 			return
 
 		buying_doctypes = ["Purchase Order", "Purchase Invoice", "Purchase Receipt"]
 
 		if self.doctype in buying_doctypes:
 			action, role_allowed_to_override = frappe.get_cached_value(
-				"Buying Settings", "None", ["maintain_same_rate_action", "role_to_override_stop_action"]
+				"Buying Settings",
+				"Buying Settings",
+				["maintain_same_rate_action", "role_to_override_stop_action"],
 			)
 		else:
 			action, role_allowed_to_override = frappe.get_cached_value(
-				"Selling Settings", "None", ["maintain_same_rate_action", "role_to_override_stop_action"]
+				"Selling Settings",
+				"Selling Settings",
+				["maintain_same_rate_action", "role_to_override_stop_action"],
 			)
 
 		stop_actions = []
 		for ref_dt, ref_dn_field, ref_link_field in ref_details:
 			reference_names = [d.get(ref_link_field) for d in self.get("items") if d.get(ref_link_field)]
-			reference_details = self.get_reference_details(reference_names, ref_dt + " Item")
+			reference_rows = self.get_reference_rows(reference_names, ref_dt + " Item")
 			for d in self.get("items"):
 				if d.get(ref_link_field):
-					ref_rate = reference_details.get(d.get(ref_link_field))
+					ref_row = reference_rows.get(d.get(ref_link_field))
 
-					if abs(flt(d.rate - ref_rate, d.precision("rate"))) >= 0.01:
+					if abs(flt(d.rate - ref_row.rate, d.precision("rate"))) >= 0.01:
 						if action == "Stop":
 							if role_allowed_to_override not in frappe.get_roles():
 								stop_actions.append(
-									_("Row #{0}: Rate must be same as {1}: {2} ({3} / {4})").format(
-										d.idx, ref_dt, d.get(ref_dn_field), d.rate, ref_rate
-									)
+									self.get_rate_mismatch_message(d, ref_dt, d.get(ref_dn_field), ref_row)
 								)
 						else:
 							frappe.msgprint(
-								_("Row #{0}: Rate must be same as {1}: {2} ({3} / {4})").format(
-									d.idx, ref_dt, d.get(ref_dn_field), d.rate, ref_rate
-								),
+								self.get_rate_mismatch_message(d, ref_dt, d.get(ref_dn_field), ref_row),
 								title=_("Warning"),
 								indicator="orange",
 							)
 		if stop_actions:
 			frappe.throw(stop_actions, as_list=True)
+
+	def get_rate_mismatch_message(self, row, ref_dt, ref_dn, ref_row):
+		# the rate comes from ref_row, so check the document that holds it
+		if has_source_doc_permission(ref_dt, ref_row.parent, frappe.session.user):
+			return _("Row #{0}: Rate must be same as {1}: {2} ({3} / {4})").format(
+				row.idx, ref_dt, ref_dn, row.rate, ref_row.rate
+			)
+		return _("Row #{0}: Rate must be same as {1}: {2}").format(row.idx, ref_dt, ref_dn)
+
+	def get_reference_rows(self, reference_names, reference_doctype):
+		rows = frappe.get_all(
+			reference_doctype,
+			filters={"name": ("in", reference_names)},
+			fields=["name", "rate", "parent"],
+		)
+		return {row.name: row for row in rows}
 
 	def get_reference_details(self, reference_names, reference_doctype):
 		return frappe._dict(
@@ -221,6 +267,7 @@ class TransactionBase(StatusUpdater):
 
 		        doc.reset_default_field_value("set_from_warehouse", "items", "from_warehouse")
 		"""
+		self.copy_changed_default_field(default_field, child_table, child_table_field)
 		child_table_values = set()
 
 		for row in self.get(child_table):
@@ -231,6 +278,91 @@ class TransactionBase(StatusUpdater):
 
 		if len(child_table_values) > 1:
 			self.set(default_field, None)
+
+	def set_values_not_sent(self, values: dict) -> None:
+		for fieldname, value in values.items():
+			if self.meta.has_field(fieldname) and not self.is_value_sent(fieldname):
+				self.set(fieldname, value)
+
+	def is_value_sent(self, fieldname: str) -> bool:
+		"""On insert a value other than the default, on save a changed one."""
+		before_save = self.get_doc_before_save()
+		if before_save:
+			return self.get(fieldname) != before_save.get(fieldname)
+
+		value = self.get(fieldname)
+		return bool(value) and value != frappe.new_doc(self.doctype, as_dict=True).get(fieldname)
+
+	def set_customer_details(self) -> None:
+		"""Fetch the customer's name, groups, address and contact, as the form does."""
+		if self.customer and self.has_value_changed("customer"):
+			self.set_values_not_sent(
+				frappe.get_cached_value(
+					"Customer", self.customer, ["customer_name", "territory", "customer_group"], as_dict=True
+				)
+			)
+
+		self.set_party_address_and_contact("Customer", "customer")
+
+	def set_party_address_and_contact(self, party_type: str, party_field: str) -> None:
+		"""Default the party's address and contact, then fill their details, as the form does."""
+		party = self.get(party_field)
+		party_changed = party and self.has_value_changed(party_field)
+		if party_changed:
+			self.set_values_not_sent(
+				{
+					"customer_address": self.get_readable_default_address(party_type, party),
+					"contact_person": get_default_contact(party_type, party),
+				}
+			)
+
+		address_changed = party_changed or self.has_value_changed("customer_address")
+		if address_changed and not self.is_value_sent("address_display"):
+			address = self.get("customer_address")
+			self.address_display = address and render_address(
+				address, check_permissions=not self.flags.ignore_permissions
+			)
+
+		self.set_contact_details()
+
+	def get_readable_default_address(self, party_type: str, party: str) -> str | None:
+		"""The party's default address, skipped when the user may not read it."""
+		address = get_default_address(party_type, party)
+		if self.flags.ignore_permissions or frappe.has_permission("Address", "read", address):
+			return address
+
+	def set_contact_details(self) -> None:
+		"""Contact fields follow the contact person, as the form does."""
+		if not self.has_value_changed("contact_person"):
+			return
+
+		details = frappe._dict(contact_person=self.get("contact_person"))
+		complete_contact_details(details)
+		self.set_values_not_sent(details)
+
+	def copy_changed_default_field(self, default_field: str, child_table: str, child_table_field: str):
+		"""Copy a "Set default X" field changed since the last save to the saved rows, as the form does.
+		If the same update changed any row, the rows are kept as sent."""
+		before = self.get_doc_before_save()
+		value = self.get(default_field)
+		if not before or not value or before.get(default_field) == value:
+			return
+
+		# packed rows only take the source: a target there is kept even on a non-internal transfer
+		tables = (child_table, "packed_items") if default_field == "set_warehouse" else (child_table,)
+		saved_values = {
+			row.name: row.get(child_table_field) for table in tables for row in before.get(table) or []
+		}
+		saved_rows = [row for table in tables for row in self.get(table) or [] if row.name in saved_values]
+		if any(row.get(child_table_field) != saved_values[row.name] for row in saved_rows):
+			return
+
+		for row in saved_rows:
+			if default_field != "set_warehouse" or not row.get("delivered_by_supplier"):
+				row.set(child_table_field, value)
+
+		# the save checked User Permissions on the rows before this copy
+		self.check_permission("write")
 
 	def validate_currency_for_receivable_payable_and_advance_account(self):
 		if self.doctype in ["Customer", "Supplier"]:
@@ -296,58 +428,64 @@ class TransactionBase(StatusUpdater):
 					)
 
 	def fetch_item_details(self, item: dict) -> dict:
-		return _get_item_details(
-			frappe._dict(
-				{
-					"item_code": item.get("item_code"),
-					"barcode": item.get("barcode"),
-					"serial_no": item.get("serial_no"),
-					"batch_no": item.get("batch_no"),
-					"set_warehouse": self.get("set_warehouse"),
-					"warehouse": item.get("warehouse"),
-					"customer": self.get("customer") or self.get("party_name"),
-					"quotation_to": self.get("quotation_to"),
-					"supplier": self.get("supplier"),
-					"currency": self.get("currency"),
-					"is_internal_supplier": self.get("is_internal_supplier"),
-					"is_internal_customer": self.get("is_internal_customer"),
-					"update_stock": self.update_stock
-					if self.doctype in ["Purchase Invoice", "Sales Invoice"]
-					else False,
-					"conversion_rate": self.get("conversion_rate"),
-					"price_list": self.get("selling_price_list") or self.get("buying_price_list"),
-					"price_list_currency": self.get("price_list_currency"),
-					"plc_conversion_rate": self.get("plc_conversion_rate"),
-					"company": self.get("company"),
-					"order_type": self.get("order_type"),
-					"is_pos": cint(self.get("is_pos")),
-					"is_return": cint(self.get("is_return")),
-					"is_subcontracted": self.get("is_subcontracted"),
-					"ignore_pricing_rule": self.get("ignore_pricing_rule"),
-					"doctype": self.get("doctype"),
-					"name": self.get("name"),
-					"project": item.get("project") or self.get("project"),
-					"qty": item.get("qty") or 1,
-					"net_rate": item.get("rate"),
-					"base_net_rate": item.get("base_net_rate"),
-					"stock_qty": item.get("stock_qty"),
-					"conversion_factor": item.get("conversion_factor"),
-					"weight_per_unit": item.get("weight_per_unit"),
-					"uom": item.get("uom"),
-					"weight_uom": item.get("weight_uom"),
-					"manufacturer": item.get("manufacturer"),
-					"stock_uom": item.get("stock_uom"),
-					"pos_profile": self.get("pos_profile") if cint(self.get("is_pos")) else "",
-					"cost_center": item.get("cost_center"),
-					"tax_category": self.get("tax_category"),
-					"item_tax_template": item.get("item_tax_template"),
-					"child_doctype": item.get("doctype"),
-					"child_docname": item.get("name"),
-					"use_serial_batch_fields": item.get("use_serial_batch_fields"),
-				}
-			),
-			self,
+		ctx = frappe._dict(
+			{
+				"item_code": item.get("item_code"),
+				"barcode": item.get("barcode"),
+				"serial_no": item.get("serial_no"),
+				"batch_no": item.get("batch_no"),
+				"set_warehouse": self.get("set_warehouse"),
+				"warehouse": item.get("warehouse"),
+				"customer": self.get("customer") or self.get("party_name"),
+				"quotation_to": self.get("quotation_to"),
+				"supplier": self.get("supplier"),
+				"currency": self.get("currency"),
+				"is_internal_supplier": self.get("is_internal_supplier"),
+				"is_internal_customer": self.get("is_internal_customer"),
+				"update_stock": self.update_stock
+				if self.doctype in ["Purchase Invoice", "Sales Invoice"]
+				else False,
+				"conversion_rate": self.get("conversion_rate"),
+				"price_list": self.get("selling_price_list") or self.get("buying_price_list"),
+				"price_list_currency": self.get("price_list_currency"),
+				"plc_conversion_rate": self.get("plc_conversion_rate"),
+				"company": self.get("company"),
+				"order_type": self.get("order_type"),
+				"is_pos": cint(self.get("is_pos")),
+				"is_return": cint(self.get("is_return")),
+				"is_subcontracted": self.get("is_subcontracted"),
+				"ignore_pricing_rule": self.get("ignore_pricing_rule"),
+				"coupon_code": self.get("coupon_code"),
+				"sales_partner": self.get("sales_partner"),
+				"campaign": self.get("utm_campaign"),
+				"return_against": self.get("return_against"),
+				"doctype": self.get("doctype"),
+				"name": self.get("name"),
+				"project": item.get("project") or self.get("project"),
+				"qty": item.get("qty") or 1,
+				"net_rate": item.get("rate"),
+				"base_net_rate": item.get("base_net_rate"),
+				"stock_qty": item.get("stock_qty"),
+				"conversion_factor": item.get("conversion_factor"),
+				"weight_per_unit": item.get("weight_per_unit"),
+				"uom": item.get("uom"),
+				"weight_uom": item.get("weight_uom"),
+				"manufacturer": item.get("manufacturer"),
+				"stock_uom": item.get("stock_uom"),
+				"pos_profile": self.get("pos_profile") if cint(self.get("is_pos")) else "",
+				"cost_center": item.get("cost_center"),
+				"tax_category": self.get("tax_category"),
+				"item_tax_template": item.get("item_tax_template"),
+				"child_doctype": item.get("doctype"),
+				"child_docname": item.get("name"),
+				"use_serial_batch_fields": item.get("use_serial_batch_fields"),
+				"against_blanket_order": item.get("against_blanket_order"),
+				"blanket_order": item.get("blanket_order"),
+			}
 		)
+		# the doc may be client-built, so check the parties and price list it names
+		validate_pricing_context(ctx)
+		return _get_item_details(ctx, self)
 
 	@frappe.whitelist()
 	def process_item_selection(
@@ -360,6 +498,7 @@ class TransactionBase(StatusUpdater):
 			return
 
 		if cint(reset_item_details):
+			self.reset_pricing_rule_values(item_obj)
 			# Do not carry item-specific values from the previously selected item.
 			for fieldname in (
 				"weight_per_unit",
@@ -389,6 +528,16 @@ class TransactionBase(StatusUpdater):
 		self.conversion_factor(item_obj, item_details)
 		self.calculate_taxes_and_totals()
 
+	def reset_pricing_rule_values(self, item_obj: object) -> None:
+		"""Clear the margin that the previous item's pricing rules set. Item details reset the discount."""
+		if not item_obj.pricing_rules:
+			return
+
+		reset_values = reset_pricing_rule_details(item_obj.pricing_rules, frappe._dict())
+		for fieldname in ("margin_type", "margin_rate_or_amount"):
+			if fieldname in reset_values:
+				item_obj.set(fieldname, reset_values[fieldname])
+
 	def get_selected_item_row(self, parentfield: str, item_idx: int):
 		if not self.get_table_field_doctype(parentfield):
 			frappe.throw(_("{0} is not a child table of {1}").format(parentfield, self.doctype))
@@ -408,13 +557,17 @@ class TransactionBase(StatusUpdater):
 		if (
 			self.get("is_internal_customer") or self.get("is_internal_supplier")
 		) and fetch_valuation_rate_for_internal_transaction:
+			stock_qty = item_obj.qty * item_obj.conversion_factor
+			# a delivery takes the stock out, so ask for its outgoing rate as set_incoming_rate does
+			is_outgoing = self.get("is_internal_customer") and not self.get("is_return")
+
 			args = frappe._dict(
 				{
 					"item_code": item_obj.item_code,
 					"warehouse": item_obj.from_warehouse
 					if self.doctype in ["Purchase Receipt", "Purchase Invoice"]
 					else item_obj.warehouse,
-					"qty": item_obj.qty * item_obj.conversion_factor,
+					"qty": -stock_qty if is_outgoing else stock_qty,
 					"voucher_type": self.doctype,
 					"company": self.company,
 				}
@@ -458,6 +611,7 @@ class TransactionBase(StatusUpdater):
 					child = frappe.new_doc(child_doctype, parent_doc=self, parentfield="taxes")
 					child.charge_type = "On Net Total"
 					child.account_head = tax_head
+					child.description = frappe.get_cached_value("Account", tax_head, "account_name")
 					child.rate = 0
 					self.append("taxes", child)
 
@@ -513,10 +667,6 @@ class TransactionBase(StatusUpdater):
 			if frappe.flags.dont_fetch_price_list_rate:
 				return
 
-			if not frappe.flags.dont_fetch_price_list_rate and frappe.get_meta(self.doctype).has_field(
-				"price_list_currency"
-			):
-				self._apply_price_list(item_obj, True)
 			self.calculate_stock_uom_rate(item_obj)
 
 	def calculate_stock_uom_rate(self, item_obj: object) -> None:
@@ -524,13 +674,9 @@ class TransactionBase(StatusUpdater):
 			item_obj.stock_uom_rate = flt(item_obj.rate) / flt(item_obj.conversion_factor)
 
 	def set_item_rate_and_discounts(self, item_obj: object, item_details: dict) -> None:
-		effective_item_rate = item_details.price_list_rate
-		item_rate = item_details.rate
-
 		# Field order precedance
 		# blanket_order_rate -> margin_type -> discount_percentage -> discount_amount
-		if item_obj.parenttype in ["Sales Order", "Quotation"] and item_obj.blanket_order_rate:
-			effective_item_rate = flt(item_obj.blanket_order_rate) * (flt(item_obj.conversion_factor) or 1)
+		effective_item_rate = get_effective_base_rate(item_obj, item_details.price_list_rate)
 
 		if item_obj.margin_type == "Percentage":
 			item_obj.rate_with_margin = flt(effective_item_rate) + flt(effective_item_rate) * (
@@ -558,56 +704,6 @@ class TransactionBase(StatusUpdater):
 		self.total_net_weight = sum([x.get("total_weight") or 0 for x in self.items])
 		self.apply_shipping_rule()
 
-	def _apply_price_list(self, item_obj: object, reset_plc_conversion: bool) -> None:
-		if self.doctype == "Material Request":
-			return
-
-		if not reset_plc_conversion:
-			self.plc_conversion_rate = ""
-
-		if not self.items or not (item_obj.get("selling_price_list") or item_obj.get("buying_price_list")):
-			return
-
-		if self.get("in_apply_price_list"):
-			return
-
-		self.in_apply_price_list = True
-
-		from erpnext.stock.get_item_details import _apply_price_list
-
-		args = {
-			# pass child_docname so the maintain-same-rate lock in apply_price_list can
-			# match each row, consistent with the desk (JS) callers
-			"items": [{**x.as_dict(), "child_docname": x.name} for x in self.items],
-			"customer": self.customer or self.party_name,
-			"quotation_to": self.quotation_to,
-			"customer_group": self.customer_group,
-			"territory": self.territory,
-			"supplier": self.supplier,
-			"supplier_group": self.supplier_group,
-			"currency": self.currency,
-			"conversion_rate": self.conversion_rate,
-			"price_list": self.selling_price_list or self.buying_price_list,
-			"price_list_currency": self.price_list_currency,
-			"plc_conversion_rate": self.plc_conversion_rate,
-			"company": self.company,
-			"transaction_date": self.transaction_date or self.posting_date,
-			"campaign": self.get("utm_campaign"),
-			"sales_partner": self.sales_partner,
-			"ignore_pricing_rule": self.ignore_pricing_rule,
-			"doctype": self.doctype,
-			"name": self.name,
-			"is_return": self.is_return,
-			"update_stock": self.update_stock if self.doctype in ["Sales Invoice", "Purchase Invoice"] else 0,
-			"conversion_factor": self.conversion_factor,
-			"pos_profile": self.pos_profile if self.doctype == "Sales Invoice" else "",
-			"coupon_code": self.coupon_code,
-			"is_internal_supplier": self.is_internal_supplier,
-			"is_internal_customer": self.is_internal_customer,
-		}
-		# TODO: test method call impact on document
-		_apply_price_list(ctx=args, as_doc=True, doc=self)
-
 
 def delete_events(ref_type, ref_name):
 	event = frappe.qb.DocType("Event")
@@ -628,20 +724,23 @@ def delete_events(ref_type, ref_name):
 
 
 def get_whole_number_uoms(uoms):
-	distinct_uoms = tuple(set(uom for uom in uoms if uom))
-	return set(
-		d[0]
-		for d in frappe.db.get_values(
-			"UOM", (("name", "in", distinct_uoms), ("must_be_whole_number", "=", 1)), cache=True
+	distinct_uoms = tuple(sorted(set(uom for uom in uoms if uom)))
+	cache = frappe.db.value_cache["UOM"]
+	cache_key = ("whole_number_uoms", distinct_uoms)
+	if cache_key not in cache:
+		cache[cache_key] = frappe.db.get_values(
+			"UOM", (("name", "in", distinct_uoms), ("must_be_whole_number", "=", 1))
 		)
-	)
+	return {d[0] for d in cache[cache_key]}
 
 
 def validate_uom_is_integer(doc, uom_field, qty_fields, child_dt=None):
 	if isinstance(qty_fields, str):
 		qty_fields = [qty_fields]
 
-	integer_uoms = get_whole_number_uoms(d.get(uom_field) for d in doc.get_all_children())
+	uoms = {d.get(uom_field) for d in doc.get_all_children()}
+	validate_uoms_are_enabled(uoms)
+	integer_uoms = get_whole_number_uoms(uoms)
 
 	if not integer_uoms:
 		return
@@ -649,18 +748,50 @@ def validate_uom_is_integer(doc, uom_field, qty_fields, child_dt=None):
 	for d in doc.get_all_children(parenttype=child_dt):
 		if d.get(uom_field) in integer_uoms:
 			for f in qty_fields:
-				qty = d.get(f)
-				if qty:
-					qty = flt(qty, d.precision(f))
-					if qty != cint(qty):
-						frappe.throw(
-							_(
-								"Row {1}: Quantity ({0}) cannot be a fraction. To allow this, disable '{2}' in UOM {3}."
-							).format(
-								qty,
-								d.idx,
-								frappe.bold(_("Must be Whole Number")),
-								frappe.bold(d.get(uom_field)),
-							),
-							UOMMustBeIntegerError,
-						)
+				validate_qty_is_integer(d.get(f), d.get(uom_field), d.precision(f), d.idx)
+
+
+def validate_item_stock_uom_is_integer(doc, item_field, qty_fields, child_dt, row_filter=None):
+	if isinstance(qty_fields, str):
+		qty_fields = [qty_fields]
+
+	rows = doc.get_all_children(parenttype=child_dt)
+	if row_filter:
+		rows = [d for d in rows if row_filter(d)]
+
+	item_codes = {d.get(item_field) for d in rows if d.get(item_field)}
+	if not item_codes:
+		return
+
+	item_stock_uoms = dict(
+		frappe.get_all(
+			"Item", filters={"name": ["in", item_codes]}, fields=["name", "stock_uom"], as_list=True
+		)
+	)
+	validate_uoms_are_enabled(item_stock_uoms.values())
+	integer_uoms = get_whole_number_uoms(item_stock_uoms.values())
+
+	for d in rows:
+		if stock_uom := item_stock_uoms.get(d.get(item_field)):
+			if stock_uom in integer_uoms:
+				for f in qty_fields:
+					validate_qty_is_integer(d.get(f), stock_uom, d.precision(f), d.idx)
+
+
+def validate_qty_is_integer(qty, uom, precision, row_idx):
+	if not qty:
+		return
+
+	qty = flt(qty, precision)
+	if qty != cint(qty):
+		frappe.throw(
+			_(
+				"Row {1}: Quantity ({0}) cannot be a fraction. To allow this, disable '{2}' in UOM {3}."
+			).format(
+				qty,
+				row_idx,
+				frappe.bold(_("Must be Whole Number")),
+				frappe.bold(uom),
+			),
+			UOMMustBeIntegerError,
+		)

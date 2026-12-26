@@ -15,39 +15,43 @@ frappe.listview_settings["Sales Order"] = {
 	get_indicator: function (doc) {
 		if (doc.status === "Closed") {
 			// Closed
-			return [__("Closed"), "green", "status,=,Closed"];
+			return [__("Closed", null, "Sales Order"), "green", "status,=,Closed"];
 		} else if (doc.status === "On Hold") {
 			// on hold
-			return [__("On Hold"), "orange", "status,=,On Hold"];
+			return [__("On Hold", null, "Sales Order"), "orange", "status,=,On Hold"];
 		} else if (doc.status === "Completed") {
-			return [__("Completed"), "green", "status,=,Completed"];
+			return [__("Completed", null, "Sales Order"), "green", "status,=,Completed"];
 		} else if (doc.advance_payment_status === "Requested") {
-			return [__("To Pay"), "gray", "advance_payment_status,=,Requested"];
+			return [__("To Pay", null, "Sales Order"), "gray", "advance_payment_status,=,Requested"];
 		} else if (flt(doc.per_delivered) < 100 && !doc.skip_delivery_note) {
 			if (frappe.datetime.get_diff(doc.delivery_date) < 0) {
 				// not delivered & overdue
 				return [
-					__("Overdue"),
+					__("Overdue", null, "Sales Order"),
 					"red",
 					"per_delivered,<,100|delivery_date,<,Today|status,!=,Closed|docstatus,=,1",
 				];
 			} else if (flt(doc.grand_total) === 0) {
 				// not delivered (zeroount order)
 				return [
-					__("To Deliver"),
+					__("To Deliver", null, "Sales Order"),
 					"orange",
 					"per_delivered,<,100|grand_total,=,0|status,!=,Closed|docstatus,=,1",
 				];
 			} else if (flt(doc.per_billed) < 100) {
 				// not delivered & not billed
 				return [
-					__("To Deliver and Bill"),
+					__("To Deliver and Bill", null, "Sales Order"),
 					"orange",
 					"per_delivered,<,100|per_billed,<,100|status,!=,Closed",
 				];
 			} else {
 				// not billed
-				return [__("To Deliver"), "orange", "per_delivered,<,100|per_billed,=,100|status,!=,Closed"];
+				return [
+					__("To Deliver", null, "Sales Order"),
+					"orange",
+					"per_delivered,<,100|per_billed,=,100|status,!=,Closed",
+				];
 			}
 		} else if (
 			(flt(doc.per_delivered) === 100 || doc.skip_delivery_note) &&
@@ -55,7 +59,11 @@ frappe.listview_settings["Sales Order"] = {
 			flt(doc.per_billed) < 100
 		) {
 			// to bill
-			return [__("To Bill"), "orange", "per_delivered,=,100|per_billed,<,100|status,!=,Closed"];
+			return [
+				__("To Bill", null, "Sales Order"),
+				"orange",
+				"per_delivered,=,100|per_billed,<,100|status,!=,Closed",
+			];
 		}
 	},
 	onload: function (listview) {
@@ -79,6 +87,7 @@ frappe.listview_settings["Sales Order"] = {
 			listview.page.add_action_item(__("Delivery Note"), () => {
 				frappe.call({
 					method: "erpnext.selling.doctype.sales_order.sales_order.is_enable_cutoff_date_on_bulk_delivery_note_creation",
+					type: "GET",
 					callback: (r) => {
 						if (r.message) {
 							var dialog = new frappe.ui.Dialog({

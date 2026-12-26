@@ -24,6 +24,7 @@ frappe.ui.form.on("Supplier", {
 					root_type: "Liability",
 					company: d.company,
 					is_group: 0,
+					account_currency: erpnext.utils.get_party_account_currency(doc, d.company),
 				},
 			};
 		});
@@ -31,11 +32,12 @@ frappe.ui.form.on("Supplier", {
 		frm.set_query("advance_account", "accounts", function (doc, cdt, cdn) {
 			let d = locals[cdt][cdn];
 			return {
+				query: "erpnext.controllers.queries.get_party_advance_accounts",
 				filters: {
-					account_type: "Payable",
-					root_type: "Asset",
+					party_type: doc.doctype,
 					company: d.company,
-					is_group: 0,
+					account: d.account,
+					party_currency: doc.default_currency,
 				},
 			};
 		});
@@ -180,10 +182,39 @@ frappe.ui.form.on("Supplier", {
 
 			// indicators
 			erpnext.utils.set_party_dashboard_indicators(frm);
+
+			frm.trigger("render_items_tab");
 		}
 	},
+
+	render_items_tab(frm) {
+		frm.party_items ??= new erpnext.PartyItems(frm, {
+			party_type: "Supplier",
+			order_doctype: "Purchase Order",
+			labels: {
+				frequent_description: __("The items ordered most often from this supplier."),
+				frequent_empty: __("No purchase orders from this supplier yet."),
+				orders_title: __("Submitted purchase orders that include this item"),
+				section_title: __("Supplier Specific Items"),
+				add_title: __("Add Supplier Specific Item"),
+				allowed_description: __("When buying from this supplier, only these items can be selected."),
+				allowed_empty: __("No limits set. Every item can be bought from this supplier."),
+				first_rule_note: __(
+					"After this, only items in Supplier Specific Items can be bought from this supplier."
+				),
+				item_hint: __("Items bought most often from this supplier are listed first."),
+			},
+		});
+		frm.party_items.refresh();
+	},
+
+	on_tab_change(frm) {
+		frm.party_items?.show();
+	},
+
 	get_supplier_group_details: function (frm) {
 		frappe.call({
+			type: "QUERY",
 			method: "get_supplier_group_details",
 			doc: frm.doc,
 			callback: function () {
@@ -195,6 +226,7 @@ frappe.ui.form.on("Supplier", {
 	supplier_primary_address: function (frm) {
 		if (frm.doc.supplier_primary_address) {
 			frappe.call({
+				type: "GET",
 				method: "frappe.contacts.doctype.address.address.get_address_display",
 				args: {
 					address_dict: frm.doc.supplier_primary_address,

@@ -18,6 +18,7 @@ from frappe.utils import (
 	today,
 )
 
+from erpnext.accounts.default_accounts import COST_OF_GOODS_SOLD, get_default_account, set_default_account
 from erpnext.assets.doctype.asset.asset import (
 	get_asset_account,
 	get_asset_value_after_depreciation,
@@ -73,6 +74,24 @@ class TestAssetRepair(ERPNextTestSuite):
 		asset_repair = frappe.new_doc("Asset Repair")
 		asset_repair.update({"company": "_Test Company", "asset": asset.name, "asset_name": asset.asset_name})
 		self.assertRaises(frappe.ValidationError, asset_repair.save)
+
+	def test_draft_asset_cannot_be_repaired(self):
+		asset = create_asset()
+
+		asset_repair = frappe.new_doc("Asset Repair")
+		asset_repair.update({"company": asset.company, "asset": asset.name, "failure_date": nowdate()})
+		self.assertRaisesRegex(frappe.ValidationError, "must be submitted", asset_repair.save)
+
+	def test_capitalized_asset_cannot_be_repaired(self):
+		asset = create_asset(submit=1)
+		# Set as on consumption by an Asset Capitalization; a repair would reset it via set_status()
+		asset.db_set("status", "Capitalized")
+
+		asset_repair = frappe.new_doc("Asset Repair")
+		asset_repair.update({"company": asset.company, "asset": asset.name, "failure_date": nowdate()})
+		with self.assertRaisesRegex(frappe.ValidationError, "cannot be repaired"):
+			asset_repair.save()
+		self.assertEqual(asset.db_get("status"), "Capitalized")
 
 	def test_update_status(self):
 		asset = create_asset(submit=1)
@@ -325,7 +344,12 @@ class TestAssetRepair(ERPNextTestSuite):
 
 		increase_in_asset_value = get_asset_value_after_depreciation(asset.name) - initial_asset_value
 		self.assertEqual(asset_repair.repair_cost, increase_in_asset_value)
+		self.assertEqual(asset.value_after_depreciation, asset.finance_books[0].value_after_depreciation)
 		self.assertNotEqual(asset.status, "Out of Order")
+
+		asset_repair.cancel()
+		asset.reload()
+		self.assertEqual(asset.value_after_depreciation, asset.finance_books[0].value_after_depreciation)
 
 	def test_purchase_invoice(self):
 		asset_repair = create_asset_repair(
@@ -365,6 +389,71 @@ class TestAssetRepair(ERPNextTestSuite):
 		)
 
 		self.assertRaises(frappe.ValidationError, asset_repair2.save)
+
+	def test_repair_cost_uses_exact_remaining_available_amount(self):
+		"""Test that repair cost can use the exact remaining amount from Purchase Invoice with fractional values."""
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+
+		asset = create_asset(item_code="Macbook Pro", submit=1)
+		pi = make_purchase_invoice(
+			company=asset.company,
+			item="_Test Non Stock Item",
+			expense_account="Administrative Expenses - _TC",
+			cost_center="Main - _TC",
+			qty=1,
+			rate=1000.30,
+		)
+
+		asset_repair1 = frappe.new_doc("Asset Repair")
+		asset_repair1.update(
+			{
+				"asset": asset.name,
+				"asset_name": asset.item_name,
+				"failure_date": nowdate(),
+				"description": "First Repair",
+				"company": asset.company,
+				"capitalize_repair_cost": 1,
+				"repair_status": "Completed",
+				"completion_date": nowdate(),
+			}
+		)
+		asset_repair1.append(
+			"invoices",
+			{
+				"purchase_invoice": pi.name,
+				"expense_account": "Administrative Expenses - _TC",
+				"repair_cost": 250.10,
+			},
+		)
+		asset_repair1.submit()
+
+		asset_repair2 = frappe.new_doc("Asset Repair")
+		asset_repair2.update(
+			{
+				"asset": asset.name,
+				"asset_name": asset.item_name,
+				"failure_date": nowdate(),
+				"description": "Second Repair",
+				"company": asset.company,
+				"capitalize_repair_cost": 1,
+			}
+		)
+		# 1000.30 - 250.10 produces 750.1999999999999 in binary float representation
+		asset_repair2.append(
+			"invoices",
+			{
+				"purchase_invoice": pi.name,
+				"expense_account": "Administrative Expenses - _TC",
+				"repair_cost": 750.20,
+			},
+		)
+
+		asset_repair2.repair_status = "Completed"
+		asset_repair2.completion_date = nowdate()
+		asset_repair2.submit()
+		self.assertEqual(
+			asset_repair_module.get_unallocated_repair_cost(pi.name, "Administrative Expenses - _TC"), 0
+		)
 
 	def test_gl_entries_with_perpetual_inventory(self):
 		company = "_Test Company with perpetual inventory"
@@ -428,7 +517,7 @@ class TestAssetRepair(ERPNextTestSuite):
 			self.assertEqual(expected_values[d.account][1], d.credit)
 
 	def test_gl_entries_with_periodical_inventory(self):
-		frappe.db.set_value("Company", "_Test Company", "default_expense_account", "Cost of Goods Sold - _TC")
+		set_default_account("_Test Company", COST_OF_GOODS_SOLD, "Cost of Goods Sold - _TC")
 		asset_repair = create_asset_repair(
 			capitalize_repair_cost=1,
 			stock_consumption=1,
@@ -450,9 +539,7 @@ class TestAssetRepair(ERPNextTestSuite):
 		fixed_asset_account = get_asset_account(
 			"fixed_asset_account", asset=asset_repair.asset, company=asset_repair.company
 		)
-		default_expense_account = frappe.get_cached_value(
-			"Company", asset_repair.company, "default_expense_account"
-		)
+		default_expense_account = get_default_account(asset_repair.company, COST_OF_GOODS_SOLD)
 		pi_expense_accounts = [pi.expense_account for pi in asset_repair.invoices]
 
 		expected_values = {

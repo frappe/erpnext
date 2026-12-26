@@ -5,6 +5,7 @@ import frappe
 from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, cint, flt, now_datetime, today
 
+from erpnext.accounts.default_accounts import COST_OF_GOODS_SOLD, get_default_account
 from erpnext.assets.doctype.asset.depreciation import post_depreciation_entries
 from erpnext.assets.doctype.asset.test_asset import (
 	create_asset,
@@ -17,7 +18,13 @@ from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle 
 	make_serial_batch_bundle,
 )
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
-from erpnext.tests.permission_test_utils import as_user, make_fenced_user
+from erpnext.tests.permission_test_utils import (
+	as_user,
+	assert_refused_for_names,
+	assert_refused_without,
+	make_company_fenced_user,
+	make_fenced_user,
+)
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -194,7 +201,7 @@ class TestAssetCapitalization(ERPNextTestSuite):
 		self.assertEqual(consumed_asset.db_get("status"), "Capitalized")
 
 		# Test General Ledger Entries
-		default_expense_account = frappe.db.get_value("Company", company, "default_expense_account")
+		default_expense_account = get_default_account(company, COST_OF_GOODS_SOLD)
 		expected_gle = {
 			"_Test Fixed Asset - _TC": -100000.0,
 			default_expense_account: -2000.0,
@@ -426,6 +433,66 @@ class TestAssetCapitalization(ERPNextTestSuite):
 		rates = [d.valuation_rate for d in asset_capitalization.stock_items]
 		self.assertEqual(rates, [100, 200])
 
+	def test_grouped_serial_no_rows_split_fifo_rate_without_serial_no_wise_valuation(self):
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+		from erpnext.stock.serial_batch_bundle.bundle_entries import get_serial_nos
+
+		company = "_Test Company"
+		warehouse = create_warehouse("_Test Warehouse for Grouped Serial FIFO Rows", company=company)
+		item = create_item(
+			"_Test Grouped Serial FIFO Rows Item", is_stock_item=1, is_fixed_asset=0, is_purchase_item=1
+		)
+		item.update(
+			{
+				"valuation_method": "FIFO",
+				"has_serial_no": 1,
+				"serial_no_series": "GSFR-.####",
+				"use_serial_no_wise_valuation": 0,
+			}
+		)
+		item.save()
+		target_asset = create_asset(asset_type="Composite Asset", warehouse="Stores - _TC")
+
+		serial_nos = []
+		for rate in (100, 500):
+			receipt = make_purchase_receipt(
+				item_code=item.item_code, qty=2, rate=rate, company=company, warehouse=warehouse
+			)
+			names = get_serial_nos(receipt.items[0].serial_and_batch_bundle)
+			serial_nos.append(
+				"\n".join(frappe.db.get_value("Serial No", name, "serial_no") for name in names)
+			)
+
+		with self.change_settings("Stock Settings", {"use_serial_batch_fields": 1}):
+			asset_capitalization = frappe.new_doc("Asset Capitalization")
+			asset_capitalization.company = company
+			asset_capitalization.target_asset = target_asset.name
+			asset_capitalization.target_item_code = target_asset.item_code
+			for serial_no in serial_nos:
+				asset_capitalization.append(
+					"stock_items",
+					{
+						"item_code": item.item_code,
+						"warehouse": warehouse,
+						"stock_qty": 2,
+						"serial_no": serial_no,
+						"use_serial_batch_fields": 1,
+					},
+				)
+			asset_capitalization.insert()
+			asset_capitalization.submit()
+
+		self.assertEqual([d.valuation_rate for d in asset_capitalization.stock_items], [100, 500])
+		self.assertEqual(asset_capitalization.stock_items_total, 1200)
+		# the rows agree with what the stock ledger posted, and the target asset gets the same cost
+		posted = frappe.get_all(
+			"Stock Ledger Entry",
+			{"voucher_no": asset_capitalization.name, "is_cancelled": 0},
+			pluck="stock_value_difference",
+		)
+		self.assertEqual(sorted(posted), [-1000, -200])
+		self.assertEqual(frappe.db.get_value("Asset", target_asset.name, "net_purchase_amount"), 1200)
+
 	def test_rebuilding_gl_entries_does_not_dispose_the_consumed_asset_again(self):
 		consumed_asset = create_depreciation_asset(submit=1, total_number_of_depreciations=10)
 		target_asset = create_asset(asset_type="Composite Asset", warehouse="Stores - _TC")
@@ -495,19 +562,25 @@ class TestAssetCapitalization(ERPNextTestSuite):
 		self.assertEqual(target_asset.db_get("net_purchase_amount"), 800)
 		self.assertEqual(asset_capitalization.db_get("total_value"), 800)
 
-	def test_cancel_is_refused_after_the_target_asset_is_submitted(self):
-		target_asset = create_asset(asset_type="Composite Asset", warehouse="Stores - _TC")
-		asset_capitalization = create_asset_capitalization(
-			target_asset=target_asset.name,
-			service_rate=500,
-			service_expense_account="Expenses Included In Asset Valuation - _TC",
-			submit=1,
-		)
-		target_asset.reload()
-		target_asset.submit()
+	def test_capitalization_and_submitted_target_asset_are_cancelled_together(self):
+		for cancel_target_first in (False, True):
+			with self.subTest(cancel_target_first=cancel_target_first):
+				consumed_asset = create_asset(submit=1, warehouse="Stores - _TC")
+				target_asset = create_asset(asset_type="Composite Asset", warehouse="Stores - _TC")
+				asset_capitalization = create_asset_capitalization(
+					target_asset=target_asset.name, consumed_asset=consumed_asset.name, submit=1
+				)
+				target_asset.reload()
+				target_asset.submit()
 
-		self.assertRaises(frappe.ValidationError, asset_capitalization.cancel)
-		self.assertEqual(target_asset.db_get("net_purchase_amount"), 500)
+				if cancel_target_first:
+					target_asset.cancel()
+				else:
+					asset_capitalization.cancel()
+
+				self.assertEqual(asset_capitalization.db_get("docstatus"), 2)
+				self.assertEqual(target_asset.db_get("docstatus"), 2)
+				self.assertNotEqual(consumed_asset.db_get("status"), "Capitalized")
 
 	def test_consumed_asset_cannot_be_added_twice(self):
 		consumed_asset = create_asset(submit=1, warehouse="Stores - _TC")
@@ -574,6 +647,40 @@ class TestAssetCapitalization(ERPNextTestSuite):
 		with as_user(make_fenced_user("capitalization-sales-user@example.com", ["Sales User"])):
 			self.assertRaises(frappe.PermissionError, get_consumed_stock_item_details, ctx)
 			self.assertRaises(frappe.PermissionError, get_warehouse_details, ctx)
+
+	def test_items_tagged_to_wip_composite_asset(self):
+		from erpnext.assets.doctype.asset_capitalization.asset_capitalization import (
+			get_items_tagged_to_wip_composite_asset,
+		)
+
+		target_asset = create_asset(asset_type="Composite Asset", warehouse="Stores - _TC")
+		pr = make_purchase_receipt(do_not_save=1)
+		pr.items[0].wip_composite_asset = target_asset.name
+		pr.insert()
+		pr.submit()
+
+		def build_kwargs(name):
+			return {"params": {"target_asset": name}}
+
+		with as_user(
+			make_company_fenced_user(
+				"capitalization-other-company@example.com", ["Accounts User"], "_Test Company 1"
+			)
+		):
+			assert_refused_for_names(
+				self, get_items_tagged_to_wip_composite_asset, build_kwargs, [target_asset.name]
+			)
+
+		with as_user(make_fenced_user("capitalization-quality_manager@example.com", ["Quality Manager"])):
+			assert_refused_without(
+				self, [pr.name], get_items_tagged_to_wip_composite_asset, **build_kwargs(target_asset.name)
+			)
+
+		with as_user(make_fenced_user("capitalization-accounts_user@example.com", ["Accounts User"])):
+			stock_items, _asset_items = get_items_tagged_to_wip_composite_asset(
+				**build_kwargs(target_asset.name)
+			)
+		self.assertEqual(stock_items[0].purchase_receipt, pr.name)
 
 
 def create_asset_capitalization_data():

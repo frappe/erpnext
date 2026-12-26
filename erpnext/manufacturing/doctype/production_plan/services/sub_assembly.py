@@ -7,6 +7,10 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from erpnext.manufacturing.doctype.production_plan.services.planning_queries import (
+	get_plan_process_loss_percentage,
+	get_qty_before_process_loss,
+)
 from erpnext.manufacturing.doctype.production_plan.services.sub_assembly_queries import (
 	get_sub_assembly_items,
 )
@@ -48,14 +52,16 @@ class SubAssemblyService:
 
 		bom_data = []
 		get_sub_assembly_items(
-			[item.production_item for item in sub_assembly_items_store],
 			bin_details,
 			row.bom_no,
 			bom_data,
-			row.planned_qty,
+			get_qty_before_process_loss(
+				row.planned_qty, get_plan_process_loss_percentage(self.doc, row.bom_no), row.stock_uom
+			),
 			self.doc.company,
 			warehouse=self.doc.sub_assembly_warehouse,
 			skip_available_sub_assembly_item=self.doc.skip_available_sub_assembly_item,
+			consider_process_loss=self.doc.consider_process_loss,
 		)
 		self.set_sub_assembly_items_based_on_level(row, bom_data, manufacturing_type)
 		sub_assembly_items_store.extend(bom_data)
@@ -68,7 +74,7 @@ class SubAssemblyService:
 
 		frappe.msgprint(
 			_(
-				"Row #{0}: Since 'Produce an Item at Each Operation' is enabled, the BOM {1} cannot be used for Sub Assembly Items"
+				"Row #{0}: Since 'Produce Item per Operation' is enabled, the BOM {1} cannot be used for Sub Assembly Items"
 			).format(row.idx, row.bom_no)
 		)
 		return True
@@ -95,10 +101,13 @@ class SubAssemblyService:
 	def set_sub_assembly_items_based_on_level(self, row, bom_data, manufacturing_type=None):
 		"Modify bom_data, set additional details."
 		is_group_warehouse = frappe.db.get_value("Warehouse", self.doc.sub_assembly_warehouse, "is_group")
+		if not row.name:
+			# the row is not saved yet; validate links the sub-assemblies through this name
+			row.temporary_name = frappe.generate_hash(length=10)
 
 		for data in bom_data:
 			data.qty = data.stock_qty
-			data.production_plan_item = row.name
+			data.production_plan_item = row.name or row.temporary_name
 			data.schedule_date = row.planned_start_date
 			data.type_of_manufacturing = manufacturing_type or (
 				"Subcontract" if data.is_sub_contracted_item else "In House"
@@ -180,3 +189,13 @@ class SubAssemblyService:
 			pluck="status",
 		)
 		return all(s == "Completed" for s in wo_status)
+
+
+def reset_shared_temporary_names(po_items):
+	"""A row that shares an earlier row's temporary name (a copy) gets a fresh one, so sub-assemblies stay with the first."""
+	seen = set()
+	for row in po_items:
+		temporary_name = row.get("temporary_name")
+		if temporary_name and temporary_name in seen:
+			row.update({"temporary_name": frappe.generate_hash(length=10)})
+		seen.add(temporary_name)

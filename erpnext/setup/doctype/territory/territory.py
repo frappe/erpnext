@@ -5,7 +5,10 @@
 import frappe
 from frappe import _
 from frappe.utils import flt
-from frappe.utils.nestedset import NestedSet, get_root_of
+from frappe.utils.nestedset import NestedSet
+
+from erpnext.setup.doctype.target_detail.target_detail import validate_targets
+from erpnext.setup.utils import set_root_as_default_parent
 
 
 class Territory(NestedSet):
@@ -32,8 +35,8 @@ class Territory(NestedSet):
 	nsm_parent_field = "parent_territory"
 
 	def validate(self):
-		if not self.parent_territory:
-			self.parent_territory = get_root_of("Territory")
+		validate_targets(self.get("targets"))
+		set_root_as_default_parent(self)
 
 		for d in self.get("targets") or []:
 			if not flt(d.target_qty) and not flt(d.target_amount):
@@ -46,3 +49,18 @@ class Territory(NestedSet):
 
 def on_doctype_update():
 	frappe.db.add_index("Territory", ["lft", "rgt"])
+
+
+def restrict_customer_territory_permissions():
+	"""Clear output and sharing grants without Read after custom permissions are synced."""
+	ptypes = ("print", "email", "export", "report", "share")
+	for row in frappe.get_all(
+		"Custom DocPerm",
+		filters={"parent": "Territory", "role": "Customer", "permlevel": 0, "read": 0},
+		fields=["name", *ptypes],
+	):
+		values = {ptype: 0 for ptype in ptypes if row.get(ptype)}
+		if values:
+			rule = frappe.get_doc("Custom DocPerm", row.name)
+			rule.update(values)
+			rule.save()

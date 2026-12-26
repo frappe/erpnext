@@ -1,7 +1,7 @@
 import { useAtom } from 'jotai'
 import { bankRecDateAtom } from './bankRecAtoms'
 import { useMemo, useState } from 'react'
-import { AVAILABLE_TIME_PERIODS, formatDate, getDatesForTimePeriod, TimePeriod } from '@/lib/date'
+import { AVAILABLE_TIME_PERIODS, formatDate, getDatesForTimePeriod, TimePeriod, toDate } from '@/lib/date'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRight } from 'lucide-react'
@@ -196,8 +196,8 @@ const BankRecDateFilter = () => {
 
     const dateObj = useMemo(() => {
         return {
-            from: new Date(bankRecDate.fromDate),
-            to: new Date(bankRecDate.toDate)
+            from: toDate(bankRecDate.fromDate),
+            to: toDate(bankRecDate.toDate)
         }
     }, [bankRecDate.fromDate, bankRecDate.toDate])
 

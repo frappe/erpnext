@@ -16,13 +16,21 @@ jobs:
   stable-release:
     name: Release
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
         version: ["15", "16"]
 
     steps:
-      - uses: octokit/request-action@v2.x
+      - name: Get ERPNext Release Bot token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.ERPNEXT_BOT_CLIENT_ID }}
+          permission-pull-requests: write
+      - uses: octokit/request-action@02f5e7c637a73a3b12ed81015fa7fb5f11cc5d7d # v2.x
         with:
           route: POST /repos/{owner}/{repo}/pulls
           owner: frappe
@@ -33,4 +41,4 @@ jobs:
           base: version-${{ matrix.version }}
           head: version-${{ matrix.version }}-hotfix
         env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}

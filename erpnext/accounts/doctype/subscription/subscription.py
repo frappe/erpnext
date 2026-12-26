@@ -7,6 +7,7 @@ from datetime import date
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.query_builder import Order
 from frappe.utils.data import (
 	add_days,
 	add_months,
@@ -301,15 +302,23 @@ class Subscription(Document):
 			self.status = STATUS_ACTIVE
 
 	def _set_current_invoice_dates(self) -> None:
-		invoice = frappe.get_all(
-			self.invoice_document_type,
-			filters={"subscription": self.name, "docstatus": ("<", 2), "is_return": 0},
-			fields=["from_date", "to_date"],
-			order_by="to_date desc",
-			limit=1,
+		invoice = self._get_latest_invoice("from_date", "to_date")
+		self.current_invoice_start = invoice.from_date if invoice else None
+		self.current_invoice_end = invoice.to_date if invoice else None
+
+	def _get_latest_invoice(self, *fields: str) -> dict | None:
+		"""The invoice with the latest `to_date`. Undated invoices come last, where MariaDB sorts NULLs."""
+		invoice = frappe.qb.DocType(self.invoice_document_type)
+		invoices = (
+			frappe.qb.from_(invoice)
+			.select(*fields)
+			.where((invoice.subscription == self.name) & (invoice.docstatus < 2) & (invoice.is_return == 0))
+			.orderby(invoice.to_date.isnull())
+			.orderby(invoice.to_date, order=Order.desc)
+			.limit(1)
+			.run(as_dict=True)
 		)
-		self.current_invoice_start = invoice[0].from_date if invoice else None
-		self.current_invoice_end = invoice[0].to_date if invoice else None
+		return invoices[0] if invoices else None
 
 	def is_trialling(self) -> bool:
 		"""
@@ -342,11 +351,11 @@ class Subscription(Document):
 		"""
 		Returns `True` if the grace period for the `Subscription` has passed
 		"""
-		if not self.current_invoice_is_past_due():
+		if not self.current_invoice_is_past_due(posting_date):
 			return False
 
 		grace_period = cint(frappe.get_value("Subscription Settings", None, "grace_period"))
-		return getdate(posting_date) >= getdate(add_days(self.current_invoice.due_date, grace_period))
+		return getdate(posting_date) > getdate(add_days(self.current_invoice.due_date, grace_period))
 
 	def current_invoice_is_past_due(self, posting_date: DateTimeLikeObject | None = None) -> bool:
 		"""
@@ -358,7 +367,7 @@ class Subscription(Document):
 		if not self.current_invoice.due_date:
 			return False
 
-		return getdate(posting_date) >= getdate(self.current_invoice.due_date)
+		return getdate(posting_date) > getdate(self.current_invoice.due_date)
 
 	@property
 	def invoice_document_type(self) -> str:
@@ -467,11 +476,11 @@ class Subscription(Document):
 		Creates a `Invoice`, submits it and returns it
 		"""
 		company = self._resolve_company()
-		invoice = self._init_invoice_doc(company, posting_date)
+		invoice = self._init_invoice_doc(company, posting_date, to_date)
 		self._set_invoice_party(invoice)
 		self._set_invoice_currency(invoice)
 		self._apply_accounting_dimensions(invoice)
-		self._append_invoice_items(invoice)
+		self._append_invoice_items(invoice, to_date)
 		self._apply_taxes(invoice)
 		self._apply_payment_schedule(invoice)
 		self._apply_discounts(invoice)
@@ -488,20 +497,28 @@ class Subscription(Document):
 			)
 		return company
 
-	def _init_invoice_doc(self, company: str, posting_date: DateTimeLikeObject | None = None) -> Document:
+	def _init_invoice_doc(
+		self,
+		company: str,
+		posting_date: DateTimeLikeObject | None = None,
+		to_date: DateTimeLikeObject | None = None,
+	) -> Document:
 		invoice = frappe.new_doc(self.invoice_document_type)
 		invoice.company = company
 		invoice.set_posting_time = 1
-		invoice.posting_date = self._invoice_posting_date(posting_date)
+		invoice.posting_date = self._invoice_posting_date(posting_date, to_date)
 		invoice.cost_center = self.cost_center
 		return invoice
 
-	def _invoice_posting_date(self, posting_date: DateTimeLikeObject | None = None) -> DateTimeLikeObject:
+	def _invoice_posting_date(
+		self, posting_date: DateTimeLikeObject | None = None, to_date: DateTimeLikeObject | None = None
+	) -> DateTimeLikeObject:
 		if self.generate_invoice_at == GENERATE_AT_BEGINNING:
 			return self.next_billing_period_start
 		if self.generate_invoice_at == GENERATE_AT_DAYS_BEFORE:
 			return posting_date or self.next_billing_period_start
-		return self.next_billing_period_end
+		# A period cut short by cancellation is billed on its last day
+		return min(getdate(to_date or self.next_billing_period_end), getdate(self.next_billing_period_end))
 
 	def _set_invoice_party(self, invoice: Document) -> None:
 		if self.invoice_document_type == "Sales Invoice":
@@ -523,9 +540,9 @@ class Subscription(Document):
 			if self.get(dimension):
 				invoice.update({dimension: self.get(dimension)})
 
-	def _append_invoice_items(self, invoice: Document) -> None:
+	def _append_invoice_items(self, invoice: Document, to_date: DateTimeLikeObject | None = None) -> None:
 		# Subscription is better suited for service items, so `update_stock` is left untouched
-		for item in self.get_items_from_plans(self.plans, is_prorate()):
+		for item in self.get_items_from_plans(self.plans, is_prorate(), to_date):
 			invoice.append("items", item)
 
 	def _apply_taxes(self, invoice: Document) -> None:
@@ -587,7 +604,9 @@ class Subscription(Document):
 
 		return invoice
 
-	def get_items_from_plans(self, plans: list[dict[str, str]], prorate: int = 0) -> list[dict]:
+	def get_items_from_plans(
+		self, plans: list[dict[str, str]], prorate: int = 0, to_date: DateTimeLikeObject | None = None
+	) -> list[dict]:
 		"""
 		Returns the `Item`s linked to `Subscription Plan`
 		"""
@@ -633,7 +652,7 @@ class Subscription(Document):
 					{
 						deferred_field: deferred,
 						"service_start_date": self.next_billing_period_start,
-						"service_end_date": self.next_billing_period_end,
+						"service_end_date": to_date or self.next_billing_period_end,
 					}
 				)
 
@@ -672,7 +691,8 @@ class Subscription(Document):
 					return
 			self.update_subscription_period(add_days(self.next_billing_period_end, 1))
 		elif posting_date and getdate(posting_date) > getdate(self.next_billing_period_end):
-			self.update_subscription_period()
+			if not (self.end_date and getdate(self.next_billing_period_end) >= getdate(self.end_date)):
+				self.update_subscription_period()
 
 		if self.cancel_at_period_end and (
 			getdate(posting_date) >= getdate(self.next_billing_period_end)
@@ -716,10 +736,19 @@ class Subscription(Document):
 			_current_start_date = self.get_current_invoice_start(add_days(self.next_billing_period_end, 1))
 			_current_end_date = self.get_current_invoice_end(_current_start_date)
 
-		if self.current_invoice and getdate(_current_start_date) <= getdate(
-			self.current_invoice.posting_date
-		) <= getdate(_current_end_date):
+		if self.end_date and getdate(_current_start_date) > getdate(self.end_date):
 			return True
+
+		invoice = self.current_invoice
+		if invoice:
+			if invoice.get("from_date"):
+				return getdate(invoice.from_date) == getdate(_current_start_date)
+			elif invoice.get("posting_date"):
+				return (
+					getdate(_current_start_date)
+					<= getdate(invoice.posting_date)
+					<= getdate(_current_end_date)
+				)
 
 		return False
 
@@ -734,16 +763,10 @@ class Subscription(Document):
 		"""
 		Returns the most recent generated invoice.
 		"""
-		invoice = frappe.get_all(
-			self.invoice_document_type,
-			{"subscription": self.name, "docstatus": ("<", 2), "is_return": 0},
-			limit=1,
-			order_by="to_date desc",
-			pluck="name",
-		)
+		invoice = self._get_latest_invoice("name")
 
 		if invoice:
-			return frappe.get_doc(self.invoice_document_type, invoice[0])
+			return frappe.get_doc(self.invoice_document_type, invoice.name)
 
 	@property
 	def invoices(self) -> list[dict]:
@@ -948,9 +971,19 @@ class Subscription(Document):
 
 	def _upcoming_periods(self) -> list[tuple]:
 		"""The open billing period and the one immediately after it."""
+		if not (self.next_billing_period_start and self.next_billing_period_end):
+			return []
+
+		if self.end_date and getdate(self.next_billing_period_start) > getdate(self.end_date):
+			return []
+
 		open_period = (self.next_billing_period_start, self.next_billing_period_end)
-		after_start = add_days(self.next_billing_period_end, 1) if self.next_billing_period_end else None
-		after_end = self.get_current_invoice_end(after_start) if after_start else None
+		after_start = add_days(self.next_billing_period_end, 1)
+
+		if self.end_date and getdate(after_start) > getdate(self.end_date):
+			return [open_period]
+
+		after_end = self.get_current_invoice_end(after_start)
 		return [open_period, (after_start, after_end)]
 
 	def _heatmap_cell(self, day: date, periods: list[dict]) -> dict:

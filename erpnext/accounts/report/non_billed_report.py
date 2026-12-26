@@ -10,6 +10,7 @@ from pypika.queries import QueryBuilder, Table
 
 from erpnext import get_default_currency
 from erpnext.accounts.report.order_billing_as_on import OrderBillingAsOn
+from erpnext.accounts.report.trial_balance.trial_balance import validate_company_permission
 
 BILLING_LINKS = {
 	"Delivery Note": frappe._dict(
@@ -37,6 +38,7 @@ BILLING_LINKS = {
 
 
 def get_ordered_to_be_billed_data(args, filters=None):
+	validate_company_permission(filters.get("company"))
 	doctype, party = args.get("doctype"), args.get("party")
 	child_tab = doctype + " Item"
 	precision = (
@@ -92,6 +94,7 @@ def get_ordered_to_be_billed_data(args, filters=None):
 		.where(
 			(doctype.docstatus == 1)
 			& (doctype.status != "Closed")
+			& (child_doctype.closed == 0)
 			# a completed document was still to bill on the date only if billed after it
 			& ((doctype.status != "Completed") | (later_billed_amount != 0) | has_order_billed_later)
 			& (doctype.company == filters.get("company"))

@@ -62,6 +62,15 @@ class TestOpportunity(ERPNextTestSuite):
 		doc = frappe.get_doc("Opportunity", doc.name)
 		self.assertEqual(doc.status, "Quotation")
 
+	def test_item_uom_defaults_to_stock_uom(self):
+		opportunity = make_opportunity(with_items=1, do_not_save=True)
+		opportunity.items[0].uom = None
+		opportunity.insert()
+
+		self.assertEqual(
+			opportunity.items[0].uom, frappe.db.get_value("Item", opportunity.items[0].item_code, "stock_uom")
+		)
+
 	def test_expired_quotation_reopens_opportunity(self):
 		opp = make_opportunity(with_items=0)
 		submit_quotation(opp, transaction_date=add_days(today(), -5), valid_till=add_days(today(), -1))
@@ -108,6 +117,14 @@ class TestOpportunity(ERPNextTestSuite):
 		rfq_item = make_request_for_quotation(opp.name).items[0]
 		self.assertEqual((rfq_item.uom, rfq_item.conversion_factor), ("_Test UOM 1", 12))
 
+	def test_customer_default_contact_is_fetched_on_save(self):
+		contact = frappe.db.get_value("Contact", {"email_id": "test_contact_customer@example.com"})
+		frappe.db.set_value("Contact", contact, "is_primary_contact", 1)
+
+		opportunity = make_opportunity()
+		self.assertEqual(opportunity.contact_person, contact)
+		self.assertEqual(opportunity.contact_email, "test_contact_customer@example.com")
+
 	def test_make_customer_refuses_duplicates(self):
 		lead_opportunity = make_opportunity(opportunity_from="Lead", lead=make_lead().name)
 		make_customer_from_opportunity(lead_opportunity.name).insert()
@@ -144,8 +161,9 @@ class TestOpportunity(ERPNextTestSuite):
 		with patch(
 			"erpnext.crm.doctype.opportunity.opportunity.get_exchange_rate",
 			side_effect=lambda from_currency, *args, **kwargs: rates[from_currency],
-		):
+		) as get_rate:
 			opp = make_opportunity(with_items=0, currency="USD", opportunity_amount=1000)
+			self.assertEqual(get_rate.call_args.args[3], "for_selling")
 			self.assertEqual((opp.conversion_rate, opp.base_opportunity_amount), (83.0, 83000.0))
 
 			opp.currency = "EUR"
@@ -172,14 +190,20 @@ class TestOpportunity(ERPNextTestSuite):
 		)
 		self.assertRaisesRegex(frappe.ValidationError, "Opportunity From", opp.insert)
 
-	def test_disabled_lead_not_blocked(self):
-		# Lead.disabled isn't enforced anywhere else (e.g. the Lead picker query only
-		# excludes Converted leads), so it shouldn't block Opportunity creation either.
+	def test_disabled_lead_is_refused(self):
+		# the form's Lead mapper and Quotation refuse it too
 		lead_doc = make_lead()
 		frappe.db.set_value("Lead", lead_doc.name, "disabled", 1)
 
-		opp_doc = make_opportunity(opportunity_from="Lead", lead=lead_doc.name)
-		self.assertEqual(opp_doc.party_name, lead_doc.name)
+		self.assertRaises(PartyDisabled, make_opportunity, opportunity_from="Lead", lead=lead_doc.name)
+
+	def test_inbound_email_from_disabled_lead_creates_opportunity(self):
+		lead_doc = make_lead()
+		frappe.db.set_value("Lead", lead_doc.name, "disabled", 1)
+
+		opportunity = frappe.new_doc("Opportunity", contact_email=lead_doc.email_id, company="_Test Company")
+		opportunity.insert()
+		self.assertEqual(opportunity.party_name, lead_doc.name)
 
 	def test_carry_forward_of_email_and_comments(self):
 		frappe.db.set_single_value("CRM Settings", "carry_forward_communication_and_comments", 1)
@@ -293,7 +317,36 @@ class TestOpportunity(ERPNextTestSuite):
 		quoted = make_opportunity(with_items=0)
 		submit_quotation(quoted)
 		self.assertRaises(frappe.ValidationError, set_multiple_status, [quoted.name], "Lost")
+		quoted.reload()
+		quoted.status = "Lost"
+		self.assertRaises(frappe.ValidationError, quoted.save)
 		self.assertEqual(frappe.db.get_value("Opportunity", quoted.name, "status"), "Quotation")
+
+	def test_status_can_be_changed_by_hand_while_a_quotation_is_open(self):
+		opportunity = make_opportunity(with_items=0)
+		submit_quotation(opportunity)
+
+		for status in ("Replied", "Open", "Closed"):
+			set_multiple_status([opportunity.name], status)
+			self.assertEqual(frappe.db.get_value("Opportunity", opportunity.name, "status"), status)
+
+		self.assertRaises(frappe.ValidationError, set_multiple_status, [opportunity.name], "Converted")
+		set_multiple_status([opportunity.name], "Quotation")
+		self.assertEqual(frappe.db.get_value("Opportunity", opportunity.name, "status"), "Quotation")
+
+	def test_converted_opportunity_keeps_its_status_while_ordered(self):
+		from erpnext.selling.doctype.quotation.mapper import make_sales_order
+
+		opportunity = make_opportunity(with_items=0)
+		quotation = submit_quotation(opportunity)
+		sales_order = make_sales_order(quotation.name)
+		sales_order.delivery_date = today()
+		sales_order.submit()
+		self.assertEqual(frappe.db.get_value("Opportunity", opportunity.name, "status"), "Converted")
+
+		for status in ("Open", "Closed", "Quotation", "Lost"):
+			self.assertRaises(frappe.ValidationError, set_multiple_status, [opportunity.name], status)
+		self.assertEqual(frappe.db.get_value("Opportunity", opportunity.name, "status"), "Converted")
 
 	def test_lost_on_follows_the_lost_status(self):
 		lost_reason = _ensure_master("Opportunity Lost Reason", "lost_reason", "_Test Lost - Too Expensive")
@@ -381,7 +434,8 @@ class TestOpportunity(ERPNextTestSuite):
 		opp.contact_person = other_contact.name
 		opp.save()
 		opp.party_name = "_Test Customer"
-		self.assertRaisesRegex(frappe.ValidationError, "is not linked to", opp.save)
+		opp.save()
+		self.assertNotEqual(opp.contact_person, other_contact.name)
 
 	def test_party_change_keeps_hand_set_territory(self):
 		frappe.db.set_value(
@@ -604,7 +658,8 @@ def make_opportunity(**args):
 			},
 		)
 
-	opp_doc.insert()
+	if not args.do_not_save:
+		opp_doc.insert()
 	return opp_doc
 
 

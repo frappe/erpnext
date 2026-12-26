@@ -6,6 +6,7 @@ import frappe
 from frappe import _
 from frappe.core.doctype.dynamic_link.dynamic_link import deduplicate_dynamic_links
 from frappe.model.document import Document
+from frappe.permissions import get_allowed_docs_for_doctype, get_user_permissions, get_valid_perms
 from frappe.query_builder import Case
 from frappe.query_builder.functions import Sum
 
@@ -19,6 +20,7 @@ from erpnext.crm.doctype.utils import (
 
 END_CALL_STATUSES = ["No Answer", "Completed", "Busy", "Failed"]
 ONGOING_CALL_STATUSES = ["Ringing", "In Progress"]
+RESTRICTED_ROLE = "Employee"
 
 
 class CallLog(Document):
@@ -165,6 +167,41 @@ def add_call_summary_and_call_type(call_log: str, summary: str, call_type: str |
 	doc.summary = summary
 	doc.save(ignore_permissions=True)
 	doc.add_comment("Comment", frappe.bold(_("Call Summary")) + "<br><br>" + summary)
+
+
+def has_permission(doc: CallLog, ptype: str | None = None, user: str | None = None) -> bool:
+	"""Limit users who read call logs only as Employee to their own calls, plus the received calls
+	their Employee user permissions allow."""
+	user = user or frappe.session.user
+	if doc.employee_user_id == user or has_unrestricted_access(user):
+		return True
+
+	return bool(doc.call_received_by) and has_employee_user_permission(user)
+
+
+def get_permission_query_conditions(user: str | None = None) -> str | None:
+	user = user or frappe.session.user
+	if has_unrestricted_access(user):
+		return None
+
+	own_calls = f"`tabCall Log`.`employee_user_id` = {frappe.db.escape(user)}"
+	if not has_employee_user_permission(user):
+		return own_calls
+
+	return f"(coalesce(`tabCall Log`.`call_received_by`, '') != '' or {own_calls})"
+
+
+def has_employee_user_permission(user: str) -> bool:
+	employee_permissions = get_user_permissions(user).get("Employee", [])
+	return bool(get_allowed_docs_for_doctype(employee_permissions, "Call Log"))
+
+
+def has_unrestricted_access(user: str) -> bool:
+	"""Return True if the user can read call logs through a role other than Employee."""
+	return any(
+		perm.get("read") and not perm.get("permlevel") and perm.get("role") != RESTRICTED_ROLE
+		for perm in get_valid_perms("Call Log", user)
+	)
 
 
 def validate_call_type(call_type: str | None):

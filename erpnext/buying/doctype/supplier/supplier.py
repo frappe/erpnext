@@ -9,6 +9,7 @@ from frappe.contacts.address_and_contact import (
 	delete_contact_and_address,
 	load_address_and_contact,
 )
+from frappe.contacts.doctype.address.address import render_address
 from frappe.model.naming import set_name_by_naming_series, set_name_from_naming_options
 from frappe.utils import get_link_to_form, getdate, nowdate
 
@@ -94,6 +95,10 @@ class Supplier(TransactionBase):
 		"""Load address and contacts in `__onload`"""
 		load_address_and_contact(self)
 		self.load_dashboard_info()
+		self.set_onload(
+			"defer_overview",
+			not frappe.get_single_value("Buying Settings", "load_supplier_overview"),
+		)
 
 	def before_save(self):
 		if not self.on_hold:
@@ -143,13 +148,13 @@ class Supplier(TransactionBase):
 
 		if "System Manager" not in frappe.get_roles():
 			frappe.msgprint(
-				_("Please add 'Supplier' role to user {0}.").format(portal_user.user),
+				_("Please add 'Supplier' role to user {0}.").format(user_doc.email),
 				alert=True,
 			)
 			return
 
 		user_doc.add_roles("Supplier")
-		frappe.msgprint(_("Added Supplier Role to User {0}.").format(frappe.bold(user_doc.name)), alert=True)
+		frappe.msgprint(_("Added Supplier Role to User {0}.").format(frappe.bold(user_doc.email)), alert=True)
 
 	def validate(self):
 		self.flags.is_new_doc = self.is_new()
@@ -161,10 +166,25 @@ class Supplier(TransactionBase):
 
 		validate_party_accounts(self)
 		validate_default_price_list_side(self.default_price_list, "buying")
+		self.validate_supplier_group()
+		if self.has_value_changed("supplier_primary_address"):
+			self.primary_address = render_address(
+				self.supplier_primary_address, check_permissions=not self.flags.ignore_permissions
+			)
 		self.validate_internal_supplier()
 		self.validate_primary_contact_and_address()
 		self.add_role_for_user()
 		self.validate_currency_for_receivable_payable_and_advance_account()
+
+	def validate_supplier_group(self):
+		if not self.supplier_group:
+			return
+
+		if frappe.db.get_value("Supplier Group", self.supplier_group, "is_group"):
+			frappe.throw(
+				_("Cannot select a Group type Supplier Group. Please select a non-group Supplier Group."),
+				title=_("Invalid Supplier Group"),
+			)
 
 	def validate_primary_contact_and_address(self):
 		for fieldname, link_doctype in (
@@ -192,7 +212,7 @@ class Supplier(TransactionBase):
 
 	@frappe.whitelist()
 	def get_supplier_group_details(self):
-		doc = frappe.get_doc("Supplier Group", self.supplier_group)
+		doc = frappe.get_doc("Supplier Group", self.supplier_group, check_permission="read")
 		self.payment_terms = ""
 		self.accounts = []
 
