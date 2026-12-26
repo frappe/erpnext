@@ -10,6 +10,8 @@ from frappe.utils import get_link_to_form
 from frappe.utils.background_jobs import get_jobs
 from frappe.utils.scheduler import is_scheduler_inactive
 
+from erpnext import require_party_permission
+
 
 class ProcessPaymentReconciliation(Document):
 	# begin: auto-generated types
@@ -42,6 +44,7 @@ class ProcessPaymentReconciliation(Document):
 		self.db_set("status", "Cancelled")
 
 	def validate(self):
+		require_party_permission(self.party_type, self.party)
 		self.validate_receivable_payable_account()
 		self.validate_bank_cash_account()
 

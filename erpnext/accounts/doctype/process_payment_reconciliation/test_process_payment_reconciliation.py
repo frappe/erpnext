@@ -64,6 +64,18 @@ class TestProcessPaymentReconciliation(ERPNextTestSuite):
 		doc.submit()
 		self.assertEqual(doc.status, "Queued")
 
+	def test_party_needs_user_permission(self):
+		user = make_fenced_user(
+			"ppr-party@example.com", ["Accounts User"], [("Customer", "_Test Customer 1")]
+		)
+
+		with as_user(user):
+			self.assertRaises(frappe.PermissionError, self.make_ppr().insert)
+
+			doc = self.make_ppr()
+			doc.party = "_Test Customer 1"
+			doc.insert()
+
 	def test_job_status_without_system_manager(self):
 		user = "accounting-jobs@example.com"
 		if not frappe.db.exists("User", user):
