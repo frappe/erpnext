@@ -1360,12 +1360,13 @@ class StockReconciliation(StockController):
 		if self.docstatus == 2:
 			# recreating the entries needs it after they are cancelled
 			self.load_posted_qty()
+			self.load_adjustment_rows()
 			self.make_sle_on_cancel(allow_negative_stock)
 			return
 
 		sl_entries = []
 		for row in self.items:
-			if not row.qty and not row.valuation_rate and not row.current_qty:
+			if self.is_write_off(row):
 				self.make_adjustment_entry(row, sl_entries)
 				continue
 
@@ -1476,6 +1477,16 @@ class StockReconciliation(StockController):
 
 		return get_stock_value_difference(
 			row.item_code, row.warehouse, self.posting_date, self.posting_time, self.name
+		)
+
+	def is_write_off(self, row) -> bool:
+		"""Whether the row only clears the value left without stock.
+		The current qty of a recreated row can be the stock that another row has counted."""
+		if row.qty or row.valuation_rate:
+			return False
+
+		return not row.current_qty or bool(
+			frappe.flags.recreating_stock_ledger and self.is_adjustment_row(row)
 		)
 
 	def make_adjustment_entry(self, row, sl_entries):
@@ -1890,23 +1901,26 @@ class StockReconciliation(StockController):
 		)
 
 	def is_adjustment_row(self, row: StockReconciliationItem) -> bool:
-		# Read once for the whole voucher: both callers run per row, and a reconciliation
-		# submits and cancels synchronously for up to 100 of them.
 		if self.flags.adjustment_rows is None:
-			self.flags.adjustment_rows = set(
-				frappe.get_all(
-					"Stock Ledger Entry",
-					filters={
-						"voucher_type": self.doctype,
-						"voucher_no": self.name,
-						"is_adjustment_entry": 1,
-						"is_cancelled": 0,
-					},
-					pluck="voucher_detail_no",
-				)
-			)
+			self.load_adjustment_rows()
 
 		return row.name in self.flags.adjustment_rows
+
+	def load_adjustment_rows(self):
+		# Read once for the whole voucher: the callers run per row, and a reconciliation
+		# submits and cancels synchronously for up to 100 of them.
+		self.flags.adjustment_rows = set(
+			frappe.get_all(
+				"Stock Ledger Entry",
+				filters={
+					"voucher_type": self.doctype,
+					"voucher_no": self.name,
+					"is_adjustment_entry": 1,
+					"is_cancelled": 0,
+				},
+				pluck="voucher_detail_no",
+			)
+		)
 
 	def set_adjustment_row_values(self, row: StockReconciliationItem, amount_difference: float):
 		"""Refresh a value-only row: it moves no stock, so both sides carry the ledger's own figures
