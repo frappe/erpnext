@@ -2475,3 +2475,109 @@ class TestFinancialQueryBuilder(FinancialReportTemplateTestCase):
 
 			if template and frappe.db.exists("Financial Report Template", template.name):
 				frappe.delete_doc("Financial Report Template", template.name, force=1)
+
+	@change_settings("Accounts Settings", {"use_legacy_controller_for_pcv": 1})
+	def test_balance_sheet_counts_closed_profit_once_after_period_closing(self):
+		company = "_Test Company"
+		cash_account = "_Test Cash - _TC"
+		sales_account = "Sales - _TC"
+		closing_account = frappe.db.get_value(
+			"Account",
+			{
+				"company": company,
+				"root_type": "Liability",
+				"is_group": 0,
+				"account_type": ["not in", ["Payable", "Receivable"]],
+			},
+			"name",
+		)
+
+		pcv = template = None
+		jv = make_journal_entry(
+			account1=cash_account,
+			account2=sales_account,
+			amount=1000,
+			posting_date="2023-06-15",
+			company=company,
+			submit=True,
+		)
+		try:
+			fy_2023 = get_fiscal_year("2023-06-15", company=company)
+			pcv = frappe.get_doc(
+				{
+					"doctype": "Period Closing Voucher",
+					"transaction_date": "2023-12-31",
+					"period_start_date": fy_2023[1],
+					"period_end_date": fy_2023[2],
+					"company": company,
+					"fiscal_year": fy_2023[0],
+					"cost_center": "_Test Cost Center - _TC",
+					"closing_account_head": closing_account,
+					"remarks": "Test PCV FY 2023",
+				}
+			).insert()
+			pcv.submit()
+
+			template = frappe.get_doc(
+				{
+					"doctype": "Financial Report Template",
+					"template_name": f"Test Balance Sheet {frappe.generate_hash()[:8]}",
+					"report_type": "Balance Sheet",
+					"rows": [
+						{
+							"reference_code": "CASH",
+							"display_name": "Cash",
+							"data_source": "Account Data",
+							"balance_type": "Closing Balance",
+							"calculation_formula": f'["name", "=", "{cash_account}"]',
+						},
+						{
+							"reference_code": "RESERVES",
+							"display_name": "Reserves",
+							"data_source": "Account Data",
+							"balance_type": "Closing Balance",
+							"calculation_formula": f'["name", "=", "{closing_account}"]',
+						},
+						{
+							"reference_code": "PROVISIONAL",
+							"display_name": "Provisional Profit",
+							"data_source": "Account Data",
+							"balance_type": "Closing Balance",
+							"calculation_formula": f'["name", "=", "{sales_account}"]',
+						},
+					],
+				}
+			).insert()
+
+			# the closed year's profit is in the closing account head, and the PCV
+			# reversal nets the P&L account to zero for the closed year and the next one.
+			# Starting in 2024 reads the opening from the PCV's Account Closing Balance rows.
+			for from_year, period_count in (("2023", 2), ("2024", 1)):
+				filters = frappe._dict(
+					{
+						"company": company,
+						"report_template": template.name,
+						"from_fiscal_year": from_year,
+						"to_fiscal_year": "2024",
+						"period_start_date": f"{from_year}-01-01",
+						"period_end_date": "2024-12-31",
+						"filter_based_on": "Date Range",
+						"periodicity": "Yearly",
+						"accumulated_values": 1,
+					}
+				)
+				_columns, data, _msg, _chart = FinancialReportEngine().execute(filters)
+				rows = {row.get("account_name"): row for row in data}
+				period_keys = rows["Cash"]["_segment_info"]["period_keys"]
+				self.assertEqual(len(period_keys), period_count)
+
+				for key in period_keys:
+					self.assertEqual(flt(rows["Cash"][key]), 1000.0)
+					self.assertEqual(abs(flt(rows["Reserves"][key])), 1000.0)
+					self.assertEqual(flt(rows["Provisional Profit"][key]), 0.0)
+		finally:
+			if template:
+				frappe.delete_doc("Financial Report Template", template.name, force=1)
+			if pcv and pcv.docstatus == 1:
+				pcv.cancel()
+			jv.cancel()

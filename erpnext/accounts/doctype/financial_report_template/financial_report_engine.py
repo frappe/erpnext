@@ -315,7 +315,7 @@ class FinancialReportEngine:
 		return context
 
 	def collect_financial_data(self, context: ReportContext) -> ReportContext:
-		collector = DataCollector(context.filters, context.period_list)
+		collector = DataCollector(context.filters, context.period_list, context.template.report_type)
 
 		for row in context.template.rows:
 			if row.data_source == "Account Data":
@@ -366,12 +366,12 @@ class FinancialReportEngine:
 class DataCollector:
 	"""Data collector that fetches all data in optimized queries"""
 
-	def __init__(self, filters: dict[str, Any], periods: list[dict]):
+	def __init__(self, filters: dict[str, Any], periods: list[dict], report_type: str | None = None):
 		self.filters = filters
 		self.periods = periods
 		self.company = filters.get("company")
 		self.account_requests = []
-		self.query_builder = FinancialQueryBuilder(filters, periods)
+		self.query_builder = FinancialQueryBuilder(filters, periods, report_type)
 		self.account_fields = {field.fieldname for field in frappe.get_meta("Account").fields}
 
 	def add_account_request(self, row):
@@ -502,12 +502,13 @@ class DataCollector:
 class FinancialQueryBuilder:
 	"""Centralized query builder for financial data"""
 
-	def __init__(self, filters: dict[str, Any], periods: list[dict]):
+	def __init__(self, filters: dict[str, Any], periods: list[dict], report_type: str | None = None):
 		self.filters = filters
 		self.periods = periods
 		self.company = filters.get("company")
 		self.account_meta = {}  # {name: {account_name, account_number}}
 		self.ignore_opening_entries = False
+		self.report_type = report_type
 
 	def fetch_account_balances(self, accounts: list[dict]) -> dict[str, AccountData]:
 		"""
@@ -733,17 +734,20 @@ class FinancialQueryBuilder:
 
 	def _apply_standard_filters(self, query, table, doctype: str = "GL Entry"):
 		# Exclude PCV-generated entries except those posted to a closing-account-head
-		# so BS retained earnings survive while P&L reversal entries are filtered out
-		pcv = frappe.qb.DocType("Period Closing Voucher")
-		closing_heads = frappe.qb.from_(pcv).select(pcv.closing_account_head).where(pcv.docstatus == 1)
+		# so BS retained earnings survive while P&L reversal entries are filtered out.
+		# Balance Sheet keeps the reversals so P&L accounts net to zero after closing,
+		# else the closed profit shows in both the closing-account-head and P&L accounts.
+		if self.report_type != "Balance Sheet":
+			pcv = frappe.qb.DocType("Period Closing Voucher")
+			closing_heads = frappe.qb.from_(pcv).select(pcv.closing_account_head).where(pcv.docstatus == 1)
 
-		if doctype == "GL Entry":
-			is_pcv = table.voucher_type == "Period Closing Voucher"
-		else:
-			# Account Closing Balance
-			is_pcv = table.is_period_closing_voucher_entry == 1
+			if doctype == "GL Entry":
+				is_pcv = table.voucher_type == "Period Closing Voucher"
+			else:
+				# Account Closing Balance
+				is_pcv = table.is_period_closing_voucher_entry == 1
 
-		query = query.where(~is_pcv | table.account.isin(closing_heads))
+			query = query.where(~is_pcv | table.account.isin(closing_heads))
 
 		if self.filters.get("project"):
 			query = query.where(
