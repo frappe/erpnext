@@ -186,7 +186,7 @@ def set_rates_when_entered(affected, item_code, warehouse, valuation_method, rec
 	history = get_history(item_code, warehouse, start, upto, valuation_method)
 	set_active_from(history, recreated_on)
 	for entry, row in affected:
-		replayed = replay_until(row, start, history, valuation_method, get_return_rate(entry))
+		replayed = replay_until(row, start, history, valuation_method, get_return_rate(entry, row, history))
 		if replayed:
 			entry.rate_when_entered = replayed.rate
 			entry.rate_after_when_entered = replayed.rate_after
@@ -247,11 +247,23 @@ def history_query(sle, item_code, warehouse, start, upto):
 	return query
 
 
-def get_return_rate(entry):
-	if entry.is_return and entry.qty < 0 and entry.original_rate:
+def get_return_rate(entry, row, history):
+	if not (entry.is_return and entry.qty < 0 and entry.original_rate):
+		return None
+
+	# a recreated receipt had another rate when the return was entered
+	received = [
+		source
+		for source in history
+		if source.voucher_no == entry.return_against
+		and source.actual_qty > 0
+		and existed_when_entered(source, row.creation)
+	]
+	if not received:
 		return flt(entry.original_rate)
 
-	return None
+	value = sum(source.actual_qty * source.incoming_rate for source in received)
+	return value / sum(source.actual_qty for source in received)
 
 
 def replay_until(target, start, history, valuation_method, return_rate=None):
