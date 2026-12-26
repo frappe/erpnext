@@ -220,6 +220,17 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		self.assertEqual(first_line.rate, 100)
 		self.assertNotIn("rate_when_entered", first_line)
 
+	def test_recreated_line_is_not_in_the_rate_of_an_issue_entered_without_it(self):
+		item_code = self.make_item("Moving Average")
+		receipt = self.receive_two_lines(item_code)
+		frappe.db.delete("Stock Ledger Entry", {"voucher_detail_no": receipt.items[1].name})
+		self.issue(item_code, 1)
+		self.recreate_ledger(receipt)
+
+		issued = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertEqual((issued.rate, issued.rate_when_entered), (150, 100))
+
 	def receive_two_lines(self, item_code):
 		receipt = make_stock_entry(
 			item_code=item_code,
