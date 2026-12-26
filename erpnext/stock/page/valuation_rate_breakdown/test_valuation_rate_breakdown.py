@@ -6,6 +6,8 @@ from frappe.utils import add_days, today
 
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.controllers.stock_controller import create_repost_item_valuation_entry
+from erpnext.selling.doctype.customer.test_customer import create_internal_customer
+from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
@@ -21,6 +23,7 @@ from erpnext.stock.serial_batch_bundle import get_serial_nos_from_bundle
 from erpnext.tests.utils import ERPNextTestSuite
 
 WAREHOUSE = "Stores - _TC"
+SOURCE_WAREHOUSE = "_Test Warehouse - _TC"
 PAGE_MODULE = "erpnext.stock.page.valuation_rate_breakdown.valuation_rate_breakdown"
 
 
@@ -292,6 +295,33 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		returned = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
 
 		self.assertEqual((returned.rate_when_entered, returned.rate_after_when_entered), (100, 150))
+
+	def test_sales_return_without_serial_no_wise_valuation_has_no_rate_when_entered(self):
+		item_code = self.make_item(
+			"FIFO", has_serial_no=1, serial_no_series="VRB-SERIAL-.###", use_serial_no_wise_valuation=0
+		)
+		self.receive(item_code, 100, 6)
+		source = make_stock_entry(
+			item_code=item_code, target=SOURCE_WAREHOUSE, qty=1, rate=60, posting_date=add_days(today(), -6)
+		)
+		delivery_note = create_delivery_note(
+			item_code=item_code,
+			customer=create_internal_customer(represents_company="_Test Company"),
+			warehouse=SOURCE_WAREHOUSE,
+			target_warehouse=WAREHOUSE,
+			qty=1,
+			rate=60,
+			serial_no=get_serial_nos_from_bundle(source.items[0].serial_and_batch_bundle),
+			use_serial_batch_fields=0,
+			posting_date=add_days(today(), -3),
+		)
+		make_return_doc("Delivery Note", delivery_note.name).submit()
+		self.receive(item_code, 300, 5)
+
+		returned = get_valuation_steps(item_code, WAREHOUSE).entries[-1]
+
+		self.assertTrue(returned.changed_by)
+		self.assertNotIn("rate_when_entered", returned)
 
 	def recreate_ledger(self, voucher, **kwargs):
 		frappe.get_doc(
