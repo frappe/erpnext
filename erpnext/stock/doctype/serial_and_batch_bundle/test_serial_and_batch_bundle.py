@@ -7,6 +7,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, add_to_date, cint, flt, nowtime, today
 
+from erpnext.controllers.stock_controller import create_repost_item_valuation_entry
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.serial_and_batch_bundle.api import (
 	add_serial_batch_ledgers,
@@ -4208,6 +4209,32 @@ class TestSerialandBatchBundleLogic(ERPNextTestSuite):
 		# (10 * 100 + 10 * 200) / 20 = 150, the inward precedes the outward as
 		# per the SLE creation even though its bundle was created afterwards
 		self.assert_batchwise_outgoing_rate(item_code, outgoing_rate=150.0, balance_value=1500.0)
+
+	def test_batch_entry_follows_a_rate_that_changes_back_in_one_job(self):
+		item_code = make_item(properties={"has_batch_no": 1, "create_new_batch": 1}).name
+		warehouse = "_Test Warehouse - _TC"
+		inward = make_stock_entry(
+			item_code=item_code, target=warehouse, qty=10, basic_rate=10, posting_date=add_days(today(), -2)
+		)
+		outward = make_stock_entry(item_code=item_code, source=warehouse, qty=5)
+
+		for rate in (20, 10):
+			inward.items[0].db_set({"basic_rate": rate, "valuation_rate": rate})
+			create_repost_item_valuation_entry(
+				{
+					"item_code": item_code,
+					"warehouse": warehouse,
+					"posting_date": inward.posting_date,
+					"posting_time": inward.posting_time,
+					"company": inward.company,
+				}
+			)
+			entry_value = frappe.db.get_value(
+				"Serial and Batch Entry",
+				{"parent": outward.items[0].serial_and_batch_bundle},
+				"stock_value_difference",
+			)
+			self.assertEqual(entry_value, -5 * rate)
 
 	def assert_batchwise_outgoing_rate(self, item_code, outgoing_rate, balance_value):
 		sl_entries = frappe.get_all(
