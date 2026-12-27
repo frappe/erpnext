@@ -1001,6 +1001,43 @@ class TestInventoryDimension(ERPNextTestSuite):
 		)
 		self.assertRaises(SerialNoInventoryDimensionError, delivery.submit)
 
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
+	)
+	def test_dimension_condition_reads_the_auto_picked_bundle(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "DCRB-.#####",
+			}
+		)
+		warehouse = create_warehouse("Conditional Inventory Dimension Warehouse")
+		create_inventory_dimension(
+			apply_to_all_doctypes=0,
+			document_type="Stock Entry Detail",
+			dimension_name="Bundle Rack",
+			reference_document="Rack",
+			validate_negative_stock=0,
+			condition="doc.t_warehouse or doc.serial_and_batch_bundle",
+		)
+		make_stock_entry(item_code=item.name, to_warehouse=warehouse, qty=1)
+
+		issue = make_stock_entry(
+			item_code=item.name,
+			from_warehouse=warehouse,
+			qty=1,
+			use_serial_batch_fields=1,
+			do_not_submit=True,
+		)
+		issue.items[0].bundle_rack = "Rack 1"
+		issue.submit()
+
+		self.assertEqual(
+			frappe.db.get_value("Stock Ledger Entry", {"voucher_no": issue.name}, "bundle_rack"), "Rack 1"
+		)
+
 	def test_serial_no_cannot_be_issued_without_inventory_dimension(self):
 		item = make_item(
 			"Test Serialized Required Inventory Dimension Item",
