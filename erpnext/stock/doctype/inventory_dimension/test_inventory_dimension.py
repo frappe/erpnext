@@ -845,6 +845,51 @@ class TestInventoryDimension(ERPNextTestSuite):
 			[(entry.store or None, entry.actual_qty) for entry in entries], [(None, -1), (None, 1)]
 		)
 
+	def test_reconciliation_of_a_batch_under_a_dimension_with_autoincrement_names(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+		from erpnext.stock.utils import get_stock_balance
+
+		dimension = create_inventory_dimension(
+			reference_document="Ledger Health", dimension_name="Reco Health", apply_to_all_doctypes=1
+		)
+		# set in the database only, so that the rollback keeps it out of other tests
+		dimension.db_set("fetch_from_parent", "parent_health")
+		frappe.local.request_cache.clear()
+
+		value = frappe.get_doc(doctype="Ledger Health").insert().name
+		self.assertIsInstance(value, int)
+		warehouse = "_Test Warehouse - _TC"
+		for on_row in (True, False):
+			item_code = make_item(
+				properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "RCA-.#####"}
+			).name
+			receipt = make_stock_entry(
+				item_code=item_code, target=warehouse, qty=10, rate=100, do_not_submit=True
+			)
+			receipt.items[0].to_reco_health = value
+			receipt.submit()
+			receipt.reload()
+
+			reconciliation = create_stock_reconciliation(
+				item_code=item_code,
+				qty=8,
+				rate=100,
+				batch_no=get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle),
+				use_serial_batch_fields=1,
+				do_not_save=True,
+			)
+			if on_row:
+				reconciliation.items[0].reco_health = value
+			else:
+				reconciliation.parent_health = value
+			reconciliation.submit()
+
+			entries = get_voucher_sl_entries(reconciliation.name, ["reco_health"])
+			self.assertEqual({entry.reco_health for entry in entries}, {str(value)})
+			self.assertEqual(get_stock_balance(item_code, warehouse), 8)
+
 	def test_reconciliation_takes_the_dimension_from_parent_only_for_a_batch_that_has_it(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
