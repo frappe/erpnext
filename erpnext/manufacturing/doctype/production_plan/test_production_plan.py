@@ -2975,6 +2975,22 @@ class TestProductionPlan(ERPNextTestSuite):
 		"""
 		self.assertEqual(pln.po_items[0].planned_qty, 10)
 
+	def test_plan_keeps_sales_order_item_sequence(self):
+		bundle_item, components = make_manufactured_bundle("_Test PP Sequence")
+		fg_items = [make_item(f"_Test PP Sequence FG {i}", {"is_stock_item": 1}).name for i in range(5)]
+		for item in fg_items:
+			make_bom(item=item, raw_materials=["_Test PP Sequence RM"], currency="INR")
+
+		sales_order = make_sales_order(
+			item_list=[
+				{"item_code": item, "qty": 1, "rate": 100, "warehouse": "_Test Warehouse - _TC"}
+				for item in [fg_items[0], bundle_item, *fg_items[1:]]
+			]
+		)
+
+		plan = make_plan_from_sales_orders([sales_order])
+		self.assertEqual([row.item_code for row in plan.po_items], [fg_items[0], *components, *fg_items[1:]])
+
 	def test_planned_bundle_components_are_not_planned_again(self):
 		bundle_item, components = make_manufactured_bundle("_Test PP Bundle Replan")
 		fg_item = make_item("_Test PP Bundle Replan FG", {"is_stock_item": 1}).name
