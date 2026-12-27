@@ -4388,6 +4388,47 @@ class TestStockEntry(ERPNextTestSuite):
 				self.assertEqual(entries[0].batch_no, entries[1].batch_no)
 				self.assertEqual(entries[0].serial_no, entries[1].serial_no)
 
+	def test_repack_moves_serial_no_to_another_batch(self):
+		from erpnext.stock.doctype.batch.batch import make_batch
+
+		item_code = make_item(properties={"is_stock_item": 1, "has_batch_no": 1, "has_serial_no": 1}).name
+		old_batch, new_batch = (
+			make_batch(frappe._dict(item=item_code, batch_id=frappe.generate_hash())) for _ in range(2)
+		)
+		warehouse = "_Test Warehouse - _TC"
+		fields = {"use_serial_batch_fields": 1, "serial_no": frappe.generate_hash(), "batch_no": old_batch}
+		make_stock_entry(item_code=item_code, qty=1, basic_rate=100, to_warehouse=warehouse, **fields)
+		serial_no = frappe.db.get_value("Serial No", {"item_code": item_code})
+		bundle = frappe.get_doc(
+			{
+				"doctype": "Serial and Batch Bundle",
+				"company": "_Test Company",
+				"item_code": item_code,
+				"warehouse": warehouse,
+				"type_of_transaction": "Inward",
+				"voucher_type": "Stock Entry",
+				"entries": [
+					{"serial_no": serial_no, "batch_no": new_batch, "warehouse": warehouse, "qty": 1}
+				],
+			}
+		).insert()
+
+		repack = make_stock_entry(
+			item_code=item_code,
+			qty=1,
+			from_warehouse=warehouse,
+			purpose="Repack",
+			do_not_save=True,
+			**fields,
+		)
+		repack.append(
+			"items",
+			stock_entry_row(
+				item_code, 1, t_warehouse=warehouse, is_finished_item=1, serial_and_batch_bundle=bundle.name
+			),
+		)
+		repack.submit()
+		self.assertEqual(frappe.db.get_value("Serial No", serial_no, "batch_no"), new_batch)
 
 	def test_negative_stock_reco(self):
 		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 0)
