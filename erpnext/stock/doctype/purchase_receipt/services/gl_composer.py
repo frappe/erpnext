@@ -342,7 +342,10 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 				if d.is_fixed_asset:
 					stock_asset_account_name = d.expense_account
 					stock_value_diff = (
-						flt(d.base_net_amount) + flt(d.item_tax_amount) + flt(d.landed_cost_voucher_amount)
+						flt(d.base_net_amount)
+						+ flt(d.item_tax_amount)
+						+ flt(d.landed_cost_voucher_amount)
+						+ flt(d.amount_difference_with_purchase_invoice)
 					)
 				elif inventory_account := doc.get_inventory_account_dict(d, inventory_account_map):
 					stock_asset_account_name = inventory_account["account"]
@@ -380,7 +383,9 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 			):
 				warehouse_with_no_account.append(d.warehouse or d.rejected_warehouse)
 
-			if d.is_fixed_asset and d.landed_cost_voucher_amount:
+			if d.is_fixed_asset and (
+				d.landed_cost_voucher_amount or d.amount_difference_with_purchase_invoice
+			):
 				doc.update_assets(d, d.valuation_rate)
 
 			# a non-stock item puts no rejected qty in stock
