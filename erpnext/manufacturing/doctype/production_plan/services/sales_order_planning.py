@@ -157,7 +157,9 @@ class SalesOrderSourcingService:
 		items = self._so_items(so_list)
 		packed_items = self._so_packed_items(so_list)
 
-		self.add_items(sorted(items + packed_items, key=lambda item: (item.parent, item.idx)))
+		self.add_items(
+			sorted(items + packed_items, key=lambda item: (item.parent, item.idx, item.packed_item_idx or 0))
+		)
 		self.doc.calculate_total_planned_qty()
 
 	def _so_items(self, so_list):
@@ -190,7 +192,6 @@ class SalesOrderSourcingService:
 			.select(*_so_packed_columns(so_item, pi))
 			.distinct()
 			.where(_so_packed_filter(bom, so_item, pi, so_list))
-			.orderby(pi.idx)
 		)
 		if self.doc.item_code:
 			query = query.where(so_item.item_code == self.doc.item_code)
