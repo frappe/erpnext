@@ -14,6 +14,7 @@ from erpnext.accounts.default_accounts import (
 )
 from erpnext.accounts.doctype.account.test_account import get_inventory_account
 from erpnext.controllers.accounts_controller import InvalidQtyError
+from erpnext.controllers.stock_controller import create_repost_item_valuation_entry
 from erpnext.exceptions import QualityInspectionRequiredError
 from erpnext.stock.doctype.item.test_item import (
 	create_item,
@@ -5027,6 +5028,45 @@ class TestStockEntry(ERPNextTestSuite):
 		self.assertEqual(flt(se.total_incoming_value), 1000.0)
 		self.assertEqual(flt(se.total_outgoing_value), 1000.0)
 		self.assertEqual(flt(se.value_difference), 0.0)
+
+	def test_repost_does_not_rate_a_secondary_row_from_its_own_voucher(self):
+		rm_item = make_item(properties={"is_stock_item": 1}).name
+		fg_item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1, "stock_uom": "Kg"}).name
+		batch = frappe.get_doc({"doctype": "Batch", "item": fg_item, "batch_id": f"{fg_item}-B"}).insert()
+		warehouse = "_Test Warehouse - _TC"
+		make_stock_entry(item_code=rm_item, target=warehouse, qty=10, basic_rate=10)
+
+		se = frappe.new_doc("Stock Entry")
+		se.purpose = se.stock_entry_type = "Manufacture"
+		se.company = "_Test Company"
+		se.append("items", stock_entry_row(rm_item, 10, s_warehouse=warehouse))
+		output = {"t_warehouse": warehouse, "batch_no": batch.name, "use_serial_batch_fields": 1}
+		se.append("items", stock_entry_row(fg_item, 0.01, is_finished_item=1, **output))
+		se.append(
+			"items",
+			stock_entry_row(
+				fg_item, 10, secondary_item_type="Scrap", valuation_type="Manual", basic_rate=9, **output
+			),
+		)
+		se.submit()
+
+		# a migrated scrap row: posted at its own rate, valuation type set later
+		se.items[2].db_set({"valuation_type": "Valuation Rate", "set_basic_rate_manually": 0})
+
+		repost = {
+			"voucher_type": "Stock Entry",
+			"voucher_no": se.name,
+			"posting_date": se.posting_date,
+			"posting_time": se.posting_time,
+			"company": se.company,
+		}
+		for _attempt in range(2):
+			create_repost_item_valuation_entry(repost)
+			values = [
+				get_sle(voucher_detail_no=row.name, is_cancelled=0)[0].stock_value_difference
+				for row in se.items
+			]
+			self.assertEqual(values, [-100, 10, 90])
 
 	def test_repack_allocates_cost_to_secondary_item(self):
 		"""A Repack secondary item takes its own BOM share, not the finished good's."""
