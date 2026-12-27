@@ -118,7 +118,7 @@ class BatchSplitFinishedGood:
 				).format(self.doc.name, len(item_codes), ", ".join(sorted(item_codes)))
 			)
 
-		return [batch for row in input_rows for batch in self.get_row_batches(row)]
+		return self.get_consumed_batches(input_rows)
 
 	def is_batch_input_row(self, row):
 		if row.is_finished_item or not row.s_warehouse:
@@ -129,18 +129,21 @@ class BatchSplitFinishedGood:
 
 		return bool(frappe.get_cached_value("Item", row.item_code, "has_batch_no"))
 
-	def get_row_batches(self, row):
-		"""Consumed qty by batch. The bundle of a serialized item has an entry for each serial no."""
-		if not row.serial_and_batch_bundle:
-			frappe.throw(_("Serial No / Batch No are mandatory for Item {0}").format(row.item_code))
+	def get_consumed_batches(self, rows):
+		"""Consumed qty by batch, as rows can share a batch and a serialized item has an entry for each serial no."""
+		for row in rows:
+			if not row.serial_and_batch_bundle:
+				frappe.throw(_("Serial No / Batch No are mandatory for Item {0}").format(row.item_code))
 
-		batches = defaultdict(float)
-		for entry in frappe.get_all(
+		bundles = [row.serial_and_batch_bundle for row in rows]
+		entries = frappe.get_all(
 			"Serial and Batch Entry",
-			filters={"parent": row.serial_and_batch_bundle, "batch_no": ("is", "set")},
-			fields=["batch_no", "qty"],
+			filters={"parent": ("in", bundles), "batch_no": ("is", "set")},
+			fields=["parent", "batch_no", "qty"],
 			order_by="idx",
-		):
+		)
+		batches = defaultdict(float)
+		for entry in sorted(entries, key=lambda entry: bundles.index(entry.parent)):
 			batches[entry.batch_no] += abs(flt(entry.qty))
 
 		return list(batches.items())
