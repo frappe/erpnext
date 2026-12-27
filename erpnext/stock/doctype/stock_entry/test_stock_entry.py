@@ -1406,6 +1406,66 @@ class TestStockEntry(ERPNextTestSuite):
 			self.assertTrue(frappe.db.exists("Batch", entry.batch_no))
 			self.assertTrue(frappe.db.get_value("Batch", entry.batch_no, "parent_batch"))
 
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
+	)
+	def test_child_batches_get_the_batches_consumed_by_blank_rows_as_parents(self):
+		if not frappe.db.exists("Stock Entry Type", "Batch Split"):
+			frappe.new_doc("Stock Entry Type", purpose="Repack", batch_split=1).insert(
+				set_name="Batch Split", ignore_permissions=True
+			)
+
+		warehouse = "_Test Warehouse - _TC"
+		batch_properties = {"is_stock_item": 1, "has_batch_no": 1, "create_new_batch": 1}
+		for has_serial_no in (0, 1):
+			for use_serial_batch_fields in (0, 1):
+				with self.subTest(
+					has_serial_no=has_serial_no, use_serial_batch_fields=use_serial_batch_fields
+				):
+					rm_item = make_item(
+						properties={
+							**batch_properties,
+							"batch_number_series": "BSBR-RM-.#####",
+							"has_serial_no": has_serial_no,
+							"serial_no_series": "BSBR-SN-.#####",
+						}
+					).name
+					fg_item = make_item(
+						properties={**batch_properties, "batch_number_series": "BSBR-FG-.#####"}
+					).name
+					receipts = [
+						make_stock_entry(item_code=rm_item, target=warehouse, qty=2, basic_rate=100)
+						for _ in range(2)
+					]
+
+					repack = frappe.new_doc(
+						"Stock Entry",
+						stock_entry_type="Batch Split",
+						company="_Test Company",
+						weight_per_piece=2,
+					)
+					for _ in range(2):
+						repack.append(
+							"items",
+							{
+								"item_code": rm_item,
+								"qty": 2,
+								"s_warehouse": warehouse,
+								"use_serial_batch_fields": use_serial_batch_fields,
+							},
+						)
+					repack.append(
+						"items",
+						{"item_code": fg_item, "qty": 4, "t_warehouse": warehouse, "is_finished_item": 1},
+					)
+					repack.insert()
+					repack.submit()
+
+					self.assertCountEqual(
+						frappe.get_all("Batch", {"reference_name": repack.name}, pluck="parent_batch"),
+						[get_batch_from_bundle(d.items[0].serial_and_batch_bundle) for d in receipts],
+					)
+
 	def test_batch_split_requires_single_batch_input(self):
 		if not frappe.db.exists("Stock Entry Type", "Batch Split"):
 			frappe.new_doc("Stock Entry Type", purpose="Repack", batch_split=1).insert(
