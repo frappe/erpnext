@@ -11,6 +11,7 @@ from frappe.query_builder import functions as fn
 from frappe.query_builder.custom import ConstantColumn
 from frappe.utils import flt, get_user_display_id
 
+from erpnext import _refuse
 from erpnext.accounts.doctype.pos_invoice_merge_log.pos_invoice_merge_log import (
 	consolidate_pos_invoices,
 	is_merge_job_running,
@@ -347,10 +348,20 @@ def get_invoices(start: str | datetime, end: str | datetime, pos_profile: str, u
 	frappe.has_permission("Sales Invoice", throw=True)
 	if frappe.db.get_single_value("POS Settings", "invoice_type") == "POS Invoice":
 		frappe.has_permission("POS Invoice", throw=True)
+	validate_session_user(pos_profile, user)
 
 	invoices = get_session_invoices(start, end, pos_profile, user)
 
 	return {"invoices": invoices, "payments": get_payments(invoices), "taxes": get_taxes(invoices)}
+
+
+def validate_session_user(pos_profile, user):
+	if user == frappe.session.user:
+		return
+
+	filters = {"user": user, "pos_profile": pos_profile, "docstatus": 1}
+	if not frappe.get_list("POS Opening Entry", filters=filters, limit=1):
+		_refuse()
 
 
 def get_session_invoices(start, end, pos_profile, user):
