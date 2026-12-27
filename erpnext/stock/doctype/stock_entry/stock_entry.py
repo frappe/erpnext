@@ -566,7 +566,8 @@ class StockEntry(StockController, SubcontractingInwardController):
 		auto_picked_rows = StockEntrySABB(self).make_bundles_for_blank_rows()
 		BatchSplitFinishedGood(self).process()
 		self.update_stock_ledger(auto_picked_rows=auto_picked_rows)
-		SerialBatchValidationService(self).validate_serialized_batch()
+		validation = SerialBatchValidationService(self)
+		validation.validate_outward_bundle_batches(check_expiry=validation.is_expiry_check_needed())
 		self.validate_future_batch_quantity()
 		# finished good serial / batch nos exist only after the stock ledger is posted
 		set_fg_mapping_on_submit(self)
