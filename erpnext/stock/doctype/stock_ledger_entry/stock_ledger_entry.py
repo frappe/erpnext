@@ -230,11 +230,13 @@ class StockLedgerEntry(Document):
 
 		return inv_dimension_dict
 
-	def validate_serial_no_inventory_dimension(self):
+	def validate_serial_no_inventory_dimension(self, dimensions=None):
 		if self.is_cancelled or self.actual_qty >= 0 or not self.has_serial_no:
 			return
 
-		dimensions = get_inventory_dimensions()
+		if dimensions is None:
+			dimensions = get_inventory_dimensions()
+
 		if not dimensions:
 			return
 
@@ -270,6 +272,16 @@ class StockLedgerEntry(Document):
 					title=_("Incorrect Inventory Dimension"),
 					exc=SerialNoInventoryDimensionError,
 				)
+
+	def validate_dimension_of_picked_serial_nos(self):
+		"""Check only the dimensions of the row, its entry cannot get the others."""
+		if self.voucher_type != "Stock Entry" or not self.auto_created_serial_and_batch_bundle:
+			return
+
+		names = self.get("two_way_dimensions") or []
+		self.validate_serial_no_inventory_dimension(
+			[dimension for dimension in get_inventory_dimensions() if dimension.dimension_name in names]
+		)
 
 	def get_last_inward_dimensions(self, serial_nos, dimensions):
 		sle = frappe.qb.DocType("Stock Ledger Entry")
@@ -332,6 +344,7 @@ class StockLedgerEntry(Document):
 			)
 
 		self.validate_serial_batch_no_bundle()
+		self.validate_dimension_of_picked_serial_nos()
 
 	def validate_mandatory(self):
 		mandatory = ["warehouse", "posting_date", "voucher_type", "voucher_no", "company"]
