@@ -230,6 +230,10 @@ class SalesOrderSourcingService:
 		return items
 
 	def add_items(self, items):
+		if self.doc.combine_items:
+			# a combined row is linked to a product bundle only if all its lines are
+			items = sorted(items, key=lambda item: bool(item.parent_item))
+
 		refs = {}
 		for data in items:
 			if not data.pending_qty:
