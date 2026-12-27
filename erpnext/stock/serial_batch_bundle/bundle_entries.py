@@ -109,18 +109,12 @@ def get_serial_or_batch_nos(bundle):
 
 
 def get_serial_or_batch_items(items):
-	serial_or_batch_items = frappe.get_all(
+	return frappe.get_all(
 		"Item",
 		filters={"name": ("in", [d.item_code for d in items])},
 		or_filters={"has_serial_no": 1, "has_batch_no": 1},
+		pluck="name",
 	)
-
-	if not serial_or_batch_items:
-		return
-	else:
-		serial_or_batch_items = [d.name for d in serial_or_batch_items]
-
-	return serial_or_batch_items
 
 
 def get_serial_nos_batch(serial_nos):
@@ -170,6 +164,26 @@ def add_picked_batches(picked_batches, entries):
 				frappe._dict(batch_no=entry.batch_no, warehouse=entry.warehouse, qty=0),
 			)
 			picked.qty += entry.qty
+
+
+def get_serial_batch_fields(bundle):
+	"""Values of the serial / batch fields on a row whose bundle was picked automatically."""
+	if frappe.get_single_value("Stock Settings", "do_not_update_serial_batch_on_creation_of_auto_bundle"):
+		return {}
+
+	if bundle.has_serial_no:
+		serial_numbers = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": bundle.name},
+			pluck="serial_no.serial_no",
+			order_by="idx",
+		)
+		return {"serial_no": "\n".join(serial_numbers)}
+
+	if bundle.has_batch_no and len(bundle.entries) == 1:
+		return {"batch_no": bundle.entries[0].batch_no}
+
+	return {}
 
 
 def parse_serial_nos(serial_no):

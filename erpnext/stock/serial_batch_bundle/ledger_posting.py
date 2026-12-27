@@ -2,7 +2,11 @@ import frappe
 from frappe import _, bold
 from frappe.utils import flt, get_link_to_form
 
-from erpnext.stock.serial_batch_bundle.bundle_entries import add_picked_batches, get_serial_nos
+from erpnext.stock.serial_batch_bundle.bundle_entries import (
+	add_picked_batches,
+	get_serial_batch_fields,
+	get_serial_nos,
+)
 from erpnext.stock.serial_batch_bundle.creation import SerialBatchCreation
 from erpnext.stock.serial_batch_bundle.serial_no_status import (
 	set_batch_no_in_serial_nos,
@@ -308,19 +312,7 @@ class SerialBatchBundle:
 				values_to_update["basic_rate"] = basic_rate
 				values_to_update["valuation_rate"] = basic_rate + additional_cost
 
-			if not frappe.get_single_value(
-				"Stock Settings", "do_not_update_serial_batch_on_creation_of_auto_bundle"
-			):
-				if sn_doc.has_serial_no:
-					serial_numbers = frappe.get_all(
-						"Serial and Batch Entry",
-						filters={"parent": sn_doc.name},
-						pluck="serial_no.serial_no",
-						order_by="idx",
-					)
-					values_to_update["serial_no"] = "\n".join(serial_numbers)
-				elif sn_doc.has_batch_no and len(sn_doc.entries) == 1:
-					values_to_update["batch_no"] = sn_doc.entries[0].batch_no
+			values_to_update.update(get_serial_batch_fields(sn_doc))
 
 			doctype = self.child_doctype
 			name = self.sle.voucher_detail_no

@@ -9,6 +9,7 @@ from erpnext.manufacturing.doctype.bom.bom import get_backflush_based_on
 from erpnext.stock.serial_batch_bundle import (
 	SerialBatchCreation,
 	add_picked_batches,
+	get_serial_batch_fields,
 	get_serial_batch_list_from_item,
 	get_serial_or_batch_items,
 )
@@ -43,6 +44,58 @@ class StockEntrySABB(BaseStockEntry):
 			self.add_picked_entries(bundle_doc, already_picked_serial_nos, already_picked_batches)
 			row.serial_and_batch_bundle = bundle_doc.name
 
+	def make_bundles_for_blank_rows(self) -> set[str]:
+		"""Pick for the rows that use the serial / batch fields and have none entered, and return their names."""
+		rows = self.get_blank_rows()
+		if not rows:
+			return set()
+
+		picked_serial_nos, picked_batches = self.get_entries_held_by_rows()
+		picked_rows = set()
+		for row in rows:
+			bundle = self._make_bundle_for_row(
+				row, picked_serial_nos, picked_batches, voucher_no=self.doc.name
+			)
+			if not bundle:
+				continue
+
+			self.add_picked_entries(bundle, picked_serial_nos, picked_batches)
+			row.db_set({"serial_and_batch_bundle": bundle.name, **get_serial_batch_fields(bundle)})
+			picked_rows.add(row.name)
+
+		return picked_rows
+
+	def get_blank_rows(self):
+		if not frappe.get_single_value("Stock Settings", "auto_create_serial_and_batch_bundle_for_outward"):
+			return []
+
+		serial_or_batch_items = get_serial_or_batch_items(self.doc.items)
+		return [
+			row
+			for row in self.doc.items
+			if row.s_warehouse
+			and row.item_code in serial_or_batch_items
+			and not (row.serial_and_batch_bundle or row.serial_no or row.batch_no)
+		]
+
+	def get_entries_held_by_rows(self):
+		"""Serial nos and batch qty that the source rows with a bundle already take."""
+		serial_nos, batches = [], frappe._dict()
+		bundles = [
+			row.serial_and_batch_bundle
+			for row in self.doc.items
+			if row.s_warehouse and row.serial_and_batch_bundle
+		]
+		if bundles:
+			entries = frappe.get_all(
+				"Serial and Batch Entry",
+				filters={"parent": ("in", bundles)},
+				fields=["serial_no", "batch_no", "warehouse", "qty"],
+			)
+			self.add_picked_entries(frappe._dict(entries=entries), serial_nos, batches)
+
+		return serial_nos, batches
+
 	def add_picked_entries(self, bundle_doc, already_picked_serial_nos, already_picked_batches):
 		already_picked_serial_nos.extend(entry.serial_no for entry in bundle_doc.entries if entry.serial_no)
 		add_picked_batches(already_picked_batches, bundle_doc.entries)
@@ -68,25 +121,35 @@ class StockEntrySABB(BaseStockEntry):
 		if not row.serial_and_batch_bundle and frappe.get_single_value(
 			"Stock Settings", "auto_create_serial_and_batch_bundle_for_outward"
 		):
-			return SerialBatchCreation(
-				{
-					"item_code": row.item_code,
-					"warehouse": row.s_warehouse,
-					"posting_datetime": get_combine_datetime(self.doc.posting_date, self.doc.posting_time),
-					"voucher_type": self.doc.doctype,
-					"voucher_detail_no": row.name,
-					"qty": row.transfer_qty * -1,
-					"ignore_serial_nos": already_picked_serial_nos,
-					"already_picked_batches": already_picked_batches,
-					"type_of_transaction": "Outward",
-					"company": self.doc.company,
-					"do_not_submit": True,
-				}
-			).make_serial_and_batch_bundle(
-				serial_nos=serial_nos.get(row.name), batch_nos=batch_nos.get(row.name)
+			return self._make_bundle_for_row(
+				row,
+				already_picked_serial_nos,
+				already_picked_batches,
+				serial_nos=serial_nos.get(row.name),
+				batch_nos=batch_nos.get(row.name),
 			)
 
 		return None
+
+	def _make_bundle_for_row(
+		self, row, picked_serial_nos, picked_batches, serial_nos=None, batch_nos=None, voucher_no=None
+	):
+		return SerialBatchCreation(
+			{
+				"item_code": row.item_code,
+				"warehouse": row.s_warehouse,
+				"posting_datetime": get_combine_datetime(self.doc.posting_date, self.doc.posting_time),
+				"voucher_type": self.doc.doctype,
+				"voucher_no": voucher_no,
+				"voucher_detail_no": row.name,
+				"qty": row.transfer_qty * -1,
+				"ignore_serial_nos": picked_serial_nos,
+				"already_picked_batches": picked_batches,
+				"type_of_transaction": "Outward",
+				"company": self.doc.company,
+				"do_not_submit": True,
+			}
+		).make_serial_and_batch_bundle(serial_nos=serial_nos, batch_nos=batch_nos)
 
 	def get_serial_batch_fields_for_subcontracting_inward(self):
 		serial_nos, batch_nos = frappe._dict(), frappe._dict()

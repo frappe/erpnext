@@ -13,6 +13,7 @@ from erpnext.stock.serial_batch_bundle.bundle_entries import (
 	add_picked_batches,
 	get_batch_nos,
 	get_batches_from_bundle,
+	get_serial_batch_fields,
 	get_serial_batch_list_from_item,
 	get_serial_nos,
 	get_serial_nos_batch,

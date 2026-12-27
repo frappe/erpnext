@@ -559,7 +559,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 		# Release the Work Order's own reservation for items being sent to the subcontractor
 		# before the negative-stock guard runs in update_stock_ledger().
 		self.update_wo_reservation_for_subcontracting()
-		self.update_stock_ledger()
+		# after the reservations are updated, and before the bundles of the rows are read
+		auto_picked_rows = StockEntrySABB(self).make_bundles_for_blank_rows()
+		self.update_stock_ledger(auto_picked_rows=auto_picked_rows)
 		self.validate_future_batch_quantity()
 		# finished good serial / batch nos exist only after the stock ledger is posted
 		set_fg_mapping_on_submit(self)
@@ -1531,14 +1533,18 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		return movements
 
-	def update_stock_ledger(self, allow_negative_stock=False, via_landed_cost_voucher=False):
-		"""On submit, post the source legs, recalculate once for bundles picked while posting them,
+	def update_stock_ledger(
+		self, allow_negative_stock=False, via_landed_cost_voucher=False, auto_picked_rows=()
+	):
+		"""On submit, post the source legs, recalculate once for auto picked bundles,
 		then post the target legs. All gates are taken first to keep their sorted order, and only
 		the second call updates batch qty, for the whole voucher."""
 		source_entries, target_entries = [], []
 		finished_item_row = self.get_finished_item_row()
 		self.get_sle_for_source_warehouse(source_entries, finished_item_row)
-		self.get_sle_for_target_warehouse(target_entries, finished_item_row)
+		for sle in source_entries:
+			sle.auto_created_serial_and_batch_bundle = cint(sle.voucher_detail_no in auto_picked_rows)
+		self.get_sle_for_target_warehouse(target_entries, finished_item_row, auto_picked_rows)
 
 		if self.docstatus == 2:
 			self.make_sl_entries(
@@ -1711,7 +1717,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		return received
 
-	def get_sle_for_target_warehouse(self, sl_entries, finished_item_row):
+	def get_sle_for_target_warehouse(self, sl_entries, finished_item_row, auto_picked_rows=()):
 		for d in self.get("items"):
 			if cstr(d.t_warehouse):
 				sle = self.get_sl_entries(
@@ -1733,7 +1739,10 @@ class StockEntry(StockController, SubcontractingInwardController):
 					"Material Transfer for Manufacture",
 				]
 
-				if self.purpose in allowed_types and d.serial_and_batch_bundle and self.docstatus == 1:
+				if d.name in auto_picked_rows:
+					# made while posting, once the rates of the source leg are known
+					sle.serial_and_batch_bundle = None
+				elif self.purpose in allowed_types and d.serial_and_batch_bundle and self.docstatus == 1:
 					sle.serial_and_batch_bundle = self.make_package_for_transfer(
 						d.serial_and_batch_bundle, d.t_warehouse
 					)

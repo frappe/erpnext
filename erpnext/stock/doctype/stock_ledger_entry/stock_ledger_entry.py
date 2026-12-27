@@ -111,7 +111,9 @@ class StockLedgerEntry(Document):
 		self.validate_with_last_transaction_posting_time()
 		validate_no_later_adjustment_entry(self)
 		self.validate_inventory_dimension_negative_stock()
-		self.validate_serial_no_inventory_dimension()
+		# picked serial nos are checked on submit, only for the dimensions of the row
+		if not self.auto_created_serial_and_batch_bundle:
+			self.validate_serial_no_inventory_dimension()
 
 	def set_posting_datetime(self):
 		from erpnext.stock.utils import get_combine_datetime
