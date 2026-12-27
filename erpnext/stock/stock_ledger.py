@@ -3756,7 +3756,6 @@ def get_stock_value_difference(
 	return flt(difference_amount[0][0]) if difference_amount else 0
 
 
-@frappe.request_cache
 def get_serial_from_sabb(serial_and_batch_bundle):
 	return frappe.get_all(
 		"Serial and Batch Entry",
