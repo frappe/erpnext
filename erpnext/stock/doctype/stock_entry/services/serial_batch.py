@@ -60,13 +60,7 @@ class StockEntrySABB(BaseStockEntry):
 				continue
 
 			self.add_picked_entries(bundle, picked_serial_nos, picked_batches)
-			row.serial_and_batch_bundle = bundle.name
-			# dimension conditions read the serial / batch fields as entered, posting reloads them
-			frappe.db.set_value(
-				row.doctype,
-				row.name,
-				{"serial_and_batch_bundle": bundle.name, **get_serial_batch_fields(bundle)},
-			)
+			row.db_set({"serial_and_batch_bundle": bundle.name, **get_serial_batch_fields(bundle)})
 			picked_rows.add(row.name)
 
 		return picked_rows
