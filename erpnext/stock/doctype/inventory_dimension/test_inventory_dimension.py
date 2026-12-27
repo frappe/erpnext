@@ -1239,16 +1239,16 @@ class TestInventoryDimension(ERPNextTestSuite):
 			make_project({"project_name": name}).name for name in ("Inward A", "Inward B")
 		)
 
-		# the ledger entry of an issue gets the project even without a dimension
-		create_inventory_dimension(
-			apply_to_all_doctypes=0,
-			document_type="Stock Entry Detail",
-			dimension_name="Inward Serial Project",
-			source_fieldname="project",
-			target_fieldname="project",
-			reference_document="Project",
-			type_of_transaction="Inward",
-			validate_negative_stock=0,
+		# ledger entries get the project even without a dimension
+		dimension = frappe._dict(
+			fieldname="project", dimension_name="Inward Serial Project", type_of_transaction="Inward"
+		)
+		# a saved dimension is committed, and would clear the project of receipts in later tests
+		self.enterContext(
+			patch(
+				"erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry.get_inventory_dimensions",
+				return_value=[dimension],
+			)
 		)
 
 		receipt = make_stock_entry(
@@ -1259,7 +1259,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 			use_serial_batch_fields=1,
 			do_not_submit=True,
 		)
-		receipt.items[0].to_project = project
+		receipt.items[0].project = project
 		receipt.submit()
 
 		def make_issue(project):
