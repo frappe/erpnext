@@ -3070,6 +3070,23 @@ class TestProductionPlan(ERPNextTestSuite):
 		self.assertEqual([row.planned_qty for row in plan.po_items], [40, 40])
 		plan.submit()
 
+	def test_combined_plan_checks_item_sold_after_its_bundle(self):
+		bundle_item, components = make_manufactured_bundle("_Test PP Bundle First")
+		sales_order = make_sales_order(
+			item_list=[
+				{"item_code": item, "qty": 10, "rate": 100, "warehouse": "_Test Warehouse - _TC"}
+				for item in (bundle_item, components[0])
+			]
+		)
+
+		plan = make_plan_from_sales_orders([sales_order], combine_items=1)
+		combined_row = plan.po_items[0]
+		self.assertEqual((combined_row.item_code, combined_row.planned_qty), (components[0], 30))
+		self.assertFalse(combined_row.product_bundle_item)
+
+		combined_row.planned_qty = 40
+		self.assertRaisesRegex(frappe.ValidationError, "is left to plan", plan.submit)
+
 	def test_planned_qty_of_bundle_component_on_two_rows(self):
 		rm_item = make_item("_Test PP Bundle Twice RM", {"is_stock_item": 1}).name
 		component = make_item("_Test PP Bundle Twice A", {"is_stock_item": 1}).name
