@@ -3836,56 +3836,27 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRSB-.####"}
 		)
 		warehouse = "_Test Warehouse - _TC"
-		se = make_stock_entry(
-			item_code=item.name,
-			target=warehouse,
-			qty=2,
-			basic_rate=100,
-		)
+		se = make_stock_entry(item_code=item.name, target=warehouse, qty=2, basic_rate=100)
 		sn1, sn2 = get_serial_nos_from_bundle(se.items[0].serial_and_batch_bundle)
-
-		bundle = make_serial_batch_bundle(
-			{
-				"item_code": item.name,
-				"warehouse": warehouse,
-				"company": "_Test Company",
-				"qty": 2,
-				"rate": 120,
-				"type_of_transaction": "Inward",
-				"voucher_type": "Stock Reconciliation",
-				"serial_nos": [sn1, sn2],
-				"do_not_submit": True,
-			}
+		sr = create_stock_reconciliation(
+			item_code=item.name,
+			warehouse=warehouse,
+			serial_no=[sn1, sn2],
+			qty=2,
+			rate=120,
+			reconcile_all_serial_batch=0,
+			do_not_submit=True,
 		)
-		sr = frappe.get_doc(
-			{
-				"doctype": "Stock Reconciliation",
-				"company": "_Test Company",
-				"purpose": "Stock Reconciliation",
-				"items": [
-					{
-						"item_code": item.name,
-						"warehouse": warehouse,
-						"qty": 2,
-						"valuation_rate": 120,
-						"serial_and_batch_bundle": bundle.name,
-					}
-				],
-			}
-		).insert()
-		self.assertEqual(sr.items[0].current_qty, 2)
+		row = sr.items[0]
+		self.assertEqual(row.current_qty, 2)
 
-		bundle.reload()
-		bundle.set("entries", [bundle.entries[0]])
+		bundle = frappe.get_doc("Serial and Batch Bundle", row.serial_and_batch_bundle)
+		bundle.set("entries", [entry for entry in bundle.entries if entry.serial_no == sn1])
 		bundle.save()
-
-		sr.items[0].qty = 1
+		row.qty = 1
 		sr.save()
-		self.assertEqual(sr.items[0].current_qty, 1)
-		self.assertEqual(
-			get_serial_nos_from_bundle(sr.items[0].current_serial_and_batch_bundle),
-			[sn1],
-		)
+		self.assertEqual(row.current_qty, 1)
+		self.assertEqual(get_serial_nos_from_bundle(row.current_serial_and_batch_bundle), [sn1])
 
 		sr.submit()
 		self.assertEqual(sr.difference_amount, 20)
