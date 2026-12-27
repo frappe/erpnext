@@ -1567,6 +1567,58 @@ class TestStockEntry(ERPNextTestSuite):
 
 		self.assertRaises(frappe.ValidationError, repack.submit)
 
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{"use_serial_batch_fields": 1, "auto_create_serial_and_batch_bundle_for_outward": 1},
+	)
+	def test_child_batches_of_fetched_batch_split_rows_get_consumed_batches_as_parents(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+
+		if not frappe.db.exists("Stock Entry Type", "Batch Split"):
+			frappe.new_doc("Stock Entry Type", purpose="Repack", batch_split=1).insert(
+				set_name="Batch Split", ignore_permissions=True
+			)
+
+		warehouse = "_Test Warehouse - _TC"
+		rm_item, fg_item = (
+			make_item(
+				properties={
+					"is_stock_item": 1,
+					"has_batch_no": 1,
+					"create_new_batch": 1,
+					"batch_number_series": f"BSP-{suffix}-.#####",
+				}
+			).name
+			for suffix in ("RM", "FG")
+		)
+		receipts = [
+			make_stock_entry(item_code=rm_item, target=warehouse, qty=10, basic_rate=100) for _ in range(2)
+		]
+		repack = frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"company": "_Test Company",
+				"purpose": "Repack",
+				"stock_entry_type": "Batch Split",
+				"weight_per_piece": 10,
+				"from_bom": 1,
+				"bom_no": make_bom(item=fg_item, raw_materials=[rm_item]).name,
+				"fg_completed_qty": 20,
+				"from_warehouse": warehouse,
+				"to_warehouse": warehouse,
+			}
+		)
+		repack.get_items()
+		repack.items[0].qty = 10
+		repack.append("items", frappe.copy_doc(repack.items[0]))
+		repack.insert()
+		repack.submit()
+
+		self.assertCountEqual(
+			frappe.get_all("Batch", {"reference_name": repack.name}, pluck="parent_batch"),
+			[get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle) for receipt in receipts],
+		)
+
 	def test_additional_cost_without_expense_account_names_row_on_submit(self):
 		receipt = make_stock_entry(
 			item_code="_Test Item", target="Stores - TCP1", qty=5, basic_rate=100, do_not_save=True
