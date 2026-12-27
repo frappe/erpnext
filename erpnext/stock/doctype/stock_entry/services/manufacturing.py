@@ -30,6 +30,7 @@ from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batc
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity, SerialBatchNotFoundError
 from erpnext.stock.utils import get_combine_datetime
 
+from .batch_split import BatchSplitFinishedGood
 from .carried_cost import is_skipped_step_consumption, validate_consumption_cancel
 from .serial_batch import create_serial_and_batch_bundle
 from .stock_entry_base import BaseStockEntry
@@ -298,9 +299,7 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 		self.set_job_card_data()
 
 	def before_submit(self):
-		from .batch_split import BatchSplitFinishedGood
-
-		BatchSplitFinishedGood(self.doc).process()
+		BatchSplitFinishedGood(self.doc).prepare_finished_good()
 
 	def validate(self):
 		self.validate_warehouse()
@@ -1478,9 +1477,7 @@ class RepackStockEntry(BaseManufactureStockEntry):
 		self.set_default_warehouse()
 
 	def before_submit(self):
-		from .batch_split import BatchSplitFinishedGood
-
-		BatchSplitFinishedGood(self.doc).process()
+		BatchSplitFinishedGood(self.doc).prepare_finished_good()
 
 	def validate(self):
 		self.validate_raw_materials_exists()

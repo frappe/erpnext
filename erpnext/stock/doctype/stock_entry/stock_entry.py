@@ -49,6 +49,7 @@ from erpnext.stock.utils import (
 	validate_warehouse_company,
 )
 
+from .services.batch_split import BatchSplitFinishedGood
 from .services.carried_cost import CarriedCost
 from .services.disassemble import DisassembleStockEntry
 from .services.manufacturing import (
@@ -561,6 +562,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.update_wo_reservation_for_subcontracting()
 		# after the reservations are updated, and before the bundles of the rows are read
 		auto_picked_rows = StockEntrySABB(self).make_bundles_for_blank_rows()
+		BatchSplitFinishedGood(self).process()
 		self.update_stock_ledger(auto_picked_rows=auto_picked_rows)
 		self.validate_future_batch_quantity()
 		# finished good serial / batch nos exist only after the stock ledger is posted

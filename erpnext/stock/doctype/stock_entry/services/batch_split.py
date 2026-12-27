@@ -1,8 +1,10 @@
+from collections import defaultdict
+
 import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
-from erpnext.stock.doctype.batch.batch import get_available_batches, make_batch
+from erpnext.stock.doctype.batch.batch import make_batch
 from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 from erpnext.stock.utils import get_combine_datetime
 
@@ -10,6 +12,11 @@ from erpnext.stock.utils import get_combine_datetime
 class BatchSplitFinishedGood:
 	def __init__(self, doc):
 		self.doc = doc
+
+	def prepare_finished_good(self):
+		"""Its batches are made after the raw materials are picked, so no bundle may be made before that."""
+		if self.is_applicable():
+			self.get_finished_good_row().batch_no = None
 
 	def process(self):
 		if not self.is_applicable():
@@ -134,47 +141,20 @@ class BatchSplitFinishedGood:
 		return bool(frappe.get_cached_value("Item", row.item_code, "has_batch_no"))
 
 	def get_row_batches(self, row):
-		if row.serial_and_batch_bundle:
-			entries = frappe.get_all(
-				"Serial and Batch Entry",
-				filters={"parent": row.serial_and_batch_bundle, "batch_no": ("is", "set")},
-				fields=["batch_no", "qty"],
-				order_by="idx",
-			)
+		"""Consumed qty by batch. The bundle of a serialized item has an entry for each serial no."""
+		if not row.serial_and_batch_bundle:
+			return []
 
-			return [(d.batch_no, abs(flt(d.qty))) for d in entries]
+		batches = defaultdict(float)
+		for entry in frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": row.serial_and_batch_bundle, "batch_no": ("is", "set")},
+			fields=["batch_no", "qty"],
+			order_by="idx",
+		):
+			batches[entry.batch_no] += abs(flt(entry.qty))
 
-		if row.batch_no:
-			return [(row.batch_no, flt(row.transfer_qty))]
-
-		return self.get_available_row_batches(row)
-
-	def get_available_row_batches(self, row):
-		available = get_available_batches(
-			frappe._dict(
-				{
-					"item_code": row.item_code,
-					"warehouse": row.s_warehouse,
-					"posting_datetime": get_combine_datetime(self.doc.posting_date, self.doc.posting_time),
-					"based_on": frappe.get_single_value("Stock Settings", "pick_serial_and_batch_based_on"),
-				}
-			)
-		)
-
-		batches = []
-		remaining = flt(row.transfer_qty)
-		for batch_no, qty in available.items():
-			if remaining <= 0:
-				break
-
-			if flt(qty) <= 0:
-				continue
-
-			taken = min(flt(qty), remaining)
-			batches.append((batch_no, taken))
-			remaining -= taken
-
-		return batches
+		return list(batches.items())
 
 	def get_parent_batches(self, input_batches, pieces):
 		pool = [(batch_no, flt(qty)) for batch_no, qty in input_batches if flt(qty) > 0]
@@ -227,6 +207,7 @@ class BatchSplitFinishedGood:
 				"warehouse": fg_row.t_warehouse,
 				"posting_datetime": get_combine_datetime(self.doc.posting_date, self.doc.posting_time),
 				"voucher_type": self.doc.doctype,
+				"voucher_no": self.doc.name,
 				"voucher_detail_no": fg_row.name,
 				"qty": sum(batches.values()),
 				"batches": batches,
@@ -236,6 +217,4 @@ class BatchSplitFinishedGood:
 			}
 		).make_serial_and_batch_bundle()
 
-		fg_row.serial_and_batch_bundle = bundle.name
-		fg_row.use_serial_batch_fields = 0
-		fg_row.batch_no = None
+		fg_row.db_set({"serial_and_batch_bundle": bundle.name, "use_serial_batch_fields": 0})
