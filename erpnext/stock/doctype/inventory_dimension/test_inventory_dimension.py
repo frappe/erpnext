@@ -950,6 +950,57 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 		self.assertRaises(SerialNoInventoryDimensionError, issue.submit)
 
+	def test_auto_picked_serial_no_cannot_be_issued_from_incorrect_inventory_dimension(self):
+		item = make_item(properties={"has_serial_no": 1, "is_stock_item": 1})
+		warehouse = create_warehouse("Auto Picked Serial Inventory Dimension Warehouse")
+
+		dimension = create_inventory_dimension(
+			apply_to_all_doctypes=0,
+			document_type="Stock Entry Detail",
+			dimension_name="Serial Rack",
+			reference_document="Rack",
+			validate_negative_stock=0,
+		)
+
+		receipt = make_stock_entry(
+			item_code=item.name,
+			to_warehouse=warehouse,
+			qty=5,
+			serial_no="\n".join(frappe.generate_hash() for _ in range(5)),
+			use_serial_batch_fields=1,
+			do_not_submit=True,
+		)
+		receipt.items[0].to_serial_rack = "Rack 1"
+		receipt.submit()
+
+		def make_issue(rack):
+			issue = make_stock_entry(
+				item_code=item.name,
+				from_warehouse=warehouse,
+				qty=1,
+				use_serial_batch_fields=1,
+				do_not_submit=True,
+			)
+			issue.items[0].serial_rack = rack
+			return issue
+
+		# a rack recorded in one direction only cannot match the other one
+		for type_of_transaction, rack in (("Outward", "Rack 2"), ("Inward", None)):
+			dimension.db_set("type_of_transaction", type_of_transaction)
+			frappe.local.request_cache.clear()
+			make_issue(rack).submit()
+
+		dimension.db_set("type_of_transaction", "Both")
+		frappe.local.request_cache.clear()
+		make_issue("Rack 1").submit()
+		self.assertRaises(SerialNoInventoryDimensionError, make_issue("Rack 2").submit)
+
+		# a delivery cannot record the rack, so it would leave the serial no in it
+		delivery = create_delivery_note(
+			item_code=item.name, warehouse=warehouse, use_serial_batch_fields=1, do_not_submit=True
+		)
+		self.assertRaises(SerialNoInventoryDimensionError, delivery.submit)
+
 	def test_serial_no_cannot_be_issued_without_inventory_dimension(self):
 		item = make_item(
 			"Test Serialized Required Inventory Dimension Item",
