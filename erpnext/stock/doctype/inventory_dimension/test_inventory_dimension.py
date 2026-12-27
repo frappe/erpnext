@@ -589,6 +589,45 @@ class TestInventoryDimension(ERPNextTestSuite):
 		reconciliation.cancel()
 		receive_in_store(-4)
 
+	def test_backdated_transfer_that_cancels_out_in_the_total_of_each_dimension_is_refused(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		for reference_document, dimension_name in (("Store", "Store"), ("Cost Center", "Reco Cost Center")):
+			create_inventory_dimension(
+				reference_document=reference_document, dimension_name=dimension_name, apply_to_all_doctypes=1
+			)
+
+		stores = create_store("Reconciliation Store"), create_store("Other Reconciliation Store")
+		cost_centers = "_Test Cost Center - _TC", "_Test Cost Center 2 - _TC"
+		item_code, warehouse = make_item().name, "_Test Warehouse - _TC"
+		make_stock_entry(
+			item_code=item_code, target=warehouse, qty=10, rate=100, posting_date=add_days(nowdate(), -5)
+		)
+		create_stock_reconciliation(
+			item_code=item_code, qty=5, rate=100, posting_date=add_days(nowdate(), -3)
+		)
+
+		transfer = make_stock_entry(
+			item_code=item_code,
+			source=warehouse,
+			target=warehouse,
+			qty=4,
+			posting_date=add_days(nowdate(), -4),
+			do_not_save=True,
+		)
+		transfer.append("items", transfer.items[0].as_dict(no_default_fields=True))
+		# the stores swap their cost centers, so the total of each one stays zero
+		for row, store, source, target in zip(
+			transfer.items, stores, cost_centers, reversed(cost_centers), strict=True
+		):
+			row.update(
+				{"store": store, "to_store": store, "reco_cost_center": source, "to_reco_cost_center": target}
+			)
+
+		self.assertRaisesRegex(frappe.ValidationError, "without the inventory dimension", transfer.submit)
+
 	def test_cancellation_before_a_reconciliation_without_the_dimension(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
