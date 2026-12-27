@@ -1187,6 +1187,96 @@ class TestInventoryDimension(ERPNextTestSuite):
 				else:
 					issue.submit()
 
+	def test_serial_no_can_be_issued_when_inventory_dimension_is_inward_only(self):
+		item = make_item(properties={"has_serial_no": 1, "is_stock_item": 1})
+		serial_nos = [frappe.generate_hash() for _ in range(3)]
+		warehouse = create_warehouse("Inward Serial Inventory Dimension Warehouse")
+
+		create_inventory_dimension(
+			apply_to_all_doctypes=0,
+			document_type="Stock Entry Detail",
+			dimension_name="Inward Serial Rack",
+			reference_document="Rack",
+			type_of_transaction="Inward",
+			validate_negative_stock=0,
+		)
+
+		receipt = make_stock_entry(
+			item_code=item.name,
+			to_warehouse=warehouse,
+			qty=3,
+			serial_no="\n".join(serial_nos),
+			use_serial_batch_fields=1,
+			do_not_submit=True,
+		)
+		receipt.items[0].to_inward_serial_rack = "Rack 1"
+		receipt.submit()
+
+		delivery = create_delivery_note(
+			item_code=item.name,
+			warehouse=warehouse,
+			serial_no=serial_nos[1],
+			use_serial_batch_fields=1,
+		)
+		self.assertEqual(delivery.docstatus, 1)
+
+		for serial_no in (serial_nos[0], None):
+			with self.subTest(serial_no=serial_no):
+				issue = make_stock_entry(
+					item_code=item.name,
+					from_warehouse=warehouse,
+					qty=1,
+					serial_no=serial_no,
+					use_serial_batch_fields=1,
+				)
+				self.assertEqual(issue.docstatus, 1)
+
+	def test_serial_no_cannot_be_issued_from_incorrect_inward_only_inventory_dimension(self):
+		item = make_item(properties={"has_serial_no": 1, "is_stock_item": 1})
+		serial_no = frappe.generate_hash()
+		warehouse = create_warehouse("Inward Serial Inventory Dimension Warehouse")
+		project, other_project = (
+			make_project({"project_name": name}).name for name in ("Inward A", "Inward B")
+		)
+
+		# the ledger entry of an issue gets the project even without a dimension
+		create_inventory_dimension(
+			apply_to_all_doctypes=0,
+			document_type="Stock Entry Detail",
+			dimension_name="Inward Serial Project",
+			source_fieldname="project",
+			target_fieldname="project",
+			reference_document="Project",
+			type_of_transaction="Inward",
+			validate_negative_stock=0,
+		)
+
+		receipt = make_stock_entry(
+			item_code=item.name,
+			to_warehouse=warehouse,
+			qty=1,
+			serial_no=serial_no,
+			use_serial_batch_fields=1,
+			do_not_submit=True,
+		)
+		receipt.items[0].to_project = project
+		receipt.submit()
+
+		def make_issue(project):
+			issue = make_stock_entry(
+				item_code=item.name,
+				from_warehouse=warehouse,
+				qty=1,
+				serial_no=serial_no,
+				use_serial_batch_fields=1,
+				do_not_submit=True,
+			)
+			issue.items[0].project = project
+			return issue
+
+		self.assertRaises(SerialNoInventoryDimensionError, make_issue(other_project).submit)
+		make_issue(project).submit()
+
 	def test_serial_no_cannot_be_issued_without_inventory_dimension(self):
 		item = make_item(
 			"Test Serialized Required Inventory Dimension Item",
