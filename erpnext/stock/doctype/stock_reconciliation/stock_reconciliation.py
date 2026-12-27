@@ -161,11 +161,12 @@ class StockReconciliation(StockController):
 			refused, other_values = [], []
 			for row in rows:
 				values = set().union(*(values_by_stock[stock] for stock in counted_stock[row.idx]))
-				if selected := row.get(dimension.source_fieldname):
+				# the ledger holds an autoincrement name as text
+				if selected := cstr(row.get(dimension.source_fieldname)):
 					if values - {selected}:
 						other_values.append(str(row.idx))
 				elif values - {""}:
-					value = self.get_dimension_of_batch_from_parent(row, dimension)
+					value = cstr(self.get_dimension_of_batch_from_parent(row, dimension))
 					if values != {value}:
 						refused.append(str(row.idx))
 					elif self.docstatus == 1:
