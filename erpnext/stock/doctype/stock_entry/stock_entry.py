@@ -970,8 +970,10 @@ class StockEntry(StockController, SubcontractingInwardController):
 				d.basic_rate *= bom_cost_allocation_per / 100
 		elif is_costed_out_of_finished_item(d):
 			# Recomputed every time: a rate fetched before the target warehouse was set
-			# must not stick to the row.
-			d.basic_rate = self.get_row_valuation_rate(d, raise_error_if_no_rate)
+			# must not stick to the row. A repost keeps the posted rate when no other stock gives one.
+			rate = self.get_row_valuation_rate(d, raise_error_if_no_rate)
+			if rate is not None or not self.flags.via_repost:
+				d.basic_rate = rate
 			has_derived_rate = True
 		elif d.secondary_item_type and d.bom_secondary_item:
 			cost_allocation_per = flt(

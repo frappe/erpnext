@@ -3174,11 +3174,18 @@ def get_valuation_rate(
 					"actual_qty": -abs(flt(bundle.total_qty)),
 					"serial_and_batch_bundle": serial_and_batch_bundle,
 					"posting_datetime": bundle.posting_datetime,
+					# the voucher's other rows must not rate this one
+					"voucher_type": voucher_type,
+					"voucher_no": voucher_no,
+					"creation": creation,
 				}
 			)
 		)
 
-		return batch_obj.get_incoming_rate()
+		rate = batch_obj.get_incoming_rate()
+		# without earlier entries of the batch the rate is unknown, not zero
+		has_history = any(batch_obj.available_qty.values()) or batch_obj.last_batch_rates
+		return rate if rate or has_history else None
 
 	# Get valuation rate from last sle for the same item and warehouse
 	sle_entry = frappe.qb.DocType("Stock Ledger Entry")

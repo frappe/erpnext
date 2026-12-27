@@ -256,7 +256,10 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 		if self.sle.voucher_detail_no:
 			conditions &= child.voucher_detail_no != self.sle.voucher_detail_no
 		elif self.sle.voucher_no:
-			conditions &= child.voucher_no != self.sle.voucher_no
+			own_voucher = child.voucher_no == self.sle.voucher_no
+			if self.sle.voucher_type:
+				own_voucher &= child.voucher_type == self.sle.voucher_type
+			conditions &= own_voucher.negate()
 
 		if self.sle.posting_datetime:
 			conditions &= get_posted_before_sle_condition(self.sle, child)
@@ -326,7 +329,7 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 		empty_batches = [
 			batch_no for batch_no in self.batchwise_valuation_batches if not self.available_qty[batch_no]
 		]
-		last_rates = self.get_last_batch_rates(empty_batches) if empty_batches else {}
+		self.last_batch_rates = self.get_last_batch_rates(empty_batches) if empty_batches else {}
 
 		for batch_no, ledger in self.batch_nos.items():
 			if batch_no in self.non_batchwise_valuation_batches:
@@ -337,7 +340,7 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 					self.stock_value_differece[batch_no] / self.available_qty[batch_no]
 				)
 			else:
-				self.batch_avg_rate[batch_no] = last_rates.get(batch_no, 0.0)
+				self.batch_avg_rate[batch_no] = self.last_batch_rates.get(batch_no, 0.0)
 
 			# New Stock Value Difference
 			stock_value_change = self.batch_avg_rate[batch_no] * ledger.qty
