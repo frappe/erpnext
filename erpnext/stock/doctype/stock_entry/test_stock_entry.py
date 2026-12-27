@@ -14,6 +14,7 @@ from erpnext.accounts.default_accounts import (
 )
 from erpnext.accounts.doctype.account.test_account import get_inventory_account
 from erpnext.controllers.accounts_controller import InvalidQtyError
+from erpnext.controllers.stock_controller import create_repost_item_valuation_entry
 from erpnext.exceptions import QualityInspectionRequiredError
 from erpnext.stock.doctype.item.test_item import (
 	create_item,
@@ -6105,6 +6106,46 @@ class TestStockEntry(ERPNextTestSuite):
 			{"voucher_no": stock_entry.name, "item_code": item_code, "is_cancelled": 0},
 			"stock_value_difference",
 		)
+
+	def test_repost_posts_the_current_rate_of_a_manual_secondary_row(self):
+		rm_item = make_item(properties={"is_stock_item": 1}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		scrap_item = make_item(properties={"is_stock_item": 1}).name
+		warehouse = "_Test Warehouse - _TC"
+		make_stock_entry(item_code=rm_item, target=warehouse, qty=10, basic_rate=10)
+
+		se = frappe.new_doc("Stock Entry")
+		se.purpose = se.stock_entry_type = "Manufacture"
+		se.company = "_Test Company"
+		se.append("items", stock_entry_row(rm_item, 10, s_warehouse=warehouse))
+		se.append("items", stock_entry_row(fg_item, 10, t_warehouse=warehouse, is_finished_item=1))
+		se.append(
+			"items",
+			stock_entry_row(
+				scrap_item,
+				10,
+				t_warehouse=warehouse,
+				secondary_item_type="Scrap",
+				valuation_type="Manual",
+				basic_rate=2,
+			),
+		)
+		se.submit()
+
+		se.items[2].db_set("basic_rate", 3)
+		repost = {
+			"voucher_type": "Stock Entry",
+			"voucher_no": se.name,
+			"posting_date": se.posting_date,
+			"posting_time": se.posting_time,
+			"company": se.company,
+		}
+		create_repost_item_valuation_entry(repost)
+
+		values = [
+			get_sle(voucher_detail_no=row.name, is_cancelled=0)[0].stock_value_difference for row in se.items
+		]
+		self.assertEqual(values, [-100, 70, 30])
 
 	def test_repack_takes_manual_finished_good_value_out_of_the_cost(self):
 		fg_item = make_item(properties={"is_stock_item": 1}).name
