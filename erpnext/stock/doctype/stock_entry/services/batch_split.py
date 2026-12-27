@@ -118,18 +118,7 @@ class BatchSplitFinishedGood:
 				).format(self.doc.name, len(item_codes), ", ".join(sorted(item_codes)))
 			)
 
-		batches = []
-		for row in input_rows:
-			batches.extend(self.get_row_batches(row))
-
-		if not batches:
-			frappe.throw(
-				_(
-					"The Batch Split operation requires a batch tracked raw material to be consumed in the Stock Entry {0}."
-				).format(self.doc.name)
-			)
-
-		return batches
+		return [batch for row in input_rows for batch in self.get_row_batches(row)]
 
 	def is_batch_input_row(self, row):
 		if row.is_finished_item or not row.s_warehouse:
@@ -143,7 +132,7 @@ class BatchSplitFinishedGood:
 	def get_row_batches(self, row):
 		"""Consumed qty by batch. The bundle of a serialized item has an entry for each serial no."""
 		if not row.serial_and_batch_bundle:
-			return []
+			frappe.throw(_("Serial No / Batch No are mandatory for Item {0}").format(row.item_code))
 
 		batches = defaultdict(float)
 		for entry in frappe.get_all(
