@@ -278,7 +278,7 @@ class StockLedgerEntry(Document):
 		if self.voucher_type != "Stock Entry" or not self.auto_created_serial_and_batch_bundle:
 			return
 
-		names = self.get("two_way_dimensions") or []
+		names = self.get("_two_way_dimensions") or []
 		self.validate_serial_no_inventory_dimension(
 			[dimension for dimension in get_inventory_dimensions() if dimension.dimension_name in names]
 		)

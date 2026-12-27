@@ -121,7 +121,7 @@ class StockLedgerService:
 
 		dimensions = get_evaluated_inventory_dimension(row, sl_dict, parent_doc=self.doc)
 		# the dimensions an issue can compare with the receipt
-		sl_dict.two_way_dimensions = [d.name for d in dimensions if d.type_of_transaction != "Outward"]
+		sl_dict._two_way_dimensions = [d.name for d in dimensions if d.type_of_transaction != "Outward"]
 		for dimension in dimensions:
 			if not dimension:
 				continue
