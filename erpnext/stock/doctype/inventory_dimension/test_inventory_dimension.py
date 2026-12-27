@@ -1156,7 +1156,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 	def test_serial_no_cannot_be_issued_from_incorrect_inward_only_inventory_dimension(self):
 		item = make_item(properties={"has_serial_no": 1, "is_stock_item": 1})
-		serial_no = frappe.generate_hash()
+		serial_nos = [frappe.generate_hash() for _ in range(3)]
 		warehouse = create_warehouse("Inward Serial Inventory Dimension Warehouse")
 		project, other_project = (
 			make_project({"project_name": name}).name for name in ("Inward A", "Inward B")
@@ -1177,15 +1177,15 @@ class TestInventoryDimension(ERPNextTestSuite):
 		receipt = make_stock_entry(
 			item_code=item.name,
 			to_warehouse=warehouse,
-			qty=1,
-			serial_no=serial_no,
+			qty=3,
+			serial_no="\n".join(serial_nos),
 			use_serial_batch_fields=1,
 			do_not_submit=True,
 		)
 		receipt.items[0].project = project
 		receipt.submit()
 
-		def make_issue(project):
+		def make_issue(project, serial_no=None):
 			issue = make_stock_entry(
 				item_code=item.name,
 				from_warehouse=warehouse,
@@ -1197,8 +1197,12 @@ class TestInventoryDimension(ERPNextTestSuite):
 			issue.items[0].project = project
 			return issue
 
-		self.assertRaises(SerialNoInventoryDimensionError, make_issue(other_project).submit)
+		self.assertRaises(SerialNoInventoryDimensionError, make_issue(other_project, serial_nos[0]).submit)
+		make_issue(project, serial_nos[0]).submit()
+
+		# without a serial no, the submit picks one
 		make_issue(project).submit()
+		self.assertRaises(SerialNoInventoryDimensionError, make_issue(other_project).submit)
 
 	def test_serial_no_cannot_be_issued_without_inventory_dimension(self):
 		item = make_item(
