@@ -237,7 +237,12 @@ class StockLedgerEntry(Document):
 			return
 
 		if dimensions is None:
-			dimensions = get_inventory_dimensions()
+			# an outgoing entry can leave an inward only dimension blank
+			dimensions = [
+				d
+				for d in get_inventory_dimensions()
+				if d.type_of_transaction != "Inward" or self.get(d.fieldname)
+			]
 
 		if not dimensions:
 			return

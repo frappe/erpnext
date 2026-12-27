@@ -529,6 +529,7 @@ def get_inventory_dimensions():
 		"Inventory Dimension",
 		fields=[
 			"target_fieldname as fieldname",
+			"type_of_transaction",
 			"source_fieldname",
 			"reference_document as doctype",
 			"validate_negative_stock",
