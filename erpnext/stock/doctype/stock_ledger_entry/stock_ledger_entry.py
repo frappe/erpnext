@@ -13,6 +13,7 @@ from frappe.query_builder.functions import IfNull, Max, Min, Sum
 from frappe.utils import (
 	add_days,
 	cint,
+	cstr,
 	flt,
 	formatdate,
 	get_datetime,
@@ -154,12 +155,17 @@ class StockLedgerEntry(Document):
 		if not values:
 			return
 
-		for count in self.get_later_counts_without_dimension(dimensions):
-			for fieldname, dimension in values.items():
-				if self.get_dimension_qty_before(count, {fieldname: dimension}):
-					self.throw_later_count_error(count, dimension)
+		checks = [{fieldname: dimension} for fieldname, dimension in values.items()]
+		if len(values) > 1:
+			# opposite quantities can cancel out in the total of one dimension
+			checks.append(values)
 
-	def throw_later_count_error(self, count, dimension):
+		for count in self.get_later_counts_without_dimension(dimensions):
+			for check in checks:
+				if self.get_dimension_qty_before(count, check):
+					self.throw_later_count_error(count, check.values())
+
+	def throw_later_count_error(self, count, dimensions):
 		frappe.throw(
 			_(
 				"{0} counts the stock of Item {1} in {2} without the inventory dimension {3}, so an earlier entry cannot change the stock of {4}. Cancel the Stock Reconciliation first."
@@ -167,8 +173,8 @@ class StockLedgerEntry(Document):
 				get_link_to_form("Stock Reconciliation", count.voucher_no),
 				frappe.bold(self.item_code),
 				frappe.bold(self.warehouse),
-				frappe.bold(dimension["name"]),
-				frappe.bold(dimension["value"]),
+				frappe.bold(", ".join(dimension["name"] for dimension in dimensions)),
+				frappe.bold(", ".join(cstr(dimension["value"]) for dimension in dimensions)),
 			),
 			title=_("Stock Reconciliation Exists for a Later Date"),
 		)
@@ -195,10 +201,10 @@ class StockLedgerEntry(Document):
 
 		return self.with_current_read(query).run(as_dict=True)
 
-	def get_dimension_qty_before(self, count, dimension) -> float:
+	def get_dimension_qty_before(self, count, dimensions) -> float:
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 		query = (
-			self.get_dimension_sle_query(sle, dimension)
+			self.get_dimension_sle_query(sle, dimensions)
 			.select(Sum(sle.actual_qty))
 			.where(get_datetime_limit_condition(sle, count))
 		)
