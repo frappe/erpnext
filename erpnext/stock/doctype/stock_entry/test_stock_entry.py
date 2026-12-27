@@ -1438,33 +1438,55 @@ class TestStockEntry(ERPNextTestSuite):
 						for _ in range(2)
 					]
 
-					repack = frappe.new_doc(
-						"Stock Entry",
-						stock_entry_type="Batch Split",
-						company="_Test Company",
-						weight_per_piece=2,
+					repack = self.make_batch_split_entry(
+						rm_item, fg_item, [2, 2], 4, use_serial_batch_fields=use_serial_batch_fields
 					)
-					for _ in range(2):
-						repack.append(
-							"items",
-							{
-								"item_code": rm_item,
-								"qty": 2,
-								"s_warehouse": warehouse,
-								"use_serial_batch_fields": use_serial_batch_fields,
-							},
-						)
-					repack.append(
-						"items",
-						{"item_code": fg_item, "qty": 4, "t_warehouse": warehouse, "is_finished_item": 1},
-					)
-					repack.insert()
-					repack.submit()
 
 					self.assertCountEqual(
 						frappe.get_all("Batch", {"reference_name": repack.name}, pluck="parent_batch"),
 						[get_batch_from_bundle(d.items[0].serial_and_batch_bundle) for d in receipts],
 					)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
+	)
+	def test_batch_split_adds_up_a_batch_consumed_by_two_rows(self):
+		if not frappe.db.exists("Stock Entry Type", "Batch Split"):
+			frappe.new_doc("Stock Entry Type", purpose="Repack", batch_split=1).insert(
+				set_name="Batch Split", ignore_permissions=True
+			)
+
+		properties = {
+			"is_stock_item": 1,
+			"has_batch_no": 1,
+			"create_new_batch": 1,
+			"batch_number_series": "BSTR-.#####",
+		}
+		rm_item, fg_item = make_item(properties=properties).name, make_item(properties=properties).name
+		receipts = [
+			make_stock_entry(item_code=rm_item, target="_Test Warehouse - _TC", qty=2, basic_rate=100)
+			for _ in range(2)
+		]
+
+		# the first batch gives 1 to each row, which makes one whole piece
+		repack = self.make_batch_split_entry(rm_item, fg_item, [1, 2], 2, use_serial_batch_fields=1)
+		self.assertEqual(
+			frappe.get_all("Batch", {"reference_name": repack.name}, pluck="parent_batch"),
+			[get_batch_from_bundle(receipts[0].items[0].serial_and_batch_bundle)],
+		)
+
+	def make_batch_split_entry(self, rm_item, fg_item, rm_qtys, fg_qty, **rm_values):
+		warehouse = "_Test Warehouse - _TC"
+		repack = frappe.new_doc(
+			"Stock Entry", stock_entry_type="Batch Split", company="_Test Company", weight_per_piece=2
+		)
+		for qty in rm_qtys:
+			repack.append("items", {"item_code": rm_item, "qty": qty, "s_warehouse": warehouse, **rm_values})
+		repack.append(
+			"items", {"item_code": fg_item, "qty": fg_qty, "t_warehouse": warehouse, "is_finished_item": 1}
+		)
+		repack.insert()
+		return repack.submit()
 
 	def test_batch_split_requires_single_batch_input(self):
 		if not frappe.db.exists("Stock Entry Type", "Batch Split"):
