@@ -1336,6 +1336,8 @@ class StockReconciliation(StockController):
 			return
 
 		if self.docstatus == 2:
+			# recreating the entries compares with them after they are cancelled
+			self.load_posted_dimensions()
 			self.make_sle_on_cancel(allow_negative_stock)
 			return
 
@@ -1618,18 +1620,42 @@ class StockReconciliation(StockController):
 
 		return self.flags.posted_qty.get(row.name)
 
-	@staticmethod
-	def validate_dimensions_of_entry(row, data, dimensions):
+	def validate_dimensions_of_entry(self, row, data, dimensions):
 		"""The row was validated with all its dimensions, so the entry must have them too."""
 		# dimensions can share a field, and one of them in the entry is enough to add the qty
 		reached = {d.source_fieldname for d in dimensions if data.get(d.target_fieldname)}
-		missing = [_(d.name) for d in dimensions if d.source_fieldname not in reached]
+		missing = [d for d in dimensions if d.source_fieldname not in reached]
+		# an older version could post a count without one of its dimensions
+		if reached and frappe.flags.recreating_stock_ledger:
+			missing = [d for d in dimensions if self.is_posted_value_changed(row, data, d.target_fieldname)]
+
 		if missing:
 			frappe.throw(
 				_(
 					"Row #{0}: {1} cannot be used for this row, because of the condition or the transaction type of the Inventory Dimension. Clear it to count the stock without it, or change the Inventory Dimension."
-				).format(row.idx, frappe.bold(", ".join(missing)))
+				).format(row.idx, frappe.bold(", ".join(_(d.name) for d in missing)))
 			)
+
+	def is_posted_value_changed(self, row, data, fieldname) -> bool:
+		posted_value = (self.flags.posted_dimensions or {}).get((row.name, fieldname))
+		return bool(posted_value) and posted_value != cstr(data.get(fieldname))
+
+	def load_posted_dimensions(self):
+		"""Read the dimensions in the entries of all rows once for the voucher."""
+		fieldnames = {
+			d.target_fieldname for d in get_document_wise_inventory_dimensions("Stock Reconciliation Item")
+		}
+		entries = frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"voucher_type": self.doctype, "voucher_no": self.name, "is_cancelled": 0},
+			fields=["voucher_detail_no", *fieldnames],
+		)
+		self.flags.posted_dimensions = {
+			(entry.voucher_detail_no, fieldname): entry[fieldname]
+			for entry in entries
+			for fieldname in fieldnames
+			if entry[fieldname]
+		}
 
 	@staticmethod
 	def set_qty_of_dimension(row, data):
