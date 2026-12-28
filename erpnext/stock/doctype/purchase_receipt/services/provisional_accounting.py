@@ -261,6 +261,7 @@ def get_receipt_row_reversals(invoice) -> dict:
 		return {}
 
 	add_other_invoice_billing(receipt_rows, invoice)
+	order_lines = get_order_billed_lines(invoice, {d.po_detail for d in items if d.po_detail})
 	reversals = {}
 	for item in items:
 		row = receipt_rows.get(item.pr_detail)
@@ -268,9 +269,10 @@ def get_receipt_row_reversals(invoice) -> dict:
 		if not row or row.parent != item.purchase_receipt:
 			continue
 
+		row = order_lines.get(item.pr_detail, row)
 		precision = item.precision("base_net_amount")
 		row.billed_qty += flt(item.qty)
-		billed_share = min(max(row.billed_qty / flt(row.qty), 0), 1)
+		billed_share = min(max(row.billed_qty / flt(row.qty), 0), 1) if flt(row.qty) else 0
 		amount = flt(flt(row.booked * billed_share, precision) - row.reversed, precision)
 		row.reversed += amount
 		if amount:
@@ -303,6 +305,59 @@ def get_receipt_row_provisions(company, pr_details) -> dict:
 		for row in rows
 		if row.name in booked and flt(row.qty)
 	}
+
+
+def get_order_billed_lines(invoice, po_details) -> dict:
+	"""Qty and provision of the whole order line, for the receipt rows of lines that other invoices bill
+	from the order. Those invoices name no receipt row, so a row alone does not show what they reversed"""
+	po_details = list(get_invoiced_qty("po_detail", list(po_details), invoice)) if po_details else []
+	if not po_details:
+		return {}
+
+	lines, receipt_rows, line_of_row = {}, {}, {}
+	for po_detail, rows in get_provisional_receipt_rows(invoice.company, po_details).items():
+		accounts = {row.provisional_expense_account for row in rows}
+		if len(accounts) > 1:
+			continue
+
+		lines[po_detail] = frappe._dict(
+			provisional_expense_account=accounts.pop(), qty=0.0, booked=0.0, billed_qty=0.0, reversed=0.0
+		)
+		for row in rows:
+			receipt_rows[row.name] = row
+			line_of_row[row.name] = po_detail
+			lines[po_detail].qty += flt(row.qty)
+
+	if not lines:
+		return {}
+
+	return_rows = frappe.get_all(
+		"Purchase Receipt Item",
+		filters={"purchase_receipt_item": ("in", list(receipt_rows)), "docstatus": 1},
+		fields=["name", "purchase_receipt_item", "qty", "conversion_factor"],
+	)
+	for d in return_rows:
+		row = receipt_rows[d.purchase_receipt_item]
+		line_of_row[d.name] = row.purchase_order_item
+		lines[row.purchase_order_item].qty += (
+			flt(d.qty) * flt(d.conversion_factor) / (flt(row.conversion_factor) or 1)
+		)
+
+	invoice_rows = get_other_invoice_rows(line_of_row, invoice)
+	balances = get_provisional_balances(
+		[*line_of_row, *invoice_rows],
+		{line.provisional_expense_account for line in lines.values()},
+		exclude_voucher_no=invoice.name,
+	)
+	for name, po_detail in line_of_row.items():
+		lines[po_detail].booked += flt(balances.get(name))
+
+	for name, d in invoice_rows.items():
+		if flt(d.base_net_amount):
+			lines[d.po_detail].billed_qty += flt(d.qty)
+			lines[d.po_detail].reversed -= flt(balances.get(name))
+
+	return {name: lines[po_detail] for name, po_detail in line_of_row.items()}
 
 
 def add_other_invoice_billing(receipt_rows, invoice) -> None:
@@ -369,7 +424,7 @@ def get_other_invoice_rows(booking_rows, invoice) -> dict:
 		frappe.qb.from_(pi_item)
 		.join(pi)
 		.on(pi.name == pi_item.parent)
-		.select(pi_item.name, pi_item.qty, pi_item.pr_detail, pi_item.po_detail)
+		.select(pi_item.name, pi_item.qty, pi_item.base_net_amount, pi_item.pr_detail, pi_item.po_detail)
 		.where(
 			(pi.docstatus == 1)
 			& (pi.name != invoice.name)
@@ -397,6 +452,7 @@ def get_provisional_receipt_rows(company, po_details) -> dict:
 			pr_item.name,
 			pr_item.purchase_order_item,
 			pr_item.qty,
+			pr_item.conversion_factor,
 			pr_item.provisional_expense_account,
 		)
 		.where((pr_item.purchase_order_item.isin(po_details)) & (pr.docstatus == 1) & (pr.is_return == 0))
