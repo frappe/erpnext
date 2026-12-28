@@ -2781,6 +2781,40 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		self.assertEqual(get_receipt_stock_value(scr), 2200)
 		self.assertEqual(get_account_balance(service_expense_account, [scr.name, pi.name]), 0)
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 1,
+			"allow_multiple_items": 1,
+		},
+	)
+	def test_service_invoice_rates_that_cancel_out_add_up(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_invoice
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		service_expense_account = set_service_expense_account("Subcontracted Service Item 10")
+		# half of the service unit on each Purchase Receipt row
+		uom = frappe.get_doc("UOM", frappe.db.get_value("Item", "Subcontracted Service Item 10", "stock_uom"))
+		uom.must_be_whole_number = 0
+		uom.save()
+		self.addCleanup(frappe.clear_document_cache, "UOM", uom.name)
+		scr = make_service_receipt(
+			"Subcontracted Service Item 10", "Subcontracted Item SA10", 1, 100, 3, rows=[{"qty": 1}] * 3
+		)
+		pr = make_purchase_receipt(scr.name)
+		pr.items[0].qty = 0.5
+		pr.append("items", {**pr.items[0].as_dict(), "name": None, "idx": None})
+		pr.submit()
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].rate, pi.items[1].rate = 110, 90
+		pi.submit()
+
+		self.assertEqual(get_account_balance(service_expense_account, [scr.name, pi.name]), 0)
+
+		scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-1)
+		self.assertEqual(get_account_balance(service_expense_account, [scr.name, scr_return.name]), 0)
+
 	def test_service_cost_split_over_finished_goods_is_credited_in_full(self):
 		service_expense_account = set_service_expense_account("Subcontracted Service Item 10")
 		scr = make_service_receipt("Subcontracted Service Item 10", "Subcontracted Item SA10", 1, 100, 6)
@@ -4959,6 +4993,20 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		accepted_return.get_secondary_items()
 		accepted_return.submit()
 		self.assertRaisesRegex(frappe.ValidationError, "are returned", make_purchase_receipt, scr.name)
+
+	def test_no_empty_purchase_receipt_when_only_rejected_qty_is_left(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr, _scrap_item = make_receipt_with_rejected_qty_and_scrap()
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		scr_return.save()
+		scr_return.get_secondary_items()
+		scr_return.submit()
+		# receipts made before the order line was stored on the row
+		for row in scr.items:
+			row.db_set("purchase_order_item", None)
+
+		self.assertRaisesRegex(frappe.ValidationError, "are left to add", make_purchase_receipt, scr.name)
 
 	def test_purchase_receipt_only_once_from_submitted_receipt(self):
 		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
