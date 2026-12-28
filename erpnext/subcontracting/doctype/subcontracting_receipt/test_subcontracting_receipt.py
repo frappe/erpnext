@@ -2501,6 +2501,21 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 			[30, 300, 3],
 		)
 
+	def test_next_purchase_receipt_takes_charges_of_an_order_left_out_before(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "Main - _TC"])
+		scr.submit()
+
+		pr = make_purchase_receipt(scr.name)
+		pr.remove(pr.items[1])
+		pr.items[0].update({"qty": 4, "received_qty": 4})
+		pr.taxes[0].tax_amount = 10
+		pr.submit()
+
+		pr = make_purchase_receipt(scr.name)
+		self.assertEqual([t.tax_amount for t in pr.taxes], [20, 2])
+
 	def test_receipt_refuses_orders_whose_taxed_freight_cannot_merge(self):
 		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "_Test Cost Center - _TC"])
 
@@ -5143,6 +5158,141 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 			"is already made against Subcontracting Receipt",
 			frappe.copy_doc(purchase_receipt).insert,
 		)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_goods_take_the_invoice_rates_of_all_their_purchase_receipts(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_invoice
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		service_expense_account = set_service_expense_account("Subcontracted Service Item 10")
+		for second_rate, stock_value in ((110, 2100), (100, 2060)):
+			with self.subTest(second_rate=second_rate):
+				scr = make_service_receipt(
+					"Subcontracted Service Item 10", "Subcontracted Item SA10", 10, 100, 10
+				)
+				vouchers = [scr.name]
+				for qty, rate in ((6, 110), (4, second_rate)):
+					pr = make_purchase_receipt(scr.name)
+					pr.items[0].update({"qty": qty, "received_qty": qty})
+					pr.submit()
+					pi = make_purchase_invoice(pr.name)
+					pi.items[0].rate = rate
+					pi.submit()
+					vouchers.append(pi.name)
+
+				self.assertEqual(get_receipt_stock_value(scr), stock_value)
+				self.assertEqual(get_account_balance(service_expense_account, vouchers), 0)
+				self.assertRaisesRegex(
+					frappe.ValidationError, "is already made", make_purchase_receipt, scr.name
+				)
+
+	def test_next_purchase_receipt_takes_only_the_qty_left(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		# 2 service units for each finished good
+		scr = make_service_receipt("Subcontracted Service Item 10", "Subcontracted Item SA10", 20, 50, 10)
+		order = frappe.get_doc("Purchase Order", scr.items[0].purchase_order)
+		order.append(
+			"taxes",
+			{
+				"charge_type": "Actual",
+				"account_head": "_Test Account Shipping Charges - TCP1",
+				"description": "Freight",
+				"tax_amount": 100,
+			},
+		)
+		order.taxes[0].db_insert()
+		pr = make_purchase_receipt(scr.name)
+		self.assertEqual(pr.total_taxes_and_charges, 100)
+		pr.items[0].update({"qty": 12, "received_qty": 12})
+		pr.submit()
+		make_return_subcontracting_receipt(scr_name=scr.name, qty=-1)
+
+		pr = make_purchase_receipt(scr.name)
+		self.assertEqual(pr.items[0].qty, 6)
+		self.assertEqual(pr.total_taxes_and_charges, 0)
+		pr.items[0].update({"qty": 7, "received_qty": 7})
+		self.assertRaisesRegex(frappe.ValidationError, "is left to receive", pr.insert)
+
+		# units rejected on the Purchase Receipt are received too
+		pr.items[0].update(
+			{"qty": 4, "rejected_qty": 2, "received_qty": 6, "rejected_warehouse": "Finished Goods - TCP1"}
+		)
+		pr.insert()
+		self.assertRaisesRegex(frappe.ValidationError, "is already made", make_purchase_receipt, scr.name)
+
+		# Desk clears the order lines of a duplicate, but not its Subcontracting Receipt
+		duplicate = frappe.copy_doc(pr)
+		duplicate.items[0].update({"purchase_order": None, "purchase_order_item": None})
+		self.assertRaisesRegex(frappe.ValidationError, "is already made", duplicate.insert)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_cancelled_purchase_receipt_spreads_the_invoice_rate_of_the_other_again(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_invoice
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr = make_service_receipt("Subcontracted Service Item 10", "Subcontracted Item SA10", 10, 100, 10)
+		pr = make_purchase_receipt(scr.name)
+		pr.items[0].update({"qty": 6, "received_qty": 6})
+		pr.submit()
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].rate = 110
+		pi.submit()
+		not_invoiced = make_purchase_receipt(scr.name)
+		not_invoiced.submit()
+		scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-2)
+		self.assertEqual(get_receipt_stock_value(scr), 2060)
+
+		# the return holds goods that are on no Purchase Receipt now
+		not_invoiced.reload()
+		not_invoiced.cancel()
+		self.assertEqual(get_receipt_stock_value(scr), 2075)
+
+		scr_return.reload()
+		scr_return.cancel()
+		self.assertEqual(get_receipt_stock_value(scr), 2060)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 1,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_purchase_return_leaves_its_qty_out_of_the_invoice_rate(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_invoice, make_purchase_return
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		service_expense_account = set_service_expense_account("Subcontracted Service Item 10")
+		scr = make_service_receipt("Subcontracted Service Item 10", "Subcontracted Item SA10", 10, 100, 10)
+		pr = make_purchase_receipt(scr.name)
+		pr.items[0].update({"qty": 6, "received_qty": 6})
+		pr.submit()
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].rate = 110
+		pi.submit()
+
+		second_pr = make_purchase_receipt(scr.name)
+		second_pr.submit()
+		scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-2)
+		purchase_return = make_purchase_return(second_pr.name)
+		purchase_return.items[0].update({"qty": -2, "received_qty": -2})
+		purchase_return.submit()
+		second_pi = make_purchase_invoice(second_pr.name)
+		second_pi.submit()
+
+		# 8 units are left, invoiced at 6 * 110 + 2 * 100
+		self.assertEqual(get_receipt_stock_value(scr), 2075)
+		vouchers = [scr.name, scr_return.name, pi.name, second_pi.name]
+		self.assertEqual(get_account_balance(service_expense_account, vouchers), 0)
+
+		purchase_return.cancel()
+		self.assertEqual(get_receipt_stock_value(scr), 2060)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"over_delivery_receipt_allowance": 0})
 	def test_subcontracted_service_cannot_be_received_beyond_the_order(self):
