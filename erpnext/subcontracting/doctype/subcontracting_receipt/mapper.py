@@ -37,7 +37,7 @@ def make_purchase_receipt(
 	notify: bool = False,
 ):
 	if isinstance(source_name, str):
-		source_doc = frappe.get_doc("Subcontracting Receipt", source_name)
+		source_doc = frappe.get_doc("Subcontracting Receipt", source_name, check_permission="read")
 	else:
 		source_doc = source_name
 
