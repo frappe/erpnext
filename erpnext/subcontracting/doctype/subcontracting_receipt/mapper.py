@@ -582,15 +582,17 @@ def validate_purchase_return_cancellation(purchase_return):
 	if len({row.parent for row in receipt_rows}) < 2:
 		return
 
-	returned_lines = {item.purchase_order_item for item in purchase_return.items}
-	# without a later receipt, the receipts can hold goods that a Subcontract Return sent back since
-	has_later_receipt = any(
-		row.purchase_order_item in returned_lines and row.creation > get_datetime(purchase_return.creation)
-		for row in receipt_rows
-	)
-	qty = get_qty_left_after_returns(scr_doc) if has_later_receipt else get_received_qty(scr_doc)
-	service_qty_left = get_service_qty_left(scr_doc, qty, receipt_rows)
-	if any(left.received_qty < 0 for line, left in service_qty_left.items() if line in returned_lines):
+	left_of_received = get_service_qty_left(scr_doc, get_received_qty(scr_doc), receipt_rows)
+	left_after_returns = get_service_qty_left(scr_doc, get_qty_left_after_returns(scr_doc), receipt_rows)
+	returned_on = get_datetime(purchase_return.creation)
+	lines_received_later = {row.purchase_order_item for row in receipt_rows if row.creation > returned_on}
+
+	def is_over_received(line: str) -> bool:
+		# without a later receipt, the receipts can hold goods that a Subcontract Return sent back since
+		left = left_after_returns if line in lines_received_later else left_of_received
+		return line in left and left[line].received_qty < 0
+
+	if any(is_over_received(item.purchase_order_item) for item in purchase_return.items):
 		frappe.throw(
 			_(
 				"Cannot cancel this Purchase Return because its qty is on another Purchase Receipt of Subcontracting Receipt {0}"
