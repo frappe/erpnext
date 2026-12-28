@@ -1551,6 +1551,8 @@ class StockEntry(StockController, SubcontractingInwardController):
 		"""On submit, post the source legs, recalculate once for auto picked bundles,
 		then post the target legs. All gates are taken first to keep their sorted order, and only
 		the second call updates batch qty, for the whole voucher."""
+		from erpnext.stock.services.stock_ledger_service import StockLedgerService
+
 		source_entries, target_entries = [], []
 		finished_item_row = self.get_finished_item_row()
 		self.get_sle_for_source_warehouse(source_entries, finished_item_row)
@@ -1559,8 +1561,10 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.get_sle_for_target_warehouse(target_entries, finished_item_row, auto_picked_rows)
 
 		if self.docstatus == 2:
+			sl_entries = (source_entries + target_entries)[::-1]
+			StockLedgerService(self).copy_posted_inventory_dimensions(sl_entries)
 			self.make_sl_entries(
-				(source_entries + target_entries)[::-1],
+				sl_entries,
 				allow_negative_stock=allow_negative_stock,
 				via_landed_cost_voucher=via_landed_cost_voucher,
 			)

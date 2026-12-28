@@ -15,6 +15,7 @@ from frappe.utils import flt
 from erpnext.accounts.utils import get_fiscal_year
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 	get_evaluated_inventory_dimension,
+	get_inventory_dimensions,
 )
 
 
@@ -202,6 +203,23 @@ class StockLedgerService:
 
 				if sl_dict[dimension.target_fieldname] and self.doc.docstatus == 1:
 					row.db_set(dimension.source_fieldname, sl_dict[dimension.target_fieldname])
+
+	def copy_posted_inventory_dimensions(self, sl_entries) -> None:
+		"""Reverse the posted dimensions, as a condition can read other values on cancel than on submit."""
+		fieldnames = [dimension.fieldname for dimension in get_inventory_dimensions()]
+		if not fieldnames:
+			return
+
+		posted_entries = frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"voucher_type": self.doc.doctype, "voucher_no": self.doc.name, "is_cancelled": 0},
+			fields=["voucher_detail_no", "actual_qty", *fieldnames],
+		)
+		# a transfer has an outward and an inward entry for a row
+		posted = {(sle.voucher_detail_no, sle.actual_qty > 0): sle for sle in posted_entries}
+		for entry in sl_entries:
+			if sle := posted.get((entry.voucher_detail_no, entry.actual_qty > 0)):
+				entry.update({fieldname: sle[fieldname] for fieldname in fieldnames})
 
 	def make_sl_entries(self, sl_entries, allow_negative_stock=False, via_landed_cost_voucher=False):
 		from erpnext.stock.serial_batch_bundle import update_batch_qty
