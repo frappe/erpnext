@@ -2340,6 +2340,40 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(get_amount_differences(receipts), [20, 10])
 
 	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 1,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_return_does_not_price_asset_receipts_at_the_invoice_rate(self):
+		from erpnext.assets.doctype.asset.test_asset import create_fixed_asset_item
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		frappe.get_doc(
+			{
+				"doctype": "Company",
+				"company_name": "Asset Company",
+				"country": "India",
+				"default_currency": "INR",
+			}
+		).insert()
+		asset_item = create_fixed_asset_item(
+			item_code="Test Fixed Asset Item for PR GL Test",
+			auto_create_assets=0,
+			asset_category=create_asset_category_for_pr_test().name,
+		)
+		po = create_purchase_order(
+			company="Asset Company", item_code=asset_item.name, warehouse="Stores - AC", qty=3, rate=1000
+		)
+		make_invoice_against_order(po.name, qty=3, rate=1200)
+		receipts = make_receipts_against_order(po.name, ((2, "08:00"), (1, "10:00")))
+
+		make_receipt_return(receipts[0].name, qty=1)
+		self.assertEqual(get_amount_differences(receipts), [0, 0])
+
+	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_invoice_refresh_leaves_unchanged_receipt_alone(self):
