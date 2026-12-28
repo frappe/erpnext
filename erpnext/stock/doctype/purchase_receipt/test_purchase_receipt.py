@@ -2483,6 +2483,48 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
+	def test_internal_transfer_of_an_invoiced_order_keeps_its_value(self):
+		from erpnext.accounts.doctype.sales_invoice.mapper import make_inter_company_purchase_invoice
+		from erpnext.buying.doctype.purchase_order.mapper import make_inter_company_sales_order
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note, make_sales_invoice
+		from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_purchase_receipt
+
+		company = "_Test Company with perpetual inventory"
+		from_warehouse = create_warehouse("_Test Transfer From", company=company)
+		transit_warehouse = create_warehouse("_Test Transfer Transit", company=company)
+		item = make_item().name
+		make_purchase_receipt(item_code=item, company=company, warehouse=from_warehouse, qty=10, rate=100)
+
+		po = create_purchase_order(
+			company=company,
+			supplier="_Test Internal Supplier 2",
+			item_code=item,
+			warehouse="Stores - TCP1",
+			from_warehouse=from_warehouse,
+			qty=10,
+			rate=120,
+		)
+		so = make_inter_company_sales_order(po.name)
+		so.items[0].delivery_date = today()
+		so.submit()
+		dn = make_delivery_note(so.name)
+		dn.items[0].target_warehouse = transit_warehouse
+		dn.submit()
+		si = make_sales_invoice(so.name)
+		si.submit()
+		make_inter_company_purchase_invoice(si.name).submit()
+
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.submit()
+		self.assertEqual(get_amount_differences([pr]), [0])
+		self.assertEqual(
+			{entry.debit or entry.credit for entry in get_gl_entries("Purchase Receipt", pr.name)}, {1000}
+		)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
 	def test_invoice_refresh_leaves_unchanged_receipt_alone(self):
 		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 
