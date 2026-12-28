@@ -90,10 +90,10 @@ class BillingStatusService:
 
 def update_billing_status_from_one_split(receipts: set, update_modified: bool = True) -> None:
 	"""Refresh the billing % and invoice rate of receipts, with the invoices spread over them once."""
-	pr_docs = [frappe.get_lazy_doc("Purchase Receipt", pr) for pr in receipts]
-	if not pr_docs:
+	if not receipts:
 		return
 
+	pr_docs = frappe.get_docs("Purchase Receipt", {"name": ("in", list(receipts))})
 	billing_data = get_receipt_billing_data(
 		[item for pr_doc in pr_docs for item in pr_doc.items],
 		frappe.db.get_single_value("Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice"),
