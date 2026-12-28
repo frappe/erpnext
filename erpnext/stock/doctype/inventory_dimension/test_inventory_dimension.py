@@ -9,6 +9,7 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_field
 from frappe.utils import add_days, nowdate, nowtime
 
 from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
+from erpnext.projects.doctype.project.test_project import make_project
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 	CanNotBeChildDoc,
@@ -1037,6 +1038,40 @@ class TestInventoryDimension(ERPNextTestSuite):
 		self.assertEqual(
 			frappe.db.get_value("Stock Ledger Entry", {"voucher_no": issue.name}, "bundle_rack"), "Rack 1"
 		)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
+	)
+	def test_picked_serial_no_must_match_the_project_of_the_entry(self):
+		"""A ledger entry gets the project even if the dimension does not apply to the row."""
+		item = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "PSPE-.#####"}
+		)
+		warehouse = "_Test Warehouse - _TC"
+		project, other_project = (
+			make_project({"project_name": name}).name for name in ("Picked Serial A", "Picked Serial B")
+		)
+		receipt = make_stock_entry(item_code=item.name, to_warehouse=warehouse, qty=2, do_not_submit=True)
+		receipt.items[0].project = project
+		receipt.submit()
+
+		def make_issue(project):
+			issue = make_stock_entry(
+				item_code=item.name,
+				from_warehouse=warehouse,
+				qty=1,
+				use_serial_batch_fields=1,
+				do_not_submit=True,
+			)
+			issue.items[0].project = project
+			return issue
+
+		with patch(
+			"erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry.get_inventory_dimensions",
+			return_value=[frappe._dict(fieldname="project", dimension_name="Project")],
+		):
+			make_issue(project).submit()
+			self.assertRaises(SerialNoInventoryDimensionError, make_issue(other_project).submit)
 
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
