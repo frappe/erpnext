@@ -1239,17 +1239,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 			make_project({"project_name": name}).name for name in ("Inward A", "Inward B")
 		)
 
-		# ledger entries get the project even without a dimension
-		dimension = frappe._dict(
-			fieldname="project", dimension_name="Inward Serial Project", type_of_transaction="Inward"
-		)
-		# a saved dimension is committed, and would clear the project of receipts in later tests
-		self.enterContext(
-			patch(
-				"erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry.get_inventory_dimensions",
-				return_value=[dimension],
-			)
-		)
+		self.patch_inward_only_project_dimension()
 
 		receipt = make_stock_entry(
 			item_code=item.name,
@@ -1280,6 +1270,52 @@ class TestInventoryDimension(ERPNextTestSuite):
 		# without a serial no, the submit picks one
 		make_issue(project).submit()
 		self.assertRaises(SerialNoInventoryDimensionError, make_issue(other_project).submit)
+
+	def test_serial_no_with_inward_only_inventory_dimension_cannot_be_reconciled(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		item = make_item(properties={"has_serial_no": 1, "is_stock_item": 1})
+		serial_no = frappe.generate_hash()
+		warehouse = create_warehouse("Inward Serial Inventory Dimension Warehouse")
+		self.patch_inward_only_project_dimension()
+
+		receipt = make_stock_entry(
+			item_code=item.name,
+			to_warehouse=warehouse,
+			qty=1,
+			rate=100,
+			serial_no=serial_no,
+			use_serial_batch_fields=1,
+			do_not_submit=True,
+		)
+		receipt.items[0].project = make_project({"project_name": "Inward A"}).name
+		receipt.submit()
+
+		self.assertRaises(
+			SerialNoInventoryDimensionError,
+			create_stock_reconciliation,
+			item_code=item.name,
+			warehouse=warehouse,
+			qty=1,
+			rate=110,
+			serial_no=serial_no,
+			use_serial_batch_fields=1,
+		)
+
+	def patch_inward_only_project_dimension(self):
+		# ledger entries get the project even without a dimension
+		dimension = frappe._dict(
+			fieldname="project", dimension_name="Inward Serial Project", type_of_transaction="Inward"
+		)
+		# a saved dimension is committed, and would clear the project of receipts in later tests
+		self.enterContext(
+			patch(
+				"erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry.get_inventory_dimensions",
+				return_value=[dimension],
+			)
+		)
 
 	def test_serial_no_cannot_be_issued_without_inventory_dimension(self):
 		item = make_item(
