@@ -3106,6 +3106,8 @@ def get_valuation_rate(
 					"actual_qty": -abs(flt(bundle.total_qty)),
 					"serial_and_batch_bundle": serial_and_batch_bundle,
 					"posting_datetime": bundle.posting_datetime,
+					"voucher_type": voucher_type,
+					"voucher_no": voucher_no,
 				}
 			)
 		)
