@@ -580,11 +580,14 @@ def validate_purchase_return_cancellation(purchase_return):
 	if len({row.parent for row in receipt_rows}) < 2:
 		return
 
+	returned_lines = {item.purchase_order_item for item in purchase_return.items}
 	# without a later receipt, the receipts can hold goods that a Subcontract Return sent back since
-	has_later_receipt = any(row.creation > get_datetime(purchase_return.creation) for row in receipt_rows)
+	has_later_receipt = any(
+		row.purchase_order_item in returned_lines and row.creation > get_datetime(purchase_return.creation)
+		for row in receipt_rows
+	)
 	qty = get_qty_left_after_returns(scr_doc) if has_later_receipt else get_received_qty(scr_doc)
 	service_qty_left = get_service_qty_left(scr_doc, qty, receipt_rows)
-	returned_lines = {item.purchase_order_item for item in purchase_return.items}
 	if any(left.received_qty < 0 for line, left in service_qty_left.items() if line in returned_lines):
 		frappe.throw(
 			_(
