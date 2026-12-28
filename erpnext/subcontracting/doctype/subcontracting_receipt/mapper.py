@@ -386,6 +386,7 @@ def get_purchase_taxes(doctype: str, names: list[str], key_fields: list[str]) ->
 			"rate",
 			"tax_amount",
 			"included_in_print_rate",
+			"description",
 			*key_fields,
 		],
 		order_by="idx",
@@ -472,21 +473,21 @@ def get_receipts_and_their_returns(receipt_rows: list) -> list[str]:
 def remove_charges_on_receipts(target_doc, receipts: list[str], orders_without_qty_left: set[str]):
 	"""Take the fixed charges that are on the other Purchase Receipts off the orders' charges."""
 	key_fields = get_charge_key_fields()
-	charged, charged_by_position = defaultdict(float), defaultdict(float)
+	charged, charged_by_row = defaultdict(float), defaultdict(float)
 	for taxes in get_purchase_taxes("Purchase Receipt", receipts, key_fields).values():
-		for key, position, tax in get_fixed_charges(taxes, key_fields):
+		for key, row_key, tax in get_fixed_charges(taxes, key_fields):
 			charged[key] += flt(tax.tax_amount)
-			charged_by_position[key, position] += flt(tax.tax_amount)
+			charged_by_row[row_key] += flt(tax.tax_amount)
 
 	def take_from_charged(charges: list[tuple]):
-		for key, position, tax in charges:
-			taken = get_shared_amount(tax.tax_amount, charged[key], charged_by_position[key, position])
+		for key, row_key, tax in charges:
+			taken = get_shared_amount(tax.tax_amount, charged[key], charged_by_row[row_key])
 			tax.tax_amount -= taken
 			charged[key] -= taken
-			charged_by_position[key, position] -= taken
+			charged_by_row[row_key] -= taken
 
 		# a charge can be on another row of the receipt, or on fewer rows
-		for key, _position, tax in charges:
+		for key, _row_key, tax in charges:
 			taken = get_shared_amount(tax.tax_amount, charged[key])
 			tax.tax_amount -= taken
 			charged[key] -= taken
@@ -497,18 +498,19 @@ def remove_charges_on_receipts(target_doc, receipts: list[str], orders_without_q
 
 	charges = get_fixed_charges(target_doc.taxes, key_fields)
 	take_from_charged(charges)
-	for _key, _position, tax in charges:
+	for _key, _row_key, tax in charges:
 		tax.tax_amount = flt(tax.tax_amount, tax.precision("tax_amount"))
 
 
 def get_fixed_charges(taxes: list, key_fields: list[str]) -> list[tuple]:
-	"""Key, position among the rows with that key, and row of each Actual charge."""
-	charges, rows_with_key = [], defaultdict(int)
+	"""Key, row key and row of each Actual charge. The row key tells rows with the same key apart."""
+	charges, occurrences = [], defaultdict(int)
 	for tax in taxes:
 		if tax.charge_type == "Actual":
 			key = get_charge_key(tax, key_fields)
-			charges.append((key, rows_with_key[key], tax))
-			rows_with_key[key] += 1
+			description = (key, tax.description)
+			charges.append((key, (*description, occurrences[description]), tax))
+			occurrences[description] += 1
 
 	return charges
 
