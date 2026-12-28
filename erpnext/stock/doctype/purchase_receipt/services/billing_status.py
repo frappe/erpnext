@@ -190,6 +190,7 @@ def get_purchase_receipts_against_po_details(po_details: list) -> list[dict]:
 			purchase_receipt_item.name,
 			purchase_receipt_item.qty,
 			purchase_receipt_item.rejected_qty,
+			purchase_receipt_item.conversion_factor,
 			purchase_receipt_item.parent,
 			purchase_receipt_item.amount,
 			purchase_receipt_item.rate,
@@ -465,17 +466,21 @@ def get_po_invoice_share(po_details: list, bill_for_rejected: bool) -> dict:
 		direct_qty = flt(billed_against_pr.get(pr_item.name, {}).get("qty"))
 		billable_qty = get_billable_qty(pr_item, returned_qty.get(pr_item.name), bill_for_rejected)
 		invoices = po_invoices.get(pr_item.purchase_order_item, [])
-		share[pr_item.name] = take_from_invoices(invoices, billable_qty - direct_qty)
+		conversion_factor = flt(pr_item.conversion_factor) or 1
+		taken = take_from_invoices(invoices, (billable_qty - direct_qty) * conversion_factor)
+		taken.qty /= conversion_factor
+		share[pr_item.name] = taken
 
 	return share
 
 
 def take_from_invoices(invoices: list, pending_qty: float) -> frappe._dict:
-	"""Take qty from the oldest invoices first, each at its own rate."""
+	"""Take stock qty from the oldest invoices first, each at its own rate."""
 	taken = frappe._dict(qty=0.0, amount=0.0)
 	for invoice in invoices:
 		qty = min(invoice.qty, pending_qty - taken.qty)
-		if qty <= 0:
+		# unit conversion can leave a float residue
+		if flt(qty, 9) <= 0:
 			continue
 
 		amount = invoice.amount * qty / invoice.qty
@@ -488,7 +493,7 @@ def take_from_invoices(invoices: list, pending_qty: float) -> frappe._dict:
 
 
 def get_po_invoices(po_details: list) -> dict:
-	"""Net qty and base amount of each invoice row made against the Purchase Order, oldest first.
+	"""Net stock qty and base amount of each invoice row made against the Purchase Order, oldest first.
 	Debit note rows net against the row they return; notes that do not update receipt billing are left out."""
 	purchase_invoice = frappe.qb.DocType("Purchase Invoice")
 	purchase_invoice_item = frappe.qb.DocType("Purchase Invoice Item")
@@ -501,6 +506,7 @@ def get_po_invoices(po_details: list) -> dict:
 			purchase_invoice_item.name,
 			purchase_invoice_item.po_detail,
 			purchase_invoice_item.qty,
+			purchase_invoice_item.conversion_factor,
 			purchase_invoice_item.base_net_amount,
 			purchase_invoice_item.purchase_invoice_item,
 			purchase_invoice.is_return,
@@ -522,7 +528,8 @@ def get_po_invoices(po_details: list) -> dict:
 		invoice_row = row.purchase_invoice_item if row.is_return else row.name
 		invoices = po_invoices.setdefault(row.po_detail, {})
 		invoice = invoices.setdefault(invoice_row, frappe._dict(qty=0.0, amount=0.0))
-		invoice.qty += flt(row.qty)
+		# rounded, so that a row and its debit notes net to 0 without a float residue
+		invoice.qty = flt(invoice.qty + flt(row.qty) * (flt(row.conversion_factor) or 1), 9)
 		invoice.amount += flt(row.base_net_amount)
 
 	return {
