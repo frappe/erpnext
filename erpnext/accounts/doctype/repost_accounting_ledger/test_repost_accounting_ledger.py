@@ -291,13 +291,23 @@ class TestRepostAccountingLedger(ERPNextTestSuite):
 				)
 				receipts.append(receipt.submit())
 
-			# Older versions booked the gross amount, taxes included in the rate
+			# Older versions booked the gross amount, taxes included in the rate. A cost center
+			# allocation splits it into two entries
 			old_receipt, new_receipt = receipts
-			for gle in frappe.get_all("GL Entry", {"voucher_no": old_receipt.name}, ["name", "debit"]):
+			for name in frappe.get_all("GL Entry", {"voucher_no": old_receipt.name}, pluck="name"):
+				gle = frappe.get_doc("GL Entry", name)
 				side = "debit" if gle.debit else "credit"
-				frappe.db.set_value("GL Entry", gle.name, {side: 2000, f"{side}_in_account_currency": 2000})
+				gle.update({side: 1000, f"{side}_in_account_currency": 1000})
+				gle.db_update()
+				gle.name = frappe.generate_hash()
+				gle.db_insert()
 
-			self.create_repost_doc(receipts, delete_cancelled_entries=delete_cancelled_entries, submit=True)
+			repost_doc = self.create_repost_doc(
+				receipts, delete_cancelled_entries=delete_cancelled_entries, submit=True
+			)
+			repost_doc.reload()
+			self.assertEqual(repost_doc.status, "Completed")
+			self.assertEqual({d.status for d in repost_doc.vouchers}, {"Reposted"})
 
 			for receipt, booked in ((old_receipt, 2000), (new_receipt, 1785.71)):
 				credit = frappe.get_all("GL Entry", {**provision, "voucher_no": receipt.name}, pluck="credit")

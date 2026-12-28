@@ -10933,6 +10933,16 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			0,
 		)
 
+		# A part of the second receipt is billed at what that receipt booked, 160 each
+		purchase_order = self.make_provisional_purchase_order()
+		make_receipts_against_order(purchase_order.name, ((5, "08:00"),))
+		second_receipt = make_receipt(purchase_order, 5, 25)
+		make_invoice_against_order(purchase_order.name, qty=5, rate=200)
+		receipt_invoice = make_purchase_invoice(second_receipt.name)
+		receipt_invoice.items[0].qty = 1
+		receipt_invoice.submit()
+		self.assertEqual(self.get_provisional_balance(receipt_invoice.name), 160)
+
 		# 1769.91 booked, each half rounds to 884.96
 		purchase_order = self.make_provisional_purchase_order()
 		receipt = make_receipt(purchase_order, 10, 13)
@@ -10943,6 +10953,28 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(
 			self.get_provisional_balance(receipt.name, order_invoice.name, receipt_invoice.name), 0
 		)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"bill_for_rejected_quantity_in_purchase_invoice": 1}
+	)
+	def test_debit_note_after_order_and_receipt_invoices_leaves_no_provision(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		purchase_order = self.make_provisional_purchase_order()
+		(receipt,) = make_receipts_against_order(purchase_order.name, ((10, "08:00"),))
+		receipt_return = make_return_doc("Purchase Receipt", receipt.name)
+		receipt_return.items[0].update({"qty": -2, "received_qty": -2})
+		receipt_return.submit()
+		order_invoice = make_invoice_against_order(purchase_order.name, qty=1, rate=200)
+		receipt_invoice = make_purchase_invoice(receipt.name)
+		receipt_invoice.items[0].qty = 9
+		receipt_invoice.submit()
+		vouchers = [receipt.name, receipt_return.name, order_invoice.name, receipt_invoice.name]
+		self.assertEqual(self.get_provisional_balance(*vouchers), 0)
+
+		debit_note = make_purchase_invoice(receipt_return.name)
+		debit_note.submit()
+		self.assertEqual(self.get_provisional_balance(*vouchers, debit_note.name), 0)
 
 	def test_order_invoices_reverse_receipt_provisional_entries(self):
 		purchase_order = self.make_provisional_purchase_order()
