@@ -2287,6 +2287,29 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 1,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_landed_cost_refreshed_when_a_return_moves_the_order_invoice(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		po = create_purchase_order(qty=100, rate=50)
+		receipts = make_receipts_against_order(po.name, ((60, "08:00"), (40, "10:00")))
+		make_invoice_against_order(po.name, qty=60, rate=70)
+		self.assertEqual(get_amount_differences(receipts), [1200, 0])
+
+		receipt_return = make_receipt_return(receipts[0].name, qty=20)
+		self.assertEqual(get_amount_differences(receipts), [1200, 800])
+
+		receipt_return.reload()
+		receipt_return.cancel()
+		self.assertEqual(get_amount_differences(receipts), [1200, 0])
+
+	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_invoice_refresh_leaves_unchanged_receipt_alone(self):
