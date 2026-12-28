@@ -392,6 +392,7 @@ class PurchaseReceipt(BuyingController):
 		else:
 			self.db_set("status", "Completed")
 
+		BillingStatusService(self).set_landed_cost_from_order_invoices()
 		self.make_bundle_for_sales_purchase_return()
 		self.make_bundle_using_old_serial_batch_fields()
 		# Updating stock ledger should always be called after updating prevdoc status,
@@ -400,6 +401,7 @@ class PurchaseReceipt(BuyingController):
 		self.update_stock_ledger()
 		self.make_gl_entries()
 		self.repost_future_sle_and_gle()
+		BillingStatusService(self).update_landed_cost_of_other_order_receipts()
 		self.set_consumed_qty_in_subcontract_order()
 		PurchaseReceiptStockReservation(self).reserve_stock()
 

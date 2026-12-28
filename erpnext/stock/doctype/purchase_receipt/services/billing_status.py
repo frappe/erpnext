@@ -53,6 +53,32 @@ class BillingStatusService:
 			update_modified,
 		)
 
+	def set_landed_cost_from_order_invoices(self) -> None:
+		"""A receipt of an invoiced order takes the invoice rate before it is posted."""
+		doc = self.doc
+		if doc.is_return or not is_billed_by_qty() or not self.get_receipts_sharing_order_invoices():
+			return
+
+		bill_for_rejected = frappe.db.get_single_value(
+			"Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice"
+		)
+		items = get_items_to_bill(doc)
+		if not set_amount_difference_with_purchase_invoice(
+			items, get_invoiced_qty_and_amount(doc.items, bill_for_rejected)
+		):
+			return
+
+		set_valuation_rate(doc)
+		if doc.subcontracting_receipt:
+			adjust_incoming_rate_for_scr(frappe.get_doc("Subcontracting Receipt", doc.subcontracting_receipt))
+
+	def update_landed_cost_of_other_order_receipts(self) -> None:
+		"""A receipt takes invoices made against its order line from later receipts."""
+		if self.doc.is_return or not is_billed_by_qty():
+			return
+
+		update_billing_status_from_one_split(self.get_receipts_sharing_order_invoices() - {self.doc.name})
+
 	def get_receipts_sharing_order_invoices(self) -> set:
 		"""Receipts on this receipt's order lines that have invoices made against the order."""
 		po_details = list({item.purchase_order_item for item in self.doc.items if item.purchase_order_item})
@@ -835,11 +861,15 @@ def get_returned_qty_left_for_invoice_debit_notes(pr_names: list) -> dict:
 	}
 
 
-def adjust_incoming_rate_for_pr(doc) -> None:
+def set_valuation_rate(doc) -> None:
 	doc.update_valuation_rate(reset_outgoing_rate=False)
 
 	for item in doc.get("items"):
 		item.db_update()
+
+
+def adjust_incoming_rate_for_pr(doc) -> None:
+	set_valuation_rate(doc)
 
 	if doc.doctype == "Purchase Receipt":
 		doc.enable_recalculate_rate_in_sles()
