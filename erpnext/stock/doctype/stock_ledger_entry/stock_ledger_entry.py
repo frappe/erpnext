@@ -276,13 +276,17 @@ class StockLedgerEntry(Document):
 				)
 
 	def validate_dimension_of_picked_serial_nos(self):
-		"""Check only the dimensions of the row, its entry cannot get the others."""
+		"""Check the dimensions of the row, and the project, which every entry gets. It cannot get the others."""
 		if self.voucher_type != "Stock Entry" or not self.auto_created_serial_and_batch_bundle:
 			return
 
 		names = self.get("two-way-dimensions") or []
 		self.validate_serial_no_inventory_dimension(
-			[dimension for dimension in get_inventory_dimensions() if dimension.dimension_name in names]
+			[
+				d
+				for d in get_inventory_dimensions()
+				if d.dimension_name in names or (d.fieldname == "project" and self.project)
+			]
 		)
 
 	def get_last_inward_dimensions(self, serial_nos, dimensions):
