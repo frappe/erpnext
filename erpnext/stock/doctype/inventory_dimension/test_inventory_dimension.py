@@ -1021,19 +1021,15 @@ class TestInventoryDimension(ERPNextTestSuite):
 			reference_document="Rack",
 			validate_negative_stock=0,
 			condition="doc.t_warehouse or doc.serial_and_batch_bundle",
-			mandatory_depends_on_backend="doc.serial_and_batch_bundle",
 		)
-		make_stock_entry(item_code=item.name, to_warehouse=warehouse, qty=2)
+		make_stock_entry(item_code=item.name, to_warehouse=warehouse, qty=1)
 
-		issue, issue_without_rack = (
-			make_stock_entry(
-				item_code=item.name,
-				from_warehouse=warehouse,
-				qty=1,
-				use_serial_batch_fields=1,
-				do_not_submit=True,
-			)
-			for _ in range(2)
+		issue = make_stock_entry(
+			item_code=item.name,
+			from_warehouse=warehouse,
+			qty=1,
+			use_serial_batch_fields=1,
+			do_not_submit=True,
 		)
 		issue.items[0].bundle_rack = "Rack 1"
 		issue.submit()
@@ -1041,9 +1037,43 @@ class TestInventoryDimension(ERPNextTestSuite):
 		self.assertEqual(
 			frappe.db.get_value("Stock Ledger Entry", {"voucher_no": issue.name}, "bundle_rack"), "Rack 1"
 		)
-		self.assertRaisesRegex(
-			frappe.ValidationError, "mandatory for the Inventory Dimension", issue_without_rack.submit
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
+	)
+	def test_mandatory_condition_reads_the_auto_picked_bundle(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "MCRB-.#####",
+			}
 		)
+		warehouse = "_Test Warehouse - _TC"
+		make_stock_entry(item_code=item.name, to_warehouse=warehouse, qty=2)
+
+		for condition, is_mandatory in (
+			("doc.serial_and_batch_bundle", True),
+			("parent.docstatus == 1 and not doc.serial_and_batch_bundle", False),
+		):
+			with (
+				self.subTest(condition=condition),
+				patch_mandatory_dimension("Project", "project", condition),
+			):
+				issue = make_stock_entry(
+					item_code=item.name,
+					from_warehouse=warehouse,
+					qty=1,
+					use_serial_batch_fields=1,
+					do_not_submit=True,
+				)
+				if is_mandatory:
+					self.assertRaisesRegex(
+						frappe.ValidationError, "mandatory for the Inventory Dimension", issue.submit
+					)
+				else:
+					issue.submit()
 
 	def test_serial_no_cannot_be_issued_without_inventory_dimension(self):
 		item = make_item(
@@ -1628,8 +1658,16 @@ def create_inventory_dimension(**args):
 
 
 def patch_mandatory_store_dimension():
+	return patch_mandatory_dimension("Store", "store")
+
+
+def patch_mandatory_dimension(name, fieldname, condition=None):
+	"""Without a condition, the dimension is always mandatory."""
 	dimension = frappe._dict(
-		name="Store", source_fieldname="store", reqd=1, mandatory_depends_on_backend=None
+		name=name,
+		source_fieldname=fieldname,
+		reqd=0 if condition else 1,
+		mandatory_depends_on_backend=condition,
 	)
 	return patch(
 		"erpnext.controllers.stock_controller.get_mandatory_inventory_dimensions", return_value=[dimension]
