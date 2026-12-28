@@ -51,6 +51,7 @@ from erpnext.manufacturing.doctype.production_plan.services.sales_order_planning
 )
 from erpnext.manufacturing.doctype.production_plan.services.sub_assembly import (
 	SubAssemblyService,
+	reset_shared_temporary_names,
 )
 from erpnext.manufacturing.doctype.production_plan.services.work_order_planning import (
 	WorkOrderCreationService,
@@ -249,7 +250,7 @@ class ProductionPlan(Document):
 
 		data = sales_order_query(filters={"company": self.company, "sales_orders": sales_orders})
 
-		title = _("Production Plan Already Submitted")
+		title = _("Nothing to Produce")
 		if not data and sales_orders:
 			msg = _("No items are available in the sales order {0} for production").format(sales_orders[0])
 			if len(sales_orders) > 1:
@@ -323,6 +324,7 @@ class ProductionPlan(Document):
 
 		Attempt to fix linkages by using temporary names to map final row names.
 		"""
+		reset_shared_temporary_names(self.po_items)
 		new_name_map = {d.temporary_name: d.name for d in self.po_items if d.temporary_name}
 		actual_names = {d.name for d in self.po_items}
 

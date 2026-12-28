@@ -9,6 +9,7 @@ from frappe.utils import add_days, cint, flt, getdate, today
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	get_loyalty_details,
 	get_loyalty_program_details_with_points,
+	get_redeemption_factor,
 )
 from erpnext.accounts.party import get_dashboard_info
 from erpnext.tests.utils import ERPNextTestSuite
@@ -44,6 +45,10 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		si_redeem.redeem_loyalty_points = 1
 		si_redeem.loyalty_points = earned_points
 		si_redeem.insert()
+		self.assertEqual(
+			si_redeem.outstanding_amount,
+			(si_redeem.rounded_total or si_redeem.grand_total) - si_redeem.loyalty_amount,
+		)
 		si_redeem.submit()
 
 		earned_after_redemption = get_points_earned(si_redeem)
@@ -285,6 +290,34 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 			getdate(frappe.db.get_value("Loyalty Point Entry", {"invoice": si.name}, "expiry_date")),
 			getdate("9999-12-31"),
 		)
+
+	def test_portal_user_gets_redeemption_factor_of_own_customer(self):
+		frappe.db.set_value("Customer", "Test Loyalty Customer", "loyalty_program", "Test Single Loyalty")
+		user = make_portal_customer_user("loyalty_portal_customer@example.com", "Test Loyalty Customer")
+
+		with self.set_user(user):
+			factor = get_redeemption_factor(customer="Test Loyalty Customer")
+
+		self.assertEqual(
+			factor, frappe.db.get_value("Loyalty Program", "Test Single Loyalty", "conversion_factor")
+		)
+
+	def test_portal_user_cannot_get_redeemption_factor_of_other_customer(self):
+		frappe.db.set_value("Customer", "Test Loyalty Customer", "loyalty_program", "Test Single Loyalty")
+		user = make_portal_customer_user("loyalty_portal_other@example.com", "_Test Customer")
+
+		with self.set_user(user), self.assertRaises(frappe.PermissionError):
+			get_redeemption_factor(customer="Test Loyalty Customer")
+
+
+def make_portal_customer_user(email, customer):
+	from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+	user = create_user(email, "Customer").name
+	frappe.new_doc(
+		"Portal User", user=user, parent=customer, parentfield="portal_users", parenttype="Customer"
+	).insert()
+	return user
 
 
 def get_points_earned(self):

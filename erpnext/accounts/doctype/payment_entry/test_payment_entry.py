@@ -10,6 +10,18 @@ from frappe.desk.notifications import get_open_count
 from frappe.utils import add_days, flt, getdate, nowdate
 from freezegun import freeze_time
 
+from erpnext.accounts.default_accounts import (
+	ADVANCE_PAID,
+	ADVANCE_RECEIVED,
+	BANK_CHARGES,
+	EXCHANGE_GAIN,
+	EXCHANGE_GAIN_LOSS,
+	EXCHANGE_LOSS,
+	PAYMENT_DISCOUNT,
+	ROUND_OFF,
+	get_default_account,
+	set_default_account,
+)
 from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import get_linked_payments
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
@@ -539,6 +551,27 @@ class TestPaymentEntry(ERPNextTestSuite):
 						self.assertEqual(payment.reload().unallocated_amount, expected_unallocated)
 						payment.cancel()
 
+	def test_payment_ledger_amount_rounding(self):
+		invoice = create_sales_invoice(
+			customer="_Test Customer USD",
+			debit_to="_Test Receivable USD - _TC",
+			currency="USD",
+			conversion_rate=3.3,
+			qty=1,
+			rate=33.33,
+		)
+		payment = get_payment_entry("Sales Invoice", invoice.name, bank_account="_Test Cash - _TC")
+		payment.source_exchange_rate = 3.7
+		payment.paid_amount, payment.received_amount = 100, 370
+		payment.references[0].allocated_amount = 33.33
+		payment.submit()
+
+		filters = {"voucher_no": payment.name, "account": "_Test Receivable USD - _TC"}
+		self.assertEqual(
+			sorted(frappe.get_all("Payment Ledger Entry", filters=filters, pluck="amount")),
+			sorted(-credit for credit in frappe.get_all("GL Entry", filters=filters, pluck="credit")),
+		)
+
 	@ERPNextTestSuite.change_settings(
 		"System Settings",
 		{"currency_precision": "", "number_format": "#,###.##", "use_number_format_from_currency": 1},
@@ -766,9 +799,11 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount"), 0)
 
 	def test_payment_schedule_records_only_applied_discounts(self):
+		from erpnext.accounts.doctype.payment_request.test_payment_request import get_company_bank_account
+
 		create_payment_terms_template_with_discount()
 		create_payment_term("Remaining Balance")
-		frappe.db.set_value("Company", "_Test Company", "default_discount_account", "Write Off - _TC")
+		set_default_account("_Test Company", PAYMENT_DISCOUNT, "Write Off - _TC")
 		frappe.db.set_single_value("Accounts Settings", "book_tax_discount_loss", 0)
 		template = frappe.copy_doc(frappe.get_doc("Payment Terms Template", "Test Discount Template"))
 		template.template_name = "_Test Instalment Discount Template"
@@ -857,7 +892,12 @@ class TestPaymentEntry(ERPNextTestSuite):
 		invoice.payment_terms_template = "Test Discount Template"
 		invoice.submit()
 		request = make_payment_request(
-			dt=invoice.doctype, dn=invoice.name, submit_doc=True, return_doc=True, mute_email=True
+			dt=invoice.doctype,
+			dn=invoice.name,
+			bank_account=get_company_bank_account(),
+			submit_doc=True,
+			return_doc=True,
+			mute_email=True,
 		)
 		payment = get_payment_entry(invoice.doctype, invoice.name, bank_account="_Test Cash - _TC")
 		payment.references[0].allocated_amount = 1
@@ -877,7 +917,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 		create_payment_terms_template_with_discount()
 		pi.payment_terms_template = "Test Discount Template"
 
-		frappe.db.set_value("Company", pi.company, "default_discount_account", "Write Off - _TC")
+		set_default_account(pi.company, PAYMENT_DISCOUNT, "Write Off - _TC")
 
 		pi.append(
 			"taxes",
@@ -919,7 +959,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 		create_payment_terms_template_with_discount()
 		si.payment_terms_template = "Test Discount Template"
 
-		frappe.db.set_value("Company", si.company, "default_discount_account", "Write Off - _TC")
+		set_default_account(si.company, PAYMENT_DISCOUNT, "Write Off - _TC")
 
 		si.append(
 			"taxes",
@@ -965,7 +1005,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 		create_payment_terms_template_with_discount()
 		si.payment_terms_template = "Test Discount Template"
 
-		frappe.db.set_value("Company", si.company, "default_discount_account", "Write Off - _TC")
+		set_default_account(si.company, PAYMENT_DISCOUNT, "Write Off - _TC")
 
 		si.append(
 			"taxes",
@@ -1015,7 +1055,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 			discount=50,
 			template_name="Test Discount Amount Template",
 		)
-		frappe.db.set_value("Company", si.company, "default_discount_account", "Write Off - _TC")
+		set_default_account(si.company, PAYMENT_DISCOUNT, "Write Off - _TC")
 
 		si.append(
 			"taxes",
@@ -1071,8 +1111,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 			template_name=template_name,
 		)
 		si.payment_terms_template = template_name
-		frappe.db.set_value("Company", si.company, "default_discount_account", "Write Off - _TC")
-		frappe.db.set_value("Company", si.company, "round_off_account", round_off_account)
+		set_default_account(si.company, PAYMENT_DISCOUNT, "Write Off - _TC")
+		set_default_account(si.company, ROUND_OFF, round_off_account)
 
 		for account_head, description in (
 			("_Test Account VAT - _TC", "VAT"),
@@ -1129,7 +1169,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 				bank_account="_Test Cash - _TC",
 			)
 		finally:
-			frappe.db.set_value("Company", si.company, "round_off_account", "Round Off - _TC")
+			set_default_account(si.company, ROUND_OFF, "Round Off - _TC")
 
 	def test_early_payment_discount_on_usd_purchase_invoice_from_usd_bank(self):
 		pi = make_purchase_invoice(
@@ -1143,7 +1183,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 		)
 		create_payment_terms_template_with_discount()
 		pi.payment_terms_template = "Test Discount Template"
-		frappe.db.set_value("Company", pi.company, "default_discount_account", "Write Off - _TC")
+		set_default_account(pi.company, PAYMENT_DISCOUNT, "Write Off - _TC")
 		pi.save()
 		pi.submit()
 
@@ -1156,7 +1196,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 
 	def test_early_payment_discount_at_payment_exchange_rate(self):
 		create_payment_terms_template_with_discount()
-		frappe.db.set_value("Company", "_Test Company", "default_discount_account", "Write Off - _TC")
+		set_default_account("_Test Company", PAYMENT_DISCOUNT, "Write Off - _TC")
 
 		# invoice at 80, paid into an INR bank at 83 and at an unchanged 80
 		for payment_rate, bank_amount in ((83, 7470), (80, 7200)):
@@ -1238,7 +1278,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 		create_payment_terms_template_with_discount()
 		si.payment_terms_template = "Test Discount Template"
 
-		frappe.db.set_value("Company", si.company, "default_discount_account", "Write Off - _TC")
+		set_default_account(si.company, PAYMENT_DISCOUNT, "Write Off - _TC")
 		si.save()
 		si.submit()
 
@@ -1292,7 +1332,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 		create_payment_terms_template_with_discount()
 		si.payment_terms_template = "Test Discount Template"
 
-		frappe.db.set_value("Company", si.company, "default_discount_account", "Write Off - _TC")
+		set_default_account(si.company, PAYMENT_DISCOUNT, "Write Off - _TC")
 		si.save()
 		si.submit()
 
@@ -1553,7 +1593,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 			account_name="_Test Bank Charges",
 			company="_Test Company",
 		)
-		frappe.db.set_value("Company", "_Test Company", "bank_charges_account", bank_charges_account)
+		set_default_account("_Test Company", BANK_CHARGES, bank_charges_account)
 
 		pe = frappe.new_doc("Payment Entry")
 		pe.payment_type = "Internal Transfer"
@@ -1589,15 +1629,13 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.validate_gl_entries(pe.name, expected_gle)
 
 	def test_cross_currency_transfer_ignores_bank_charges_account(self):
-		exchange_gain_loss_account = frappe.db.get_value(
-			"Company", "_Test Company", "exchange_gain_loss_account"
-		)
+		exchange_gain_loss_account = get_default_account("_Test Company", EXCHANGE_GAIN_LOSS)
 		bank_charges_account = create_account(
 			parent_account="Indirect Expenses - _TC",
 			account_name="_Test Bank Charges",
 			company="_Test Company",
 		)
-		frappe.db.set_value("Company", "_Test Company", "bank_charges_account", bank_charges_account)
+		set_default_account("_Test Company", BANK_CHARGES, bank_charges_account)
 
 		pe = frappe.new_doc("Payment Entry")
 		pe.payment_type = "Internal Transfer"
@@ -1634,9 +1672,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.validate_gl_entries(pe.name, expected_gle)
 
 	def test_cross_currency_transfer_splits_bank_charge_and_exchange_gain_loss(self):
-		exchange_gain_loss_account = frappe.db.get_value(
-			"Company", "_Test Company", "exchange_gain_loss_account"
-		)
+		exchange_gain_loss_account = get_default_account("_Test Company", EXCHANGE_GAIN_LOSS)
 		bank_charges_account = create_account(
 			parent_account="Indirect Expenses - _TC",
 			account_name="_Test Bank Charges",
@@ -2094,6 +2130,59 @@ class TestPaymentEntry(ERPNextTestSuite):
 					for row in journals:
 						self.assertEqual(frappe.db.get_value("Journal Entry", row.parent, "docstatus"), 2)
 
+	def test_journal_reference_outstanding_by_account(self):
+		employee = make_employee("test_je_outstanding_by_account@example.com", company="_Test Company")
+		advance_account = create_account(
+			account_name="Advance to Employee",
+			account_type="Receivable",
+			parent_account="Accounts Receivable - _TC",
+			company="_Test Company",
+		)
+		payable_account = "Creditors - _TC"
+		journal = frappe.get_doc(
+			{
+				"doctype": "Journal Entry",
+				"company": "_Test Company",
+				"posting_date": nowdate(),
+				"accounts": [
+					{
+						"account": advance_account,
+						"party_type": "Employee",
+						"party": employee,
+						"debit_in_account_currency": 20000,
+						"cost_center": "_Test Cost Center - _TC",
+					},
+					{
+						"account": "Cost of Goods Sold - _TC",
+						"debit_in_account_currency": 10000,
+						"cost_center": "_Test Cost Center - _TC",
+					},
+					{
+						"account": "Cost of Goods Sold - _TC",
+						"debit_in_account_currency": 15000,
+						"cost_center": "_Test Cost Center - _TC",
+					},
+					{
+						"account": payable_account,
+						"party_type": "Employee",
+						"party": employee,
+						"credit_in_account_currency": 45000,
+						"cost_center": "_Test Cost Center - _TC",
+					},
+				],
+			}
+		).submit()
+
+		details = get_reference_details(
+			"Journal Entry", journal.name, "INR", "Employee", employee, payable_account
+		)
+		self.assertEqual(details.outstanding_amount, 45000)
+		self.assertEqual(details.total_amount, 45000)
+
+		unfiltered = get_reference_details("Journal Entry", journal.name, "INR", "Employee", employee)
+		self.assertEqual(unfiltered.outstanding_amount, 65000)
+		self.assertEqual(unfiltered.total_amount, 65000)
+
 	def test_journal_reference_rate_requires_read_permission(self):
 		journal = make_journal_entry("_Test Receivable USD - _TC", "Sales - _TC", 8000, save=False)
 		journal.accounts[0].update(
@@ -2182,8 +2271,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 			parent_account="Indirect Expenses - _TC",
 			company="_Test Company",
 		)
-		frappe.db.set_value("Company", "_Test Company", "exchange_gain_account", gain_account)
-		frappe.db.set_value("Company", "_Test Company", "exchange_loss_account", loss_account)
+		set_default_account("_Test Company", EXCHANGE_GAIN, gain_account)
+		set_default_account("_Test Company", EXCHANGE_LOSS, loss_account)
 
 		si_gain = create_sales_invoice(
 			customer="_Test Customer USD",
@@ -2759,9 +2848,16 @@ class TestPaymentEntry(ERPNextTestSuite):
 				self.assertEqual(invoice.reload().outstanding_amount, 83335)
 
 	def test_total_allocation_across_reference_rows(self):
+		from erpnext.accounts.doctype.payment_request.test_payment_request import get_company_bank_account
+
 		invoice = create_sales_invoice(qty=1, rate=100)
 		payment_request = make_payment_request(
-			dt=invoice.doctype, dn=invoice.name, submit_doc=True, return_doc=True, mute_email=True
+			dt=invoice.doctype,
+			dn=invoice.name,
+			bank_account=get_company_bank_account(),
+			submit_doc=True,
+			return_doc=True,
+			mute_email=True,
 		)
 		payment = get_payment_entry(invoice.doctype, invoice.name)
 		self.assertEqual(payment.references[0].payment_request, payment_request.name)
@@ -3178,14 +3274,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 			account_type="Receivable",
 		)
 
-		frappe.db.set_value(
-			"Company",
-			company,
-			{
-				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_received_account": advance_account,
-			},
-		)
+		frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", 1)
+		set_default_account(company, ADVANCE_RECEIVED, advance_account)
 		# Advance Payment
 		pe = create_payment_entry(
 			party_type="Customer",
@@ -3305,14 +3395,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 			account_type="Payable",
 		)
 
-		frappe.db.set_value(
-			"Company",
-			company,
-			{
-				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_paid_account": advance_account,
-			},
-		)
+		frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", 1)
+		set_default_account(company, ADVANCE_PAID, advance_account)
 
 		po = create_purchase_order(supplier="_Test Supplier")
 		pe = get_payment_entry("Purchase Order", po.name, bank_account="Cash - _TC")
@@ -3528,14 +3612,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 			account_type="Receivable",
 		)
 
-		frappe.db.set_value(
-			"Company",
-			company,
-			{
-				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_received_account": advance_account,
-			},
-		)
+		frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", 1)
+		set_default_account(company, ADVANCE_RECEIVED, advance_account)
 		# Reverse Payment(essentially an Invoice)
 		reverse_pe = create_payment_entry(
 			party_type="Customer",
@@ -3652,14 +3730,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 		)
 
 		# Enable Advance in separate party account
-		frappe.db.set_value(
-			"Company",
-			company,
-			{
-				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_received_account": advance_account,
-			},
-		)
+		frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", 1)
+		set_default_account(company, ADVANCE_RECEIVED, advance_account)
 		# Advance Payment
 		adv = create_payment_entry(
 			party_type="Customer",
@@ -3679,14 +3751,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.assertNotEqual(gl_with_opening_set, [])
 
 		# Disable Advance in separate party account
-		frappe.db.set_value(
-			"Company",
-			company,
-			{
-				"book_advance_payments_in_separate_party_account": 0,
-				"default_advance_received_account": None,
-			},
-		)
+		frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", 0)
+		set_default_account(company, ADVANCE_RECEIVED, None)
 		payment = create_payment_entry(
 			party_type="Customer",
 			party="_Test Customer",

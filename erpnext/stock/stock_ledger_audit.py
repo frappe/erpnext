@@ -11,6 +11,7 @@ from erpnext.stock.report.stock_ledger_invariant_check.stock_ledger_invariant_ch
 	add_invariant_check_fields,
 	is_sle_has_correct_data,
 )
+from erpnext.stock.utils import get_stock_value_precision
 
 
 def audit_stock_ledger_entries():
@@ -39,9 +40,7 @@ class StockLedgerAudit:
 		self.company = company
 		self.from_datetime = get_datetime(from_date)
 		self.float_precision = cint(frappe.db.get_single_value("System Settings", "float_precision")) or 3
-		self.currency_precision = (
-			cint(frappe.db.get_single_value("System Settings", "currency_precision")) or self.float_precision
-		)
+		self.currency_precision = get_stock_value_precision()
 		self.item_warehouses_in_repost = self.get_item_warehouses_in_repost()
 
 	def run(self):

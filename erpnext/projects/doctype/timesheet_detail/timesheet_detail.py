@@ -68,8 +68,22 @@ class TimesheetDetail(Document):
 			self.billing_hours = 0
 			return
 
-		if flt(self.billing_hours) == 0.0:
+		if flt(self.billing_hours) == 0.0 or self.is_hours_changed():
 			self.billing_hours = self.hours
+
+	def is_hours_changed(self):
+		"""Hours changed but the billing hours did not, e.g. through the API."""
+		previous = self.get_doc_before_save()
+		if not previous or flt(previous.billing_hours) != flt(self.billing_hours):
+			return False
+
+		return previous.get_hours() != self.get_hours()
+
+	def get_hours(self):
+		"""Hours from the times if set, as entered hours can carry more decimals."""
+		if self.from_time and self.to_time:
+			return time_diff_in_hours(self.to_time, self.from_time)
+		return flt(self.hours)
 
 	def update_cost(
 		self,

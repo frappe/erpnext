@@ -5,6 +5,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
 from erpnext.accounts.general_ledger import process_gl_map
 from erpnext.accounts.utils import get_account_currency
 from erpnext.stock.services.base_stock_gl_composer import BaseStockGLComposer
@@ -50,22 +51,13 @@ class SubcontractingReceiptGLComposer(BaseStockGLComposer):
 
 		received_qty_ratios = doc.get_received_qty_ratios_for_return(doc.get_rejected_return_rows())
 		invoice_differences = doc.get_invoice_differences()
+		stock_value_diffs = self._get_stock_value_differences()
 		for item in doc.items:
 			if flt(item.rate) and flt(item.qty):
 				_inv_dict = doc.get_inventory_account_dict(item, inventory_account_map)
 
 				if _inv_dict.get("account"):
-					stock_value_diff = frappe.db.get_value(
-						"Stock Ledger Entry",
-						{
-							"voucher_type": "Subcontracting Receipt",
-							"voucher_no": doc.name,
-							"voucher_detail_no": item.name,
-							"warehouse": item.warehouse,
-							"is_cancelled": 0,
-						},
-						"stock_value_difference",
-					)
+					stock_value_diff = stock_value_diffs.get((item.name, item.warehouse))
 
 					self.add_gl_entry(
 						gl_entries=gl_entries,
@@ -121,9 +113,7 @@ class SubcontractingReceiptGLComposer(BaseStockGLComposer):
 					)
 
 					if divisional_loss := flt(item.amount - stock_value_diff, item.precision("amount")):
-						loss_account = doc.get_company_default(
-							"stock_adjustment_account", ignore_validation=True
-						)
+						loss_account = get_default_account(doc.company, STOCK_ADJUSTMENT)
 
 						# the receipt amount the ledger did not take into stock is a loss
 						self.add_gl_entry(
@@ -196,6 +186,21 @@ class SubcontractingReceiptGLComposer(BaseStockGLComposer):
 				+ ": \n"
 				+ "\n".join(warehouse_with_no_account)
 			)
+
+	def _get_stock_value_differences(self) -> dict:
+		"""Stock value difference of the receipt's SLEs keyed by (voucher_detail_no, warehouse)."""
+		stock_value_diffs = {}
+		for sle in frappe.get_all(
+			"Stock Ledger Entry",
+			filters={
+				"voucher_type": "Subcontracting Receipt",
+				"voucher_no": self.doc.name,
+				"is_cancelled": 0,
+			},
+			fields=["voucher_detail_no", "warehouse", "stock_value_difference"],
+		):
+			stock_value_diffs.setdefault((sle.voucher_detail_no, sle.warehouse), sle.stock_value_difference)
+		return stock_value_diffs
 
 	def _make_supplied_items_gl_entries(
 		self, gl_entries: list, item, supplied_items: list, inventory_account_map: dict | None, remarks: str

@@ -19,8 +19,8 @@ from frappe.query_builder.functions import (
 	Substring,
 	Sum,
 )
-from frappe.utils import nowdate, unique
-from pypika import Order
+from frappe.utils import cint, nowdate, unique
+from pypika import CustomFunction, Order
 
 import erpnext
 from erpnext.selling.doctype.party_specific_item.party_specific_item import get_allowed_items_condition
@@ -31,6 +31,8 @@ from erpnext.stock.doctype.item.item_search import get_item_search_candidates
 from erpnext.stock.get_item_details import _get_item_tax_template
 from erpnext.stock.utils import get_combine_datetime
 from erpnext.utilities.query import get_filter_conditions_qb
+
+BARCODE_MATCH_LIMIT = 1000
 
 
 # searches for active employees
@@ -320,9 +322,11 @@ def item_query(
 		query_select.append(item[field])
 
 	if "description" in searchfields:
+		# MariaDB's LENGTH counts bytes, postgres' counts characters
+		byte_length = CustomFunction("OCTET_LENGTH", ["text"]) if frappe.db.db_type == "postgres" else Length
 		description_col = (
 			Case()
-			.when(Length(item.description) > 40, Concat(Substring(item.description, 1, 40), "..."))
+			.when(byte_length(item.description) > 40, Concat(Substring(item.description, 1, 40), "..."))
 			.else_(item.description)
 		).as_("description")
 
@@ -352,18 +356,16 @@ def item_query(
 			search_conditions.append(item[fieldname].like(search_str))
 			searched_fields.append(fieldname)
 
-	barcode_tbl = DocType("Item Barcode")
-	barcode_subquery = (
-		frappe.qb.from_(barcode_tbl).select(barcode_tbl.parent).where(barcode_tbl.barcode.like(search_str))
-	)
-	search_conditions.append(item.item_code.isin(barcode_subquery))
-
 	# Condition for the description
 	if frappe.db.estimate_count("Item") < 50000 and "description" not in fields_to_process:
 		search_conditions.append(item.description.like(search_str))
 		searched_fields.append("description")
 
 	candidates = get_item_search_candidates(txt, searched_fields)
+
+	barcode_condition = get_barcode_condition(item, search_str, candidates)
+	if barcode_condition is not None:
+		search_conditions.append(barcode_condition)
 
 	txt_no_percent = txt.replace("%", "")
 
@@ -411,6 +413,20 @@ def item_query(
 		query = query.where(allowed_items_condition)
 
 	return query.run(as_dict=as_dict)
+
+
+def get_barcode_condition(item, search_str, candidates):
+	"""Literal parents let Postgres use the trigram indexes; search candidates already narrow the scan."""
+	barcode = DocType("Item Barcode")
+	matches = frappe.qb.from_(barcode).select(barcode.parent).where(barcode.barcode.like(search_str))
+	if candidates is not None:
+		return item.name.isin(matches)
+
+	parents = matches.limit(BARCODE_MATCH_LIMIT + 1).run(pluck=True)
+	if len(parents) > BARCODE_MATCH_LIMIT:
+		return item.name.isin(matches)
+
+	return item.name.isin(unique(parents)) if parents else None
 
 
 @frappe.whitelist()
@@ -1072,9 +1088,12 @@ def get_filtered_dimensions(
 		or_filters=or_filters,
 		as_list=1,
 		reference_doctype=reference_doctype,
+		limit_start=cint(start),
+		limit_page_length=cint(page_len),
+		order_by="name asc",
 	)
 
-	return [tuple(d) for d in set(output)]
+	return [tuple(d) for d in dict.fromkeys(output)]
 
 
 @frappe.whitelist()
@@ -1128,27 +1147,33 @@ def warehouse_query(doctype: str, txt: str, searchfield: str, start: int, page_l
 		warehouse_field = meta.get("title_field")
 
 	wh = frappe.qb.DocType("Warehouse")
-	bin_dt = frappe.qb.DocType("Bin")
-
-	# Bin filters go on the LEFT JOIN so warehouses without a matching Bin row are still returned
-	join_condition = bin_dt.warehouse == wh.name
-	for condition in get_filter_conditions_qb("Bin", filter_dict.get("Bin")):
-		join_condition &= condition
 
 	# Base the query on Warehouse so get_query applies its user-permission match conditions;
-	# Bin is left-joined (its filters on the JOIN) so warehouses without a Bin row still match.
+	# Bin is left-joined (its filters inside the JOIN) so warehouses without a Bin row still match.
 	query = frappe.qb.get_query("Warehouse", fields=[warehouse_field], ignore_permissions=False).where(
 		wh[searchfield].like(f"%{txt}%")
 	)
 
 	if frappe.has_permission("Bin", "read"):
+		# The Warehouse link field may ignore user permissions, so join only the stock the user can read
+		bin_dt = frappe.qb.DocType("Bin")
+		bin_query = frappe.qb.get_query("Bin", fields=["name"], ignore_permissions=False).select(
+			bin_dt.warehouse, bin_dt.actual_qty
+		)
+		for condition in get_filter_conditions_qb("Bin", filter_dict.get("Bin")):
+			bin_query = bin_query.where(condition)
+		stock = bin_query.as_("stock")
+
+		# No quantity, instead of 0, for warehouses without a bin the user can read
+		actual_qty = Case().when(
+			stock.warehouse.isnotnull(), Concat("Actual Qty", " : ", Round(stock.actual_qty, 2))
+		)
+
 		query = (
-			query.left_join(bin_dt)
-			.on(join_condition)
-			.select(
-				Concat("Actual Qty", " : ", IfNull(Round(bin_dt.actual_qty, 2), 0)).as_("actual_qty"),
-			)
-			.orderby(IfNull(bin_dt.actual_qty, 0), order=Order.desc)
+			query.left_join(stock)
+			.on(stock.warehouse == wh.name)
+			.select(actual_qty.as_("actual_qty"))
+			.orderby(IfNull(stock.actual_qty, 0), order=Order.desc)
 		)
 
 	for condition in get_filter_conditions_qb("Warehouse", filter_dict.get("Warehouse")):
@@ -1502,3 +1527,46 @@ def get_warehouse_address(doctype: str, txt: str, searchfield: str, start: int, 
 		.limit(page_len)
 	)
 	return query.run(as_list=1)
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def get_party_advance_accounts(
+	doctype: str, txt: str, searchfield: str, start: int, page_len: int, filters: dict
+):
+	"""Advance accounts a Customer or Supplier default accounts row can be saved with: in the party's
+	billing currency or the company currency, and in the currency of the row's account once one is set."""
+	party_type = filters.get("party_type")
+	if party_type not in ("Customer", "Supplier"):
+		frappe.throw(_("Party Type must be Customer or Supplier"))
+
+	company = filters.get("company")
+	currencies = {
+		filters.get("party_currency"),
+		frappe.get_cached_value("Company", company, "default_currency"),
+	}
+	if account := filters.get("account"):
+		# both accounts of the row must share a currency, which must itself be an allowed one
+		currencies &= {frappe.get_cached_value("Account", account, "account_currency")}
+
+	currencies = sorted(currency for currency in currencies if currency)
+	if not currencies:
+		return []
+
+	return frappe.get_list(
+		"Account",
+		filters={
+			"company": company,
+			"account_type": "Receivable" if party_type == "Customer" else "Payable",
+			"root_type": "Liability" if party_type == "Customer" else "Asset",
+			"is_group": 0,
+			"disabled": 0,
+			"account_currency": ["in", currencies],
+			"name": ["like", f"%{txt}%"],
+		},
+		fields=["name"],
+		order_by="name",
+		limit_start=start,
+		limit_page_length=page_len,
+		as_list=True,
+	)

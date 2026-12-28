@@ -1,6 +1,7 @@
 # Copyright (c) 2018, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
+from collections import defaultdict
 
 import frappe
 from frappe import _
@@ -8,6 +9,11 @@ from frappe.model.document import Document
 from frappe.permissions import filter_allowed_docs_for_doctype, get_user_permissions, get_valid_perms
 from frappe.utils import get_datetime, getdate, nowdate
 from pypika.terms import Criterion
+
+from erpnext.crm.doctype.contract_template.contract_template import (
+	get_render_context,
+	render_contract_terms,
+)
 
 ROLE_PARTY_TYPES = {"Sales Manager": "Customer", "Purchase Manager": "Supplier", "HR Manager": "Employee"}
 
@@ -67,6 +73,27 @@ class Contract(Document):
 			field = self.party_type.lower() + "_name"
 			if res := frappe.db.get_value(self.party_type, self.party_name, field):
 				self.party_full_name = res
+
+		if self.contract_template and not self.contract_terms:
+			self.set_template_details()
+
+	def set_template_details(self):
+		"""Apply the template as the form does. The form fills the terms, so filled terms mean it is applied."""
+		template = frappe.get_cached_doc("Contract Template", self.contract_template)
+		if not self.flags.ignore_permissions:
+			template.check_permission()
+
+		if not self.requires_fulfilment:
+			self.requires_fulfilment = template.requires_fulfilment
+
+		if self.requires_fulfilment and not self.fulfilment_terms:
+			for term in template.fulfilment_terms:
+				self.append("fulfilment_terms", {"requirement": term.requirement})
+
+		if template.contract_terms:
+			self.contract_terms = render_contract_terms(
+				template.contract_terms, get_render_context(self.as_dict())
+			)
 
 	def before_submit(self):
 		self.signed_by_company = frappe.session.user
@@ -269,13 +296,17 @@ def update_status_for_contracts():
 	contracts = frappe.get_all(
 		"Contract",
 		filters={"is_signed": True, "docstatus": 1},
-		fields=["name", "start_date", "end_date"],
+		fields=["name", "status", "start_date", "end_date"],
 	)
 
+	contracts_by_status = defaultdict(list)
 	for contract in contracts:
-		status = get_status(contract.get("start_date"), contract.get("end_date"))
+		status = get_status(contract.start_date, contract.end_date)
+		if status != contract.status:
+			contracts_by_status[status].append(contract.name)
 
-		frappe.db.set_value("Contract", contract.get("name"), "status", status)
+	for status, names in contracts_by_status.items():
+		frappe.db.set_value("Contract", {"name": ("in", names)}, "status", status)
 
 	set_lapsed_fulfilment_status()
 

@@ -106,6 +106,27 @@ class TestPackingSlip(ERPNextTestSuite):
 		dn.load_from_db()
 		self.assertRaises(frappe.exceptions.ValidationError, dn.submit)
 
+	def test_fully_packed_bundle_has_no_unpacked_items(self):
+		items = create_items()
+		bundle = make_product_bundle(items[0], items[1:2], 2)
+		dn = create_delivery_note(item_code=items[0], qty=2, do_not_submit=True)
+
+		ps = make_packing_slip(dn.name)
+		ps.items[0].qty = 1
+		ps.submit()
+		dn.load_from_db()
+		self.assertTrue(dn.has_unpacked_items())
+
+		# a deactivated version still packs the row through its packed items
+		bundle.is_active = 0
+		bundle.save()
+		ps = make_packing_slip(dn.name)
+		self.assertFalse([item for item in ps.items if item.dn_detail])
+
+		ps.submit()
+		dn.load_from_db()
+		self.assertFalse(dn.has_unpacked_items())
+
 
 def create_items():
 	items_properties = [

@@ -7,6 +7,7 @@ import frappe
 from frappe import _, bold
 from frappe.model.document import Document
 from frappe.model.naming import NamingSeries
+from frappe.query_builder import Criterion
 from frappe.query_builder.functions import Count, UnixTimestamp
 from frappe.utils import (
 	add_years,
@@ -551,6 +552,11 @@ class Item(Document):
 	def validate_item_type(self):
 		if self.has_serial_no == 1 and self.is_stock_item == 0 and not self.is_fixed_asset:
 			frappe.throw(_("'Has Serial No' cannot be 'Yes' for non-stock item"))
+
+		if not cint(self.is_stock_item):
+			for field in ("has_batch_no", "create_new_batch"):
+				if self.has_value_changed(field) or self.has_value_changed("is_stock_item"):
+					self.set(field, 0)
 
 		if self.has_serial_no == 0 and self.serial_no_series:
 			self.serial_no_series = None
@@ -1124,8 +1130,11 @@ class Item(Document):
 		if not self.is_new():
 			check_stock_uom_with_bin(self.name, self.stock_uom)
 		if self.has_variants and not allow_different_uom:
-			for d in frappe.db.get_all("Item", filters={"variant_of": self.name}):
-				check_stock_uom_with_bin(d.name, self.stock_uom)
+			for d in frappe.db.get_all(
+				"Item", filters={"variant_of": self.name}, fields=["name", "stock_uom"]
+			):
+				if d.stock_uom != self.stock_uom:
+					check_stock_uom_with_bin(d.name, self.stock_uom)
 		if self.variant_of:
 			if not allow_different_uom:
 				template_uom = frappe.db.get_value("Item", self.variant_of, "stock_uom")
@@ -1248,6 +1257,7 @@ class Item(Document):
 		restricted_fields = (
 			"has_serial_no",
 			"is_stock_item",
+			"is_customer_provided_item",
 			"valuation_method",
 			"has_batch_no",
 		)
@@ -1285,6 +1295,50 @@ class Item(Document):
 				)
 
 			frappe.throw(msg, title=_("Linked with submitted documents"))
+
+		if "is_stock_item" in changed_fields and not self.is_stock_item:
+			self.validate_no_open_quantity_in_bin()
+
+	def validate_no_open_quantity_in_bin(self):
+		bin_table = frappe.qb.DocType("Bin")
+		quantity_fields = (
+			"reserved_qty",
+			"ordered_qty",
+			"indented_qty",
+			"planned_qty",
+			"reserved_qty_for_production",
+			"reserved_qty_for_sub_contract",
+			"reserved_qty_for_production_plan",
+			"reserved_stock",
+		)
+		open_bin = (
+			frappe.qb.from_(bin_table)
+			.select(bin_table.warehouse, *(bin_table[field] for field in quantity_fields))
+			.where(bin_table.item_code == self.name)
+			.where(Criterion.any([bin_table[field] != 0 for field in quantity_fields]))
+			.limit(1)
+			.run(as_dict=True)
+		)
+		if not open_bin:
+			return
+
+		bin_meta = frappe.get_meta("Bin")
+		open_quantities = ", ".join(
+			f"{_(bin_meta.get_label(field))}: {frappe.format(open_bin[0][field], {'fieldtype': 'Float'})}"
+			for field in quantity_fields
+			if open_bin[0][field]
+		)
+		frappe.throw(
+			_(
+				"Cannot disable {0} for Item {1} because warehouse {2} has open quantities ({3}). Complete, close or cancel the transactions that hold them first."
+			).format(
+				bold(self.meta.get_label("is_stock_item")),
+				bold(self.name),
+				bold(open_bin[0].warehouse),
+				open_quantities,
+			),
+			title=_("Open Quantities"),
+		)
 
 	def validate_serial_no_wise_valuation(self):
 		if self.is_new() or not self._doc_before_save:
@@ -1349,19 +1403,28 @@ class Item(Document):
 			)
 
 	def _get_linked_submitted_documents(self, changed_fields: list[str]) -> dict[str, str] | None:
+		if linked_doc := frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"item_code": self.name, "is_cancelled": 0},
+			["voucher_no as docname", "voucher_type as doctype"],
+			as_dict=True,
+		):
+			return linked_doc
+
 		linked_doctypes = [
 			"Delivery Note Item",
-			"Sales Invoice Item",
 			"POS Invoice Item",
 			"Purchase Receipt Item",
-			"Purchase Invoice Item",
 			"Stock Entry Detail",
 			"Stock Reconciliation Item",
 		]
 
+		if "is_stock_item" in changed_fields:
+			linked_doctypes.append("Purchase Invoice Item")
+
 		# For "Is Stock Item", following doctypes is important
 		# because reserved_qty, ordered_qty and requested_qty updated from these doctypes
-		if "is_stock_item" in changed_fields:
+		if "is_stock_item" in changed_fields and self.is_stock_item:
 			linked_doctypes += [
 				"Sales Order Item",
 				"Purchase Order Item",
@@ -1384,23 +1447,6 @@ class Item(Document):
 
 				if linked_doc := frappe.db.get_value(doctype, filters, fieldname, as_dict=True):
 					return linked_doc.update({"doctype": doctype})
-
-			elif (
-				doctype
-				in (
-					"Purchase Invoice Item",
-					"Sales Invoice Item",
-				)
-				and "is_stock_item" not in changed_fields
-			):
-				# If Invoice has Stock impact, only then consider it.
-				if linked_doc := frappe.db.get_value(
-					"Stock Ledger Entry",
-					{"item_code": self.name, "is_cancelled": 0},
-					["voucher_no as docname", "voucher_type as doctype"],
-					as_dict=True,
-				):
-					return linked_doc
 
 			elif linked_doc := frappe.db.get_value(
 				doctype,
@@ -1900,6 +1946,32 @@ def validate_item_default_company_links(item_defaults: list[ItemDefault]) -> Non
 					)
 
 		validate_default_inventory_account(item_default)
+		validate_expense_pair_account_currency(item_default)
+
+
+def validate_expense_pair_account_currency(item_default: ItemDefault) -> None:
+	"""The expense pairs post the stock value in company currency, as the Company defaults do."""
+	company_currency = frappe.get_cached_value("Company", item_default.company, "default_currency")
+	for field in (
+		"purchase_expense_account",
+		"purchase_expense_contra_account",
+		"expenses_added_to_stock_account",
+		"expenses_added_to_stock_contra_account",
+	):
+		account = item_default.get(field)
+		if not account:
+			continue
+
+		if frappe.get_cached_value("Account", account, "account_currency") != company_currency:
+			frappe.throw(
+				_("Row #{0}: {1} {2} must be in the company currency {3}.").format(
+					item_default.idx,
+					_(item_default.meta.get_label(field)),
+					frappe.bold(account),
+					frappe.bold(company_currency),
+				),
+				title=_("Invalid Item Defaults"),
+			)
 
 
 def validate_default_inventory_account(item_default) -> None:
@@ -2131,10 +2203,5 @@ def get_default_warehouse_for_opening_stock(item, company: str, warehouse: str |
 
 
 def on_doctype_update():
-	if frappe.db.db_type == "postgres":
-		# The Item link-search (erpnext.controllers.queries.item_query) filters
-		# `item_code/item_name LIKE '%txt%'` -- a leading-wildcard LIKE no btree can serve. pg_trgm
-		# GIN indexes accelerate it. Item is read-heavy/write-light master data, so GIN maintenance
-		# cost is negligible. Postgres-only (`using` is a no-op on MariaDB, which has its own FULLTEXT).
-		frappe.db.add_index("Item", ["item_code"], using="gin_trgm")
-		frappe.db.add_index("Item", ["item_name"], using="gin_trgm")
+	for field in ("name", "item_code", "item_name", "item_group", "description", "customer_code"):
+		frappe.db.add_index("Item", [field], using="gin_trgm")

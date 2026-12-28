@@ -36,6 +36,10 @@ from erpnext.exceptions import (
 from erpnext.setup.doctype.brand.brand import get_brand_defaults
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock import get_warehouse_account, get_warehouse_account_map
+from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
+	get_mandatory_dimension_fields,
+	get_mandatory_inventory_dimensions,
+)
 from erpnext.stock.doctype.item.item import get_item_defaults
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import is_billed_by_qty
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
@@ -64,7 +68,6 @@ PARENT_WAREHOUSE_FIELDS = (
 
 class StockController(AccountsController):
 	def validate(self):
-		from erpnext.stock.doctype.putaway_rule.putaway_rule import validate_putaway_capacity
 		from erpnext.stock.services.serial_batch_bundle_service import SerialBatchBundleService
 		from erpnext.stock.services.serial_batch_validation_service import SerialBatchValidationService
 
@@ -87,7 +90,60 @@ class StockController(AccountsController):
 		self.reset_conversion_factor()
 		self.set_rate_of_stock_uom()
 		StockInternalTransferService(self).validate_internal_transfer()
-		validate_putaway_capacity(self)
+		self.validate_inventory_dimension_mandatory()
+
+	def validate_inventory_dimension_mandatory(self):
+		# Done here instead of field-level `reqd`, to skip service rows and never block a cancel.
+		# An invoice without Update Stock moves no stock, so dimensions do not apply to it.
+		if self.docstatus >= 2 or (
+			self.doctype in ("Sales Invoice", "Purchase Invoice", "POS Invoice") and not self.update_stock
+		):
+			return
+
+		# a draft saved with ignore_mandatory (e.g. mapped from a Pick List) gets its dimensions before submit
+		if self.docstatus == 0 and self.flags.ignore_mandatory:
+			return
+
+		for table_field in STOCK_ITEM_TABLES:
+			# supplied rows are rebuilt on every save, so the user fills their dimensions before submit
+			if table_field == "supplied_items" and self.docstatus == 0:
+				continue
+
+			if rows := self.get(table_field):
+				self.validate_mandatory_dimensions_in_table(rows)
+
+	def validate_mandatory_dimensions_in_table(self, rows):
+		child_doctype = rows[0].doctype
+		dimensions = get_mandatory_inventory_dimensions(child_doctype)
+		if not dimensions:
+			return
+
+		child_meta = frappe.get_meta(child_doctype)
+		for dimension in dimensions:
+			mandatory_fields = get_mandatory_dimension_fields(child_doctype, dimension)
+			for row in rows:
+				if not self.is_service_item_row(row):
+					self.validate_mandatory_dimension_row(row, dimension, mandatory_fields, child_meta)
+
+	def is_service_item_row(self, row) -> bool:
+		item_code = row.get("item_code")
+		return bool(item_code) and not frappe.get_cached_value("Item", item_code, "is_stock_item")
+
+	def validate_mandatory_dimension_row(self, row, dimension, mandatory_fields, child_meta):
+		for fieldname, condition in mandatory_fields:
+			if not child_meta.has_field(fieldname) or row.get(fieldname):
+				continue
+
+			if condition and not frappe.safe_eval(condition, {"doc": row, "parent": self}):
+				continue
+
+			frappe.throw(
+				_("Row #{0}: {1} is mandatory for the Inventory Dimension {2}.").format(
+					row.idx,
+					bold(_(child_meta.get_label(fieldname))),
+					bold(dimension.name),
+				)
+			)
 
 	def on_update(self):
 		super().on_update()
@@ -109,7 +165,6 @@ class StockController(AccountsController):
 
 	def check_zero_rate(self):
 		if self.doctype in [
-			"POS Invoice",
 			"Purchase Invoice",
 			"Sales Invoice",
 			"Delivery Note",
@@ -262,6 +317,23 @@ class StockController(AccountsController):
 
 		return SerialBatchBundleService(self).make_bundle_for_sales_purchase_return(table_name)
 
+	def validate_future_batch_quantity(self):
+		"""Block a batch taken out from going negative later. Call once the voucher's ledger is posted."""
+		bundles = frappe.get_all(
+			"Serial and Batch Bundle",
+			filters={
+				"voucher_type": self.doctype,
+				"voucher_no": self.name,
+				"type_of_transaction": "Outward",
+				"has_batch_no": 1,
+				"docstatus": 1,
+				"is_cancelled": 0,
+			},
+			pluck="name",
+		)
+		for bundle in bundles:
+			frappe.get_doc("Serial and Batch Bundle", bundle).validate_future_batch_quantity()
+
 	def set_use_serial_batch_fields(self):
 		from erpnext.stock.services.serial_batch_bundle_service import SerialBatchBundleService
 
@@ -307,6 +379,7 @@ class StockController(AccountsController):
 		exclude_serial_nos=None,
 		total_qty=0,
 		exclude_batch_qty=None,
+		from_last_entry=False,
 	):
 		from erpnext.stock.services.serial_batch_bundle_service import SerialBatchBundleService
 
@@ -320,6 +393,7 @@ class StockController(AccountsController):
 			exclude_serial_nos,
 			total_qty,
 			exclude_batch_qty,
+			from_last_entry,
 		)
 
 	def get_return_stock_qty(self, row, qty, warehouse) -> float:
@@ -466,27 +540,27 @@ class StockController(AccountsController):
 			self.make_gl_entries()
 
 	def validate_warehouse(self):
-		from erpnext.stock.utils import validate_disabled_warehouse, validate_warehouse_company
-
-		warehouses = list(set(d.warehouse for d in self.get("items") if getattr(d, "warehouse", None)))
-
-		target_warehouses = list(
-			set([d.target_warehouse for d in self.get("items") if getattr(d, "target_warehouse", None)])
+		from erpnext.stock.utils import (
+			is_group_warehouse,
+			validate_disabled_warehouse,
+			validate_warehouse_company,
 		)
 
-		warehouses.extend(target_warehouses)
-
-		from_warehouse = list(
-			set([d.from_warehouse for d in self.get("items") if getattr(d, "from_warehouse", None)])
-		)
-
-		warehouses.extend(from_warehouse)
+		rows = self.get("items") + (self.get("packed_items") or [])
+		warehouses = {
+			row.get(fieldname)
+			for row in rows
+			for fieldname in ("warehouse", "target_warehouse", "from_warehouse")
+			if row.get(fieldname)
+		}
 
 		for w in warehouses:
 			validate_disabled_warehouse(w)
 			validate_warehouse_company(w, self.company)
+			is_group_warehouse(w)
 
-	def update_billing_percentage(self, update_modified=True):
+	def update_billing_percentage(self, update_modified=True, settled_return_qty=None, *, reuse_doc=False):
+		"""Set reuse_doc only when self was freshly loaded for this update."""
 		args = {
 			"target_dt": self.doctype + " Item",
 			"target_parent_dt": self.doctype,
@@ -498,18 +572,18 @@ class StockController(AccountsController):
 
 		if self.doctype == "Delivery Note":
 			# Bill by amount, falling back to qty when the invoiced amount is short (e.g. rate drop).
-			args["billing_percentage"] = self.get_delivery_note_billing_percentage()
+			args["billing_percentage"] = self.get_delivery_note_billing_percentage(settled_return_qty)
 		elif self.doctype == "Purchase Order" and is_billed_by_qty():
 			from erpnext.buying.doctype.purchase_order.services.status import StatusService
 
 			args["billing_percentage"] = StatusService(self).get_percent_billed_by_qty()
 
-		self._update_percent_field(args, update_modified)
+		self._update_percent_field(args, update_modified, target=self if reuse_doc else None)
 
-	def get_delivery_note_billing_percentage(self):
+	def get_delivery_note_billing_percentage(self, settled_return_qty=None):
 		from erpnext.stock.doctype.delivery_note.services.billing_status import get_returned_qty_in_row_uom
 
-		invoiced_qty_map = self.get_invoiced_qty_map()
+		invoiced_qty_map = self.get_invoiced_qty_map(settled_return_qty)
 
 		# Read fresh values; billed_amt is set on the rows just before this runs.
 		items = frappe.get_all(
@@ -565,13 +639,15 @@ class StockController(AccountsController):
 
 		return round(total_billed / total_ref * 100, 6) if total_ref else 0
 
-	def get_invoiced_qty_map(self):
+	def get_invoiced_qty_map(self, settled_return_qty=None):
+		"""Pass `settled_return_qty` from `get_settled_return_qty` to reuse it between returns."""
 		from erpnext.stock.doctype.delivery_note.services.billing_status import (
 			get_invoiced_qty_of_rows,
 			get_settled_return_qty,
 		)
 
-		so_details = {item.so_detail for item in self.items if item.so_detail}
+		# Billing against the Sales Order goes to delivery rows, never to return rows.
+		so_details = set() if self.is_return else {item.so_detail for item in self.items if item.so_detail}
 		qty_map = get_invoiced_qty_of_rows(self.name, so_details)
 
 		# A row delivered against a Sales Invoice is invoiced in full.
@@ -581,8 +657,12 @@ class StockController(AccountsController):
 
 		# A return deducted on the original's invoice counts as credited.
 		if self.is_return and self.return_against:
-			for row, qty in get_settled_return_qty(self.return_against).items():
-				qty_map[row] = qty_map.get(row, 0) - qty
+			if settled_return_qty is None:
+				settled_return_qty = get_settled_return_qty(self.return_against)
+			# The map can hold the return rows of sibling deliveries: look up only our own rows.
+			for item in self.items:
+				if item.name in settled_return_qty:
+					qty_map[item.name] = qty_map.get(item.name, 0) - settled_return_qty[item.name]
 
 		return qty_map
 
@@ -1489,23 +1569,18 @@ def make_bundle_for_material_transfer(**kwargs):
 	if kwargs.exclude_batch_qty:
 		remove_batch_qty(bundle_doc, kwargs.exclude_batch_qty)
 
+	if kwargs.qty and not bundle_doc.has_serial_no:
+		keep_entries_up_to_qty(bundle_doc, kwargs.qty, kwargs.from_last_entry)
+
 	for idx, row in enumerate(bundle_doc.entries, start=1):
 		row.idx = idx
-
-	qty = 0
-	if (
-		len(bundle_doc.entries) == 1
-		and abs(flt(kwargs.qty)) < abs(flt(bundle_doc.total_qty))
-		and not bundle_doc.has_serial_no
-	):
-		qty = kwargs.qty
 
 	if kwargs.total_qty and not bundle_doc.has_serial_no:
 		set_entries_total_qty(bundle_doc.entries, kwargs.total_qty)
 
 	for row in bundle_doc.entries:
 		row.is_outward = 0
-		row.qty = abs(qty or row.qty)
+		row.qty = abs(flt(row.qty))
 		row.stock_value_difference = abs(row.stock_value_difference)
 		if kwargs.type_of_transaction == "Outward":
 			row.qty *= -1
@@ -1549,6 +1624,24 @@ def remove_batch_qty(bundle_doc, batch_qty):
 			keep.append(row)
 
 	bundle_doc.entries = keep
+
+
+def keep_entries_up_to_qty(bundle_doc, qty, from_last_entry=False):
+	"""Keep the first, or last, entries that add up to the qty, so the package moves only that part."""
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	qty_left = abs(flt(qty))
+	entries = reversed(bundle_doc.entries) if from_last_entry else bundle_doc.entries
+
+	keep = []
+	for row in entries:
+		if qty_left <= 0:
+			break
+
+		row.qty = min(abs(flt(row.qty)), qty_left)
+		qty_left = flt(qty_left - row.qty, precision)
+		keep.append(row)
+
+	bundle_doc.entries = keep[::-1] if from_last_entry else keep
 
 
 def get_ledger_entry_times(voucher_detail_no, docstatus):

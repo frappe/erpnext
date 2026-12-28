@@ -25,6 +25,14 @@ from frappe.utils import (
 
 import erpnext
 from erpnext import get_company_currency
+from erpnext.accounts.default_accounts import (
+	ADVANCE_PAID,
+	ADVANCE_RECEIVED,
+	PAYABLE,
+	RECEIVABLE,
+	get_default_account,
+)
+from erpnext.accounts.services.taxes import get_default_tax_template
 from erpnext.accounts.utils import get_fiscal_year
 from erpnext.exceptions import InvalidAccountCurrency, PartyDisabled, PartyFrozen
 from erpnext.stock.doctype.price_list.price_list import is_price_list_enabled
@@ -92,10 +100,11 @@ def get_party_details(
 	shipping_address: str | None = None,
 	dispatch_address: str | None = None,
 	pos_profile: str | None = None,
+	fallback_tax_template: bool = False,
 ):
 	if not party:
 		return frappe._dict()
-	return _get_party_details(
+	party_details = _get_party_details(
 		party,
 		account,
 		party_type,
@@ -113,6 +122,22 @@ def get_party_details(
 		dispatch_address,
 		pos_profile,
 	)
+	# on a party change, the form would otherwise keep the previous party's template
+	if cint(fallback_tax_template) and "taxes_and_charges" not in party_details:
+		party_details["taxes_and_charges"] = get_fallback_tax_template(doctype, company, pos_profile)
+
+	return party_details
+
+
+def get_fallback_tax_template(
+	doctype: str | None, company: str | None, pos_profile: str | None
+) -> str | None:
+	if pos_profile and (template := frappe.db.get_value("POS Profile", pos_profile, "taxes_and_charges")):
+		return template
+
+	if doctype in TRANSACTION_TYPES and company:
+		master_doctype = frappe.get_meta(doctype).get_field("taxes_and_charges").options
+		return get_default_tax_template(master_doctype, company)
 
 
 def _get_party_details(
@@ -132,6 +157,7 @@ def _get_party_details(
 	shipping_address=None,
 	dispatch_address=None,
 	pos_profile=None,
+	contact_person=None,
 ):
 	party_details = frappe._dict(
 		set_account_and_due_date(party, account, party_type, company, posting_date, bill_date, doctype)
@@ -144,7 +170,12 @@ def _get_party_details(
 		frappe.has_permission(party_type, ptype, party, throw=True)
 		validate_party_company(party_type, party.name, company)
 
-	currency = party.get("default_currency") or currency or get_company_currency(company)
+	currency = (
+		party.get("default_currency")
+		or currency
+		or (pos_profile and frappe.get_cached_value("POS Profile", pos_profile, "currency"))
+		or get_company_currency(company)
+	)
 
 	party_address, shipping_address = set_address_details(
 		party_details,
@@ -158,7 +189,7 @@ def _get_party_details(
 		dispatch_address,
 		ignore_permissions=ignore_permissions,
 	)
-	set_contact_details(party_details, party, party_type, doctype)
+	set_contact_details(party_details, party, party_type, doctype, contact_person)
 	set_other_values(party_details, party, party_type)
 	set_price_list(party_details, party, party_type, price_list, pos_profile, doctype)
 
@@ -364,8 +395,8 @@ def complete_contact_details(party_details):
 	party_details.update(contact_details)
 
 
-def set_contact_details(party_details, party, party_type, doctype=None):
-	party_details.contact_person = get_default_contact(party_type, party.name)
+def set_contact_details(party_details, party, party_type, doctype=None, contact_person=None):
+	party_details.contact_person = contact_person or get_default_contact(party_type, party.name)
 	complete_contact_details(party_details)
 
 	# the shipping contact is picked by the user, so it has no default to fall back on;
@@ -518,11 +549,8 @@ def find_party_account(party_type: str, party: str | None, company: str | None) 
 		frappe.throw(_("Please select a Company"))
 
 	if not party and party_type in ["Customer", "Supplier"]:
-		default_account_name = (
-			"default_receivable_account" if party_type == "Customer" else "default_payable_account"
-		)
-
-		account = frappe.get_cached_value("Company", company, default_account_name)
+		purpose = RECEIVABLE if party_type == "Customer" else PAYABLE
+		account = get_default_account(company, purpose)
 	else:
 		account = get_party_account_from_settings(party_type, party, company)
 
@@ -532,10 +560,8 @@ def find_party_account(party_type: str, party: str | None, company: str | None) 
 			account = get_party_account_from_settings(party_group_doctype, group, company)
 
 		if not account and party_type in ["Customer", "Supplier"]:
-			default_account_name = (
-				"default_receivable_account" if party_type == "Customer" else "default_payable_account"
-			)
-			account = frappe.get_cached_value("Company", company, default_account_name)
+			purpose = RECEIVABLE if party_type == "Customer" else PAYABLE
+			account = get_default_account(company, purpose)
 
 		existing_gle_currency = get_party_gle_currency(party_type, party, company)
 		if existing_gle_currency:
@@ -547,8 +573,8 @@ def find_party_account(party_type: str, party: str | None, company: str | None) 
 		# get default account on the basis of party type
 		if not account:
 			account_type = frappe.get_cached_value("Party Type", party_type, "account_type")
-			default_account_name = "default_" + account_type.lower() + "_account"
-			account = frappe.get_cached_value("Company", company, default_account_name)
+			purpose = RECEIVABLE if account_type == "Receivable" else PAYABLE
+			account = get_default_account(company, purpose)
 
 	return account
 
@@ -571,10 +597,8 @@ def get_party_advance_account(party_type, party, company):
 		account = get_party_account_from_settings(party_group_doctype, group, company, "advance_account")
 
 	if not account:
-		account_name = (
-			"default_advance_received_account" if party_type == "Customer" else "default_advance_paid_account"
-		)
-		account = frappe.get_cached_value("Company", company, account_name)
+		purpose = ADVANCE_RECEIVED if party_type == "Customer" else ADVANCE_PAID
+		account = get_default_account(company, purpose)
 
 	return account
 
@@ -884,6 +908,10 @@ def set_taxes(
 
 	if customer_group:
 		args["customer_group"] = customer_group
+
+	if party_type == "Supplier" and party and not supplier_group:
+		# Purchase Receipt and Supplier Quotation have no Supplier Group field to send
+		supplier_group = frappe.get_cached_value("Supplier", party, "supplier_group")
 
 	if supplier_group:
 		args["supplier_group"] = supplier_group

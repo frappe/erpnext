@@ -2,8 +2,10 @@ name: Patch
 
 on:
   pull_request:
+    types: [opened, reopened, synchronize]
     paths-ignore:
       - '**/locale/main.pot'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -18,6 +20,7 @@ jobs:
   test:
     if: >-
       (github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'run CI')
       || (github.event.pull_request.user.login == 'mergify[bot]' && startsWith(github.head_ref, 'mergify/merge-queue/'))
       || (startsWith(github.base_ref, 'version-') && !endsWith(github.base_ref, '-hotfix')))
     runs-on: erpnext-arc-patch
@@ -46,7 +49,7 @@ jobs:
 
     steps:
       - name: Clone
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check for valid Python & Merge Conflicts
         run: |
@@ -68,7 +71,7 @@ jobs:
       # it from the GitHub release every run.
       - name: Cache erpnext v14 backup
         id: cache-v14
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/erpnext-v14.sql.gz
           key: erpnext-v14-sql-gz

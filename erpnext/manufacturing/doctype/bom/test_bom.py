@@ -1476,6 +1476,29 @@ class TestBOM(ERPNextTestSuite):
 		self.assertEqual(flt(rows_for(rm_item, 2)[0].qty), 5.0)
 
 	@timeout
+	def test_semi_finished_good_made_in_the_bom_adds_no_raw_material_cost(self):
+		items = make_semi_finished_goods_items()
+		bom = make_semi_finished_goods_bom(
+			items, [(items.rm, 3, 1), (items.sfg, 1, 2), (items.packing, 3, 2)]
+		)
+
+		self.assertAlmostEqual(bom.raw_material_cost, 392.34)
+
+		bom.track_semi_finished_goods = 0
+		bom.save()
+		self.assertAlmostEqual(bom.raw_material_cost, 1379.99)
+
+	@timeout
+	def test_reworked_stock_keeps_its_raw_material_cost(self):
+		items = make_semi_finished_goods_items()
+		bom = make_semi_finished_goods_bom(
+			items, [(items.rm, 3, 1), (items.sfg, 1, 1), (items.sfg, 1, 2), (items.fg, 1, 2)]
+		)
+
+		# stock of the item an operation makes itself, and of the finished good, still costs
+		self.assertAlmostEqual(bom.raw_material_cost, 370.35 + 987.65 + 55.55)
+
+	@timeout
 	def test_operation_bom_materials_expand_on_single_pass_submit(self):
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
 		from erpnext.manufacturing.doctype.workstation.test_workstation import make_workstation
@@ -1687,6 +1710,50 @@ class TestBOM(ERPNextTestSuite):
 		self.assertEqual(
 			[(row.operation, row.time_in_mins) for row in bom.operations], [("_Test Operation 1", 45)]
 		)
+
+	def test_routing_change_replaces_operations(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.routing.test_routing import create_routing
+
+		first, second = (
+			create_routing(
+				routing_name="_Test BOM Routing Change",
+				operations=[
+					{
+						"operation": "_Test Operation 1",
+						"workstation": "_Test Workstation 1",
+						"time_in_mins": mins,
+					}
+				],
+			)
+			for mins in (45, 90)
+		)
+		bom = make_bom(
+			item="_Test FG Item",
+			raw_materials=["_Test Item"],
+			routing=first.name,
+			with_operations=1,
+			do_not_submit=True,
+		)
+		bom.operations[0].hour_rate = 100 / 3
+		bom.save()
+
+		# more decimals than stored and a number sent as a string are not edits
+		bom.routing = second.name
+		bom.operations[0].time_in_mins = "45"
+		bom.track_semi_finished_goods = 1
+		bom.save()
+
+		self.assertEqual(
+			[(row.time_in_mins, row.finished_good, row.is_final_finished_good) for row in bom.operations],
+			[(90, "_Test FG Item", 1)],
+		)
+
+		bom.routing = first.name
+		bom.operations[0].time_in_mins = 30
+		bom.save()
+
+		self.assertEqual([row.time_in_mins for row in bom.operations], [30])
 
 	def test_bom_tree_returns_item_image_as_stored(self):
 		from erpnext.manufacturing.doctype.bom.mapper import get_children
@@ -2318,6 +2385,55 @@ class TestBOM(ERPNextTestSuite):
 		bom.plc_conversion_rate = 83
 		detail = bom.get_bom_material_detail({"item_code": rm_item, "qty": 1, "fetch_rate": True})
 		self.assertEqual(detail["rate"], 10)
+
+	def test_conversion_factor_follows_changed_uom(self):
+		rm = make_item(
+			properties={
+				"is_stock_item": 1,
+				"valuation_rate": 10,
+				"stock_uom": "Nos",
+				"uoms": [{"uom": "Nos", "conversion_factor": 1}, {"uom": "Box", "conversion_factor": 12}],
+			}
+		).name
+		bom = frappe.get_doc(
+			{
+				"doctype": "BOM",
+				"item": make_item(properties={"is_stock_item": 1}).name,
+				"company": "_Test Company",
+				"rm_cost_as_per": "Valuation Rate",
+				"items": [{"item_code": rm, "qty": 1, "uom": "Nos"}],
+			}
+		).insert()
+
+		bom.items[0].uom = "Box"
+		bom.save()
+
+		self.assertEqual((bom.items[0].conversion_factor, bom.items[0].stock_qty), (12, 12))
+
+		bom.items[0].uom = "Nos"
+		bom.items[0].conversion_factor = 2
+		bom.save()
+
+		self.assertEqual(bom.items[0].conversion_factor, 2)
+
+	def test_conversion_factor_uses_global_uom_conversion(self):
+		bom = frappe.get_doc(
+			{
+				"doctype": "BOM",
+				"item": make_item(properties={"is_stock_item": 1}).name,
+				"company": "_Test Company",
+				"rm_cost_as_per": "Valuation Rate",
+				"items": [
+					{
+						"item_code": make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name,
+						"qty": 500,
+						"uom": "Gram",
+					}
+				],
+			}
+		).insert()
+
+		self.assertEqual((bom.items[0].conversion_factor, bom.items[0].stock_qty), (0.001, 0.5))
 
 	def test_operation_hour_rate_follows_workstation_and_conversion_rate(self):
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
@@ -2958,3 +3074,44 @@ def make_box_item(item_code):
 			"uoms": [{"uom": "Nos", "conversion_factor": 1}, {"uom": "Box", "conversion_factor": 12}],
 		},
 	).name
+
+
+def make_semi_finished_goods_items():
+	return frappe._dict(
+		fg=make_item(properties={"is_stock_item": 1, "valuation_rate": 55.55}).name,
+		sfg=make_item(properties={"is_stock_item": 1, "valuation_rate": 987.65}).name,
+		rm=make_item(properties={"is_stock_item": 1, "valuation_rate": 123.45}).name,
+		packing=make_item(properties={"is_stock_item": 1, "valuation_rate": 7.33}).name,
+	)
+
+
+def make_semi_finished_goods_bom(items, rows):
+	"""A BOM whose first operation makes items.sfg and whose final operation makes items.fg.
+	Each row is (item_code, qty, operation number)."""
+	from erpnext.manufacturing.doctype.operation.test_operation import make_operation
+	from erpnext.manufacturing.doctype.workstation.test_workstation import make_workstation
+
+	make_workstation({"workstation": "_Test SFG Workstation"})
+	for operation in ("_Test SFG Operation", "_Test SFG Final Operation"):
+		make_operation({"operation": operation, "workstation": "_Test SFG Workstation"})
+
+	bom = frappe.new_doc("BOM")
+	bom.update({"company": "_Test Company", "item": items.fg, "quantity": 1, "with_operations": 1})
+	bom.update({"track_semi_finished_goods": 1, "rm_cost_as_per": "Valuation Rate"})
+	for operation, finished_good in (("_Test SFG Operation", items.sfg), ("_Test SFG Final Operation", None)):
+		bom.append(
+			"operations",
+			{
+				"operation": operation,
+				"workstation": "_Test SFG Workstation",
+				"time_in_mins": 30,
+				"finished_good": finished_good,
+				"is_final_finished_good": 0 if finished_good else 1,
+			},
+		)
+	for item_code, qty, operation in rows:
+		bom.append(
+			"items", {"item_code": item_code, "qty": qty, "operation_row_id": operation, "do_not_explode": 1}
+		)
+
+	return bom.insert()

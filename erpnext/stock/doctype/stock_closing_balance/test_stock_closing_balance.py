@@ -1,16 +1,14 @@
 # Copyright (c) 2024, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
 
+import json
 from unittest.mock import patch
 
 import frappe
 from frappe.utils import add_days, today
 
 from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import (
-	StockClosing,
-	prepare_closing_stock_balance,
-)
+from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import prepare_closing_stock_balance
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.report.stock_balance.stock_balance import execute as stock_balance
 from erpnext.tests.utils import ERPNextTestSuite
@@ -56,54 +54,50 @@ class TestStockClosingBalance(ERPNextTestSuite):
 		report_row = stock_balance(filters)[1][0]
 		self.assertAlmostEqual(report_row["val_rate"], 2080 / 18, 2)
 
-	def get_closing_fifo_queue(self, rows):
-		module = "erpnext.stock.doctype.stock_closing_entry.stock_closing_entry"
-		item_details = frappe._dict(
-			item_group="All Item Groups", item_name="FIFO", stock_uom="Nos", has_serial_no=0
-		)
-		with (
-			patch(f"{module}.get_inventory_dimensions", return_value=[]),
-			patch.object(StockClosing, "get_last_stock_closing_entry", return_value=None),
-			patch.object(StockClosing, "get_sle_entries", return_value=rows),
-			patch("frappe.get_cached_value", return_value=item_details),
-		):
-			entries = StockClosing(COMPANY, "2026-01-01", "2026-03-31").get_stock_closing_entries()
+	def make_fifo_item_with_stock(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO"}).name
+		for qty, rate, days in ((10, 100, -60), (10, 110, -50), (10, 120, -40)):
+			make_stock_entry(
+				item_code=item, target=WAREHOUSE, qty=qty, rate=rate, posting_date=add_days(today(), days)
+			)
+		make_stock_entry(item_code=item, source=WAREHOUSE, qty=12, posting_date=add_days(today(), -35))
 
-		return entries[("FIFO", WAREHOUSE)].fifo_queue
+		return item
+
+	def get_closing_state(self, closing, item):
+		return json.loads(self.get_closing_row(closing, item).fifo_queue)
 
 	def test_fifo_queue_consumes_lots_in_order(self):
-		rows = [
-			frappe._dict(item_code="FIFO", warehouse=WAREHOUSE, actual_qty=qty, posting_date=date)
-			for qty, date in ((10, "2026-01-01"), (10, "2026-01-11"), (10, "2026-01-21"), (-12, "2026-02-10"))
-		]
+		item = self.make_fifo_item_with_stock()
 
-		self.assertEqual(self.get_closing_fifo_queue(rows), [[8, "2026-01-11"], [10, "2026-01-21"]])
+		state = self.get_closing_state(self.make_closing(add_days(today(), -30)), item)
 
-	def get_carried_forward_fifo_queue(self, previous_fifo_queue):
-		previous_closing = frappe._dict(
-			item_code="FIFO",
-			warehouse=WAREHOUSE,
-			actual_qty=20,
-			posting_date="2026-01-15",
-			from_closing_balance=True,
-			fifo_queue=previous_fifo_queue,
+		self.assertEqual(
+			state["fifo_queue"], [[8, add_days(today(), -50), 880], [10, add_days(today(), -40), 1200]]
 		)
-		rows = [
-			previous_closing,
-			frappe._dict(item_code="FIFO", warehouse=WAREHOUSE, actual_qty=10, posting_date="2026-01-21"),
-			frappe._dict(item_code="FIFO", warehouse=WAREHOUSE, actual_qty=-12, posting_date="2026-02-10"),
-		]
-
-		return self.get_closing_fifo_queue(rows)
+		self.assertEqual(state["total_qty"], 18)
+		self.assertEqual(state["qty_after_transaction"], 18)
 
 	def test_fifo_queue_is_carried_forward_from_previous_closing(self):
-		fifo_queue = self.get_carried_forward_fifo_queue('[[10, "2026-01-01"], [10, "2026-01-11"]]')
-		self.assertEqual(fifo_queue, [[8, "2026-01-11"], [10, "2026-01-21"]])
+		item = self.make_fifo_item_with_stock()
+		self.make_closing(add_days(today(), -30))
+		make_stock_entry(item_code=item, source=WAREHOUSE, qty=9, posting_date=add_days(today(), -20))
 
-	def test_previous_fifo_queue_not_matching_closing_qty_is_reset(self):
-		for previous_fifo_queue in (None, '[[10, "2026-01-11"]]'):
-			fifo_queue = self.get_carried_forward_fifo_queue(previous_fifo_queue)
-			self.assertEqual(fifo_queue, [[8, "2026-01-15"], [10, "2026-01-21"]])
+		state = self.get_closing_state(self.make_closing(add_days(today(), -10)), item)
+
+		self.assertEqual(state["fifo_queue"], [[9, add_days(today(), -40), 1080]])
+
+	def test_previous_closing_without_fifo_queue_is_rebuilt_from_ledger(self):
+		item = self.make_fifo_item_with_stock()
+		previous = self.make_closing(add_days(today(), -30))
+		frappe.db.set_value(
+			"Stock Closing Balance", {"stock_closing_entry": previous, "item_code": item}, "fifo_queue", None
+		)
+		make_stock_entry(item_code=item, source=WAREHOUSE, qty=9, posting_date=add_days(today(), -20))
+
+		state = self.get_closing_state(self.make_closing(add_days(today(), -10)), item)
+
+		self.assertEqual(state["fifo_queue"], [[9, add_days(today(), -40), 1080]])
 
 	def test_patch_resets_fifo_queue_built_by_old_loop(self):
 		from erpnext.patches.v16_0.reset_fifo_queue_in_stock_closing_balance import execute

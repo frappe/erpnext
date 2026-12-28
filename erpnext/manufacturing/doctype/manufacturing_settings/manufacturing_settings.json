@@ -22,6 +22,7 @@
   "overproduction_percentage_for_sales_order",
   "column_break_16",
   "overproduction_percentage_for_work_order",
+  "complete_work_order_based_on",
   "section_break_xhtl",
   "transfer_extra_materials_percentage",
   "column_break_kemp",
@@ -96,6 +97,14 @@
    "fieldname": "overproduction_percentage_for_work_order",
    "fieldtype": "Percent",
    "label": "Overproduction Percentage For Work Order"
+  },
+  {
+   "default": "Manufactured Qty + Process Loss Qty",
+   "documentation_url": "https://docs.frappe.io/erpnext/manufacturing-settings#3-complete-work-order-based-on",
+   "fieldname": "complete_work_order_based_on",
+   "fieldtype": "Select",
+   "label": "Complete Work Order Based On",
+   "options": "Manufactured Qty + Process Loss Qty\nManufactured Qty"
   },
   {
    "default": "BOM",
@@ -271,7 +280,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-24 12:42:28.763870",
+ "modified": "2026-12-07 07:08:47.286348",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "Manufacturing Settings",

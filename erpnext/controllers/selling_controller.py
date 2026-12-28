@@ -8,8 +8,10 @@ import frappe
 from frappe import _, bold, throw
 from frappe.query_builder import Order
 from frappe.query_builder.functions import Min, Sum
-from frappe.utils import cint, escape_html, flt, get_link_to_form, nowtime
+from frappe.utils import cint, escape_html, flt, get_link_to_form, getdate, nowtime, to_timedelta
 
+import erpnext
+from erpnext.accounts.default_accounts import INCOME, get_default_account
 from erpnext.accounts.party import render_address
 from erpnext.accounts.services.taxes import _get_taxes_and_charges
 from erpnext.controllers.sales_and_purchase_return import get_rate_for_return, is_batch_expired
@@ -19,6 +21,7 @@ from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import vali
 from erpnext.stock.doctype.item.item import set_item_default, validate_item_uoms
 from erpnext.stock.doctype.packed_item.packed_item import get_bundle_version_for_row
 from erpnext.stock.get_item_details import _get_bin_details, get_conversion_factor
+from erpnext.stock.stock_ledger import throw_valuation_rate_missing
 from erpnext.stock.utils import _get_incoming_rate, get_combine_datetime, get_valuation_method
 
 
@@ -194,12 +197,14 @@ class SellingController(StockController):
 				party_address=self.customer_address,
 				shipping_address=self.shipping_address_name,
 				company_address=self.get("company_address"),
+				contact_person=self.get("contact_person"),
 			)
 			if not self.meta.get_field("sales_team"):
 				party_details.pop("sales_team")
 			if self.get("sales_partner"):
 				party_details.pop("commission_rate", None)
 			self.update_if_missing(party_details)
+			self.set_contact_details()
 
 		elif lead:
 			from erpnext.crm.doctype.lead.lead import get_lead_details
@@ -314,7 +319,7 @@ class SellingController(StockController):
 		sales_person_status = frappe.db.get_all(
 			"Sales Person",
 			filters={"name": ["in", sales_persons]},
-			fields=["name", "enabled", "is_group", "commission_rate"],
+			fields=["name", "enabled", "commission_rate"],
 		)
 
 		inherited = set()
@@ -324,8 +329,6 @@ class SellingController(StockController):
 			inherited = self.get_inherited_sales_persons()
 
 		for row in sales_person_status:
-			if row.is_group:
-				frappe.throw(_("Sales Person {0} is a group.").format(frappe.bold(row.name)))
 			if not row.enabled and row.name not in inherited:
 				frappe.throw(_("Sales Person <b>{0}</b> is disabled.").format(row.name))
 
@@ -380,7 +383,7 @@ class SellingController(StockController):
 			if name:
 				sources.setdefault(doctype, set()).add(name)
 
-		if self.get("is_return"):
+		if self.get("is_return") or self.get("is_debit_note"):
 			add(self.doctype, self.get("return_against"))
 		add(self.doctype, self.get("amended_from"))
 
@@ -685,6 +688,17 @@ class SellingController(StockController):
 
 				sales_order.update_reserved_qty(so_item_rows)
 
+	def is_same_stand_alone_return(self, old_doc):
+		"""The saved draft was a stand-alone return at the same posting date and time."""
+		if not old_doc.get("is_return") or old_doc.get("return_against"):
+			return False
+
+		if getdate(old_doc.posting_date) != getdate(self.posting_date):
+			return False
+
+		# without Edit Posting Date and Time, the time moves to now on each save
+		return not self.get("set_posting_time") or get_posting_time(old_doc) == get_posting_time(self)
+
 	def set_incoming_rate(self):
 		def reset_incoming_rate():
 			old_item = next(
@@ -695,20 +709,32 @@ class SellingController(StockController):
 				),
 				None,
 			)
-			if old_item:
-				old_qty = flt(old_item.get("stock_qty") or old_item.get("actual_qty") or old_item.get("qty"))
-				if (
-					old_item.item_code != d.item_code
-					or old_item.warehouse != d.warehouse
-					or old_qty != qty
-					or old_item.serial_no != d.serial_no
-					or get_serial_nos(old_item.serial_and_batch_bundle)
-					!= get_serial_nos(d.serial_and_batch_bundle)
-					or old_item.batch_no != d.batch_no
-					or get_batch_nos(old_item.serial_and_batch_bundle)
-					!= get_batch_nos(d.serial_and_batch_bundle)
-				):
-					d.incoming_rate = 0
+			if not old_item:
+				return
+
+			# a stand-alone return keeps a rate the user entered
+			precision = d.precision("incoming_rate")
+			if is_standalone and flt(d.incoming_rate, precision) != flt(old_item.incoming_rate, precision):
+				d.incoming_rate = flt(d.incoming_rate, precision)
+				return
+
+			old_qty = flt(old_item.get("stock_qty") or old_item.get("actual_qty") or old_item.get("qty"))
+			# a stand-alone return comes in at the valuation rate, whatever its qty;
+			# a bundle edited in place shows its new batches or serial nos only in the qty
+			ignore_qty_change = (
+				is_standalone and self.is_same_stand_alone_return(old_doc) and not d.serial_and_batch_bundle
+			)
+			if (
+				old_item.item_code != d.item_code
+				or old_item.warehouse != d.warehouse
+				or (old_qty != qty and not ignore_qty_change)
+				or old_item.serial_no != d.serial_no
+				or get_serial_nos(old_item.serial_and_batch_bundle)
+				!= get_serial_nos(d.serial_and_batch_bundle)
+				or old_item.batch_no != d.batch_no
+				or get_batch_nos(old_item.serial_and_batch_bundle) != get_batch_nos(d.serial_and_batch_bundle)
+			):
+				d.incoming_rate = 0
 
 		is_standalone = self.get("is_return") and not self.get("return_against")
 
@@ -754,6 +780,10 @@ class SellingController(StockController):
 				# set incoming rate as zero for stand-lone credit note with expired batch
 				d.incoming_rate = 0
 
+			elif is_standalone and d.get("allow_zero_valuation_rate") and not d.incoming_rate:
+				# stand-alone credit note received at zero value on purpose
+				d.incoming_rate = 0
+
 			elif not self.get("return_against") or (
 				get_valuation_method(d.item_code, self.company) == "Moving Average"
 				and self.get("is_return")
@@ -771,7 +801,7 @@ class SellingController(StockController):
 
 				if (
 					not d.incoming_rate
-					or (self.is_new() and not is_standalone)
+					or ((self.is_new() or self.docstatus == 1) and not is_standalone)
 					or self.is_internal_transfer()
 					or (
 						get_valuation_method(d.item_code, self.company) == "Moving Average"
@@ -797,6 +827,8 @@ class SellingController(StockController):
 						},
 						raise_error_if_no_rate=is_standalone,
 						fallbacks=not is_standalone,
+						# an external stand-alone return has no sale to take its cost from
+						use_valuation_rate=is_standalone and not self.is_internal_transfer(),
 					)
 
 				if (
@@ -810,13 +842,14 @@ class SellingController(StockController):
 					)
 
 				if (
-					self.get("is_return")
+					is_standalone
 					and not d.incoming_rate
-					and not self.get("return_against")
 					and not self.is_internal_transfer()
 					and not d.get("allow_zero_valuation_rate")
+					and erpnext.is_perpetual_inventory_enabled(self.company)
 				):
-					d.incoming_rate = d.rate
+					# a batch or serial no with no stock history in the warehouse has no cost to return at
+					throw_valuation_rate_missing(d.item_code, self.doctype, self.name, fallbacks=False)
 
 				# For internal transfers use incoming rate as the valuation rate
 				if self.is_internal_transfer():
@@ -848,6 +881,16 @@ class SellingController(StockController):
 				d.incoming_rate = get_rate_for_return(
 					self.doctype, self.name, d.item_code, self.return_against, item_row=d
 				)
+
+	def get_stock_movements(self) -> list[tuple]:
+		"""(item, warehouse, stock qty) of each move the rows make, negative when stock goes out."""
+		movements = []
+		for row in self.get_item_list():
+			movements.append((row.item_code, row.warehouse, -flt(row.qty)))
+			if row.target_warehouse:
+				movements.append((row.item_code, row.target_warehouse, flt(row.qty)))
+
+		return movements
 
 	def update_stock_ledger(self, allow_negative_stock=False):
 		self.update_reserved_qty()
@@ -1036,7 +1079,7 @@ class SellingController(StockController):
 		check_list, chk_dupl_itm = [], []
 		if cint(frappe.get_single_value("Selling Settings", "allow_multiple_items")):
 			return
-		if self.doctype == "Sales Invoice" and self.is_consolidated:
+		if self.doctype == "Sales Invoice" and (self.is_consolidated or self.is_debit_note):
 			return
 		if self.doctype == "POS Invoice":
 			return
@@ -1110,7 +1153,7 @@ class SellingController(StockController):
 		if not self.get("is_internal_customer") and any(d.get("target_warehouse") for d in items):
 			msg = _("Target Warehouse is set for some items but the customer is not an internal customer.")
 			msg += " " + _("This {0} will be treated as material transfer.").format(_(self.doctype))
-			frappe.msgprint(msg, title="Internal Transfer", alert=True)
+			frappe.msgprint(msg, alert=True)
 
 	def validate_items(self):
 		# validate items to see if they have is_sales_item enabled
@@ -1161,29 +1204,15 @@ class SellingController(StockController):
 			packed_item.so_detail = so_packed_item.name
 			items.append(packed_item)
 
+		so_details = {item.so_detail for item in items if item.get(so_field) and item.so_detail}
 		if self._action == "submit":
+			open_reservations = get_open_reservations(so_details)
 			for item in items:
 				# Skip if `Sales Order` or `Sales Order Item` reference is not set.
 				if not item.get(so_field) or not item.so_detail:
 					continue
 
-				table = frappe.qb.DocType("Stock Reservation Entry")
-				query = (
-					frappe.qb.from_(table)
-					.select(table.name)
-					.where(
-						(table.docstatus == 1)
-						& (table.voucher_type == "Sales Order")
-						& (table.voucher_no == item.get(so_field))
-						& (table.voucher_detail_no == item.so_detail)
-						& (table.warehouse == item.warehouse)
-						& (table.delivered_qty < table.reserved_qty)
-					)
-					# serial and batch reservations first, so a qty one only takes what they did not match
-					.orderby(table.reservation_based_on, order=Order.desc)
-					.orderby(table.creation)
-				)
-				sre_list = query.run(pluck="name")
+				sre_list = open_reservations.get((item.get(so_field), item.so_detail, item.warehouse))
 
 				# Skip if no Stock Reservation Entries.
 				if not sre_list:
@@ -1197,6 +1226,9 @@ class SellingController(StockController):
 						break
 
 					sre_doc = frappe.get_doc("Stock Reservation Entry", sre)
+					# an earlier row of the same order row may have delivered it in full
+					if sre_doc.delivered_qty >= sre_doc.reserved_qty:
+						continue
 
 					qty_can_be_deliver = 0
 					if sre_doc.reservation_based_on == "Serial and Batch":
@@ -1213,13 +1245,14 @@ class SellingController(StockController):
 								available_batch_qty = delivered_batch_qty.get(entry.batch_no, 0)
 								if available_batch_qty > 0:
 									pending_qty = entry.qty - entry.delivered_qty
-									delivered_qty = get_qty_up_to_rounding(
-										min(pending_qty, available_batch_qty), pending_qty
-									)
+									qty_from_batch = min(pending_qty, available_batch_qty)
+									delivered_qty = get_qty_up_to_rounding(qty_from_batch, pending_qty)
 									entry.delivered_qty += delivered_qty
 									entry.db_update()
 									qty_can_be_deliver += delivered_qty
-									delivered_batch_qty[entry.batch_no] = available_batch_qty - delivered_qty
+									delivered_batch_qty[entry.batch_no] = available_batch_qty - qty_from_batch
+									# the rounding that closes the entry uses none of the row's qty
+									qty_to_deliver += delivered_qty - qty_from_batch
 					else:
 						# `Delivered Qty` should be less than or equal to `Reserved Qty`.
 						qty_can_be_deliver = min(
@@ -1246,9 +1279,12 @@ class SellingController(StockController):
 					order_rows[(item.get(so_field), item.so_detail, item.warehouse)].append(item)
 
 			other_deliveries = self.get_other_deliveries_of_order_rows(items)
+			delivered_reservations = get_delivered_reservations(so_details)
 			for (sales_order, so_detail, warehouse), rows in order_rows.items():
 				give_back_stock_reservations(
-					sales_order, so_detail, warehouse, rows, other_deliveries[(so_detail, warehouse)]
+					delivered_reservations[(sales_order, so_detail, warehouse)],
+					rows,
+					other_deliveries[(so_detail, warehouse)],
 				)
 
 	def get_other_deliveries_of_order_rows(self, items) -> defaultdict:
@@ -1383,6 +1419,11 @@ def remove_delivered_entries(package, pick_list_item):
 			package.remove(row)
 
 
+def get_posting_time(doc):
+	"""Posting time as a timedelta, None when blank; midnight is a falsy timedelta(0)."""
+	return None if doc.posting_time in (None, "") else to_timedelta(doc.posting_time)
+
+
 def set_default_income_account_for_item(obj):
 	"""Set income account as default for items in the transaction.
 
@@ -1392,7 +1433,7 @@ def set_default_income_account_for_item(obj):
 	Args:
 	    obj: Transaction document containing items table with income_account field
 	"""
-	company_default = frappe.get_cached_value("Company", obj.company, "default_income_account")
+	company_default = get_default_account(obj.company, INCOME)
 	for d in sorted(obj.get("items", default=[]), key=lambda row: row.item_code or ""):
 		income_account = getattr(d, "income_account", None)
 		if d.item_code and income_account and income_account != company_default:
@@ -1450,24 +1491,58 @@ def get_serial_and_batch_bundle(
 	return doc.name
 
 
-def give_back_stock_reservations(sales_order, so_detail, warehouse, rows, other_deliveries) -> None:
-	"""Give the cancelled rows' qty back to the reservations of their order row in a warehouse."""
-	sre_docs = [
-		frappe.get_doc("Stock Reservation Entry", name)
-		for name in frappe.db.get_all(
-			"Stock Reservation Entry",
-			{
-				"docstatus": 1,
-				"voucher_type": "Sales Order",
-				"voucher_no": sales_order,
-				"voucher_detail_no": so_detail,
-				"warehouse": warehouse,
-				"status": ["in", ["Partially Delivered", "Delivered", "Partially Used", "Closed"]],
-			},
-			pluck="name",
-			order_by="creation",
+def get_open_reservations(so_details) -> defaultdict:
+	"""Reservations of the order rows not yet delivered in full, by order, order row and warehouse."""
+	if not so_details:
+		return defaultdict(list)
+
+	table = frappe.qb.DocType("Stock Reservation Entry")
+	query = (
+		frappe.qb.from_(table)
+		.select(table.name, table.voucher_no, table.voucher_detail_no, table.warehouse)
+		.where(
+			(table.docstatus == 1)
+			& (table.voucher_type == "Sales Order")
+			& (table.voucher_detail_no.isin(so_details))
+			& (table.delivered_qty < table.reserved_qty)
 		)
-	]
+		# serial and batch reservations first, so a qty one only takes what they did not match
+		.orderby(table.reservation_based_on, order=Order.desc)
+		.orderby(table.creation)
+	)
+	return group_by_order_row(query.run(as_dict=True))
+
+
+def get_delivered_reservations(so_details) -> defaultdict:
+	"""Reservations of the order rows with a delivered qty, by order, order row and warehouse."""
+	if not so_details:
+		return defaultdict(list)
+
+	reservations = frappe.db.get_all(
+		"Stock Reservation Entry",
+		{
+			"docstatus": 1,
+			"voucher_type": "Sales Order",
+			"voucher_detail_no": ["in", so_details],
+			"status": ["in", ["Partially Delivered", "Delivered", "Partially Used", "Closed"]],
+		},
+		["name", "voucher_no", "voucher_detail_no", "warehouse"],
+		order_by="creation",
+	)
+	return group_by_order_row(reservations)
+
+
+def group_by_order_row(reservations) -> defaultdict:
+	grouped = defaultdict(list)
+	for sre in reservations:
+		grouped[(sre.voucher_no, sre.voucher_detail_no, sre.warehouse)].append(sre.name)
+
+	return grouped
+
+
+def give_back_stock_reservations(sre_names, rows, other_deliveries) -> None:
+	"""Give the cancelled rows' qty back to the reservations of their order row in a warehouse."""
+	sre_docs = [frappe.get_doc("Stock Reservation Entry", name) for name in sre_names]
 	if not sre_docs:
 		return
 
@@ -1513,11 +1588,11 @@ def give_back_row_qty(row, sre_docs, qty_docs, other_deliveries) -> None:
 def give_back_serial_batch(
 	sre_doc, serial_nos, batch_qty, qty, held_serial_nos=None, held_batch_qty=None
 ) -> float:
-	"""Give back up to `qty` of the serial / batch qty a cancelled row delivered on `sre_doc`.
+	"""Give back up to `qty` of the serial / batch qty a cancelled row delivered on `sre_doc`; return the row qty used.
 
 	The part of an entry that other deliveries still hold (`held_*`) is kept.
 	"""
-	from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_qty_to_undeliver
+	from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_qty_up_to_rounding
 
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
 	given_qty = 0
@@ -1525,22 +1600,25 @@ def give_back_serial_batch(
 		qty_left = flt(qty - given_qty, precision)
 		free_qty = entry.delivered_qty - get_held_qty(entry, held_serial_nos or [], held_batch_qty or {})
 		if entry.serial_no:
-			undelivered_qty = 1 if entry.serial_no in serial_nos and free_qty and qty_left >= 1 else 0
+			qty_to_give = undelivered_qty = (
+				1 if entry.serial_no in serial_nos and free_qty and qty_left >= 1 else 0
+			)
 			if undelivered_qty:
 				serial_nos.remove(entry.serial_no)
 		else:
 			# an entry with nothing to give back keeps its delivered qty as stored
 			qty_to_give = min(free_qty, batch_qty.get(entry.batch_no, 0), qty_left)
-			undelivered_qty = get_qty_to_undeliver(entry.delivered_qty, qty_to_give) if qty_to_give > 0 else 0
+			undelivered_qty = get_qty_up_to_rounding(qty_to_give, free_qty) if qty_to_give > 0 else 0
 			if undelivered_qty > 0:
-				batch_qty[entry.batch_no] -= undelivered_qty
+				batch_qty[entry.batch_no] -= qty_to_give
 
 		if undelivered_qty > 0:
 			entry.delivered_qty -= undelivered_qty
 			entry.db_update()
-			given_qty += undelivered_qty
+			sre_doc.delivered_qty -= undelivered_qty
+			# less than the qty given back when a delivery short of the entry by rounding closed it
+			given_qty += qty_to_give
 
-	sre_doc.delivered_qty -= given_qty
 	return given_qty
 
 
@@ -1561,9 +1639,13 @@ def get_held_qty(entry, held_serial_nos: list, held_batch_qty: dict) -> float:
 			return entry.delivered_qty
 		return 0
 
+	from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_qty_up_to_rounding
+
 	held_qty = min(entry.delivered_qty, held_batch_qty.get(entry.batch_no, 0))
 	if held_qty > 0:
 		held_batch_qty[entry.batch_no] -= held_qty
+		# a delivery short of the entry by rounding holds all of it
+		held_qty = get_qty_up_to_rounding(held_qty, entry.delivered_qty)
 	return held_qty
 
 

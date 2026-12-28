@@ -17,12 +17,12 @@ def get_address_templates():
 	Returns a list of dicts.
 	"""
 
+	countries = {frappe.scrub(name): name for name in frappe.get_all("Country", pluck="name")}
+
 	def country(file_name):
 		"""Convert 'united_states.html' to 'United States'."""
-		suffix_pos = file_name.find(".html")
-		country_snake_case = file_name[:suffix_pos]
-		country_title_case = " ".join(country_snake_case.split("_")).title()
-		return country_title_case
+		file_stem = file_name.removesuffix(".html")
+		return countries.get(file_stem, file_stem)
 
 	def get_file_content(file_name):
 		"""Convert 'united_states.html' to '/path/to/united_states.html'."""
@@ -47,9 +47,9 @@ def update_address_template(country, html, is_default=0):
 		return
 
 	if frappe.db.exists("Address Template", country):
-		frappe.db.set_value("Address Template", country, "template", html)
-		frappe.db.set_value("Address Template", country, "is_default", is_default)
+		template = frappe.get_doc("Address Template", country)
 	else:
-		frappe.get_doc(
-			doctype="Address Template", country=country, is_default=is_default, template=html
-		).insert()
+		template = frappe.new_doc("Address Template")
+
+	template.update({"country": country, "template": html, "is_default": is_default})
+	template.save()

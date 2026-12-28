@@ -627,6 +627,8 @@ def get_invoice_po_pr_map(invoice_list):
 		fields=["parent", "purchase_order", "purchase_receipt", "po_detail", "project"],
 	)
 
+	receipts_by_po_item = get_receipts_by_po_item(pi_items)
+
 	invoice_po_pr_map = {}
 	for d in pi_items:
 		if d.purchase_order:
@@ -638,12 +640,7 @@ def get_invoice_po_pr_map(invoice_list):
 		if d.purchase_receipt:
 			pr_list = [d.purchase_receipt]
 		elif d.po_detail:
-			pr_list = frappe.get_all(
-				"Purchase Receipt Item",
-				filters={"docstatus": 1, "purchase_order_item": d.po_detail},
-				pluck="parent",
-				distinct=True,
-			)
+			pr_list = receipts_by_po_item.get(d.po_detail)
 
 		if pr_list:
 			invoice_po_pr_map.setdefault(d.parent, frappe._dict()).setdefault("purchase_receipt", pr_list)
@@ -652,6 +649,23 @@ def get_invoice_po_pr_map(invoice_list):
 			invoice_po_pr_map.setdefault(d.parent, frappe._dict()).setdefault("project", []).append(d.project)
 
 	return invoice_po_pr_map
+
+
+def get_receipts_by_po_item(pi_items):
+	po_items = [d.po_detail for d in pi_items if d.po_detail and not d.purchase_receipt]
+	if not po_items:
+		return {}
+
+	receipts_by_po_item = {}
+	for d in frappe.get_all(
+		"Purchase Receipt Item",
+		filters={"docstatus": 1, "purchase_order_item": ["in", po_items]},
+		fields=["purchase_order_item", "parent"],
+		distinct=True,
+	):
+		receipts_by_po_item.setdefault(d.purchase_order_item, []).append(d.parent)
+
+	return receipts_by_po_item
 
 
 def get_account_details(invoice_list):

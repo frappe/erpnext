@@ -234,10 +234,14 @@ class BundleValuation:
 				"type_of_transaction": "Outward",
 				"is_cancelled": 0,
 			},
-			pluck="name",
+			fields=["name", "docstatus"],
 		)
 		if not outward_bundles:
 			return {}
+
+		# the row may have left an unused draft behind, so drafts count only until one is submitted
+		submitted_bundles = [d.name for d in outward_bundles if d.docstatus == 1]
+		outward_bundles = submitted_bundles or [d.name for d in outward_bundles]
 
 		added_cost_per_unit = self.get_transfer_added_cost_per_unit()
 		if added_cost_per_unit is None:
@@ -255,9 +259,14 @@ class BundleValuation:
 	def get_transfer_added_cost_per_unit(self) -> float | None:
 		"""Cost a transfer row adds to each stock unit it moves, None when the row is no transfer."""
 		if self.doc.voucher_type == "Stock Entry":
-			additional_cost, transfer_qty = frappe.db.get_value(
-				"Stock Entry Detail", self.doc.voucher_detail_no, ["additional_cost", "transfer_qty"]
+			source_warehouse, additional_cost, transfer_qty = frappe.db.get_value(
+				"Stock Entry Detail",
+				self.doc.voucher_detail_no,
+				["s_warehouse", "additional_cost", "transfer_qty"],
 			)
+			if not source_warehouse:
+				return None
+
 			return flt(additional_cost) / flt(transfer_qty)
 
 		if self.doc.voucher_type in ("Delivery Note", "Sales Invoice"):

@@ -117,9 +117,14 @@ class StatusService:
 		tot_qty, delivered_qty = 0.0, 0.0
 
 		deliverable_items = [item for item in doc.items if not item.skip_delivery]
-		for item in deliverable_items:
-			if item.delivered_by_supplier:
-				item.db_set("delivered_qty", self.get_drop_ship_delivered_qty(item), update_modified=False)
+		drop_ship_items = [item for item in deliverable_items if item.delivered_by_supplier]
+		received_stock_qty = self.get_drop_ship_received_stock_qty(drop_ship_items)
+		for item in drop_ship_items:
+			drop_ship_delivered_qty = flt(
+				flt(received_stock_qty.get(item.name)) / flt(item.conversion_factor or 1),
+				item.precision("delivered_qty"),
+			)
+			item.db_set("delivered_qty", drop_ship_delivered_qty, update_modified=False)
 
 		# Refresh closed rows too, but exclude them from progress while open rows remain.
 		for item in [item for item in deliverable_items if not item.closed] or deliverable_items:
@@ -129,16 +134,18 @@ class StatusService:
 		if tot_qty != 0:
 			doc.db_set("per_delivered", flt(delivered_qty / tot_qty) * 100, update_modified=False)
 
-	def get_drop_ship_delivered_qty(self, item) -> float:
-		"""Qty received against the drop-ship Purchase Orders of `item`, in the Sales Order UOM."""
+	def get_drop_ship_received_stock_qty(self, items) -> dict:
+		"""Stock qty received against the drop-ship Purchase Orders of `items`, keyed by Sales Order Item."""
+		if not items:
+			return {}
+
 		po_item = frappe.qb.DocType("Purchase Order Item")
-		received_stock_qty = (
+		return dict(
 			frappe.qb.from_(po_item)
-			.select(Sum(po_item.received_qty * po_item.conversion_factor))
-			.where((po_item.sales_order_item == item.name) & (po_item.docstatus == 1))
-		).run()[0][0]
-		return flt(
-			flt(received_stock_qty) / flt(item.conversion_factor or 1), item.precision("delivered_qty")
+			.select(po_item.sales_order_item, Sum(po_item.received_qty * po_item.conversion_factor))
+			.where((po_item.sales_order_item.isin([item.name for item in items])) & (po_item.docstatus == 1))
+			.groupby(po_item.sales_order_item)
+			.run()
 		)
 
 	def update_picking_status(self) -> None:

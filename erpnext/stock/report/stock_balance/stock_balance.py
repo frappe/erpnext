@@ -1008,12 +1008,13 @@ def filter_items_with_no_transactions(
 				"project",
 				"stock_uom",
 				"company",
+				"val_rate",
 			]:
 				continue
 
 			val = flt(val, float_precision)
 			qty_dict[key] = val
-			if key != "val_rate" and val:
+			if val:
 				no_transactions = False
 
 		if no_transactions:

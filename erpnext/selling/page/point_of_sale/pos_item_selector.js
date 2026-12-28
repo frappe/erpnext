@@ -244,7 +244,7 @@ erpnext.PointOfSale.ItemSelector = class {
 								) || 0
 							}</div>
 							<div class="item-uom">${uom}</div>
-							<div class="item-qty-available">${qty_to_display || "Non stock item"}</div>
+							<div class="item-qty-available">${item.is_stock_item ? qty_to_display : __("Non stock item")}</div>
 							`
 					}
 				</div>

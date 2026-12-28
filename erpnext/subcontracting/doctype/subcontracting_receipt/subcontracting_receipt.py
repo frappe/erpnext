@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 from collections import defaultdict
+from itertools import combinations
 
 import frappe
 from frappe import _
@@ -10,6 +11,7 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import cint, flt, get_link_to_form, getdate, nowdate
 
 import erpnext
+from erpnext.accounts.default_accounts import COST_OF_GOODS_SOLD, get_default_account
 from erpnext.controllers.sales_and_purchase_return import (
 	get_already_returned_items,
 	get_rate_for_return,
@@ -170,16 +172,19 @@ class SubcontractingReceipt(SubcontractingController):
 		self.validate_items_qty()
 		self.set_items_bom()
 		self.set_items_received_qty()
+		self.set_items_accounting_defaults()
+
+	def set_items_accounting_defaults(self):
 		self.set_items_cost_center()
 
 		if self.company:
-			default_expense_account = self.get_company_default(
-				"default_expense_account", ignore_validation=True
-			)
+			default_expense_account = get_default_account(self.company, COST_OF_GOODS_SOLD)
 			self.set_service_expense_account(default_expense_account)
 			self.set_expense_account_for_subcontracted_items(default_expense_account)
 
 	def validate(self):
+		from erpnext.stock.doctype.putaway_rule.putaway_rule import validate_putaway_capacity
+
 		self.reset_supplied_items()
 		self.validate_posting_time()
 
@@ -205,8 +210,11 @@ class SubcontractingReceipt(SubcontractingController):
 		# after set_missing_values, so the secondary rates are computed from the same
 		# calculated per-qty costs the Get Secondary Items button uses, and before
 		# validate_return, so a return validates the rows it saves
-		if self.is_new() and self.get("_action") == "save" and not frappe.in_test:
+		if self.is_new() and self.get("_action") in ("save", "submit") and not frappe.in_test:
 			self.get_secondary_items(recalculate_rate=True)
+			# the secondary rows come after the row defaults and item checks above
+			self.set_items_accounting_defaults()
+			self.validate_items()
 
 		self.validate_with_previous_doc()
 		validate_return(self)
@@ -225,6 +233,21 @@ class SubcontractingReceipt(SubcontractingController):
 		self.set_supplied_items_expense_account()
 		self.set_supplied_items_cost_center()
 		self.set_supplied_items_inventory_dimensions()
+		# SubcontractingController.validate() does not call super() here; runs last so the
+		# supplied-item dimensions set above are in place
+		self.validate_inventory_dimension_mandatory()
+		validate_putaway_capacity(self)
+
+	def get_stock_movements(self) -> list[tuple]:
+		"""(item, warehouse, stock qty) of each move the rows make, negative when stock goes out."""
+		movements = [
+			(row.rm_item_code, self.supplier_warehouse, -flt(row.consumed_qty)) for row in self.supplied_items
+		]
+		for row in self.items:
+			for warehouse, qty in ((row.warehouse, row.qty), (row.rejected_warehouse, row.rejected_qty)):
+				movements.append((row.item_code, warehouse, flt(qty) * flt(row.conversion_factor)))
+
+		return movements
 
 	def validate_purchase_orders_share_terms(self):
 		if not can_combine_purchase_orders(purchase_orders := get_purchase_orders(self)):
@@ -339,6 +362,9 @@ class SubcontractingReceipt(SubcontractingController):
 		self.create_raw_materials_supplied_or_received()
 
 	def validate_closed_subcontracting_order(self):
+		if self.is_return:
+			return
+
 		self.check_for_on_hold_or_closed_status("Subcontracting Order", "subcontracting_order")
 
 	def update_production_plan_received_qty(self):
@@ -476,13 +502,7 @@ class SubcontractingReceipt(SubcontractingController):
 		for item in self.supplied_items:
 			if not item.expense_account:
 				item.expense_account = get_default_expense_account(
-					frappe._dict(
-						{
-							"expense_account": self.get_company_default(
-								"default_expense_account", ignore_validation=True
-							)
-						}
-					),
+					frappe._dict({"expense_account": get_default_account(self.company, COST_OF_GOODS_SOLD)}),
 					get_item_defaults(item.rm_item_code, self.company),
 					get_item_group_defaults(item.rm_item_code, self.company),
 					get_brand_defaults(item.rm_item_code, self.company),
@@ -522,11 +542,15 @@ class SubcontractingReceipt(SubcontractingController):
 		original_rows = self.get_returned_receipt_rows()
 		# rejected goods yield no secondary items
 		rejected_return_rows = self.get_rejected_return_rows()
+		boms = {}
 		for item in list(self.items):
 			if item.bom and item.name not in rejected_return_rows:
+				if item.bom not in boms:
+					boms[item.bom] = frappe.get_doc("BOM", item.bom)
+
 				# finished goods returned so far, as a negative qty
 				returned_qty = original_rows.get(item.subcontracting_receipt_item, {}).get("returned_qty")
-				self.add_secondary_items_of_fg_row(item, -flt(returned_qty))
+				self.add_secondary_items_of_fg_row(item, boms[item.bom], -flt(returned_qty))
 
 		self.link_returned_secondary_items(original_rows)
 		self.set_remaining_secondary_qty(original_rows)
@@ -561,7 +585,7 @@ class SubcontractingReceipt(SubcontractingController):
 		}
 
 	def link_returned_secondary_items(self, original_rows):
-		"""Link each rebuilt secondary row of a return to its row on the returned receipt."""
+		"""Link each rebuilt secondary row of a return to its receipt row; drop the rows the receipt lacks."""
 		if not original_rows:
 			return
 
@@ -576,29 +600,45 @@ class SubcontractingReceipt(SubcontractingController):
 		for fg_row in self.items:
 			if fg_row.bom and fg_row.subcontracting_receipt_item in legacy_rows:
 				secondary_rows.update(
-					self.pair_legacy_secondary_rows(fg_row, legacy_rows[fg_row.subcontracting_receipt_item])
+					self.pair_legacy_secondary_rows(
+						fg_row,
+						original_rows[fg_row.subcontracting_receipt_item].qty,
+						legacy_rows[fg_row.subcontracting_receipt_item],
+					)
 				)
 
 		returned_fg_rows = {row.name: row.subcontracting_receipt_item for row in self.items if row.bom}
-		for row in self.items:
+		for row in list(self.items):
 			if row.bom_secondary_item:
 				row.subcontracting_receipt_item = secondary_rows.get(
 					(returned_fg_rows.get(row.reference_name), row.bom_secondary_item)
 				)
+				if not row.subcontracting_receipt_item:
+					self.remove(row)
 
 	@staticmethod
-	def pair_legacy_secondary_rows(fg_row, receipt_rows):
-		"""Pair receipt rows made before v16 with the BOM rows of their item by qty rank, as migration may reorder the BOM."""
-		bom_rows = frappe.get_cached_doc("BOM", fg_row.bom).secondary_items
+	def pair_legacy_secondary_rows(fg_row, fg_qty, receipt_rows):
+		"""Pair receipt rows made before v16 with the BOM rows of their item by qty rank, as migration may
+		reorder the BOM. A receipt without some of them skips the BOM rows that fit its qty least."""
+		bom = frappe.get_cached_doc("BOM", fg_row.bom)
 		pairs = {}
 		for item_code in {row.item_code for row in receipt_rows}:
 			by_qty = sorted(
 				(row for row in receipt_rows if row.item_code == item_code), key=lambda row: row.qty
 			)
 			bom_by_qty = sorted(
-				(row for row in bom_rows if row.item_code == item_code), key=lambda row: row.stock_qty
+				(row for row in bom.secondary_items if row.item_code == item_code),
+				key=lambda row: row.stock_qty,
 			)
-			for receipt_row, bom_row in zip(by_qty, bom_by_qty, strict=False):
+			received_bom_rows = min(
+				combinations(bom_by_qty, len(by_qty)),
+				key=lambda bom_rows: sum(
+					abs(fg_qty * bom_row.stock_qty / bom.quantity - receipt_row.qty)
+					for receipt_row, bom_row in zip(by_qty, bom_rows, strict=True)
+				),
+				default=bom_by_qty,
+			)
+			for receipt_row, bom_row in zip(by_qty, received_bom_rows, strict=False):
 				pairs[(fg_row.subcontracting_receipt_item, bom_row.name)] = receipt_row.name
 
 		return pairs
@@ -718,9 +758,8 @@ class SubcontractingReceipt(SubcontractingController):
 			creation=self.first_sle_creation,
 		)
 
-	def add_secondary_items_of_fg_row(self, item, fg_qty_before=0.0):
+	def add_secondary_items_of_fg_row(self, item, bom, fg_qty_before=0.0):
 		"""Own-cost rows first: the percentage rows allocate from the cost net of them."""
-		bom = frappe.get_doc("BOM", item.bom)
 		warehouse = self.set_warehouse or item.warehouse
 
 		own_cost = 0.0
@@ -1157,23 +1196,13 @@ class SubcontractingReceipt(SubcontractingController):
 	def set_available_qty_for_consumption(self):
 		supplied_items_details = {}
 
-		sco_supplied_item = frappe.qb.DocType("Subcontracting Order Supplied Item")
+		supplied_items_by_order_item = self.get_order_supplied_items()
 		for item in self.get("items"):
-			supplied_items = (
-				frappe.qb.from_(sco_supplied_item)
-				.select(
-					sco_supplied_item.rm_item_code,
-					sco_supplied_item.reference_name,
-					(sco_supplied_item.total_supplied_qty - sco_supplied_item.consumed_qty).as_(
-						"available_qty"
-					),
-				)
-				.where(
-					(sco_supplied_item.parent == item.subcontracting_order)
-					& (sco_supplied_item.main_item_code == item.item_code)
-					& (sco_supplied_item.reference_name == item.subcontracting_order_item)
-				)
-			).run(as_dict=True)
+			supplied_items = [
+				d
+				for d in supplied_items_by_order_item.get(item.subcontracting_order_item, [])
+				if d.parent == item.subcontracting_order and d.main_item_code == item.item_code
+			]
 
 			if supplied_items:
 				supplied_items_details[item.name] = {}
@@ -1189,6 +1218,30 @@ class SubcontractingReceipt(SubcontractingController):
 			item.available_qty_for_consumption = supplied_items_details.get(item.reference_name, {}).get(
 				item.rm_item_code, 0
 			)
+
+	def get_order_supplied_items(self):
+		"""Supplied items of the receipt's order rows, with their available qty, by order row."""
+		order_items = [d.subcontracting_order_item for d in self.items if d.subcontracting_order_item]
+		if not order_items:
+			return {}
+
+		sco_supplied_item = frappe.qb.DocType("Subcontracting Order Supplied Item")
+		supplied_items = (
+			frappe.qb.from_(sco_supplied_item)
+			.select(
+				sco_supplied_item.parent,
+				sco_supplied_item.main_item_code,
+				sco_supplied_item.rm_item_code,
+				sco_supplied_item.reference_name,
+				(sco_supplied_item.total_supplied_qty - sco_supplied_item.consumed_qty).as_("available_qty"),
+			)
+			.where(sco_supplied_item.reference_name.isin(order_items))
+		).run(as_dict=True)
+
+		supplied_items_by_order_item = {}
+		for d in supplied_items:
+			supplied_items_by_order_item.setdefault(d.reference_name, []).append(d)
+		return supplied_items_by_order_item
 
 	def calculate_items_qty_and_amount(self):
 		rm_cost_map = {}
@@ -1477,9 +1530,17 @@ class SubcontractingReceipt(SubcontractingController):
 	def get_rm_wise_required_qty(self):
 		"""BOM required qty per raw material over all rows; rows whose BOM allows alternative items are skipped."""
 		rm_dict = {}
+		allow_alternative_item = dict(
+			frappe.get_all(
+				"BOM",
+				filters={"name": ["in", list({row.bom for row in self.items if row.bom})]},
+				fields=["name", "allow_alternative_item"],
+				as_list=True,
+			)
+		)
 
 		for row in self.items:
-			if frappe.db.get_value("BOM", row.bom, "allow_alternative_item"):
+			if allow_alternative_item.get(row.bom):
 				continue
 
 			for bom_item in self._get_materials_from_bom(

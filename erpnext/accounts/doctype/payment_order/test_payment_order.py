@@ -3,7 +3,7 @@
 
 
 import frappe
-from frappe.utils import getdate, nowdate
+from frappe.utils import flt, getdate
 
 from erpnext.accounts.doctype.bank_transaction.test_bank_transaction import (
 	create_bank_account,
@@ -14,7 +14,7 @@ from erpnext.accounts.doctype.payment_entry.payment_entry import (
 	make_payment_order,
 )
 from erpnext.accounts.doctype.payment_order.payment_order import (
-	make_journal_entry,
+	make_payment_entry,
 	make_payment_records,
 )
 from erpnext.accounts.doctype.payment_request.payment_request import (
@@ -24,6 +24,8 @@ from erpnext.accounts.doctype.payment_request.payment_request import (
 	make_payment_request,
 )
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+from erpnext.buying.doctype.purchase_order.mapper import make_purchase_invoice as make_pi_from_po
+from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -56,6 +58,7 @@ class TestPaymentOrder(ERPNextTestSuite):
 		self.assertEqual(reference_doc.reference_doctype, "Payment Entry")
 		self.assertEqual(reference_doc.supplier, "_Test Supplier")
 		self.assertEqual(reference_doc.amount, 250)
+		self.assertEqual(doc.status, "Completed")
 
 	def test_payment_order_from_payment_entry_uses_its_own_naming_series(self):
 		payment_entry = self.make_payment_entry()
@@ -134,34 +137,29 @@ class TestPaymentOrder(ERPNextTestSuite):
 		paid_order.company_bank_account = self.bank_account
 		self.assertRaisesRegex(frappe.ValidationError, "is already paid", paid_order.insert)
 
-	def test_journal_entry_from_payment_order_updates_payment_request(self):
+	def test_payment_entry_from_payment_order_updates_payment_request(self):
 		payment_request = self.make_payment_request()
-		payment_order = make_payment_order_from_payment_request(payment_request.name)
-		payment_order.company_bank_account = self.bank_account
-		payment_order.insert()
-		payment_order.submit()
+		payment_order = self.make_submitted_payment_order(payment_request)
 
 		make_payment_records(payment_order.name, "_Test Supplier")
 		self.assertRaisesRegex(
 			frappe.ValidationError,
-			"Journal Entries are already created",
+			"Payments are already created",
 			make_payment_records,
 			payment_order.name,
 			"_Test Supplier",
 		)
 
-		journal_entry = frappe.get_doc(
-			"Journal Entry", frappe.db.get_value("Journal Entry", {"payment_order": payment_order.name})
-		)
-		journal_entry.cheque_no = "_Test_Payment_Order"
-		journal_entry.cheque_date = getdate()
-		journal_entry.submit()
+		payment_entry = self.get_order_payment_entry(payment_order)
+		self.assertEqual(payment_entry.references[0].payment_request, payment_request.name)
+		self.assertEqual(payment_entry.party_bank_account, payment_request.bank_account)
+		payment_entry.submit()
 		self.assertEqual(
 			frappe.db.get_value("Payment Request", payment_request.name, ["status", "outstanding_amount"]),
 			("Paid", 0),
 		)
 
-		journal_entry.cancel()
+		payment_entry.cancel()
 		self.assertEqual(
 			frappe.db.get_value("Payment Request", payment_request.name, ["status", "outstanding_amount"]),
 			("Payment Ordered", 1000),
@@ -173,14 +171,56 @@ class TestPaymentOrder(ERPNextTestSuite):
 		)
 
 		make_payment_records(payment_order.name, "_Test Supplier")
-		draft_journal_entry = frappe.db.get_value(
+		draft_payment_entry = frappe.db.get_value(
 			"Payment Order Reference", {"parent": payment_order.name}, "payment_reference"
 		)
-		frappe.delete_doc("Journal Entry", draft_journal_entry)
+		frappe.delete_doc("Payment Entry", draft_payment_entry)
 		self.assertIsNone(
 			frappe.db.get_value(
 				"Payment Order Reference", {"parent": payment_order.name}, "payment_reference"
 			)
+		)
+
+	def test_payment_order_status_follows_its_submitted_payments(self):
+		def status():
+			return frappe.db.get_value("Payment Order", payment_order.name, "status")
+
+		cash_request = self.make_payment_request()
+		cash_request.db_set("mode_of_payment", "Cash")
+		payment_order = make_payment_order_from_payment_request(cash_request.name)
+		payment_order = make_payment_order_from_payment_request(
+			self.make_payment_request().name, payment_order
+		)
+		payment_order.company_bank_account = self.bank_account
+		payment_order.insert()
+		self.assertEqual(status(), "Draft")
+		payment_order.submit()
+		self.assertEqual(status(), "Pending")
+
+		make_payment_records(payment_order.name, "_Test Supplier", "Cash")
+		first_payment = self.get_order_payment_entry(payment_order)
+		self.assertEqual(status(), "Pending")
+		first_payment.submit()
+		self.assertEqual(status(), "Partially Paid")
+
+		make_payment_records(payment_order.name, "_Test Supplier")
+		frappe.get_doc("Payment Entry", {"payment_order": payment_order.name, "docstatus": 0}).submit()
+		self.assertEqual(status(), "Completed")
+
+		first_payment.reload().cancel()
+		self.assertEqual(status(), "Partially Paid")
+
+	def test_payment_made_from_an_order_cannot_be_ordered_again(self):
+		payment_order = self.make_submitted_payment_order(self.make_payment_request())
+		make_payment_records(payment_order.name, "_Test Supplier")
+		payment_entry = self.get_order_payment_entry(payment_order)
+		payment_entry.submit()
+
+		second_order = make_payment_order(payment_entry.name)
+		second_order.company_bank_account = self.bank_account
+		second_order.insert()
+		self.assertRaisesRegex(
+			frappe.ValidationError, "is already in another Payment Order", second_order.submit
 		)
 
 	def test_payment_order_submit_rereads_payment_request_status(self):
@@ -205,94 +245,135 @@ class TestPaymentOrder(ERPNextTestSuite):
 			frappe.ValidationError, "is already in another Payment Order", payment_order.submit
 		)
 
-	def test_journal_entry_skips_rows_claimed_after_payment_order_was_loaded(self):
-		payment_request = self.make_payment_request()
-		payment_order = make_payment_order_from_payment_request(payment_request.name)
-		payment_order.company_bank_account = self.bank_account
-		payment_order.insert()
-		payment_order.submit()
+	def test_payment_entry_skips_rows_claimed_after_payment_order_was_loaded(self):
+		payment_order = self.make_submitted_payment_order(self.make_payment_request())
 
 		loaded_order = frappe.get_doc("Payment Order", payment_order.name)
 		make_payment_records(payment_order.name, "_Test Supplier")
 		self.assertRaisesRegex(
 			frappe.ValidationError,
-			"Journal Entries are already created",
-			make_journal_entry,
+			"Payments are already created",
+			make_payment_entry,
 			loaded_order,
 			"_Test Supplier",
 		)
-		self.assertEqual(frappe.db.count("Journal Entry", {"payment_order": payment_order.name}), 1)
+		self.assertEqual(frappe.db.count("Payment Entry", {"payment_order": payment_order.name}), 1)
 
-	def test_partial_journal_entry_from_payment_order_updates_payment_request(self):
+	def test_partial_payment_entry_from_payment_order_updates_payment_request(self):
 		payment_request = self.make_payment_request()
-		payment_order = make_payment_order_from_payment_request(payment_request.name)
-		payment_order.company_bank_account = self.bank_account
-		payment_order.insert()
-		payment_order.submit()
+		payment_order = self.make_submitted_payment_order(payment_request)
 		make_payment_records(payment_order.name, "_Test Supplier")
 
-		journal_entry = frappe.get_doc(
-			"Journal Entry", frappe.db.get_value("Journal Entry", {"payment_order": payment_order.name})
-		)
-		journal_entry.accounts[0].debit_in_account_currency = 400
-		journal_entry.accounts[1].credit_in_account_currency = 400
-		journal_entry.cheque_no = "_Test_Payment_Order"
-		journal_entry.cheque_date = getdate()
-		journal_entry.submit()
+		payment_entry = self.get_order_payment_entry(payment_order)
+		payment_entry.references[0].allocated_amount = 400
+		payment_entry.paid_amount = payment_entry.received_amount = 400
+		payment_entry.submit()
 		self.assertEqual(
 			frappe.db.get_value("Payment Request", payment_request.name, ["status", "outstanding_amount"]),
 			("Partially Paid", 600),
 		)
+		self.assertEqual(frappe.db.get_value("Payment Order", payment_order.name, "status"), "Partially Paid")
 
-		journal_entry.cancel()
+		# the rest is paid from the order
+		make_payment_records(payment_order.name, "_Test Supplier")
+		rest = frappe.get_doc("Payment Entry", {"payment_order": payment_order.name, "docstatus": 0})
+		self.assertEqual(rest.references[0].allocated_amount, 600)
+		rest.delete()
+
+		payment_entry.cancel()
 		self.assertEqual(
 			frappe.db.get_value("Payment Request", payment_request.name, ["status", "outstanding_amount"]),
 			("Payment Ordered", 1000),
 		)
 
-	def test_journal_entry_for_foreign_currency_supplier_from_company_currency_bank(self):
-		journal_entry = self.make_usd_journal_entry()
+		# paid through the request itself, the order follows
+		payment_request.reload().create_payment_entry()
+		self.assertEqual(frappe.db.get_value("Payment Order", payment_order.name, "status"), "Completed")
 
-		self.assertTrue(journal_entry.multi_currency)
-		party_row, bank_row = journal_entry.accounts
+	def test_payment_entry_for_foreign_currency_supplier_from_company_currency_bank(self):
+		payment_entry = self.make_usd_payment_entry()
+
 		self.assertEqual(
-			(party_row.debit_in_account_currency, party_row.exchange_rate, party_row.debit), (100, 80, 8000)
+			(payment_entry.paid_from_account_currency, payment_entry.received_amount), ("INR", 100)
 		)
-		self.assertEqual((bank_row.account_currency, bank_row.credit), ("INR", 8000))
+		self.assertEqual(
+			payment_entry.paid_amount,
+			flt(100 * payment_entry.target_exchange_rate, payment_entry.precision("paid_amount")),
+		)
 
-	def test_journal_entry_for_foreign_currency_supplier_from_foreign_currency_bank(self):
+	def test_payment_entry_for_foreign_currency_supplier_from_foreign_currency_bank(self):
 		frappe.db.set_value("Account", self.gl_account, "account_currency", "USD")
-		frappe.db.delete("Currency Exchange", {"date": nowdate(), "from_currency": "USD"})
-		frappe.get_doc(
+		payment_entry = self.make_usd_payment_entry()
+
+		self.assertEqual((payment_entry.paid_amount, payment_entry.received_amount), (100, 100))
+
+	def test_ordered_payment_request_is_left_to_its_payment_order(self):
+		# paying the invoice billed from the ordered PO doesn't take the order's request
+		purchase_order = create_purchase_order(rate=1000)
+		self.make_supplier_bank_account()
+		payment_request = make_payment_request(
+			dt="Purchase Order", dn=purchase_order.name, mute_email=1, submit_doc=1, return_doc=1
+		)
+		self.make_submitted_payment_order(payment_request)
+		purchase_invoice = make_pi_from_po(purchase_order.name).insert().submit()
+
+		payment_entry = get_payment_entry(
+			"Purchase Invoice", purchase_invoice.name, bank_account=self.gl_account
+		)
+		self.assertFalse(payment_entry.references[0].payment_request)
+
+		# nor does reconciling a payment with the ordered invoice
+		payment_request = self.make_payment_request()
+		self.make_submitted_payment_order(payment_request)
+
+		payment_entry = frappe.new_doc("Payment Entry")
+		payment_entry.update(
 			{
-				"doctype": "Currency Exchange",
-				"date": nowdate(),
-				"from_currency": "USD",
-				"to_currency": "INR",
-				"exchange_rate": 83,
-				"for_buying": 1,
-				"for_selling": 1,
+				"payment_type": "Pay",
+				"company": "_Test Company",
+				"party_type": "Supplier",
+				"party": "_Test Supplier",
+				"paid_from": "Cash - _TC",
+				"paid_to": "Creditors - _TC",
+				"paid_amount": 1000,
+				"received_amount": 1000,
 			}
-		).insert()
-		journal_entry = self.make_usd_journal_entry()
+		)
+		payment_entry.insert().submit()
 
-		party_row, bank_row, loss_row = journal_entry.accounts
-		self.assertEqual(party_row.debit, 8000)
-		self.assertEqual((bank_row.credit_in_account_currency, bank_row.credit), (100, 8300))
-		self.assertEqual(loss_row.debit, 300)
+		reconciliation = frappe.new_doc("Payment Reconciliation")
+		reconciliation.update(
+			{
+				"company": "_Test Company",
+				"party_type": "Supplier",
+				"party": "_Test Supplier",
+				"receivable_payable_account": "Creditors - _TC",
+			}
+		)
+		reconciliation.get_unreconciled_entries()
+		reconciliation.allocate_entries(
+			frappe._dict(
+				invoices=[
+					row.as_dict()
+					for row in reconciliation.invoices
+					if row.invoice_number == payment_request.reference_name
+				],
+				payments=[
+					row.as_dict()
+					for row in reconciliation.payments
+					if row.reference_name == payment_entry.name
+				],
+			)
+		)
+		reconciliation.reconcile()
 
-	@ERPNextTestSuite.change_settings("Currency Exchange Settings", {"disabled": 1})
-	def test_journal_entry_needs_exchange_rate_of_bank_in_another_currency(self):
-		frappe.db.set_value("Account", self.gl_account, "account_currency", "CHF")
-		for field in ("from_currency", "to_currency"):
-			frappe.db.delete("Currency Exchange", {field: "CHF"})
-
-		self.assertRaisesRegex(
-			frappe.ValidationError, "Exchange rate from CHF to INR", self.make_usd_journal_entry
+		self.assertEqual(
+			frappe.db.get_value("Payment Request", payment_request.name, ["status", "outstanding_amount"]),
+			("Payment Ordered", 1000),
 		)
 
-	def make_usd_journal_entry(self):
-		"""Return the submitted Journal Entry that pays a USD 100 invoice booked at 80."""
+	def make_usd_payment_entry(self):
+		"""Return the submitted Payment Entry that pays a USD 100 invoice booked at 80."""
 		purchase_invoice = make_purchase_invoice(
 			supplier="_Test Supplier USD",
 			credit_to="_Test Payable USD - _TC",
@@ -317,20 +398,39 @@ class TestPaymentOrder(ERPNextTestSuite):
 		payment_order.submit()
 		make_payment_records(payment_order.name, "_Test Supplier USD")
 
-		journal_entry = frappe.get_doc("Journal Entry", {"payment_order": payment_order.name})
-		journal_entry.cheque_no = "_Test_Payment_Order"
-		journal_entry.cheque_date = getdate()
-		journal_entry.submit()
+		payment_entry = self.get_order_payment_entry(payment_order)
+		payment_entry.submit()
 		purchase_invoice.reload()
 		self.assertEqual(purchase_invoice.outstanding_amount, 0)
 		self.assertEqual(
 			frappe.db.get_value("Payment Request", payment_request.name, ["status", "outstanding_amount"]),
 			("Paid", 0),
 		)
-		return journal_entry
+		return payment_entry
+
+	def make_submitted_payment_order(self, payment_request):
+		payment_order = make_payment_order_from_payment_request(payment_request.name)
+		payment_order.company_bank_account = self.bank_account
+		payment_order.insert()
+		return payment_order.submit()
+
+	def get_order_payment_entry(self, payment_order):
+		return frappe.get_doc("Payment Entry", {"payment_order": payment_order.name})
 
 	def make_payment_request(self, submit_doc=1, rate=1000):
 		purchase_invoice = make_purchase_invoice(qty=1, rate=rate)
+		self.make_supplier_bank_account()
+		return make_payment_request(
+			dt="Purchase Invoice",
+			dn=purchase_invoice.name,
+			party_type="Supplier",
+			party="_Test Supplier",
+			mute_email=1,
+			submit_doc=submit_doc,
+			return_doc=1,
+		)
+
+	def make_supplier_bank_account(self):
 		if not frappe.db.exists("Bank Account", {"party_type": "Supplier", "party": "_Test Supplier"}):
 			frappe.get_doc(
 				{
@@ -342,16 +442,6 @@ class TestPaymentOrder(ERPNextTestSuite):
 					"is_default": 1,
 				}
 			).insert()
-
-		return make_payment_request(
-			dt="Purchase Invoice",
-			dn=purchase_invoice.name,
-			party_type="Supplier",
-			party="_Test Supplier",
-			mute_email=1,
-			submit_doc=submit_doc,
-			return_doc=1,
-		)
 
 	def make_payment_entry(self):
 		purchase_invoice = make_purchase_invoice()

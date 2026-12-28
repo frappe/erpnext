@@ -173,6 +173,7 @@ class TransactionDeletionRecord(Document):
 			return
 
 		protected = _get_protected_doctypes_internal()
+		excluded = {row.doctype_name for row in self.doctypes_to_be_ignored}
 		seen_combinations = set()
 
 		for item in self.doctypes_to_delete:
@@ -194,6 +195,12 @@ class TransactionDeletionRecord(Document):
 				frappe.throw(
 					_("Cannot delete protected core DocType: {0}").format(item.doctype_name),
 					title=_("Protected DocType"),
+				)
+
+			if item.doctype_name in excluded:
+				frappe.throw(
+					_("Cannot delete {0}, it is in the Excluded DocTypes list").format(item.doctype_name),
+					title=_("Excluded DocType"),
 				)
 
 			is_child_table = frappe.db.get_value("DocType", item.doctype_name, "istable")
@@ -534,6 +541,7 @@ class TransactionDeletionRecord(Document):
 			frappe.throw(_("Invalid CSV format. Expected column: doctype_name"))
 
 		protected = _get_protected_doctypes_internal()
+		excluded = {row.doctype_name for row in self.doctypes_to_be_ignored}
 
 		imported_rows = []
 		skipped = []
@@ -549,6 +557,10 @@ class TransactionDeletionRecord(Document):
 
 			if doctype_name in protected:
 				skipped.append(_("{0}: Protected DocType").format(doctype_name))
+				continue
+
+			if doctype_name in excluded:
+				skipped.append(_("{0}: Excluded DocType").format(doctype_name))
 				continue
 
 			if not frappe.db.exists("DocType", doctype_name):

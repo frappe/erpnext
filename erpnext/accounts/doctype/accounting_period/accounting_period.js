@@ -8,6 +8,7 @@ frappe.ui.form.on("Accounting Period", {
 			(frm.doc.closed_documents.length === 1 && frm.doc.closed_documents[0].document_type == undefined)
 		) {
 			frappe.call({
+				type: "QUERY",
 				method: "get_doctypes_for_closing",
 				doc: frm.doc,
 				callback: function (r) {

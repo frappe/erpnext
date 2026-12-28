@@ -52,9 +52,12 @@ def update_last_purchase_rate(doc, is_submit) -> None:
 
 
 def validate_for_items(doc) -> None:
-	for d in doc.get("items"):
-		set_stock_levels(row=d)  # update with latest quantities
-		item = validate_item_and_get_basic_data(row=d)
+	rows = doc.get("items")
+	items = get_item_basic_data({d.item_code for d in rows})
+	projected_qty = get_projected_qty(rows)
+	for d in rows:
+		set_stock_levels(row=d, projected_qty=projected_qty.get((d.item_code, d.warehouse)))
+		item = validate_item_and_get_basic_data(row=d, items=items)
 		validate_stock_item_warehouse(row=d, item=item)
 		validate_end_of_life(d.item_code, item.end_of_life, item.disabled)
 
@@ -79,16 +82,19 @@ def validate_duplicate_items(doc) -> None:
 		frappe.throw(_("Same item cannot be entered multiple times."))
 
 
-def set_stock_levels(row) -> None:
-	projected_qty = frappe.db.get_value(
+def get_projected_qty(rows) -> dict:
+	bins = frappe.get_all(
 		"Bin",
-		{
-			"item_code": row.item_code,
-			"warehouse": row.warehouse,
+		filters={
+			"item_code": ["in", {d.item_code for d in rows}],
+			"warehouse": ["in", {d.warehouse for d in rows if d.warehouse}],
 		},
-		"projected_qty",
+		fields=["item_code", "warehouse", "projected_qty"],
 	)
+	return {(b.item_code, b.warehouse): b.projected_qty for b in bins}
 
+
+def set_stock_levels(row, projected_qty) -> None:
 	qty_data = {
 		"projected_qty": flt(projected_qty),
 		"ordered_qty": 0,
@@ -102,17 +108,20 @@ def set_stock_levels(row) -> None:
 			row.set(field, qty_data[field])
 
 
-def validate_item_and_get_basic_data(row) -> dict:
-	item = frappe.db.get_values(
+def get_item_basic_data(item_codes) -> dict:
+	items = frappe.get_all(
 		"Item",
-		filters={"name": row.item_code},
-		fieldname=["is_stock_item", "is_sub_contracted_item", "end_of_life", "disabled"],
-		as_dict=1,
+		filters={"name": ["in", item_codes]},
+		fields=["name", "is_stock_item", "is_sub_contracted_item", "end_of_life", "disabled"],
 	)
-	if not item:
+	return {item.name: item for item in items}
+
+
+def validate_item_and_get_basic_data(row, items) -> dict:
+	if row.item_code not in items:
 		frappe.throw(_("Row #{0}: Item {1} does not exist").format(row.idx, frappe.bold(row.item_code)))
 
-	return item[0]
+	return items[row.item_code]
 
 
 def validate_stock_item_warehouse(row, item) -> None:

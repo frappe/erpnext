@@ -64,6 +64,7 @@ function on_date_or_timezone_select() {
 	let date_picker = document.getElementById("appointment-date");
 	let timezone = document.getElementById("appointment-timezone");
 	if (date_picker.value === "") {
+		window.slots_request = null;
 		clear_time_slots();
 		hide_next_button();
 		frappe.throw(__("Please select a date"));
@@ -91,8 +92,14 @@ async function get_time_slots(date, timezone) {
 
 async function update_time_slots(selected_date, selected_timezone) {
 	let timeslot_container = document.getElementById("timeslot-container");
-	window.slots = await get_time_slots(selected_date, selected_timezone);
 	clear_time_slots();
+	window.selected_time = null;
+	hide_next_button();
+	const request = get_time_slots(selected_date, selected_timezone);
+	window.slots_request = request;
+	window.slots = await request;
+	// a newer date or timezone was picked, or the date cleared, while these slots loaded
+	if (request !== window.slots_request) return;
 	if (window.slots.length <= 0) {
 		let message_div = document.createElement("p");
 		message_div.innerHTML = __("There are no slots available on this date");
@@ -143,16 +150,9 @@ function select_time() {
 	if (this.classList.contains("unavailable")) {
 		return;
 	}
-	let selected_element = document.getElementsByClassName("selected");
-	if (!(selected_element.length > 0)) {
-		this.classList.add("selected");
-		show_next_button();
-		return;
-	}
-	selected_element = selected_element[0];
-	window.selected_time = this.id;
-	selected_element.classList.remove("selected");
+	document.querySelector(".time-slot.selected")?.classList.remove("selected");
 	this.classList.add("selected");
+	window.selected_time = this.id;
 	show_next_button();
 }
 
@@ -162,7 +162,7 @@ function set_default_timeslot() {
 	for (let i = 0; i < timeslots.length; i++) {
 		const timeslot = timeslots[i];
 		if (!timeslot.classList.contains("unavailable")) {
-			timeslot.classList.add("selected");
+			select_time.call(timeslot);
 			break;
 		}
 	}

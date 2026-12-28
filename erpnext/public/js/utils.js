@@ -699,16 +699,15 @@ $.extend(erpnext.utils, {
 		set_amount();
 		if (!category) return;
 
-		// a save waits for this call, and the callback runs before the save goes on
+		// a save waits for this call, and the callback runs before the save goes on;
+		// frappe.db.get_value would run it in a later promise, after the save resumes
 		frappe.call({
-			method: "frappe.client.get_value",
-			args: {
-				doctype: "Tax Withholding Category",
-				filters: { name: category },
-				fieldname: "round_off_tax_amount",
-			},
+			url: "/api/v2/document/Tax%20Withholding%20Category",
+			type: "GET",
+			api_version: "v2",
+			args: { fields: ["round_off_tax_amount"], filters: { name: category }, limit: 1 },
 			callback: (r) => {
-				const flag = cint(r.message?.round_off_tax_amount);
+				const flag = cint(r.data[0]?.round_off_tax_amount);
 				if (flag === round_off[category]) return;
 
 				round_off[category] = flag;
@@ -717,6 +716,11 @@ $.extend(erpnext.utils, {
 		});
 	},
 });
+
+erpnext.utils.get_default_account = function (company, purpose) {
+	// purpose is a key of erpnext.accounts.default_accounts, for example "RECEIVABLE"
+	return locals[":Company"]?.[company]?.default_accounts?.[purpose];
+};
 
 erpnext.utils.confirm_negative_stock = function (frm) {
 	if (!frm.doc.allow_negative_stock) return;
@@ -734,6 +738,19 @@ erpnext.utils.select_alternate_items = function (opts) {
 	const frm = opts.frm;
 	const warehouse_field = opts.warehouse_field || "warehouse";
 	const item_field = opts.item_field || "item_code";
+
+	const set_available_qty = (fields) => {
+		const item_code = fields.alternate_item.get_value() || fields.item_code.get_value();
+		const warehouse = fields.warehouse.get_value();
+		if (!item_code || !warehouse) return;
+
+		frappe.call({
+			method: "erpnext.stock.utils.get_latest_stock_qty",
+			type: "GET",
+			args: { item_code, warehouse },
+			callback: (r) => fields.actual_qty.set_value(r.message || 0),
+		});
+	};
 
 	this.data = [];
 	const dialog = new frappe.ui.Dialog({
@@ -771,23 +788,7 @@ erpnext.utils.select_alternate_items = function (opts) {
 						in_list_view: 1,
 						label: __("Alternate Item"),
 						onchange: function () {
-							const item_code = this.get_value();
-							const warehouse = this.grid_row.on_grid_fields_dict.warehouse.get_value();
-							if (item_code && warehouse) {
-								frappe.call({
-									method: "erpnext.stock.utils.get_latest_stock_qty",
-									type: "GET",
-									args: {
-										item_code: item_code,
-										warehouse: warehouse,
-									},
-									callback: (r) => {
-										this.grid_row.on_grid_fields_dict.actual_qty.set_value(
-											r.message || 0
-										);
-									},
-								});
-							}
+							set_available_qty(this.grid_row.on_grid_fields_dict);
 						},
 						get_query: (e) => {
 							return {
@@ -806,23 +807,7 @@ erpnext.utils.select_alternate_items = function (opts) {
 						in_list_view: 1,
 						label: __("Warehouse"),
 						onchange: function () {
-							const warehouse = this.get_value();
-							const item_code = this.grid_row.on_grid_fields_dict.item_code.get_value();
-							if (item_code && warehouse) {
-								frappe.call({
-									method: "erpnext.stock.utils.get_latest_stock_qty",
-									type: "GET",
-									args: {
-										item_code: item_code,
-										warehouse: warehouse,
-									},
-									callback: (r) => {
-										this.grid_row.on_grid_fields_dict.actual_qty.set_value(
-											r.message || 0
-										);
-									},
-								});
-							}
+							set_available_qty(this.grid_row.on_grid_fields_dict);
 						},
 					},
 					{
@@ -870,7 +855,7 @@ erpnext.utils.select_alternate_items = function (opts) {
 				docname: d.name,
 				item_code: d[item_field],
 				warehouse: d[warehouse_field],
-				actual_qty: d.actual_qty,
+				actual_qty: d[opts.available_qty_field || "actual_qty"],
 			});
 		}
 	});
@@ -968,10 +953,14 @@ erpnext.utils.update_child_items = function (opts) {
 					}
 				} else if (frm.doc.doctype == "Purchase Order") {
 					if (frm.doc.is_subcontracted) {
-						filters = { is_stock_item: 0 };
+						filters = { is_purchase_item: 1, is_stock_item: 0 };
 					} else {
 						filters = { is_purchase_item: 1 };
 					}
+				} else if (frm.doc.doctype == "Quotation") {
+					filters = { is_sales_item: 1 };
+				} else if (frm.doc.doctype == "Supplier Quotation") {
+					filters = { is_purchase_item: 1 };
 				}
 				return {
 					query: "erpnext.controllers.queries.item_query",
@@ -1033,17 +1022,20 @@ erpnext.utils.update_child_items = function (opts) {
 				filters: { item_code: row.item_code },
 			}),
 			onchange: function () {
+				const uom = this.value;
 				frappe.call({
 					method: "erpnext.stock.get_item_details.get_conversion_factor",
 					type: "GET",
-					args: { item_code: this.doc.item_code, uom: this.value },
+					args: { item_code: this.doc.item_code, uom },
 					callback: (r) => {
 						if (!r.exc) {
+							// a late response for a UOM the row no longer has
+							if (this.doc.uom != uom) return;
 							if (this.doc.conversion_factor == r.message.conversion_factor) return;
 
-							const docname = this.doc.docname;
+							const name = this.doc.name;
 							dialog.fields_dict.trans_items.df.data.some((doc) => {
-								if (doc.docname == docname) {
+								if (doc.name == name) {
 									doc.conversion_factor = r.message.conversion_factor;
 									dialog.fields_dict.trans_items.grid.refresh();
 									return true;
@@ -1388,7 +1380,9 @@ frappe.form.link_formatters["Project"] = function (value, doc, df) {
  * @returns {string} - The link value with the added title.
  */
 function add_link_title(value, doc, df, title_field) {
-	const title_belongs_to_value = df.options !== df.parent || value === doc.name;
+	const title_belongs_to_value =
+		(df.options !== df.parent || value === doc.name) &&
+		!is_title_fetched_from_another_link(value, doc, df, title_field);
 	if (value && title_belongs_to_value && doc[title_field]) {
 		if (doc[title_field] !== value && doc[df.fieldname] === value) {
 			return value + ": " + doc[title_field];
@@ -1400,6 +1394,12 @@ function add_link_title(value, doc, df, title_field) {
 	} else {
 		return value;
 	}
+}
+
+// e.g. employee_name fetched from employee does not describe reports_to
+function is_title_fetched_from_another_link(value, doc, df, title_field) {
+	const fetch_from = frappe.meta.get_docfield(df.parent || doc.doctype, title_field)?.fetch_from;
+	return Boolean(fetch_from) && doc[fetch_from.split(".")[0]] !== value;
 }
 
 // add description on posting time
@@ -1465,15 +1465,10 @@ $(document).on("app_ready", function () {
 					frm.doc.service_level_agreement &&
 					["First Response Due", "Resolution Due"].includes(frm.doc.agreement_status)
 				) {
-					frappe.call({
-						method: "frappe.client.get",
-						type: "GET",
-						args: {
-							doctype: "Service Level Agreement",
-							name: frm.doc.service_level_agreement,
-						},
-						callback: function (data) {
-							let statuses = data.message.pause_sla_on;
+					frappe.db
+						.get_doc("Service Level Agreement", frm.doc.service_level_agreement)
+						.then((sla) => {
+							let statuses = sla.pause_sla_on;
 							const hold_statuses = [];
 							$.each(statuses, (_i, entry) => {
 								hold_statuses.push(entry.status);
@@ -1498,10 +1493,9 @@ $(document).on("app_ready", function () {
 										"</div>"
 								);
 							} else {
-								set_time_to_resolve_and_response(frm, data.message.apply_sla_for_resolution);
+								set_time_to_resolve_and_response(frm, sla.apply_sla_for_resolution);
 							}
-						},
-					});
+						});
 				} else if (frm.doc.service_level_agreement) {
 					frm.dashboard.clear_headline();
 
@@ -1625,8 +1619,13 @@ $.extend(erpnext.stock.utils, {
 		const length_difference = start_str.length - end_str.length;
 		const start_int = parseInt(start_str.substring(length_difference));
 
-		if (isNaN(start_int) || isNaN(end_int)) {
+		if (isNaN(start_int) || isNaN(end_int) || end_int < start_int) {
 			return;
+		}
+
+		const max_serial_nos = 100000;
+		if (end_int - start_int >= max_serial_nos) {
+			frappe.throw(__("A Serial No Range cannot have more than {0} Serial Nos", [max_serial_nos]));
 		}
 
 		const serial_numbers = Array(end_int - start_int + 1)

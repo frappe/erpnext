@@ -146,7 +146,7 @@ frappe.query_reports["Accounts Payable"] = {
 		},
 		{
 			fieldname: "show_future_payments",
-			label: __("Show Future Payments"),
+			label: __("Show Future and Draft Payments"),
 			fieldtype: "Check",
 		},
 		{

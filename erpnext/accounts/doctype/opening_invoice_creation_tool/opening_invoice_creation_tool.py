@@ -287,8 +287,11 @@ class OpeningInvoiceCreationTool(Document):
 			}
 		)
 
-		if self.invoice_type == "Purchase" and row.supplier_invoice_date:
-			invoice.update({"bill_date": row.supplier_invoice_date})
+		if self.invoice_type == "Purchase":
+			if row.supplier_invoice_no:
+				invoice.update({"bill_no": row.supplier_invoice_no})
+			if row.supplier_invoice_date:
+				invoice.update({"bill_date": row.supplier_invoice_date})
 
 		accounting_dimension = get_accounting_dimensions()
 		for dimension in accounting_dimension:

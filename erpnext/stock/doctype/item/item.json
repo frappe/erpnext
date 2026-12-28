@@ -452,6 +452,7 @@
   {
    "fieldname": "uoms",
    "fieldtype": "Table",
+   "label": "UOMs",
    "oldfieldname": "uom_conversion_details",
    "oldfieldtype": "Table",
    "options": "UOM Conversion Detail"
@@ -1139,7 +1140,7 @@
  "image_field": "image",
  "links": [],
  "make_attachments_public": 1,
- "modified": "2026-11-05 12:00:00.000000",
+ "modified": "2026-12-11 19:50:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Item",

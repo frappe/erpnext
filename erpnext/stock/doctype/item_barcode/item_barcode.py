@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 
+import frappe
 from frappe.model.document import Document
 
 
@@ -40,3 +41,7 @@ class ItemBarcode(Document):
 	# end: auto-generated types
 
 	pass
+
+
+def on_doctype_update():
+	frappe.db.add_index("Item Barcode", ["barcode"], using="gin_trgm")

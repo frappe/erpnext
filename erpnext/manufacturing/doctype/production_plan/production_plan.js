@@ -281,7 +281,7 @@ frappe.ui.form.on("Production Plan", {
 					fieldname: "start_date",
 					fieldtype: "Datetime",
 					reqd: 1,
-					default: frappe.datetime.now_datetime(),
+					default: frappe.datetime.system_datetime(),
 				},
 				{
 					label: __("Use Item Wise Start Dates"),
@@ -727,6 +727,7 @@ frappe.ui.form.on("Production Plan", {
 
 	get_sales_orders(frm) {
 		frappe.call({
+			type: "QUERY",
 			method: "get_open_sales_orders",
 			doc: frm.doc,
 			callback: function (r) {
@@ -737,6 +738,7 @@ frappe.ui.form.on("Production Plan", {
 
 	get_material_request(frm) {
 		frappe.call({
+			type: "QUERY",
 			method: "get_pending_material_requests",
 			doc: frm.doc,
 			callback: function () {
@@ -749,6 +751,7 @@ frappe.ui.form.on("Production Plan", {
 		frm.clear_table("prod_plan_references");
 
 		frappe.call({
+			type: "QUERY",
 			method: "get_items",
 			freeze: true,
 			doc: frm.doc,
@@ -784,6 +787,7 @@ frappe.ui.form.on("Production Plan", {
 		frm.dirty();
 
 		frappe.call({
+			type: "QUERY",
 			method: "get_sub_assembly_items",
 			freeze: true,
 			doc: frm.doc,

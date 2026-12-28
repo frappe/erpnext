@@ -46,7 +46,7 @@ def get_requested_item_qty(sales_order: str) -> dict:
 	so = frappe.get_doc("Sales Order", sales_order)
 
 	for item in so.items:
-		if is_product_bundle(item.item_code):
+		if item.is_product_bundle:
 			for packed_item in so.get("packed_items"):
 				if (
 					packed_item.parent_item == item.item_code
@@ -145,7 +145,7 @@ def make_material_request(source_name: str, target_doc: str | dict | Document | 
 					"delivery_date": "schedule_date",
 					"bom_no": "bom_no",
 				},
-				"condition": lambda item: not is_product_bundle(item.item_code)
+				"condition": lambda item: not item.is_product_bundle
 				and not item.closed
 				and get_remaining_qty(item) > 0,
 				"postprocess": update_item,
@@ -801,7 +801,7 @@ def make_purchase_order(
 	def filter_items(item, supplier):
 		if (
 			qty_to_order[item.name] > 0
-			and not is_product_bundle(item.item_code)
+			and not item.is_product_bundle
 			and item.name in items_to_map
 			and items_to_map[item.name] == supplier
 		):
@@ -861,6 +861,7 @@ def make_purchase_order(
 						"pricing_rules",
 						"margin_type",
 						"margin_rate_or_amount",
+						"product_bundle",
 					],
 					"postprocess": update_item,
 					"condition": lambda doc, s=supplier: not doc.closed and filter_items(doc, s),
@@ -915,7 +916,8 @@ def set_delivery_date(items: list, sales_order: str) -> None:
 			delivery_by_bundle[date.product_bundle] = date.delivery_date
 
 	for item in items:
-		if item.product_bundle:
+		# a plain order row whose item became a bundle later gets the active version from item details
+		if item.product_bundle and item.sales_order_packed_item:
 			item.schedule_date = max(
 				getdate(delivery_by_bundle.get(item.product_bundle) or nowdate()), getdate(nowdate())
 			)

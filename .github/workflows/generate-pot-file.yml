@@ -8,46 +8,100 @@ on:
     - cron: "30 9 * * 0"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  regenerate-pot-file:
-    name: Regenerate POT file
+  # Installs packages from PyPI and npm, so it must not have access to the bot
+  generate:
+    name: Generate POT file
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         branch: ["develop", "version-16-hotfix"]
-    permissions:
-      contents: write
 
     steps:
-        - name: Checkout
-          uses: actions/checkout@v6
-          with:
-            ref: ${{ matrix.branch }}
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.branch }}
+          persist-credentials: false
 
-        - name: Setup Python
-          uses: actions/setup-python@v6
-          with:
-            python-version: "3.14"
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
 
-        - name: Setup Node
-          uses: actions/setup-node@v6
-          with:
-            node-version: 24
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
 
-        - name: Get Frappe Release Bot token
-          id: app-token
-          uses: actions/create-github-app-token@v3
-          with:
-            client-id: ${{ vars.FRAPPE_BOT_CLIENT_ID }}
-            private-key: ${{ secrets.FRAPPE_BOT_PRIVATE_KEY }}
-            permission-contents: write
-            permission-pull-requests: write
+      - name: Generate POT file
+        run: |
+          pip install frappe-bench
+          cd ~
+          bench init frappe-bench --frappe-branch "$BASE_BRANCH" --skip-assets --skip-redis-config-generation --python "$(which python)"
+          cd frappe-bench
+          bench get-app --skip-assets erpnext "$GITHUB_WORKSPACE"
+          bench generate-pot-file --app erpnext
+        env:
+          BASE_BRANCH: ${{ matrix.branch }}
 
-        - name: Run script to update POT file
-          run: |
-            bash ${GITHUB_WORKSPACE}/.github/helper/update_pot_file.sh
-          env:
-            GH_TOKEN: ${{ steps.app-token.outputs.token }}
-            BASE_BRANCH: ${{ matrix.branch }}
-            PR_REVIEWER: barredterra # change to your GitHub username if you copied this file
+      - name: Upload POT file
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pot-${{ matrix.branch }}
+          path: ~/frappe-bench/apps/erpnext/erpnext/locale/main.pot
+          if-no-files-found: error
+
+  open-pr:
+    name: Open PR
+    needs: generate
+    # One branch failing must not stop the PR for the other
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ["develop", "version-16-hotfix"]
+
+    steps:
+      - name: Get ERPNext Release Bot token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.ERPNEXT_BOT_CLIENT_ID }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.branch }}
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Download POT file
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pot-${{ matrix.branch }}
+          path: erpnext/locale
+
+      - name: Open PR
+        run: |
+          if git diff --quiet; then echo "No changes"; exit 0; fi
+          head="pot_${BASE_BRANCH}_$(date -u +%F)"
+          git config user.name "erpnext-release-bot[bot]"
+          git config user.email "373053313+erpnext-release-bot[bot]@users.noreply.github.com"
+          git switch -c "$head"
+          git commit -m "chore: update POT file" erpnext/locale/main.pot
+          git push origin "$head"
+          gh pr create --fill --base "$BASE_BRANCH" --head "$head" --reviewer "$PR_REVIEWER"
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BASE_BRANCH: ${{ matrix.branch }}
+          PR_REVIEWER: barredterra # change to your GitHub username if you copied this file

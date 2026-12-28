@@ -7,6 +7,7 @@ from unittest.mock import patch
 import frappe
 import frappe.permissions
 from frappe.core.doctype.user_permission.test_user_permission import create_user
+from frappe.custom.doctype.custom_field.custom_field import create_custom_field
 from frappe.query_builder.functions import Sum
 from frappe.tests import change_settings
 from frappe.utils import add_days, flt, getdate, nowdate, today
@@ -21,6 +22,7 @@ from erpnext.maintenance.doctype.maintenance_visit.test_maintenance_visit import
 	make_maintenance_visit,
 )
 from erpnext.manufacturing.doctype.blanket_order.test_blanket_order import make_blanket_order
+from erpnext.selling.doctype.product_bundle.product_bundle import make_new_version
 from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
 from erpnext.selling.doctype.sales_order.mapper import (
 	create_pick_list,
@@ -46,6 +48,22 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestSalesOrder(ERPNextTestSuite):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		create_custom_field(
+			"Sales Order",
+			{
+				"fieldname": "workflow_state",
+				"label": "Workflow State",
+				"fieldtype": "Link",
+				"options": "Workflow State",
+				"hidden": 1,
+				"allow_on_submit": 1,
+				"no_copy": 1,
+			},
+		)
+
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings",
 		{
@@ -217,6 +235,22 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		so.reload()
 		self.assertEqual(so.status, "Completed")
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"dn_required": "Yes"})
+	def test_dn_required_allows_invoicing_drop_ship_rows(self):
+		so = make_sales_order(
+			item_list=[
+				{
+					"item_code": "_Test Item",
+					"qty": 1,
+					"rate": 100,
+					"delivered_by_supplier": 1,
+					"supplier": "_Test Supplier",
+				}
+			]
+		)
+
+		make_sales_invoice(so.name).insert()
 
 	@ERPNextTestSuite.change_settings("Selling Settings", {"skip_delivery_note_for_service_items": 1})
 	def test_no_skip_delivery_for_bundle_with_stock_items(self):
@@ -552,6 +586,26 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		so.reload()
 		self.assertEqual(so.status, "Completed")
+
+	def test_update_items_sets_billing_status(self):
+		so = make_sales_order(qty=10)
+		si = make_sales_invoice(so.name)
+		si.items[0].qty = 8
+		si.submit()
+
+		trans_item = [
+			{
+				"docname": so.items[0].name,
+				"item_code": so.items[0].item_code,
+				"qty": 8,
+				"rate": so.items[0].rate,
+			}
+		]
+		update_child_qty_rate("Sales Order", json.dumps(trans_item), so.name)
+
+		so.reload()
+		self.assertEqual(so.per_billed, 100)
+		self.assertEqual(so.billing_status, "Fully Billed")
 
 	def test_make_sales_invoice_for_pending_qty_with_item_billing_allowance(self):
 		item = make_item(
@@ -1239,6 +1293,48 @@ class TestSalesOrder(ERPNextTestSuite):
 		self.assertEqual(updated_total, prev_total + 1400)
 		self.assertNotEqual(updated_total_in_words, prev_total_in_words)
 
+	def test_update_child_refuses_a_new_item_that_is_not_sold(self):
+		so = make_sales_order(item_code="_Test Item", qty=1)
+		not_sold = make_item(properties={"is_sales_item": 0}).name
+		trans_item = json.dumps(
+			[
+				{"docname": so.items[0].name, "item_code": "_Test Item", "qty": 1, "rate": so.items[0].rate},
+				{"item_code": not_sold, "qty": 1, "rate": 10},
+			]
+		)
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"not marked as sales item",
+			update_child_qty_rate,
+			"Sales Order",
+			trans_item,
+			so.name,
+		)
+
+	def test_update_child_prices_a_new_item_sent_without_a_rate(self):
+		so = make_sales_order(item_code="_Test Item", qty=1, rate=100)
+		new_item = make_item(properties={"is_stock_item": 1}).name
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"item_code": new_item,
+				"price_list": so.selling_price_list,
+				"price_list_rate": 250,
+			}
+		).insert()
+		trans_item = json.dumps(
+			[
+				{"docname": so.items[0].name, "item_code": "_Test Item", "qty": 1, "rate": 100},
+				{"item_code": new_item, "qty": 2},
+			]
+		)
+
+		update_child_qty_rate("Sales Order", trans_item, so.name)
+
+		so.reload()
+		self.assertEqual((so.items[1].price_list_rate, so.items[1].rate), (250, 250))
+
 	def test_update_child_adding_new_item_with_warehouse(self):
 		so = make_sales_order(item_code="_Test Item", qty=4)
 
@@ -1269,7 +1365,7 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		self.assertRaisesRegex(
 			frappe.ValidationError,
-			"Group node warehouse",
+			"_Test Warehouse Group - _TC.* of item .*_Test Item 2.* is a group warehouse",
 			update_child_qty_rate,
 			"Sales Order",
 			get_trans_item("_Test Warehouse Group - _TC"),
@@ -1841,6 +1937,58 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		mr = make_material_request(so.name)
 		self.assertEqual(mr.items[0].item_code, "_Packed Item New 2")
+
+	def test_inactive_bundle_version_requests_only_components(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		product_bundle = make_product_bundle(bundle, [component], qty=2)
+		so = make_sales_order(item_code=bundle, qty=3, warehouse="_Test Warehouse - _TC")
+
+		product_bundle.is_active = 0
+		product_bundle.save()
+
+		mr = make_material_request(so.name)
+		self.assertEqual([(row.item_code, row.qty) for row in mr.items], [(component, 6)])
+		mr.items[0].qty = 2
+		mr.schedule_date = mr.items[0].schedule_date = so.delivery_date
+		mr.submit()
+
+		mr = make_material_request(so.name)
+		self.assertEqual([(row.item_code, row.qty) for row in mr.items], [(component, 4)])
+
+	def test_inactive_bundle_version_orders_only_components(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		product_bundle = make_product_bundle(bundle, [component], qty=2)
+		so = make_sales_order(item_code=bundle, qty=3, warehouse="_Test Warehouse - _TC")
+
+		product_bundle.is_active = 0
+		product_bundle.save()
+
+		po = make_purchase_order(so.name, [{"name": so.items[0].name, "supplier": "_Test Supplier"}])[0]
+		self.assertEqual([(row.item_code, row.qty) for row in po.items], [(component, 6)])
+
+	def test_item_made_bundle_after_order_keeps_order_date(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		item = make_item(properties={"is_stock_item": 0}).name
+		so = make_sales_order(item_code=item, qty=3, warehouse="_Test Warehouse - _TC")
+		make_product_bundle(item, [component], qty=2)
+
+		po = make_purchase_order(so.name, [{"name": so.items[0].name, "supplier": "_Test Supplier"}])[0]
+		self.assertEqual(getdate(po.items[0].schedule_date), getdate(so.items[0].delivery_date))
+
+	def test_plain_row_stamped_with_old_bundle_version_orders_active_version(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		item = make_item(properties={"is_stock_item": 0}).name
+		so = make_sales_order(item_code=item, qty=3, warehouse="_Test Warehouse - _TC")
+		old_version = make_product_bundle(item, [component], qty=2).name
+		so.items[0].db_set("product_bundle", old_version)
+		new_version = make_new_version(old_version)
+		new_version.insert()
+		new_version.submit()
+
+		po = make_purchase_order(so.name, [{"name": so.items[0].name, "supplier": "_Test Supplier"}])[0]
+		self.assertEqual(po.items[0].product_bundle, new_version.name)
 
 	def test_bin_details_of_packed_item(self):
 		# test Update Items with product bundle
@@ -3017,6 +3165,48 @@ class TestSalesOrder(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings(
 		"Accounts Settings", {"unlink_advance_payment_on_cancelation_of_order": 1}
 	)
+	def test_advance_paid_reset_on_sales_order_cancel(self):
+		from erpnext.accounts.doctype.payment_entry.test_payment_entry import get_payment_entry
+
+		so = make_sales_order()
+
+		pe = get_payment_entry("Sales Order", so.name, bank_account="_Test Bank - _TC")
+		pe.reference_no = "1"
+		pe.reference_date = nowdate()
+		pe.paid_amount = so.grand_total
+		pe.save(ignore_permissions=True)
+		pe.submit()
+
+		so.reload()
+		self.assertEqual(so.advance_paid, so.base_grand_total)
+		so.cancel()
+
+		so.reload()
+		self.assertEqual(so.advance_paid, 0)
+		self.assertEqual(so.advance_payment_status, "Not Requested")
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"unlink_advance_payment_on_cancelation_of_order": 1}
+	)
+	def test_closed_sales_order_with_advance_cannot_be_cancelled(self):
+		from erpnext.accounts.doctype.payment_entry.test_payment_entry import get_payment_entry
+
+		so = make_sales_order()
+
+		pe = get_payment_entry("Sales Order", so.name, bank_account="_Test Bank - _TC")
+		pe.reference_no = "1"
+		pe.reference_date = nowdate()
+		pe.paid_amount = so.grand_total
+		pe.save(ignore_permissions=True)
+		pe.submit()
+
+		so.reload()
+		so.update_status("Closed")
+		self.assertRaises(frappe.ValidationError, so.cancel)
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"unlink_advance_payment_on_cancelation_of_order": 1}
+	)
 	def test_advance_paid_upon_payment_cancellation(self):
 		from erpnext.accounts.doctype.payment_entry.test_payment_entry import get_payment_entry
 
@@ -3336,8 +3526,8 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		si = create_sales_invoice(qty=10, uom="_Test UOM", do_not_save=1)
 		si.price_list = "_Test Price List"
+		# a rate of 0 entered with no discount is kept, not replaced by the price list rate
 		si.items[0].rate = 0
-		si.items[0].price_list_rate = 0
 		si.items[0].sales_order = so.name
 		si.items[0].so_detail = so.items[0].name
 		si.save()
@@ -3727,14 +3917,10 @@ class TestSalesOrder(ERPNextTestSuite):
 				self.assertEqual(so.items[0].rate, scenario.get("expected_rate"))
 				self.assertEqual(so.packed_items[0].rate, scenario.get("expected_rate"))
 
-	@patch(
-		# this also shadows one (1) call to _get_payment_gateway_controller
-		"erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.get_payment_url",
-		return_value=None,
-	)
-	def test_sales_order_advance_payment_status(self, mocked_get_payment_url):
+	def test_sales_order_advance_payment_status(self):
 		from erpnext.accounts.doctype.payment_entry.test_payment_entry import get_payment_entry
 		from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
+		from erpnext.accounts.doctype.payment_request.test_payment_request import get_company_bank_account
 
 		# Flow progressing to SI with payment entries "moved" from SO to SI
 		so = make_sales_order(qty=1, rate=100, do_not_submit=True)
@@ -3746,6 +3932,7 @@ class TestSalesOrder(ERPNextTestSuite):
 		pr = make_payment_request(
 			dt=so.doctype,
 			dn=so.name,
+			bank_account=get_company_bank_account(),
 			make_sales_invoice=True,
 			submit_doc=True,
 			return_doc=True,
@@ -3776,7 +3963,12 @@ class TestSalesOrder(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value(so.doctype, so.name, "advance_payment_status"), "Not Requested")
 
 		pr = make_payment_request(
-			dt=so.doctype, dn=so.name, submit_doc=True, return_doc=True, mute_email=True
+			dt=so.doctype,
+			dn=so.name,
+			bank_account=get_company_bank_account(),
+			submit_doc=True,
+			return_doc=True,
+			mute_email=True,
 		)
 		self.assertEqual(frappe.db.get_value(so.doctype, so.name, "advance_payment_status"), "Requested")
 
@@ -3795,18 +3987,21 @@ class TestSalesOrder(ERPNextTestSuite):
 			frappe.db.get_value(so.doctype, so.name, "advance_payment_status"), "Not Requested"
 		)  # here: reset
 
-	@patch(
-		"erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.get_payment_url",
-		return_value=None,
-	)
-	def test_invoice_cancellation_retains_advance_payment_request(self, mocked_get_payment_url):
+	def test_invoice_cancellation_retains_advance_payment_request(self):
+		from erpnext.accounts.doctype.payment_request.test_payment_request import get_company_bank_account
+
 		frappe.db.set_single_value("Accounts Settings", "unlink_payment_on_cancellation_of_invoice", 1)
 		company = frappe.get_doc("Company", "_Test Company")
 		company.book_advance_payments_in_separate_party_account = 0
 		company.save()
 		so = make_sales_order(qty=1, rate=100)
 		pr = make_payment_request(
-			dt=so.doctype, dn=so.name, submit_doc=True, return_doc=True, mute_email=True
+			dt=so.doctype,
+			dn=so.name,
+			bank_account=get_company_bank_account(),
+			submit_doc=True,
+			return_doc=True,
+			mute_email=True,
 		)
 		pe = pr.set_as_paid()
 		si = make_sales_invoice(so.name)
@@ -3948,15 +4143,18 @@ class TestSalesOrder(ERPNextTestSuite):
 			0,
 		)
 
-	@patch(
-		"erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.get_payment_url",
-		return_value=None,
-	)
-	def test_partial_invoice_cancellation_restores_order_advance(self, mocked_get_payment_url):
+	def test_partial_invoice_cancellation_restores_order_advance(self):
+		from erpnext.accounts.doctype.payment_request.test_payment_request import get_company_bank_account
+
 		frappe.db.set_single_value("Accounts Settings", "unlink_payment_on_cancellation_of_invoice", 1)
 		so = make_sales_order(qty=2, rate=50)
 		pr = make_payment_request(
-			dt=so.doctype, dn=so.name, submit_doc=True, return_doc=True, mute_email=True
+			dt=so.doctype,
+			dn=so.name,
+			bank_account=get_company_bank_account(),
+			submit_doc=True,
+			return_doc=True,
+			mute_email=True,
 		)
 		pe = pr.set_as_paid()
 		si = make_sales_invoice(so.name)
@@ -4945,6 +5143,20 @@ class TestSalesOrder(ERPNextTestSuite):
 			"Bin", {"item_code": item_code, "warehouse": "_Test Warehouse - _TC"}, "reserved_qty"
 		)
 		self.assertEqual(reserved_qty, 5)
+
+	def test_contact_details_follow_contact_person(self):
+		first, second = (
+			frappe.db.get_value("Contact", {"email_id": email})
+			for email in ("test_contact_customer@example.com", "test_contact_two_customer@example.com")
+		)
+		so = make_sales_order(do_not_save=True)
+		so.contact_person = second
+		so.save()
+		self.assertEqual(so.contact_email, "test_contact_two_customer@example.com")
+
+		so.contact_person = first
+		so.save()
+		self.assertEqual(so.contact_email, "test_contact_customer@example.com")
 
 	def test_sales_order_without_items_raises_mandatory_error(self):
 		so = make_sales_order(do_not_save=True)

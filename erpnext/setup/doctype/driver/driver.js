@@ -28,6 +28,7 @@ frappe.ui.form.on("Driver", {
 
 		const transporter = frm.doc.transporter;
 		frappe.call({
+			type: "GET",
 			method: "frappe.contacts.doctype.address.address.get_default_address",
 			args: {
 				doctype: "Supplier",

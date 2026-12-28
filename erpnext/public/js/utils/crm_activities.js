@@ -23,8 +23,6 @@ erpnext.utils.CRMActivities = class CRMActivities {
 			$(".timeline-actions").find(".btn-default").hide();
 			// hide new comment box
 			$(".comment-box").hide();
-			// show only communications by default
-			$($(".timeline-content").find(".nav-link")[0]).tab("show");
 		}
 
 		// open activities

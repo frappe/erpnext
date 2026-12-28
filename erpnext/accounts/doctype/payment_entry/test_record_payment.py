@@ -1,6 +1,7 @@
 import frappe
 from frappe.utils import add_days, nowdate
 
+from erpnext.accounts.default_accounts import BANK_CHARGES, WRITE_OFF, set_default_account
 from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.payment_entry.record_payment import get_unapplied_credit, record_payment
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
@@ -10,7 +11,7 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 class TestRecordPayment(ERPNextTestSuite):
 	def setUp(self):
-		frappe.db.set_value("Company", "_Test Company", "write_off_account", "Write Off - _TC")
+		set_default_account("_Test Company", WRITE_OFF, "Write Off - _TC")
 
 	def test_full_payment_submits_and_settles_invoice(self):
 		invoice = create_sales_invoice(rate=1000)
@@ -53,7 +54,7 @@ class TestRecordPayment(ERPNextTestSuite):
 			account_name="_Test TDS Receivable",
 			company="_Test Company",
 		)
-		frappe.db.set_value("Company", "_Test Company", "bank_charges_account", bank_charges_account)
+		set_default_account("_Test Company", BANK_CHARGES, bank_charges_account)
 		invoice = create_sales_invoice(rate=1000)
 
 		payment = record(

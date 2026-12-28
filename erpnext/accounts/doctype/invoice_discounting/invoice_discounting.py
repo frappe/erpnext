@@ -68,6 +68,7 @@ class InvoiceDiscounting(AccountsController):
 			)
 		]
 
+		invoices = self.get_sales_invoices(["outstanding_amount"])
 		for record in self.invoices:
 			if record.sales_invoice in discounted_invoices:
 				frappe.throw(
@@ -76,15 +77,24 @@ class InvoiceDiscounting(AccountsController):
 					)
 				)
 
-			actual_outstanding = frappe.db.get_value(
-				"Sales Invoice", record.sales_invoice, "outstanding_amount"
-			)
+			actual_outstanding = invoices[record.sales_invoice].outstanding_amount
 			if record.outstanding_amount > actual_outstanding:
 				frappe.throw(
 					_(
 						"Row({0}): Outstanding Amount cannot be greater than actual Outstanding Amount {1} in {2}"
 					).format(record.idx, frappe.bold(actual_outstanding), frappe.bold(record.sales_invoice))
 				)
+
+	def get_sales_invoices(self, fields):
+		"""Sales Invoice fields of the discounted invoices, keyed by name."""
+		return {
+			invoice.name: invoice
+			for invoice in frappe.get_all(
+				"Sales Invoice",
+				filters={"name": ("in", list({d.sales_invoice for d in self.invoices}))},
+				fields=["name", *fields],
+			)
+		}
 
 	def calculate_total_amount(self):
 		self.total_amount = sum(flt(d.outstanding_amount) for d in self.invoices)
@@ -117,15 +127,23 @@ class InvoiceDiscounting(AccountsController):
 			self.db_set("status", self.status, update_modified=True)
 
 	def update_sales_invoice(self):
-		for d in self.invoices:
-			if self.docstatus == 1:
-				is_discounted = 1
-			else:
-				discounted_invoice = frappe.db.exists(
-					{"doctype": "Discounted Invoice", "sales_invoice": d.sales_invoice, "docstatus": 1}
+		invoices = {d.sales_invoice for d in self.invoices}
+		discounted_invoices = invoices
+		if self.docstatus != 1:
+			# on cancel, an invoice stays discounted only if another submitted discounting has it
+			discounted_invoices = set(
+				frappe.get_all(
+					"Discounted Invoice",
+					filters={"sales_invoice": ("in", list(invoices)), "docstatus": 1},
+					pluck="sales_invoice",
 				)
-				is_discounted = 1 if discounted_invoice else 0
-			frappe.db.set_value("Sales Invoice", d.sales_invoice, "is_discounted", is_discounted)
+			)
+
+		for is_discounted, names in ((1, discounted_invoices), (0, invoices - discounted_invoices)):
+			if names:
+				frappe.db.set_value(
+					"Sales Invoice", {"name": ("in", list(names))}, "is_discounted", is_discounted
+				)
 
 	def make_gl_entries(self):
 		company_currency = frappe.get_cached_value("Company", self.company, "default_currency")
@@ -135,9 +153,10 @@ class InvoiceDiscounting(AccountsController):
 		accounting_dimensions = get_accounting_dimensions()
 
 		invoice_fields.extend(accounting_dimensions)
+		invoices = self.get_sales_invoices(invoice_fields)
 
 		for d in self.invoices:
-			inv = frappe.db.get_value("Sales Invoice", d.sales_invoice, invoice_fields, as_dict=1)
+			inv = invoices.get(d.sales_invoice)
 
 			if d.outstanding_amount:
 				outstanding_in_company_currency = flt(
@@ -282,10 +301,9 @@ class InvoiceDiscounting(AccountsController):
 		)
 
 		if getdate(self.loan_end_date) > getdate(nowdate()):
+			invoices = self.get_sales_invoices(["outstanding_amount"])
 			for d in self.invoices:
-				outstanding_amount = frappe.db.get_value(
-					"Sales Invoice", d.sales_invoice, "outstanding_amount"
-				)
+				outstanding_amount = invoices[d.sales_invoice].outstanding_amount
 				if flt(outstanding_amount) > 0:
 					je.append(
 						"accounts",

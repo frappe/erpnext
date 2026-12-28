@@ -546,6 +546,7 @@ erpnext.buying.PurchaseOrderController = class PurchaseOrderController extends (
 			__("Update Rate as per Last Purchase"),
 			function () {
 				frappe.call({
+					type: "QUERY",
 					method: "get_last_purchase_rate",
 					doc: me.frm.doc,
 					callback: function (r, rt) {
@@ -679,7 +680,7 @@ erpnext.buying.PurchaseOrderController = class PurchaseOrderController extends (
 						reference_doctype: me.frm.doctype,
 						reference_name: me.frm.docname,
 						content: __(reason_for_hold),
-						comment_email: frappe.session.user,
+						comment_email: frappe.session.user_email,
 						comment_by: frappe.session.user_fullname,
 					},
 					callback: function (r) {

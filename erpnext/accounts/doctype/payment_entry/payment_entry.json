@@ -195,8 +195,7 @@
    "in_standard_filter": 1,
    "label": "Party Type",
    "options": "DocType",
-   "print_hide": 1,
-   "search_index": 1
+   "print_hide": 1
   },
   {
    "bold": 1,
@@ -918,7 +917,7 @@
    "table_fieldname": "payment_entries"
   }
  ],
- "modified": "2026-11-26 02:05:51.335246",
+ "modified": "2026-12-11 09:47:38.577176",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Payment Entry",

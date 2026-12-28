@@ -11,6 +11,10 @@ frappe.listview_settings["Repost Accounting Ledger"] = {
 			Completed: "green",
 			Failed: "red",
 		};
-		return [__(doc.status), status_color[doc.status] || "gray", "status,=," + doc.status];
+		return [
+			__(doc.status, null, "Repost Accounting Ledger"),
+			status_color[doc.status] || "gray",
+			"status,=," + doc.status,
+		];
 	},
 };

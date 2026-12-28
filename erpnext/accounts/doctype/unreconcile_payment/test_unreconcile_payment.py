@@ -4,6 +4,7 @@
 import frappe
 from frappe.utils import today
 
+from erpnext.accounts.default_accounts import ADVANCE_RECEIVED, set_default_account
 from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.accounts.party import get_party_account
@@ -431,9 +432,7 @@ class TestUnreconcilePayment(ERPNextTestSuite, AccountsTestMixin):
 
 	def test_07_adv_from_so_to_invoice(self):
 		frappe.db.set_value("Company", self.company, "book_advance_payments_in_separate_party_account", 1)
-		frappe.db.set_value(
-			"Company", self.company, "default_advance_received_account", "Advance Received - _TC"
-		)
+		set_default_account(self.company, ADVANCE_RECEIVED, "Advance Received - _TC")
 
 		so = self.create_sales_order()
 		pe = self.create_payment_entry()
@@ -607,7 +606,10 @@ class TestUnreconcilePayment(ERPNextTestSuite, AccountsTestMixin):
 		self.assertEqual(po.advance_paid, 0)
 
 	def test_reference_count_needs_voucher_read(self):
-		from erpnext.accounts.doctype.unreconcile_payment.unreconcile_payment import doc_has_references
+		from erpnext.accounts.doctype.unreconcile_payment.unreconcile_payment import (
+			doc_has_references,
+			get_linked_payments_for_doc,
+		)
 
 		si = self.create_sales_invoice()
 		pe = self.create_payment_entry()
@@ -616,6 +618,12 @@ class TestUnreconcilePayment(ERPNextTestSuite, AccountsTestMixin):
 			{"reference_doctype": si.doctype, "reference_name": si.name, "allocated_amount": 100},
 		)
 		pe.save().submit()
+
+		credit_note = create_sales_invoice(qty=-1, rate=300, is_return=1)
+		self.assertEqual(doc_has_references(credit_note.doctype, credit_note.name), 0)
+		self.assertEqual(
+			get_linked_payments_for_doc(credit_note.company, credit_note.doctype, credit_note.name), []
+		)
 
 		inside = make_company_fenced_user("unrec-count@example.com", ["Accounts User"], self.company)
 		with as_user(inside):

@@ -406,6 +406,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 	onload() {
 		var me = this;
+		erpnext.utils.set_taxes_party(this.frm);
+		erpnext.utils.set_details_party(this.frm);
 
 		if (this.frm.doc.__islocal) {
 			var currency = frappe.defaults.get_user_default("currency");
@@ -674,6 +676,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 	}
 
 	refresh() {
+		// a save syncs the doc from the server, which drops the marker
+		erpnext.utils.set_details_party(this.frm);
 		erpnext.toggle_naming_series(this.frm);
 		erpnext.hide_company(this.frm);
 		// Remember the currency the rendered document is denominated in, so that a
@@ -1011,26 +1015,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		var item = frappe.get_doc(cdt, cdn);
 		frappe.model.round_floats_in(item, ["price_list_rate", "discount_percentage"]);
 
-		// check if child doctype is Sales Order Item/Quotation Item and calculate the rate
-		if (
-			(in_list([
-				"Quotation Item",
-				"Sales Order Item",
-				"Delivery Note Item",
-				"Sales Invoice Item",
-				"POS Invoice Item",
-				"Purchase Invoice Item",
-				"Purchase Order Item",
-				"Purchase Receipt Item",
-			]),
-			cdt)
-		)
-			this.apply_pricing_rule_on_item(item);
-		else
-			item.rate = flt(
-				item.price_list_rate * (1 - item.discount_percentage / 100.0),
-				precision("rate", item)
-			);
+		this.apply_pricing_rule_on_item(item);
 
 		// the rate trigger does not run when the rate is unchanged
 		this.set_gross_profit(item);
@@ -1135,8 +1120,10 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			} else {
 				// Replace all occurences of comma with line feed
 				item.serial_no = item.serial_no.replace(/,/g, "\n");
-				item.conversion_factor = item.conversion_factor || 1;
-				if (!doc.is_return) {
+				if (!item.conversion_factor && (!item.uom || item.uom === item.stock_uom)) {
+					item.conversion_factor = 1;
+				}
+				if (!doc.is_return && item.conversion_factor) {
 					setTimeout(() => {
 						me.update_qty(cdt, cdn);
 					}, 300);
@@ -1321,19 +1308,10 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 				party_name = me.frm.doc[party_type.toLowerCase()];
 			}
 			if (party_name) {
-				frappe.call({
-					method: "frappe.client.get_value",
-					type: "GET",
-					args: {
-						doctype: party_type,
-						filters: { name: party_name },
-						fieldname: "default_currency",
-					},
-					callback: function (r) {
-						if (r.message) {
-							set_currency(r.message.default_currency);
-						}
-					},
+				frappe.db.get_value(party_type, party_name, "default_currency").then((r) => {
+					// a select-only user gets no default_currency; keep the currency then
+					const can_read = "default_currency" in r.message;
+					set_currency(can_read ? r.message.default_currency : me.frm.doc.currency);
 				});
 			} else {
 				set_currency();
@@ -1827,15 +1805,20 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		var me = this;
 		var item = frappe.get_doc(cdt, cdn);
 		if (item.item_code && item.uom) {
+			const { item_code, uom } = item;
+			const is_current = () => item.item_code === item_code && item.uom === uom;
 			return this.frm.call({
 				method: "erpnext.stock.get_item_details.get_conversion_factor",
 				type: "GET",
 				args: {
-					item_code: item.item_code,
-					uom: item.uom,
+					item_code: item_code,
+					uom: uom,
+					throw_if_missing: 1,
 				},
+				// ignore a response for an item or uom the row no longer has
+				error: () => is_current() && frappe.model.set_value(cdt, cdn, "conversion_factor", 0),
 				callback: function (r) {
-					if (!r.exc) {
+					if (!r.exc && is_current()) {
 						frappe.model.set_value(cdt, cdn, "conversion_factor", r.message.conversion_factor);
 						frappe.run_serially([
 							() => me.apply_price_list(item, true),
@@ -2492,23 +2475,6 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 					discount_percentage: d.discount_percentage,
 					discount_amount: d.discount_amount,
 				});
-
-				// if doctype is Quotation Item / Sales Order Iten then add Margin Type and rate in item_list
-				if (
-					(in_list([
-						"Quotation Item",
-						"Sales Order Item",
-						"Delivery Note Item",
-						"Sales Invoice Item",
-						"Purchase Invoice Item",
-						"Purchase Order Item",
-						"Purchase Receipt Item",
-					]),
-					d.doctype)
-				) {
-					item_list[0]["margin_type"] = d.margin_type;
-					item_list[0]["margin_rate_or_amount"] = d.margin_rate_or_amount;
-				}
 			}
 		};
 
@@ -2565,7 +2531,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 			// if pricing rule set as blank from an existing value, apply price_list
 			if (!this.frm.doc.ignore_pricing_rule && existing_pricing_rule && !child.pricing_rules) {
-				this.apply_price_list(frappe.get_doc(child.doctype, child.name));
+				this.apply_price_list(frappe.get_doc(child.doctype, child.name), true);
 			} else if (!child.pricing_rules) {
 				this.remove_pricing_rule(frappe.get_doc(child.doctype, child.name));
 			}
@@ -2691,7 +2657,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 									);
 							},
 							() => {
-								if (r.message.parent.plc_conversion_rate)
+								// a rate of 0 means none was found, keep it so the user is asked for one
+								if (r.message.parent.price_list_currency)
 									me.frm.set_value(
 										"plc_conversion_rate",
 										r.message.parent.plc_conversion_rate
@@ -2927,11 +2894,15 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 		return Promise.all(
 			templates.map((tax_template) =>
-				frappe.xcall("erpnext.stock.get_item_details.get_item_tax_map", {
-					doc,
-					tax_template,
-					as_json: true,
-				})
+				frappe.xcall(
+					"erpnext.stock.get_item_details.get_item_tax_map",
+					{
+						doc,
+						tax_template,
+						as_json: true,
+					},
+					"QUERY"
+				)
 			)
 		)
 			.then((item_tax_rates) => {

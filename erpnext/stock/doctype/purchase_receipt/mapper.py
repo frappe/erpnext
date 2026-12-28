@@ -2,17 +2,19 @@
 # License: GNU General Public License v3. See license.txt
 
 import json
+from collections import defaultdict
 
 import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
-from frappe.query_builder.functions import Abs, Sum
+from frappe.query_builder.functions import Sum
 from frappe.utils import flt
 
 from erpnext.controllers.accounts_controller import merge_taxes
 from erpnext.controllers.mapper import get_qty_already_mapped
 from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_transaction
+from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_item_wise_returned_qty
 from erpnext.stock.serial_batch_bundle import (
 	SerialBatchCreation,
 	get_batches_from_bundle,
@@ -22,36 +24,20 @@ from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 
 
 def get_invoiced_qty_map(purchase_receipt: str) -> dict:
-	"""returns a map: {pr_detail: invoiced_qty}"""
+	"""returns a map: {pr_detail: invoiced_qty}, leaving out returns that do not touch the receipt"""
+	pi = frappe.qb.DocType("Purchase Invoice")
 	pi_item = frappe.qb.DocType("Purchase Invoice Item")
 	query = (
 		frappe.qb.from_(pi_item)
+		.inner_join(pi)
+		.on(pi.name == pi_item.parent)
 		.select(pi_item.pr_detail, Sum(pi_item.qty).as_("qty"))
-		.where((pi_item.purchase_receipt == purchase_receipt) & (pi_item.docstatus == 1))
-		.groupby(pi_item.pr_detail)
-	).run(as_list=1)
-
-	return frappe._dict(query) if query else frappe._dict()
-
-
-def get_returned_qty_map(purchase_receipt: str) -> dict:
-	"""returns a map: {pr_detail: returned_qty}"""
-	pr = frappe.qb.DocType("Purchase Receipt")
-	pr_item = frappe.qb.DocType("Purchase Receipt Item")
-
-	query = (
-		frappe.qb.from_(pr)
-		.inner_join(pr_item)
-		.on(pr.name == pr_item.parent)
-		.select(pr_item.purchase_receipt_item, Sum(Abs(pr_item.qty)).as_("qty"))
 		.where(
-			(pr.docstatus == 1)
-			& (pr.is_return == 1)
-			& (pr.return_against == purchase_receipt)
-			& (pr_item.purchase_receipt_item.isnotnull())
-			& (pr_item.return_qty_from_rejected_warehouse == 0)
+			(pi_item.purchase_receipt == purchase_receipt)
+			& (pi_item.docstatus == 1)
+			& ((pi.is_return == 0) | (pi.update_billed_amount_in_purchase_receipt == 1))
 		)
-		.groupby(pr_item.purchase_receipt_item)
+		.groupby(pi_item.pr_detail)
 	).run(as_list=1)
 
 	return frappe._dict(query) if query else frappe._dict()
@@ -71,7 +57,7 @@ def make_purchase_invoice(
 	if doc.status == "Closed":
 		frappe.throw(_("Purchase Receipt {0} is closed and cannot be invoiced").format(frappe.bold(doc.name)))
 
-	returned_qty_map = get_returned_qty_map(source_name)
+	returned_qty_map = get_item_wise_returned_qty([d.name for d in doc.items])
 	invoiced_qty_map = get_invoiced_qty_map(source_name)
 	for ref, qty in get_qty_already_mapped(target_doc, "pr_detail").items():
 		invoiced_qty_map[ref] = invoiced_qty_map.get(ref, 0) + qty
@@ -80,6 +66,7 @@ def make_purchase_invoice(
 		if len(target.get("items")) == 0:
 			frappe.throw(_("All items have already been Invoiced/Returned"))
 
+		set_internal_sales_invoice_references(source, target)
 		doc = frappe.get_doc(target)
 		doc.payment_terms_template = get_payment_terms_template(source.supplier, "Supplier", source.company)
 		doc.run_method("onload")
@@ -173,6 +160,54 @@ def make_purchase_invoice(
 	)
 
 	return doclist
+
+
+def set_internal_sales_invoice_references(purchase_receipt, purchase_invoice):
+	"""Link an internal transfer's rows to the Sales Invoice rows that bill their Delivery Note rows."""
+	if purchase_receipt.is_return or not purchase_receipt.is_internal_transfer():
+		return
+
+	dn_detail_by_pr_detail = {row.name: row.delivery_note_item for row in purchase_receipt.items}
+	sales_invoice_items = get_sales_invoice_items(list(filter(None, dn_detail_by_pr_detail.values())))
+	sales_invoices = set()
+	for row in purchase_invoice.items:
+		if sales_invoice_item := sales_invoice_items.get(dn_detail_by_pr_detail.get(row.pr_detail)):
+			row.sales_invoice_item = sales_invoice_item.name
+			sales_invoices.add(sales_invoice_item.parent)
+
+	# with items from several receipts, all must belong to one Sales Invoice
+	if purchase_invoice.inter_company_invoice_reference:
+		sales_invoices.add(purchase_invoice.inter_company_invoice_reference)
+	purchase_invoice.inter_company_invoice_reference = (
+		sales_invoices.pop() if len(sales_invoices) == 1 else None
+	)
+
+
+def get_sales_invoice_items(delivery_note_items: list) -> dict:
+	"""Submitted Sales Invoice row of each Delivery Note row billed by exactly one."""
+	if not delivery_note_items:
+		return {}
+
+	dn_details_by_si_detail = defaultdict(list)
+	for si_detail, dn_detail in frappe.get_all(
+		"Delivery Note Item",
+		filters={"name": ["in", delivery_note_items], "si_detail": ["is", "set"]},
+		fields=["si_detail", "name"],
+		as_list=True,
+	):
+		dn_details_by_si_detail[si_detail].append(dn_detail)
+
+	items_by_dn_detail = defaultdict(list)
+	for item in frappe.get_all(
+		"Sales Invoice Item",
+		filters={"docstatus": 1, "qty": [">", 0]},
+		or_filters={"dn_detail": ["in", delivery_note_items], "name": ["in", list(dn_details_by_si_detail)]},
+		fields=["name", "parent", "dn_detail"],
+	):
+		for dn_detail in [item.dn_detail] if item.dn_detail else dn_details_by_si_detail[item.name]:
+			items_by_dn_detail[dn_detail].append(item)
+
+	return {dn_detail: items[0] for dn_detail, items in items_by_dn_detail.items() if len(items) == 1}
 
 
 @frappe.whitelist()

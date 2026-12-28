@@ -354,6 +354,7 @@
    "read_only": 1
   },
   {
+   "depends_on": "eval:parent.material_request_type == \"Purchase\"",
    "fieldname": "expense_account",
    "fieldtype": "Link",
    "label": "Expense Account",
@@ -544,7 +545,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-10-31 02:47:58.573073",
+ "modified": "2026-12-10 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Material Request Item",

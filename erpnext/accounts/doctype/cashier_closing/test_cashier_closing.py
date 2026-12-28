@@ -65,3 +65,12 @@ class TestCashierClosing(ERPNextTestSuite):
 		doc.save()
 		self.assertEqual(doc.outstanding_amount, 0)
 		self.assertEqual(doc.net_amount, 500)
+
+	def test_draft_invoice_is_not_counted_as_outstanding(self):
+		si = create_sales_invoice(rate=100, qty=1, posting_date=DATE, do_not_save=True)
+		si.posting_time = "10:30:00"
+		si.insert()
+		doc = self.make_closing(payments=[500])
+		doc.save()
+		self.assertEqual(doc.outstanding_amount, 0)
+		self.assertEqual(doc.net_amount, 500)

@@ -11,11 +11,11 @@
   "naming_series",
   "company",
   "payment_order_type",
-  "party",
+  "status",
   "column_break_2",
   "posting_date",
-  "company_bank",
   "company_bank_account",
+  "company_bank",
   "account",
   "section_break_5",
   "references",
@@ -37,14 +37,6 @@
    "label": "Company",
    "options": "Company",
    "reqd": 1
-  },
-  {
-   "depends_on": "eval: doc.payment_order_type=='Payment Request';",
-   "fieldname": "party",
-   "fieldtype": "Link",
-   "in_list_view": 1,
-   "label": "Supplier",
-   "options": "Supplier"
   },
   {
    "fieldname": "column_break_2",
@@ -78,12 +70,25 @@
    "read_only": 1
   },
   {
+   "depends_on": "payment_order_type",
    "fieldname": "payment_order_type",
    "fieldtype": "Select",
    "label": "Payment Order Type",
    "options": "\nPayment Request\nPayment Entry",
    "read_only": 1,
    "reqd": 1
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "hidden": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "no_copy": 1,
+   "options": "Draft\nPending\nPartially Paid\nCompleted\nCancelled",
+   "print_hide": 1,
+   "read_only": 1
   },
   {
    "fieldname": "company_bank_account",
@@ -99,20 +104,22 @@
    "fieldtype": "Link",
    "in_list_view": 1,
    "label": "Bank",
-   "options": "Bank"
+   "options": "Bank",
+   "read_only": 1
   },
   {
    "depends_on": "company_bank_account",
    "fetch_from": "company_bank_account.account",
    "fieldname": "account",
    "fieldtype": "Data",
-   "label": "Account"
+   "label": "Account",
+   "read_only": 1
   }
  ],
  "icon": "send",
  "is_submittable": 1,
  "links": [],
- "modified": "2024-03-27 13:10:10.186727",
+ "modified": "2026-12-16 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Payment Order",

@@ -4,12 +4,13 @@
 
 import frappe
 from frappe import _, qb, scrub
-from frappe.query_builder import Criterion, Tuple
+from frappe.query_builder import Criterion
 from frappe.query_builder.functions import IfNull
 from frappe.utils import getdate, nowdate
 from frappe.utils.nestedset import get_descendants_of
 from pypika.terms import Bracket, LiteralValue
 
+from erpnext.accounts.default_accounts import ROUND_OFF, get_default_account
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	BLANK_ACCOUNTING_DIMENSION,
 	get_accounting_dimensions,
@@ -437,7 +438,7 @@ class PartyLedgerSummaryReport:
 
 		invoice_dr_or_cr = "debit" if self.filters.party_type == "Customer" else "credit"
 		reverse_dr_or_cr = "credit" if self.filters.party_type == "Customer" else "debit"
-		round_off_account = frappe.get_cached_value("Company", self.filters.company, "round_off_account")
+		round_off_account = get_default_account(self.filters.company, ROUND_OFF)
 
 		current_period_vouchers = set()
 		adjustment_voucher_entries = {}
@@ -468,7 +469,7 @@ class PartyLedgerSummaryReport:
 				& (gl.is_cancelled == 0)
 				& (gl.posting_date.gte(self.filters.from_date))
 				& (gl.posting_date.lte(self.filters.to_date))
-				& (Tuple((gl.voucher_type, gl.voucher_no)).isin(current_period_vouchers))
+				& (gl.voucher_no.isin({voucher_no for _, voucher_no in current_period_vouchers}))
 				& (IfNull(gl.party, "") == "")
 			)
 		)
@@ -476,7 +477,8 @@ class PartyLedgerSummaryReport:
 		gl_entries = query.run(as_dict=True)
 
 		for gle in gl_entries:
-			adjustment_voucher_entries[(gle.voucher_type, gle.voucher_no)].append(gle)
+			if (gle.voucher_type, gle.voucher_no) in current_period_vouchers:
+				adjustment_voucher_entries[(gle.voucher_type, gle.voucher_no)].append(gle)
 
 		for voucher_gl_entries in adjustment_voucher_entries.values():
 			parties = {}
