@@ -43,7 +43,7 @@ class ProvisionalAccountingService:
 		# included in the rate, which go to their own tax accounts
 		amount = item.base_net_amount
 		if doc.doctype == "Purchase Receipt" and doc.get("is_return") and item.get("purchase_receipt_item"):
-			amount = get_returned_provision(item, provisional_account, amount)
+			amount = get_returned_provision(doc, item, provisional_account, amount)
 
 		if reverse:
 			multiplication_factor = -1
@@ -84,9 +84,9 @@ class ProvisionalAccountingService:
 		)
 
 
-def get_returned_provision(item, provisional_account, amount) -> float:
+def get_returned_provision(receipt, item, provisional_account, amount) -> float:
 	"""Share of what the original receipt row booked (gross on older receipts) for all its returns,
-	less what the other returns released, so they add up exactly"""
+	less what the other returns and the earlier rows of this return released, so they add up exactly"""
 	original_row = item.purchase_receipt_item
 	original_qty = flt(frappe.db.get_value("Purchase Receipt Item", original_row, "stock_qty"))
 	booked = get_provisional_balances(
@@ -97,22 +97,30 @@ def get_returned_provision(item, provisional_account, amount) -> float:
 
 	other_returns = frappe.get_all(
 		"Purchase Receipt Item",
-		filters={"purchase_receipt_item": original_row, "docstatus": 1, "name": ("!=", item.name)},
+		filters={"purchase_receipt_item": original_row, "docstatus": 1, "parent": ("!=", receipt.name)},
 		fields=["name", "stock_qty"],
 	)
-	returned_qty = flt(item.stock_qty) + sum(flt(d.stock_qty) for d in other_returns)
-	released = (
-		get_provisional_balances(
+	released = {}
+	if other_returns:
+		released = get_provisional_balances(
 			[d.name for d in other_returns], {provisional_account}, voucher_type="Purchase Receipt"
 		)
-		if other_returns
-		else {}
-	)
+
 	precision = item.precision("base_net_amount")
-	return flt(
-		flt(flt(booked) * returned_qty / original_qty, precision) - sum(flt(v) for v in released.values()),
-		precision,
-	)
+	returned_qty = sum(flt(d.stock_qty) for d in other_returns)
+	released_amount = sum(flt(v) for v in released.values())
+	for row in receipt.items:
+		if row.purchase_receipt_item != original_row or not flt(row.qty):
+			continue
+
+		returned_qty += flt(row.stock_qty)
+		amount = flt(flt(flt(booked) * returned_qty / original_qty, precision) - released_amount, precision)
+		if row.name == item.name:
+			break
+
+		released_amount += amount
+
+	return amount
 
 
 def get_order_billing_provisional_reversals(invoice) -> dict:
