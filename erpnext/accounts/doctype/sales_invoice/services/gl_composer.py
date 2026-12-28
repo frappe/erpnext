@@ -64,6 +64,10 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 
 	def make_precision_loss_gl_entry(self, gl_entries):
 		doc = self.doc
+		# without taxes, base grand total is the summed base net total and already holds the loss
+		if not doc.total_taxes_and_charges:
+			return
+
 		precision_loss = doc.get("base_net_total") - flt(
 			doc.get("net_total") * doc.conversion_rate, doc.precision("net_total")
 		)
