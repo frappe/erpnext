@@ -7,7 +7,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
-from frappe.utils import comma_and, flt, get_link_to_form
+from frappe.utils import comma_and, flt, get_datetime, get_link_to_form
 
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_accounting_dimensions
 
@@ -155,6 +155,7 @@ def make_purchase_receipt(
 
 	if receipt_rows:
 		remove_charges_on_receipts(target_doc, receipt_rows, purchase_orders)
+		remove_discount_on_receipts(target_doc, receipt_rows)
 
 	target_doc.calculate_taxes_and_totals()
 
@@ -190,22 +191,19 @@ def make_purchase_receipt(
 	return target_doc
 
 
-def get_received_qty(scr_doc) -> dict[str, dict]:
-	"""Accepted and rejected qty of each receipt row; the job worker did the work on units lost in process too."""
-	return {
-		item.name: frappe._dict(
-			qty=flt(item.qty) + flt(item.process_loss_qty), rejected_qty=flt(item.rejected_qty)
-		)
-		for item in scr_doc.items
-	}
-
-
 def get_qty_left_after_returns(scr_doc) -> dict[str, dict]:
 	"""Accepted and rejected qty of each receipt row, less what submitted returns sent back."""
 	from erpnext.controllers.sales_and_purchase_return import is_rejected_subcontracting_return
 
 	rows = {item.name: item for item in scr_doc.items}
-	qty_left = get_received_qty(scr_doc)
+	# the job worker did the work on the units lost in process too
+	qty_left = {
+		name: frappe._dict(
+			qty=flt(item.qty) + flt(item.process_loss_qty),
+			rejected_qty=flt(item.rejected_qty),
+		)
+		for name, item in rows.items()
+	}
 
 	# return qty is negative
 	for returned in frappe.get_all(
@@ -282,6 +280,7 @@ def get_purchase_receipt_rows(
 		.select(
 			row.name,
 			row.parent,
+			receipt.creation,
 			row.docstatus,
 			row.purchase_order,
 			row.purchase_order_item,
@@ -491,6 +490,20 @@ def remove_charges_on_receipts(target_doc, receipt_rows: list, purchase_orders: 
 			tax.tax_amount = flt(tax.tax_amount - take_from_charged(tax), tax.precision("tax_amount"))
 
 
+def remove_discount_on_receipts(target_doc, receipt_rows: list):
+	"""A fixed discount belongs to one order, and its receipts share it."""
+	if flt(target_doc.additional_discount_percentage) or not flt(target_doc.discount_amount):
+		return
+
+	discounts = frappe.get_all(
+		"Purchase Receipt",
+		filters={"name": ["in", list({row.parent for row in receipt_rows})]},
+		pluck="discount_amount",
+	)
+	discount_left = max(flt(target_doc.discount_amount) - sum(flt(discount) for discount in discounts), 0)
+	target_doc.discount_amount = flt(discount_left, target_doc.precision("discount_amount"))
+
+
 def validate_purchase_receipt_qty(purchase_receipt):
 	"""Purchase Receipts of one Subcontracting Receipt cannot add up to more than it received."""
 	# locked, so two receipts submitted at once cannot take the same qty
@@ -534,10 +547,10 @@ def validate_purchase_return_cancellation(purchase_return):
 		"Subcontracting Receipt", purchase_return.subcontracting_receipt, for_update=True
 	)
 	receipt_rows = get_purchase_receipt_rows(scr_doc.name, for_update=True)
-	if len({row.parent for row in receipt_rows}) < 2:
+	if not any(row.creation > get_datetime(purchase_return.creation) for row in receipt_rows):
 		return
 
-	service_qty_left = get_service_qty_left(scr_doc, get_received_qty(scr_doc), receipt_rows)
+	service_qty_left = get_service_qty_left(scr_doc, get_qty_left_after_returns(scr_doc), receipt_rows)
 	if any(line.received_qty < 0 for line in service_qty_left.values()):
 		frappe.throw(
 			_(
