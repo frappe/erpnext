@@ -364,6 +364,30 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 		self.assertEqual((so.items[0].delivered_qty, so.per_billed), (0, 0))
 		self.assertEqual(frappe.db.get_value("Stock Reservation Entry", reservation, "delivered_qty"), 0)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_consolidated_bundle_sale_delivers_its_component_reservation(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.doctype.packed_item.test_packed_item import create_product_bundle
+
+		with self.set_user("Administrator"):
+			bundle, _components = create_product_bundle(quantities=[2], warehouse="_Test Warehouse - _TC")
+		so = make_sales_order(item_code=bundle, qty=2, rate=300, do_not_submit=True)
+		so.reserve_stock = so.packed_items[0].reserve_stock = 1
+		so.submit()
+		reservation = {"voucher_detail_no": so.packed_items[0].name, "docstatus": 1}
+
+		self.make_linked_pos_invoice(so, qty=2)
+		closing_entry = self.make_closing_entry()
+
+		so.load_from_db()
+		self.assertEqual((so.items[0].delivered_qty, so.per_delivered, so.per_billed), (2, 100, 100))
+		self.assertEqual(frappe.db.get_value("Stock Reservation Entry", reservation, "delivered_qty"), 4)
+
+		closing_entry.cancel()
+		so.load_from_db()
+		self.assertEqual((so.items[0].delivered_qty, so.per_billed), (0, 0))
+		self.assertEqual(frappe.db.get_value("Stock Reservation Entry", reservation, "delivered_qty"), 0)
+
 	def test_consolidated_return_reverses_sales_order_delivery(self):
 		so = self.make_sales_order_with_stock()
 		pos_inv = self.make_linked_pos_invoice(so, qty=2)
