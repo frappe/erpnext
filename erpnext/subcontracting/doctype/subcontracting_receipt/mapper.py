@@ -112,7 +112,6 @@ def make_purchase_receipt(
 
 	target_doc = None
 	first_order_charges = 0
-	orders_on_receipts = {row.purchase_order for row in receipt_rows}
 	for po_name in purchase_orders:
 		is_first_order = target_doc is None
 		charges_before = len(target_doc.taxes) if target_doc else 0
@@ -149,16 +148,13 @@ def make_purchase_receipt(
 			target_doc,
 			postprocess=post_process,
 		)
-		# an order's fixed charges are on its first receipt
-		if po_name in orders_on_receipts:
-			for tax in target_doc.taxes[charges_before:]:
-				if tax.charge_type == "Actual":
-					tax.tax_amount = 0
-
 		if is_first_order:
 			first_order_charges = len(target_doc.taxes)
 		else:
 			merge_order_charges(target_doc, first_order_charges, charges_before)
+
+	if receipt_rows:
+		remove_charges_on_receipts(target_doc, receipt_rows, purchase_orders)
 
 	target_doc.calculate_taxes_and_totals()
 
@@ -332,7 +328,15 @@ def get_purchase_order_taxes(purchase_orders: list[str], key_fields: list[str]) 
 			"parent": ["in", purchase_orders],
 			"is_tax_withholding_account": 0,
 		},
-		fields=["parent", "charge_type", "row_id", "rate", "included_in_print_rate", *key_fields],
+		fields=[
+			"parent",
+			"charge_type",
+			"row_id",
+			"rate",
+			"tax_amount",
+			"included_in_print_rate",
+			*key_fields,
+		],
 		order_by="idx",
 	):
 		taxes[row.parent].append(row)
@@ -387,16 +391,13 @@ def merge_order_charges(target_doc, first_order_charges: int, order_charges_star
 	"""Fold an order's Actual charges into the first order's rows, matching repeated charges by position."""
 	key_fields = get_charge_key_fields()
 
-	def get_charge_key(row) -> tuple:
-		return tuple(row.get(field) for field in key_fields)
-
 	first_order_rows = defaultdict(list)
 	for row in target_doc.taxes[:first_order_charges]:
 		if row.charge_type == "Actual":
-			first_order_rows[get_charge_key(row)].append(row)
+			first_order_rows[get_charge_key(row, key_fields)].append(row)
 
 	for row in target_doc.taxes[order_charges_start:]:
-		if matching_rows := first_order_rows.get(get_charge_key(row)):
+		if matching_rows := first_order_rows.get(get_charge_key(row, key_fields)):
 			first_row = matching_rows.pop(0)
 			first_row.tax_amount = flt(first_row.tax_amount) + flt(row.tax_amount)
 			target_doc.remove(row)
@@ -422,6 +423,10 @@ def validate_purchase_receipt_qty(purchase_receipt):
 	received_qty = defaultdict(float)
 	for item in purchase_receipt.items:
 		received_qty[item.purchase_order_item] += flt(item.qty) + flt(item.rejected_qty)
+
+def get_charge_key(row, key_fields: list[str]) -> tuple:
+	return tuple(row.get(field) or None for field in key_fields)
+
 
 	for line, qty in received_qty.items():
 		# the rows of a duplicated receipt have no order line
@@ -451,6 +456,41 @@ def throw_purchase_receipt_already_made(purchase_receipt: str, subcontracting_re
 
 
 def add_po_items_to_pr(po_sr_items, qty_left, target_doc):
+def remove_charges_on_receipts(target_doc, receipt_rows: list, purchase_orders: list[str]):
+	"""Take the fixed charges that are on the other Purchase Receipts off the orders' charges."""
+	key_fields = get_charge_key_fields()
+	charged = defaultdict(float)
+	for row in frappe.get_all(
+		"Purchase Taxes and Charges",
+		filters={
+			"parenttype": "Purchase Receipt",
+			"parent": ["in", list({row.parent for row in receipt_rows})],
+			"charge_type": "Actual",
+		},
+		fields=["tax_amount", *key_fields],
+	):
+		charged[get_charge_key(row, key_fields)] += flt(row.tax_amount)
+
+	def take_from_charged(tax) -> float:
+		key = get_charge_key(tax, key_fields)
+		amount = flt(tax.tax_amount)
+		# a deduction can be negative, and only takes from a negative amount
+		taken = min(amount, charged[key], key=abs) if amount * charged[key] > 0 else 0
+		charged[key] -= taken
+		return taken
+
+	# the charges of orders with nothing left are not on this receipt
+	orders_without_qty_left = {row.purchase_order for row in receipt_rows} - set(purchase_orders)
+	for taxes in get_purchase_order_taxes(list(orders_without_qty_left), key_fields).values():
+		for tax in taxes:
+			if tax.charge_type == "Actual":
+				take_from_charged(tax)
+
+	for tax in target_doc.taxes:
+		if tax.charge_type == "Actual":
+			tax.tax_amount = flt(tax.tax_amount - take_from_charged(tax), tax.precision("tax_amount"))
+
+
 	fg_items = defaultdict(float)
 	for sr_items in po_sr_items.values():
 		for item in sr_items:
