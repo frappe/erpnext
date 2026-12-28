@@ -544,7 +544,7 @@ def get_po_invoices(po_details: list) -> dict:
 		stock_qty = flt(row.qty) * (flt(row.conversion_factor) or 1)
 		invoice.qty += stock_qty
 		# float noise that unit conversion can leave grows with the qty
-		invoice.residue += abs(stock_qty) * 1e-12
+		invoice.residue += abs(stock_qty) * 1e-14
 		invoice.amount += flt(row.base_net_amount)
 
 	for invoices in po_invoices.values():
