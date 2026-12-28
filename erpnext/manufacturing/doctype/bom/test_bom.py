@@ -680,8 +680,7 @@ class TestBOM(ERPNextTestSuite):
 				"item_code": scrap_item,
 				"secondary_item_type": "Scrap",
 				"qty": 1,
-				"cost_allocation_per": 10,
-				"valuation_type": "% of Component Cost",
+				"valuation_type": "Valuation Rate",
 			},
 		)
 		self.assertRaises(frappe.ValidationError, bom_doc.save)
@@ -726,6 +725,45 @@ class TestBOM(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, bom_doc.save)
 
 	@timeout
+	def test_secondary_items_cannot_mix_percentage_with_own_cost(self):
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		scrap_item, by_product = (
+			make_item(properties={"is_stock_item": 1, "valuation_rate": 50}).name for _ in range(2)
+		)
+		rows = {
+			"% of Component Cost": {"cost_allocation_per": 10},
+			"Valuation Rate": {},
+			"Manual": {"cost": 30},
+		}
+		for valuation_types, is_allowed in (
+			(("% of Component Cost", "Valuation Rate"), False),
+			(("Manual", "% of Component Cost"), False),
+			(("% of Component Cost", "% of Component Cost"), True),
+			(("Valuation Rate", "Manual"), True),
+		):
+			with self.subTest(valuation_types=valuation_types):
+				bom_doc = frappe.new_doc("BOM")
+				bom_doc.update(
+					{"item": fg_item, "quantity": 1, "company": "_Test Company", "currency": "INR"}
+				)
+				bom_doc.append("items", {"item_code": rm_item, "qty": 10, "rate": 100.0})
+				for item_code, valuation_type in zip((scrap_item, by_product), valuation_types, strict=True):
+					bom_doc.append(
+						"secondary_items",
+						{
+							"item_code": item_code,
+							"secondary_item_type": "Scrap",
+							"qty": 1,
+							"valuation_type": valuation_type,
+							**rows[valuation_type],
+						},
+					)
+				if is_allowed:
+					bom_doc.save()
+				else:
+					self.assertRaisesRegex(frappe.ValidationError, "cannot mix", bom_doc.save)
+
 	def test_secondary_item_valuation_rate_method(self):
 		fg_item = make_item(properties={"is_stock_item": 1}).name
 		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
@@ -753,8 +791,8 @@ class TestBOM(ERPNextTestSuite):
 				"item_code": by_product,
 				"secondary_item_type": "By-Product",
 				"qty": 1,
-				"cost_allocation_per": 10,
-				"valuation_type": "% of Component Cost",
+				"cost": 90,
+				"valuation_type": "Manual",
 			},
 		)
 		bom_doc.save()
@@ -763,10 +801,10 @@ class TestBOM(ERPNextTestSuite):
 		self.assertEqual(scrap_row.cost, 100)
 		self.assertEqual(scrap_row.cost_allocation_per, 0)
 
-		# the by-product's percentage applies to the cost net of the valuation rate rows
+		# the finished good takes what the valuation rate and manual rows leave
 		self.assertEqual(bom_doc.raw_material_cost, 1000)
 		self.assertEqual(bom_doc.secondary_items[1].cost, 90)
-		self.assertEqual(bom_doc.cost_allocation_per, 90)
+		self.assertEqual(bom_doc.cost_allocation_per, 100)
 		self.assertEqual(bom_doc.cost_allocation, 810)
 		self.assertEqual(bom_doc.secondary_items_cost, 190)
 		self.assertEqual(bom_doc.total_cost, 810)

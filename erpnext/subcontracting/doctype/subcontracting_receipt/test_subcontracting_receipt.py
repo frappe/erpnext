@@ -3341,8 +3341,8 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		self.assertNotEqual(consumed, 200)
 
 		fg, scrap, co_product = scr.items
-		self.assertEqual(scrap.amount, 20)
-		self.assertAlmostEqual(co_product.amount, (consumed + 200 - 20) * 0.2)
+		self.assertAlmostEqual(scrap.amount, (consumed + 200) * 0.1, places=2)
+		self.assertAlmostEqual(co_product.amount, (consumed + 200) * 0.2, places=2)
 		self.assertAlmostEqual(fg.amount + scrap.amount + co_product.amount, consumed + 200)
 		stock_values = dict(
 			frappe.get_all(
@@ -4326,17 +4326,6 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 				"cost": 30,
 			},
 		)
-		percentage_item = make_item(properties={"is_stock_item": 1}).name
-		bom.append(
-			"secondary_items",
-			{
-				"item_code": percentage_item,
-				"secondary_item_type": "Co-Product",
-				"stock_qty": 1,
-				"valuation_type": "% of Component Cost",
-				"cost_allocation_per": 10,
-			},
-		)
 		bom.save()
 		bom.submit()
 
@@ -4362,8 +4351,8 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr_secondary_items = set(
 			[item.item_code for item in scr.items if item.secondary_item_type or item.valuation_type]
 		)
-		self.assertEqual(len(scr.items), 5)  # 1 FG Item + 4 Secondary Items
-		self.assertEqual(scr_secondary_items, {*secondary_items, manual_item, percentage_item})
+		self.assertEqual(len(scr.items), 4)  # 1 FG Item + 3 Secondary Items
+		self.assertEqual(scr_secondary_items, {*secondary_items, manual_item})
 
 		# without a document level warehouse the rows fall back to the FG row's warehouse
 		scr.set_warehouse = None
@@ -4373,8 +4362,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 			if item.secondary_item_type or item.valuation_type:
 				self.assertEqual(item.warehouse, fg_warehouse)
 
-		# the percentage row allocates from the cost net of the own-cost rows, so the
-		# received value equals the consumed value
+		# the received value equals the consumed value
 		scr.save()
 		fg_row = next(item for item in scr.items if item.bom)
 		fg_gross = (
@@ -4403,13 +4391,6 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		manual_row = next(item for item in scr.items if item.item_code == manual_item)
 		self.assertEqual(manual_row.rate, 45)
 		self.assertEqual(manual_row.amount, 45 * manual_row.qty)
-
-		# percentage rows reprice on save when the own-cost basis changes
-		own_total = sum(
-			flt(row.amount) for row in scr.items if row.valuation_type in ("Valuation Rate", "Manual")
-		)
-		percentage_row = next(item for item in scr.items if item.item_code == percentage_item)
-		self.assertAlmostEqual(flt(percentage_row.amount), (fg_gross - own_total) * 0.10, places=2)
 
 		# the finished good's rate is its cost allocation share of the net cost
 		fg_row = next(item for item in scr.items if item.bom)
@@ -6779,7 +6760,7 @@ def make_service_receipt(service_item, fg_item, qty, rate, fg_item_qty, fg_row_v
 def make_receipt_with_scrap(
 	valuation_type="Valuation Rate", scrap_rate=None, co_product_allocation=None, do_not_submit=False
 ):
-	"""Receipt of 2 finished goods, with 2 scrap valued at 10 unless given a rate, and an optional co-product."""
+	"""Receipt of 2 finished goods, with 2 scrap valued at 10 unless given a rate. With a co-product, the scrap takes 10%."""
 	set_backflush_based_on("BOM")
 	rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
 	secondary_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
@@ -6792,7 +6773,11 @@ def make_receipt_with_scrap(
 			"secondary_item_type": "Scrap",
 			"qty": 1,
 			"stock_qty": 1,
-			"valuation_type": valuation_type,
+			**(
+				{"valuation_type": "% of Component Cost", "cost_allocation_per": 10}
+				if co_product_allocation
+				else {"valuation_type": valuation_type}
+			),
 		},
 	)
 	if co_product_allocation:
