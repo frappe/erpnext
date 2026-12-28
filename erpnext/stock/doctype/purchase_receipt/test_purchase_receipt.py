@@ -2298,7 +2298,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 
 		po = create_purchase_order(qty=100, rate=50)
-		receipts = make_receipts_against_order(po.name, ((60, "08:00"), (40, "10:00")))
+		receipts = make_receipts_against_order(po.name, ((60, "00:01"), (40, "00:02")))
 		make_invoice_against_order(po.name, qty=60, rate=70)
 		self.assertEqual(get_amount_differences(receipts), [1200, 0])
 
@@ -2326,7 +2326,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		po = create_purchase_order(qty=4, rate=120, do_not_save=True)
 		po.items[0].update({"uom": "_Test UOM 1", "conversion_factor": 10})
 		po.submit()
-		receipts = make_receipts_against_order(po.name, ((2, "08:00"),))
+		receipts = make_receipts_against_order(po.name, ((2, "00:01"),))
 		pr = make_receipt_from_order(po.name)
 		pr.items[0].update({"qty": 2, "received_qty": 2, "conversion_factor": 5, "rate": 60})
 		pr.submit()
@@ -2368,7 +2368,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			company="Asset Company", item_code=asset_item.name, warehouse="Stores - AC", qty=3, rate=1000
 		)
 		make_invoice_against_order(po.name, qty=3, rate=1200)
-		receipts = make_receipts_against_order(po.name, ((2, "08:00"), (1, "10:00")))
+		receipts = make_receipts_against_order(po.name, ((2, "00:01"), (1, "00:02")))
 
 		make_receipt_return(receipts[0].name, qty=1)
 		self.assertEqual(get_amount_differences(receipts), [0, 0])
@@ -2389,7 +2389,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		po = create_purchase_order(qty=100, rate=50)
 		pi = make_invoice_against_order(po.name, qty=60, rate=70)
-		receipts = make_receipts_against_order(po.name, ((40, "08:00"),))
+		receipts = make_receipts_against_order(po.name, ((40, "00:01"),))
 		receipt_of_invoice = make_receipt_from_invoice(pi.name)
 		receipt_of_invoice.submit()
 
