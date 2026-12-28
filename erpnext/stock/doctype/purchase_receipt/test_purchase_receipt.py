@@ -10638,6 +10638,74 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		self.assertEqual(self.get_provisional_balance(receipt_return.name), 200)
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"bill_for_rejected_quantity_in_purchase_invoice": 0}
+	)
+	def test_return_and_invoice_of_half_a_receipt_each_clear_the_provision(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
+			setup_provisional_accounting,
+			toggle_provisional_accounting_setting,
+		)
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		setup_provisional_accounting()
+		self.addCleanup(toggle_provisional_accounting_setting)
+
+		def return_half(receipt):
+			receipt_return = make_return_doc("Purchase Receipt", receipt.name)
+			receipt_return.items[0].update({"qty": -5, "received_qty": -5})
+			return receipt_return.submit()
+
+		def bill_half(receipt):
+			invoice = make_purchase_invoice(receipt.name)
+			invoice.items[0].qty = 5
+			return invoice.submit()
+
+		for steps in ((return_half, bill_half), (bill_half, return_half)):
+			receipt = make_purchase_receipt(item_code="_Test Non Stock Item", qty=10, rate=50, do_not_save=1)
+			receipt.append(
+				"taxes",
+				{
+					"charge_type": "On Net Total",
+					"account_head": "_Test Account Service Tax - _TC",
+					"cost_center": "_Test Cost Center - _TC",
+					"description": "Service Tax",
+					"rate": 12,
+					"included_in_print_rate": 1,
+				},
+			)
+			receipt.submit()
+
+			# 446.43 booked, each half rounds to 223.22
+			vouchers = [receipt.name, *(step(receipt).name for step in steps)]
+			self.assertEqual(self.get_provisional_balance(*vouchers), 0)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_purchase": 1})
+	def test_returns_with_a_rounded_stock_qty_release_exactly_what_the_receipt_booked(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
+			setup_provisional_accounting,
+			toggle_provisional_accounting_setting,
+		)
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		setup_provisional_accounting()
+		self.addCleanup(toggle_provisional_accounting_setting)
+		item = make_item("_Test Non Stock Item in Kg", {"is_stock_item": 0, "stock_uom": "Kg"}).name
+		receipt = make_purchase_receipt(item_code=item, qty=3, rate=100, do_not_save=1)
+		receipt.items[0].update({"uom": "Box", "stock_uom": "Kg", "conversion_factor": 0.0125})
+		receipt.submit()
+
+		# The stock qty of the receipt (0.0375) and of each return (0.0125) are stored rounded
+		vouchers = [receipt.name]
+		for _i in range(3):
+			receipt_return = make_return_doc("Purchase Receipt", receipt.name)
+			receipt_return.items[0].update({"qty": -1, "received_qty": -1})
+			receipt_return.submit()
+			vouchers.append(receipt_return.name)
+			self.assertEqual(self.get_provisional_balance(receipt_return.name), 100)
+
+		self.assertEqual(self.get_provisional_balance(*vouchers), 0)
+
 	def test_return_in_another_uom_releases_its_share_of_the_provision(self):
 		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
 			setup_provisional_accounting,
