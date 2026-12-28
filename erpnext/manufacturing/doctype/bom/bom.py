@@ -312,6 +312,7 @@ class BOM(WebsiteGenerator):
 		self.set_default_uom()
 		self.validate_semi_finished_goods()
 		self.validate_secondary_items()
+		self.validate_secondary_items_valuation_types()
 		self.validate_secondary_items_cost()
 		self.validate_total_cost_allocation()
 
@@ -430,6 +431,17 @@ class BOM(WebsiteGenerator):
 						item.idx, item.secondary_item_type, get_link_to_form("Item", item.item_code)
 					)
 				)
+
+	def validate_secondary_items_valuation_types(self):
+		"""Percentage rows split what the own-cost rows leave, which can be less than nothing on repost."""
+		valuation_types = {item.valuation_type for item in self.secondary_items}
+		if "% of Component Cost" in valuation_types and valuation_types & {"Valuation Rate", "Manual"}:
+			frappe.throw(
+				_(
+					"Secondary items cannot mix {0} with {1} or {2}. Use {0} for all secondary items, or use only {1} and {2}."
+				).format(bold(_("% of Component Cost")), bold(_("Valuation Rate")), bold(_("Manual"))),
+				title=_("Mixed Valuation Types"),
+			)
 
 	def set_default_uom(self):
 		if not self.get("items"):
