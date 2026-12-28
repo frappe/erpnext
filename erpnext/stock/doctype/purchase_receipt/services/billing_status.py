@@ -39,10 +39,12 @@ class BillingStatusService:
 			pr_doc = doc if (pr == doc.name) else frappe.get_lazy_doc("Purchase Receipt", pr)
 			update_billing_percentage(pr_doc, update_modified=update_modified)
 
-		self.update_landed_cost_of_returned_receipt(update_modified)
+		self.update_landed_cost_of_order_receipts(update_modified)
 
-	def update_landed_cost_of_returned_receipt(self, update_modified: bool) -> None:
-		if not self.doc.is_return or not is_billed_by_qty():
+	def update_landed_cost_of_order_receipts(self, update_modified: bool) -> None:
+		"""A return or a cancelled receipt moves the order's invoices to its other receipts."""
+		is_invoice_moved = self.doc.is_return or self.doc.docstatus == 2
+		if not is_invoice_moved or not is_billed_by_qty():
 			return
 
 		update_billing_status_from_one_split(
@@ -52,7 +54,7 @@ class BillingStatusService:
 		)
 
 	def get_receipts_sharing_order_invoices(self) -> set:
-		"""A return moves the invoices made against its order line to the other receipts on that line."""
+		"""Receipts on this receipt's order lines that have invoices made against the order."""
 		po_details = list({item.purchase_order_item for item in self.doc.items if item.purchase_order_item})
 		invoiced_po_details = list(get_po_invoices(po_details)) if po_details else []
 		if not invoiced_po_details:
