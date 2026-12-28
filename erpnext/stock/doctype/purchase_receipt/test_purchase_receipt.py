@@ -2374,6 +2374,30 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(get_amount_differences(receipts), [0, 0])
 
 	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 1,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_return_keeps_an_invoice_for_the_receipt_made_from_it(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import (
+			make_purchase_receipt as make_receipt_from_invoice,
+		)
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		po = create_purchase_order(qty=100, rate=50)
+		pi = make_invoice_against_order(po.name, qty=60, rate=70)
+		receipts = make_receipts_against_order(po.name, ((40, "08:00"),))
+		receipt_of_invoice = make_receipt_from_invoice(pi.name)
+		receipt_of_invoice.submit()
+
+		# the return leaves 30 of the receipt from the order, which no invoice covers
+		make_receipt_return(receipts[0].name, qty=10)
+		self.assertEqual(get_amount_differences([*receipts, receipt_of_invoice]), [0, 0])
+
+	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_invoice_refresh_leaves_unchanged_receipt_alone(self):
