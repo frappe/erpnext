@@ -4962,6 +4962,38 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
+	def test_reduced_purchase_receipt_takes_invoice_rate_for_billed_qty(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_invoice
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		service_expense_account = set_service_expense_account("Subcontracted Service Item 10")
+		stock_adjustment = frappe.get_cached_value(
+			"Company", "_Test Company with perpetual inventory", "stock_adjustment_account"
+		)
+		scr = make_service_receipt("Subcontracted Service Item 10", "Subcontracted Item SA10", 10, 100, 10)
+		pr = make_purchase_receipt(scr.name)
+		pr.items[0].update({"qty": 6, "received_qty": 6})
+		pr.submit()
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].rate = 110
+		pi.submit()
+
+		# the 4 that are not billed keep the order rate
+		self.assertEqual(get_receipt_stock_value(scr), 2060)
+
+		# returning them leaves 6 at the invoice rate
+		scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-4)
+		self.assertEqual(get_receipt_stock_value(scr), 2100)
+		vouchers = [scr.name, scr_return.name, pi.name]
+		self.assertEqual(get_account_balance(service_expense_account, vouchers), 0)
+		self.assertEqual(get_account_balance(stock_adjustment, vouchers), 0)
+
+		scr_return.cancel()
+		self.assertEqual(get_receipt_stock_value(scr), 2060)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
 	def test_return_at_service_invoice_rate_posts_no_stock_adjustment(self):
 		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_invoice
 		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
