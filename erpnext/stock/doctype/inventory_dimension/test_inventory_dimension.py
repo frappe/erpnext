@@ -1042,6 +1042,47 @@ class TestInventoryDimension(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
 	)
+	def test_dimension_condition_reads_the_rate_of_the_auto_picked_batch(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "DCRR-.#####",
+				"valuation_method": "Moving Average",
+			}
+		)
+		warehouse = create_warehouse("Rate Condition Inventory Dimension Warehouse")
+		create_inventory_dimension(
+			apply_to_all_doctypes=0,
+			document_type="Stock Entry Detail",
+			dimension_name="Rate Rack",
+			reference_document="Rack",
+			validate_negative_stock=0,
+			condition="doc.t_warehouse or doc.basic_rate > 75",
+		)
+		for rate in (100, 10):
+			make_stock_entry(item_code=item.name, to_warehouse=warehouse, qty=1, basic_rate=rate)
+
+		issue = make_stock_entry(
+			item_code=item.name,
+			from_warehouse=warehouse,
+			qty=1,
+			use_serial_batch_fields=1,
+			do_not_submit=True,
+		)
+		self.assertEqual(issue.items[0].basic_rate, 55)
+		issue.items[0].rate_rack = "Rack 1"
+		issue.submit()
+
+		self.assertEqual(issue.items[0].basic_rate, 100)
+		self.assertEqual(
+			frappe.db.get_value("Stock Ledger Entry", {"voucher_no": issue.name}, "rate_rack"), "Rack 1"
+		)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
+	)
 	def test_picked_serial_no_must_match_the_project_of_the_entry(self):
 		"""A ledger entry gets the project even if the dimension does not apply to the row."""
 		item = make_item(
