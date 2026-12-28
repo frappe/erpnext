@@ -1403,19 +1403,17 @@ class SubcontractingReceipt(SubcontractingController):
 
 	def get_service_line_differences(self) -> dict[str, float]:
 		"""Service difference with its Purchase Invoice by order line, before returns take back their share."""
-		from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_item_wise_returned_qty
-
-		differences, billable_qty = defaultdict(float), defaultdict(float)
-		receipt_rows = [row for row in get_purchase_receipt_rows(self.name) if row.docstatus == 1 and row.qty]
-		returned_qty = get_item_wise_returned_qty([row.name for row in receipt_rows])
-		for row in receipt_rows:
-			qty_left = flt(row.qty) - flt(returned_qty.get(row.name))
+		differences, billable_stock_qty = defaultdict(float), defaultdict(float)
+		for row in get_purchase_receipt_rows(self.name):
+			if row.docstatus != 1 or not row.qty:
+				continue
 			# a service row split over several Purchase Receipt rows has a difference on each
 			if row.amount_difference_with_purchase_invoice:
+				stock_qty = row.qty * (flt(row.conversion_factor) or 1)
 				differences[row.purchase_order_item] += (
-					flt(row.amount_difference_with_purchase_invoice) * qty_left / row.qty
+					row.amount_difference_with_purchase_invoice * row.stock_qty_left / stock_qty
 				)
-			billable_qty[row.purchase_order_item] += qty_left
+			billable_stock_qty[row.purchase_order_item] += row.stock_qty_left
 
 		# differences that cancel out still need the shares to be rounded to add up
 		if not differences:
@@ -1432,9 +1430,10 @@ class SubcontractingReceipt(SubcontractingController):
 		for line in frappe.get_all(
 			"Purchase Order Item",
 			filters={"name": ("in", list(differences)), "qty": (">", 0)},
-			fields=["name", "qty", "fg_item_qty"],
+			fields=["name", "qty", "fg_item_qty", "conversion_factor"],
 		):
-			billed_qty = billable_qty[line.name] * flt(line.fg_item_qty) / line.qty
+			billable_qty = billable_stock_qty[line.name] / (flt(line.conversion_factor) or 1)
+			billed_qty = billable_qty * flt(line.fg_item_qty) / line.qty
 			covered_qty = max(flt(billed_qty, precision), flt(kept_qty[line.name], precision))
 			if 0 < covered_qty < flt(received_qty[line.name], precision):
 				differences[line.name] *= received_qty[line.name] / covered_qty

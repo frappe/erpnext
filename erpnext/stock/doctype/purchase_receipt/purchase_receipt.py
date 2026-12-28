@@ -28,7 +28,10 @@ from erpnext.stock.doctype.purchase_receipt.services.provisional_accounting impo
 from erpnext.stock.doctype.purchase_receipt.services.reservation import (
 	PurchaseReceiptStockReservation,
 )
-from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import validate_purchase_receipt_qty
+from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import (
+	validate_purchase_receipt_qty,
+	validate_purchase_return_cancellation,
+)
 
 form_grid_templates = {"items": "templates/form_grid/item_grid.html"}
 
@@ -408,6 +411,8 @@ class PurchaseReceipt(BuyingController):
 		super().on_cancel()
 
 		self.check_purchase_order_on_hold_or_close("purchase_order")
+		if self.subcontracting_receipt and self.is_return:
+			validate_purchase_return_cancellation(self)
 
 		self.update_prevdoc_status()
 		self.update_billing_status()
