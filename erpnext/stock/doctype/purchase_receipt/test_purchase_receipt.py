@@ -10897,6 +10897,53 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(self.get_provisional_balance(receipt_without_tax.name, order_invoice.name), 0)
 		self.assertEqual(self.get_provisional_balance(receipt_with_tax.name, receipt_invoice.name), 0)
 
+	def test_receipt_invoice_after_an_order_invoice_clears_the_provision(self):
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_receipt_from_order,
+		)
+
+		def make_receipt(purchase_order, qty, tax_rate):
+			receipt = make_receipt_from_order(purchase_order.name)
+			receipt.items[0].update({"received_qty": qty, "qty": qty})
+			receipt.append(
+				"taxes",
+				{
+					"charge_type": "On Net Total",
+					"account_head": "_Test Account Service Tax - _TC",
+					"cost_center": "_Test Cost Center - _TC",
+					"description": "Service Tax",
+					"rate": tax_rate,
+					"included_in_print_rate": 1,
+				},
+			)
+			return receipt.submit()
+
+		# The order invoice reverses the 1000 of the first receipt, so 800 is left for its own invoice
+		purchase_order = self.make_provisional_purchase_order()
+		(first_receipt,) = make_receipts_against_order(purchase_order.name, ((5, "08:00"),))
+		second_receipt = make_receipt(purchase_order, 5, 25)
+		order_invoice = make_invoice_against_order(purchase_order.name, qty=5, rate=200)
+		receipt_invoice = make_purchase_invoice(first_receipt.name)
+		receipt_invoice.submit()
+		self.assertEqual(self.get_provisional_balance(receipt_invoice.name), 800)
+		self.assertEqual(
+			self.get_provisional_balance(
+				first_receipt.name, second_receipt.name, order_invoice.name, receipt_invoice.name
+			),
+			0,
+		)
+
+		# 1769.91 booked, each half rounds to 884.96
+		purchase_order = self.make_provisional_purchase_order()
+		receipt = make_receipt(purchase_order, 10, 13)
+		order_invoice = make_invoice_against_order(purchase_order.name, qty=5, rate=200)
+		receipt_invoice = make_purchase_invoice(receipt.name)
+		receipt_invoice.items[0].qty = 5
+		receipt_invoice.submit()
+		self.assertEqual(
+			self.get_provisional_balance(receipt.name, order_invoice.name, receipt_invoice.name), 0
+		)
+
 	def test_order_invoices_reverse_receipt_provisional_entries(self):
 		purchase_order = self.make_provisional_purchase_order()
 		receipts = make_receipts_against_order(purchase_order.name, ((6, "08:00"), (4, "10:00")))
