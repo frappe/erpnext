@@ -2501,20 +2501,23 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 			[30, 300, 3],
 		)
 
-	def test_next_purchase_receipt_takes_charges_of_an_order_left_out_before(self):
+	def test_next_purchase_receipt_takes_only_the_charges_left(self):
 		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
 
-		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "Main - _TC"])
-		scr.submit()
+		# the orders have a freight of 10 and 20, and the first receipt leaves the second order out
+		for first_freight, next_charges in ((10, [20, 2]), (30, [0, 0])):
+			with self.subTest(first_freight=first_freight):
+				scr = self.make_receipt_with_taxed_freight(["Main - _TC", "Main - _TC"])
+				scr.submit()
 
-		pr = make_purchase_receipt(scr.name)
-		pr.remove(pr.items[1])
-		pr.items[0].update({"qty": 4, "received_qty": 4})
-		pr.taxes[0].tax_amount = 10
-		pr.submit()
+				pr = make_purchase_receipt(scr.name)
+				self.assertEqual(pr.taxes[0].tax_amount, 30)
+				pr.remove(pr.items[1])
+				pr.taxes[0].tax_amount = first_freight
+				pr.submit()
 
-		pr = make_purchase_receipt(scr.name)
-		self.assertEqual([t.tax_amount for t in pr.taxes], [20, 2])
+				next_pr = make_purchase_receipt(scr.name)
+				self.assertEqual([t.tax_amount for t in next_pr.taxes], next_charges)
 
 	def test_receipt_refuses_orders_whose_taxed_freight_cannot_merge(self):
 		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "_Test Cost Center - _TC"])
@@ -5227,6 +5230,40 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		duplicate = frappe.copy_doc(pr)
 		duplicate.items[0].update({"purchase_order": None, "purchase_order_item": None})
 		self.assertRaisesRegex(frappe.ValidationError, "is already made", duplicate.insert)
+
+	def test_next_purchase_receipt_takes_qty_sent_back_with_a_purchase_return(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr = make_service_receipt("Subcontracted Service Item 10", "Subcontracted Item SA10", 10, 100, 10)
+		pr = make_purchase_receipt(scr.name)
+		pr.submit()
+		purchase_return = make_purchase_return(pr.name)
+		purchase_return.items[0].update({"qty": -2, "received_qty": -2})
+		purchase_return.submit()
+
+		next_pr = make_purchase_receipt(scr.name)
+		self.assertEqual(next_pr.items[0].qty, 2)
+		next_pr.submit()
+		self.assertRaisesRegex(
+			frappe.ValidationError, "is on another Purchase Receipt", purchase_return.cancel
+		)
+
+	def test_next_purchase_receipt_counts_qty_in_the_uom_of_the_order(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr = make_service_receipt("Subcontracted Service Item 10", "Subcontracted Item SA10", 10, 100, 10)
+		box = {"uom": "Box", "conversion_factor": 10}
+		frappe.db.set_value("Purchase Order Item", scr.items[0].purchase_order_item, box)
+		pr = make_purchase_receipt(scr.name)
+		pr.items[0].update({"qty": 5, "received_qty": 5, "conversion_factor": 12})
+		pr.submit()
+
+		# 5 boxes of 12 are 6 boxes of 10
+		pr = make_purchase_receipt(scr.name)
+		self.assertEqual((pr.items[0].qty, pr.items[0].conversion_factor), (4, 10))
+		pr.items[0].conversion_factor = 12
+		self.assertRaisesRegex(frappe.ValidationError, "is left to receive", pr.insert)
 
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
