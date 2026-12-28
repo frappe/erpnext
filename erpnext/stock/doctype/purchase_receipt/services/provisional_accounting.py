@@ -41,14 +41,11 @@ class ProvisionalAccountingService:
 		multiplication_factor = 1
 		# Net of taxes: the Purchase Invoice books the expense without the taxes
 		# included in the rate, which go to their own tax accounts
-		amount = item.base_net_amount
-		if doc.doctype == "Purchase Receipt" and doc.get("is_return") and item.get("purchase_receipt_item"):
-			amount = get_returned_provision(doc, item, provisional_account, amount)
+		amount = item.base_net_amount if item_amount is None else item_amount
 
 		if reverse:
-			multiplication_factor = -1
 			# Post reverse entry for previously posted amount
-			amount = item_amount
+			multiplication_factor = -1
 			expense_account = frappe.db.get_value(
 				"Purchase Receipt Item", {"name": pr_detail or item.get("pr_detail")}, ["expense_account"]
 			)
@@ -84,48 +81,108 @@ class ProvisionalAccountingService:
 		)
 
 
-def get_returned_provision(receipt, item, provisional_account, amount) -> float:
+def get_receipt_provisions(receipt) -> dict:
+	"""Provision of each receipt row, where it differs from its net amount"""
+	rows = [d for d in receipt.items if d.get("provisional_expense_account") and flt(d.qty)]
+	if receipt.get("is_return"):
+		return get_returned_provisions(receipt, [d for d in rows if d.get("purchase_receipt_item")])
+
+	return get_gross_provisions(receipt, rows)
+
+
+def get_gross_provisions(receipt, rows) -> dict:
+	"""Rows an older version booked with the taxes included in the rate. A repost keeps that amount,
+	as the invoices and returns have already reversed it"""
+	booked = receipt.flags.booked_provisions
+	if booked is None:
+		booked = get_booked_provisions(receipt)
+
+	return {
+		d.name: d.base_amount
+		for d in rows
+		if flt(d.base_amount) != flt(d.base_net_amount) and flt(d.base_amount) in booked.get(d.name, ())
+	}
+
+
+def get_booked_provisions(receipt) -> dict:
+	"""Amounts each receipt row has booked, also in entries a repost has cancelled"""
+	rows = [
+		d.name
+		for d in receipt.items
+		if d.get("provisional_expense_account") and flt(d.base_amount) != flt(d.base_net_amount)
+	]
+	if not rows:
+		return {}
+
+	entries = frappe.get_all(
+		"GL Entry",
+		filters={
+			"voucher_type": "Purchase Receipt",
+			"voucher_no": receipt.name,
+			"voucher_detail_no": ("in", rows),
+			"credit": (">", 0),
+		},
+		fields=["voucher_detail_no", "credit"],
+	)
+	booked = {}
+	for d in entries:
+		booked.setdefault(d.voucher_detail_no, set()).add(flt(d.credit))
+
+	return booked
+
+
+def get_returned_provisions(receipt, rows) -> dict:
 	"""What the original receipt row booked (gross on older receipts) less the share of the qty kept after
 	all its returns, less what they released. Invoices round the kept share, so both add up exactly"""
-	original_row = item.purchase_receipt_item
-	original = frappe.db.get_value(
-		"Purchase Receipt Item", original_row, ["qty", "conversion_factor"], as_dict=True
-	)
-	# stock_qty can be rounded, which would distort the share
-	original_qty = flt(original.qty) * flt(original.conversion_factor) if original else 0.0
-	booked = get_provisional_balances(
-		[original_row], {provisional_account}, voucher_type="Purchase Receipt"
-	).get(original_row)
-	if not original_qty or booked is None:
-		return amount
+	if not rows:
+		return {}
+
+	accounts = {d.provisional_expense_account for d in rows}
+	original_rows = {
+		d.name: d
+		for d in frappe.get_all(
+			"Purchase Receipt Item",
+			filters={"name": ("in", {d.purchase_receipt_item for d in rows})},
+			fields=["name", "qty", "conversion_factor"],
+		)
+	}
+	booked = get_provisional_balances(list(original_rows), accounts, voucher_type="Purchase Receipt")
+	for name, original in original_rows.items():
+		# stock_qty can be rounded, which would distort the share
+		original.stock_qty = original.kept_qty = flt(original.qty) * flt(original.conversion_factor)
+		original.booked = original.open = flt(booked.get(name))
 
 	other_returns = frappe.get_all(
 		"Purchase Receipt Item",
-		filters={"purchase_receipt_item": original_row, "docstatus": 1, "parent": ("!=", receipt.name)},
-		fields=["name", "qty", "conversion_factor"],
+		filters={
+			"purchase_receipt_item": ("in", list(original_rows)),
+			"docstatus": 1,
+			"parent": ("!=", receipt.name),
+		},
+		fields=["name", "purchase_receipt_item", "qty", "conversion_factor"],
 	)
-	released = {}
 	if other_returns:
 		released = get_provisional_balances(
-			[d.name for d in other_returns], {provisional_account}, voucher_type="Purchase Receipt"
+			[d.name for d in other_returns], accounts, voucher_type="Purchase Receipt"
 		)
+		for d in other_returns:
+			original = original_rows[d.purchase_receipt_item]
+			original.kept_qty += flt(d.qty) * flt(d.conversion_factor)
+			original.open += flt(released.get(d.name))
 
-	precision = item.precision("base_net_amount")
-	kept_qty = original_qty + sum(flt(d.qty) * flt(d.conversion_factor) for d in other_returns)
-	released_amount = sum(flt(v) for v in released.values())
-	for row in receipt.items:
-		if row.purchase_receipt_item != original_row or not flt(row.qty):
+	provisions = {}
+	for row in rows:
+		original = original_rows.get(row.purchase_receipt_item)
+		if not original or not original.stock_qty or original.name not in booked:
 			continue
 
-		kept_qty += flt(row.qty) * flt(row.conversion_factor)
-		kept_amount = flt(flt(booked) * (kept_qty / original_qty), precision)
-		amount = flt(kept_amount - flt(booked) - released_amount, precision)
-		if row.name == item.name:
-			break
+		precision = row.precision("base_net_amount")
+		original.kept_qty += flt(row.qty) * flt(row.conversion_factor)
+		kept_amount = flt(original.booked * (original.kept_qty / original.stock_qty), precision)
+		provisions[row.name] = flt(kept_amount - original.open, precision)
+		original.open = kept_amount
 
-		released_amount += amount
-
-	return amount
+	return provisions
 
 
 def get_order_billing_provisional_reversals(invoice) -> dict:
