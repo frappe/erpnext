@@ -143,6 +143,12 @@ def make_purchase_receipt(
 
 	if not target_doc.get("items"):
 		add_po_items_to_pr(po_sr_items, qty_left, target_doc)
+		if not target_doc.get("items"):
+			frappe.throw(
+				_("No items of Subcontracting Receipt {0} are left to add to a Purchase Receipt").format(
+					source_doc.name
+				)
+			)
 
 	if (save or submit) and frappe.has_permission(target_doc.doctype, "create"):
 		target_doc.save()
