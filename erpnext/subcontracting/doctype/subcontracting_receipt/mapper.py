@@ -57,7 +57,11 @@ def make_purchase_receipt(
 	po_sr_items = defaultdict(list)
 	purchase_orders = []
 	for item in source_doc.items:
-		if item.purchase_order and (qty_left[item.name].qty or qty_left[item.name].rejected_qty):
+		left = qty_left[item.name]
+		has_qty_left = flt(left.qty, item.precision("qty")) or flt(
+			left.rejected_qty, item.precision("rejected_qty")
+		)
+		if item.purchase_order and has_qty_left:
 			po_sr_items[item.purchase_order_item].append(item)
 			if item.purchase_order not in purchase_orders:
 				purchase_orders.append(item.purchase_order)
@@ -204,10 +208,6 @@ def get_qty_left_after_returns(scr_doc) -> dict[str, dict]:
 		from_rejected = is_rejected_subcontracting_return(returned, row.rejected_warehouse)
 		left["rejected_qty" if from_rejected else "qty"] += flt(returned.qty)
 		left.rejected_qty += flt(returned.rejected_qty)
-
-	for name, left in qty_left.items():
-		left.qty = flt(left.qty, rows[name].precision("qty"))
-		left.rejected_qty = flt(left.rejected_qty, rows[name].precision("rejected_qty"))
 
 	return qty_left
 
