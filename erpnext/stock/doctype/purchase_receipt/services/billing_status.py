@@ -615,7 +615,8 @@ def set_amount_difference_with_purchase_invoice(items: list, invoiced: dict) -> 
 	for item in items:
 		adjusted_amt = 0.0
 		row = invoiced.get(item.name)
-		if row and row.qty:
+		# the value of an asset does not follow the difference
+		if row and row.qty and not item.is_fixed_asset:
 			adjusted_amt = flt(row.amount / row.qty) * flt(item.qty) - flt(item.base_net_amount)
 
 		adjusted_amt = flt(adjusted_amt, item.precision("amount"))
