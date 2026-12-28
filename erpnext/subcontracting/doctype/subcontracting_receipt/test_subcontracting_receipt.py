@@ -5304,6 +5304,32 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 			frappe.ValidationError, "is on another Purchase Receipt", purchase_return.cancel
 		)
 
+	def test_purchase_return_can_be_cancelled_when_only_another_line_is_over(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "Main - _TC"])
+		scr.submit()
+		pr = make_purchase_receipt(scr.name)
+		pr.items[0].update({"qty": 6, "received_qty": 6})
+		pr.submit()
+		purchase_return = make_purchase_return(pr.name)
+		purchase_return.remove(purchase_return.items[1])
+		purchase_return.items[0].update({"qty": -2, "received_qty": -2})
+		purchase_return.submit()
+		next_pr = make_purchase_receipt(scr.name)
+		next_pr.items[0].update({"qty": 4, "received_qty": 4})
+		next_pr.submit()
+
+		# the second line is on the first receipt in full, and 2 of its goods go back
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		scr_return.remove(scr_return.items[0])
+		scr_return.items[0].qty = -2
+		scr_return.submit()
+
+		purchase_return.cancel()
+		self.assertEqual(purchase_return.docstatus, 2)
+
 	def test_next_purchase_receipt_takes_only_the_discount_left(self):
 		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
 		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
