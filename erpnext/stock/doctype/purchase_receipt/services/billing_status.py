@@ -45,13 +45,40 @@ class BillingStatusService:
 		if not self.doc.is_return or not is_billed_by_qty():
 			return
 
-		for pr in get_returned_receipts_with_invoice_debit_notes([self.doc.name]):
-			update_billing_percentage(
-				frappe.get_lazy_doc("Purchase Receipt", pr),
-				update_modified=update_modified,
-				adjust_incoming_rate=True,
-				is_refresh=True,
-			)
+		update_billing_status_from_one_split(
+			self.get_receipts_sharing_order_invoices()
+			| set(get_returned_receipts_with_invoice_debit_notes([self.doc.name])),
+			update_modified,
+		)
+
+	def get_receipts_sharing_order_invoices(self) -> set:
+		"""A return moves the invoices made against its order line to the other receipts on that line."""
+		po_details = list({item.purchase_order_item for item in self.doc.items if item.purchase_order_item})
+		invoiced_po_details = list(get_po_invoices(po_details)) if po_details else []
+		if not invoiced_po_details:
+			return set()
+
+		return {pr_item.parent for pr_item in get_purchase_receipts_against_po_details(invoiced_po_details)}
+
+
+def update_billing_status_from_one_split(receipts: set, update_modified: bool = True) -> None:
+	"""Refresh the billing % and invoice rate of receipts, with the invoices spread over them once."""
+	pr_docs = [frappe.get_lazy_doc("Purchase Receipt", pr) for pr in receipts]
+	if not pr_docs:
+		return
+
+	billing_data = get_receipt_billing_data(
+		[item for pr_doc in pr_docs for item in pr_doc.items],
+		frappe.db.get_single_value("Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice"),
+	)
+	for pr_doc in pr_docs:
+		update_billing_percentage(
+			pr_doc,
+			update_modified=update_modified,
+			adjust_incoming_rate=True,
+			billing_data=billing_data,
+			is_refresh=True,
+		)
 
 
 def update_billed_amount_based_on_po(po_details: list, update_modified: bool = True, pr_doc=None) -> list:
