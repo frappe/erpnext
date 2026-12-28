@@ -357,11 +357,16 @@ def add_po_items_to_pr(po_sr_items, qty_left, target_doc):
 	po_docs = {po_name: frappe.get_doc("Purchase Order", po_name) for _item_code, po_name in fg_items}
 
 	for (item_code, po_name), fg_qty in fg_items.items():
-		for item in po_docs[po_name].items:
-			if item.fg_item != item_code:
-				continue
+		order_items = [item for item in po_docs[po_name].items if item.fg_item == item_code]
+		for item in order_items:
+			fg_qty_taken = fg_qty
+			# the last line takes the rest, so an over receipt is left to its validation
+			if item != order_items[-1]:
+				open_qty = max(flt(item.qty) - flt(item.received_qty), 0)
+				fg_qty_taken = min(fg_qty, open_qty * item.fg_item_qty / item.qty)
 
-			qty = (item.stock_qty - item.received_qty) * fg_qty / item.fg_item_qty
+			fg_qty -= fg_qty_taken
+			qty = flt(fg_qty_taken * item.qty / item.fg_item_qty, item.precision("qty"))
 			if qty:
 				target_doc.append(
 					"items",
@@ -370,6 +375,8 @@ def add_po_items_to_pr(po_sr_items, qty_left, target_doc):
 						"item_name": item.item_name,
 						"description": item.description,
 						"qty": qty,
+						"uom": item.uom,
+						"conversion_factor": item.conversion_factor,
 						"rate": item.rate,
 						"warehouse": item.warehouse,
 						"purchase_order": item.parent,
