@@ -211,7 +211,7 @@ class StockLedgerService:
 		fieldnames = [
 			dimension.fieldname
 			for dimension in get_inventory_dimensions()
-			if meta.get_options(dimension.fieldname) == dimension.doctype
+			if meta.get("fields", {"fieldname": dimension.fieldname, "options": dimension.doctype})
 		]
 		if not fieldnames:
 			return
