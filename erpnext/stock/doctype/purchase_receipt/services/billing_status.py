@@ -199,6 +199,7 @@ def get_purchase_receipts_against_po_details(po_details: list) -> list[dict]:
 			purchase_receipt_item.rate,
 			purchase_receipt_item.billed_amt,
 			purchase_receipt_item.purchase_order_item,
+			purchase_receipt_item.purchase_invoice_item,
 		)
 		.where(
 			(purchase_receipt_item.purchase_order_item.isin(po_details))
@@ -468,10 +469,13 @@ def get_po_invoice_share(po_details: list, bill_for_rejected: bool) -> dict:
 	returned_qty = get_item_wise_returned_qty(pr_item_names)
 
 	share = {}
-	for pr_item in pr_items:
+	# a receipt made from an invoice takes the qty of its own invoice row first
+	for pr_item in sorted(pr_items, key=lambda row: not row.purchase_invoice_item):
 		direct_qty = flt(billed_against_pr.get(pr_item.name, {}).get("qty"))
 		billable_qty = get_billable_qty(pr_item, returned_qty.get(pr_item.name), bill_for_rejected)
 		invoices = po_invoices.get(pr_item.purchase_order_item, [])
+		if pr_item.purchase_invoice_item:
+			invoices = [invoice for invoice in invoices if invoice.name == pr_item.purchase_invoice_item]
 		conversion_factor = flt(pr_item.conversion_factor) or 1
 		taken = take_from_invoices(invoices, (billable_qty - direct_qty) * conversion_factor)
 		taken.qty /= conversion_factor
@@ -533,7 +537,7 @@ def get_po_invoices(po_details: list) -> dict:
 	for row in rows:
 		invoice_row = row.purchase_invoice_item if row.is_return else row.name
 		invoices = po_invoices.setdefault(row.po_detail, {})
-		invoice = invoices.setdefault(invoice_row, frappe._dict(qty=0.0, amount=0.0))
+		invoice = invoices.setdefault(invoice_row, frappe._dict(name=invoice_row, qty=0.0, amount=0.0))
 		invoice.qty += flt(row.qty) * (flt(row.conversion_factor) or 1)
 		invoice.amount += flt(row.base_net_amount)
 
