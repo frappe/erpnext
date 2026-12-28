@@ -4884,6 +4884,51 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		self.assertEqual([row.qty for row in make_purchase_receipt(scr.name).items], [6])
 
+	def test_purchase_receipt_without_order_line_splits_qty_over_order_lines(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		set_backflush_based_on("BOM")
+		service_item = {
+			"warehouse": "_Test Warehouse - _TC",
+			"item_code": "Subcontracted Service Item 10",
+			"rate": 100,
+			"fg_item": "Subcontracted Item SA10",
+		}
+		# 2 service units for each finished good
+		sco = get_subcontracting_order(
+			service_items=[
+				{**service_item, "qty": 12, "fg_item_qty": 6},
+				{**service_item, "qty": 8, "fg_item_qty": 4},
+			]
+		)
+		rm_items = get_rm_items(sco.supplied_items)
+		itemwise_details = make_stock_in_entry(rm_items=rm_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name, rm_items=rm_items, itemwise_details=copy.deepcopy(itemwise_details)
+		)
+
+		def submit_receipt_without_order_line():
+			scr = make_subcontracting_receipt(sco.name)
+			scr.submit()
+			# receipts made before the order line was stored on the row
+			for row in scr.items:
+				row.db_set("purchase_order_item", None)
+			return scr
+
+		scr = submit_receipt_without_order_line()
+		self.assertEqual([row.qty for row in make_purchase_receipt(scr.name).items], [12, 8])
+
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		scr_return.items = scr_return.items[1:]
+		scr_return.items[0].qty = -3
+		scr_return.submit()
+		pr = make_purchase_receipt(scr.name)
+		self.assertEqual([row.qty for row in pr.items], [12, 2])
+		pr.submit()
+
+		replacement = submit_receipt_without_order_line()
+		self.assertEqual([row.qty for row in make_purchase_receipt(replacement.name).items], [6])
+
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
