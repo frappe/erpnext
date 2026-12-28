@@ -488,10 +488,11 @@ def get_po_invoice_share(po_details: list, bill_for_rejected: bool) -> dict:
 
 def take_from_invoices(invoices: list, pending_qty: float) -> frappe._dict:
 	"""Take stock qty from the oldest invoices first, each at its own rate."""
+	precision = frappe.get_precision("Purchase Receipt Item", "stock_qty")
 	taken = frappe._dict(qty=0.0, amount=0.0)
 	for invoice in invoices:
 		qty = min(invoice.qty, pending_qty - taken.qty)
-		if qty <= invoice.residue:
+		if flt(qty, precision) <= 0:
 			continue
 
 		amount = invoice.amount * qty / invoice.qty
@@ -538,19 +539,15 @@ def get_po_invoices(po_details: list) -> dict:
 	for row in rows:
 		invoice_row = row.purchase_invoice_item if row.is_return else row.name
 		invoices = po_invoices.setdefault(row.po_detail, {})
-		invoice = invoices.setdefault(
-			invoice_row, frappe._dict(name=invoice_row, qty=0.0, amount=0.0, residue=0.0)
-		)
-		stock_qty = flt(row.qty) * (flt(row.conversion_factor) or 1)
-		invoice.qty += stock_qty
-		# float noise that unit conversion can leave grows with the qty
-		invoice.residue += abs(stock_qty) * 1e-14
+		invoice = invoices.setdefault(invoice_row, frappe._dict(name=invoice_row, qty=0.0, amount=0.0))
+		invoice.qty += flt(row.qty) * (flt(row.conversion_factor) or 1)
 		invoice.amount += flt(row.base_net_amount)
 
+	precision = frappe.get_precision("Purchase Invoice Item", "stock_qty")
 	for invoices in po_invoices.values():
 		for invoice in invoices.values():
 			# a row that its debit notes took back
-			if abs(invoice.qty) <= invoice.residue:
+			if not flt(invoice.qty, precision):
 				invoice.qty = 0.0
 
 	return {
