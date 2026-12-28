@@ -4992,6 +4992,38 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr_return.cancel()
 		self.assertEqual(get_receipt_stock_value(scr), 2060)
 
+	@ERPNextTestSuite.change_settings("Stock Reposting Settings", {"item_based_reposting": 1})
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_service_invoice_rate_reaches_returns_of_standard_cost_goods(self):
+		from erpnext.stock.doctype.item_standard_cost.test_item_standard_cost import (
+			create_item_standard_cost,
+			ensure_ppv_account,
+		)
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_invoice
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		company = "_Test Company with perpetual inventory"
+		ensure_ppv_account(company)
+		service_expense_account = set_service_expense_account("Subcontracted Service Item 10")
+		fg_item = make_subcontracted_fg_item("Standard Cost")
+		rm_item = frappe.db.get_value("BOM Item", {"parent": ["like", f"BOM-{fg_item}-%"]}, "item_code")
+		for item_code, rate in ((rm_item, 100), (fg_item, 200)):
+			create_item_standard_cost(item_code, rate, company=company, effective_date=add_days(today(), -30))
+
+		scr = make_service_receipt("Subcontracted Service Item 10", fg_item, 10, 100, 10)
+		scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-4)
+		pr = make_purchase_receipt(scr.name)
+		pr.submit()
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].rate = 110
+		pi.submit()
+
+		self.assertEqual(
+			get_account_balance(service_expense_account, [scr.name, scr_return.name, pi.name]), 0
+		)
+
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
