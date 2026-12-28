@@ -475,7 +475,8 @@ def get_invoiced_qty_and_amount(pr_items: list, bill_for_rejected: bool) -> dict
 
 	for item in pr_items:
 		share = po_invoice_share.get(item.name)
-		if not share or item.purchase_invoice_item:
+		# a receipt made from an invoice is already at its rate, unless the user changed the rate
+		if not share or (item.purchase_invoice_item and item.net_rate == share.net_rate):
 			continue
 
 		row = invoiced.setdefault(item.name, frappe._dict(qty=0.0, amount=0.0))
@@ -512,7 +513,7 @@ def get_po_invoice_share(po_details: list, bill_for_rejected: bool) -> dict:
 
 def take_from_invoices(invoices: list, pending_qty: float) -> frappe._dict:
 	"""Take stock qty from the oldest invoices first, each at its own rate."""
-	taken = frappe._dict(qty=0.0, amount=0.0)
+	taken = frappe._dict(qty=0.0, amount=0.0, net_rate=None)
 	for invoice in invoices:
 		qty = min(invoice.qty, pending_qty - taken.qty)
 		# unit conversion can leave a float residue
@@ -524,6 +525,7 @@ def take_from_invoices(invoices: list, pending_qty: float) -> frappe._dict:
 		invoice.amount -= amount
 		taken.qty += qty
 		taken.amount += amount
+		taken.net_rate = invoice.net_rate
 
 	return taken
 
@@ -543,6 +545,7 @@ def get_po_invoices(po_details: list) -> dict:
 			purchase_invoice_item.po_detail,
 			purchase_invoice_item.qty,
 			purchase_invoice_item.conversion_factor,
+			purchase_invoice_item.net_rate,
 			purchase_invoice_item.base_net_amount,
 			purchase_invoice_item.purchase_invoice_item,
 			purchase_invoice.is_return,
@@ -563,7 +566,9 @@ def get_po_invoices(po_details: list) -> dict:
 	for row in rows:
 		invoice_row = row.purchase_invoice_item if row.is_return else row.name
 		invoices = po_invoices.setdefault(row.po_detail, {})
-		invoice = invoices.setdefault(invoice_row, frappe._dict(name=invoice_row, qty=0.0, amount=0.0))
+		invoice = invoices.setdefault(
+			invoice_row, frappe._dict(name=invoice_row, net_rate=row.net_rate, qty=0.0, amount=0.0)
+		)
 		invoice.qty += flt(row.qty) * (flt(row.conversion_factor) or 1)
 		invoice.amount += flt(row.base_net_amount)
 
