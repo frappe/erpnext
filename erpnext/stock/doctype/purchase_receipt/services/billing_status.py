@@ -62,9 +62,8 @@ class BillingStatusService:
 		bill_for_rejected = frappe.db.get_single_value(
 			"Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice"
 		)
-		items = get_items_to_bill(doc)
 		if not set_amount_difference_with_purchase_invoice(
-			items, get_invoiced_qty_and_amount(doc.items, bill_for_rejected)
+			doc, get_invoiced_qty_and_amount(doc.items, bill_for_rejected)
 		):
 			return
 
@@ -307,7 +306,6 @@ def update_billing_percentage(
 	"""`billing_data` from get_receipt_billing_data lets receipts on one order line share one fetch.
 	A refresh leaves the receipt alone when its billing % did not move.
 	Repair patches turn off `validate_over_billing`, so receipts billed over their allowance do not stop them."""
-	items = get_items_to_bill(pr_doc)
 	if billing_data is None and is_billed_by_qty():
 		billing_data = get_receipt_billing_data(
 			pr_doc.items,
@@ -323,7 +321,7 @@ def update_billing_percentage(
 			pr_doc.notify_update()
 
 	if adjust_incoming_rate:
-		changed_rows = set_amount_difference_with_purchase_invoice(items, billing_data.invoiced)
+		changed_rows = set_amount_difference_with_purchase_invoice(pr_doc, billing_data.invoiced)
 		if changed_rows:
 			adjust_incoming_rate_for_pr(pr_doc)
 			repost_returns(changed_rows, pr_doc.company)
@@ -641,14 +639,15 @@ def get_invoiced_qty_against_po_items(po_items: list) -> dict:
 	return frappe._dict(query.run())
 
 
-def set_amount_difference_with_purchase_invoice(items: list, invoiced: dict) -> list[str]:
+def set_amount_difference_with_purchase_invoice(pr_doc, invoiced: dict) -> list[str]:
 	"""Store each row's gap to its invoiced value; returns the rows that moved."""
+	is_internal_transfer = pr_doc.is_internal_transfer()
 	changed_rows = []
-	for item in items:
+	for item in get_items_to_bill(pr_doc):
 		adjusted_amt = 0.0
 		row = invoiced.get(item.name)
-		# the value of an asset does not follow the difference
-		if row and row.qty and not item.is_fixed_asset:
+		# assets and internal transfers keep their own value
+		if row and row.qty and not (item.is_fixed_asset or is_internal_transfer):
 			adjusted_amt = flt(row.amount / row.qty) * flt(item.qty) - flt(item.base_net_amount)
 
 		adjusted_amt = flt(adjusted_amt, item.precision("amount"))
