@@ -1090,21 +1090,21 @@ frappe.ui.form.on("Sales Invoice", {
 
 		const timesheets = await frm.events.get_timesheet_data(frm, kwargs);
 
-		if (kwargs.item_code) {
-			frm.events.add_timesheet_item(frm, kwargs.item_code, timesheets);
-		}
+		await frm.events.set_timesheet_data(frm, timesheets);
 
-		return frm.events.set_timesheet_data(frm, timesheets);
+		if (kwargs.item_code && frm.doc.timesheets.length) {
+			frm.events.add_timesheet_item(frm, kwargs.item_code);
+		}
 	},
 
-	add_timesheet_item: function (frm, item_code, timesheets) {
+	add_timesheet_item: function (frm, item_code) {
 		const row = frm.add_child("items");
 		frappe.model.set_value(row.doctype, row.name, "item_code", item_code);
 		frappe.model.set_value(
 			row.doctype,
 			row.name,
 			"qty",
-			timesheets.reduce((a, b) => a + (b["billing_hours"] || 0.0), 0.0)
+			frm.doc.timesheets.reduce((a, b) => a + (b["billing_hours"] || 0.0), 0.0)
 		);
 	},
 
