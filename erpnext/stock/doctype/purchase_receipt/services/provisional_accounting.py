@@ -85,10 +85,14 @@ class ProvisionalAccountingService:
 
 
 def get_returned_provision(receipt, item, provisional_account, amount) -> float:
-	"""Share of what the original receipt row booked (gross on older receipts) for all its returns,
-	less what the other returns and the earlier rows of this return released, so they add up exactly"""
+	"""What the original receipt row booked (gross on older receipts) less the share of the qty kept after
+	all its returns, less what they released. Invoices round the kept share, so both add up exactly"""
 	original_row = item.purchase_receipt_item
-	original_qty = flt(frappe.db.get_value("Purchase Receipt Item", original_row, "stock_qty"))
+	original = frappe.db.get_value(
+		"Purchase Receipt Item", original_row, ["qty", "conversion_factor"], as_dict=True
+	)
+	# stock_qty can be rounded, which would distort the share
+	original_qty = flt(original.qty) * flt(original.conversion_factor) if original else 0.0
 	booked = get_provisional_balances(
 		[original_row], {provisional_account}, voucher_type="Purchase Receipt"
 	).get(original_row)
@@ -98,7 +102,7 @@ def get_returned_provision(receipt, item, provisional_account, amount) -> float:
 	other_returns = frappe.get_all(
 		"Purchase Receipt Item",
 		filters={"purchase_receipt_item": original_row, "docstatus": 1, "parent": ("!=", receipt.name)},
-		fields=["name", "stock_qty"],
+		fields=["name", "qty", "conversion_factor"],
 	)
 	released = {}
 	if other_returns:
@@ -107,14 +111,15 @@ def get_returned_provision(receipt, item, provisional_account, amount) -> float:
 		)
 
 	precision = item.precision("base_net_amount")
-	returned_qty = sum(flt(d.stock_qty) for d in other_returns)
+	kept_qty = original_qty + sum(flt(d.qty) * flt(d.conversion_factor) for d in other_returns)
 	released_amount = sum(flt(v) for v in released.values())
 	for row in receipt.items:
 		if row.purchase_receipt_item != original_row or not flt(row.qty):
 			continue
 
-		returned_qty += flt(row.stock_qty)
-		amount = flt(flt(flt(booked) * returned_qty / original_qty, precision) - released_amount, precision)
+		kept_qty += flt(row.qty) * flt(row.conversion_factor)
+		kept_amount = flt(flt(booked) * (kept_qty / original_qty), precision)
+		amount = flt(kept_amount - flt(booked) - released_amount, precision)
 		if row.name == item.name:
 			break
 
