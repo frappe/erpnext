@@ -584,7 +584,8 @@ def validate_purchase_return_cancellation(purchase_return):
 	has_later_receipt = any(row.creation > get_datetime(purchase_return.creation) for row in receipt_rows)
 	qty = get_qty_left_after_returns(scr_doc) if has_later_receipt else get_received_qty(scr_doc)
 	service_qty_left = get_service_qty_left(scr_doc, qty, receipt_rows)
-	if any(line.received_qty < 0 for line in service_qty_left.values()):
+	returned_lines = {item.purchase_order_item for item in purchase_return.items}
+	if any(left.received_qty < 0 for line, left in service_qty_left.items() if line in returned_lines):
 		frappe.throw(
 			_(
 				"Cannot cancel this Purchase Return because its qty is on another Purchase Receipt of Subcontracting Receipt {0}"
