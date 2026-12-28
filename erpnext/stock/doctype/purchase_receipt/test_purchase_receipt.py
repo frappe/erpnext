@@ -2446,6 +2446,15 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(receipt_of_invoice.items[0].base_net_amount, 4200)
 		self.assertEqual(get_amount_differences([*receipts, receipt_of_invoice]), [0, 0])
 
+		receipt_of_invoice.cancel()
+		self.assertEqual(get_amount_differences(receipts), [800])
+
+		# a changed rate does not take it off the invoice rate
+		receipt_of_invoice = make_receipt_from_invoice(pi.name)
+		receipt_of_invoice.items[0].rate = 50
+		receipt_of_invoice.submit()
+		self.assertEqual(get_amount_differences([*receipts, receipt_of_invoice]), [0, 1200])
+
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
