@@ -571,8 +571,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 		validation = SerialBatchValidationService(self)
 		validation.validate_outward_bundle_batches(check_expiry=validation.is_expiry_check_needed())
 		BatchSplitFinishedGood(self).process()
-		self.validate_inventory_dimension_mandatory()
 		self.update_stock_ledger(auto_picked_rows=auto_picked_rows)
+		# posting can still change the rates, and fill a dimension from the header
+		self.validate_inventory_dimension_mandatory()
 		self.validate_future_batch_quantity()
 		# finished good serial / batch nos exist only after the stock ledger is posted
 		set_fg_mapping_on_submit(self)
