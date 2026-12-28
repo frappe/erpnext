@@ -566,6 +566,8 @@ class StockEntry(StockController, SubcontractingInwardController):
 		auto_picked_rows = StockEntrySABB(self).make_bundles_for_blank_rows()
 		validation = SerialBatchValidationService(self)
 		validation.validate_outward_bundle_batches(check_expiry=validation.is_expiry_check_needed())
+		# a rule can read the picked bundle
+		self.validate_inventory_dimension_mandatory()
 		BatchSplitFinishedGood(self).process()
 		self.update_stock_ledger(auto_picked_rows=auto_picked_rows)
 		self.validate_future_batch_quantity()
