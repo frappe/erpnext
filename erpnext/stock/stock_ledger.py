@@ -2054,11 +2054,14 @@ class update_entries_after:
 		outputs = [d for d in rows if d.t_warehouse and not d.s_warehouse]
 		row = next((d for d in outputs if d.name == sle.voucher_detail_no), None)
 		absorber = next((d for d in outputs if d.is_finished_item and not d.allow_zero_valuation_rate), None)
-		if not row or not absorber or any(d.set_basic_rate_manually for d in outputs):
+		if not row or not absorber:
 			return sle.incoming_rate
 
 		if row.name != absorber.name:
 			return flt(row.amount) / flt(sle.actual_qty)
+
+		if any(d.set_basic_rate_manually for d in outputs):
+			return sle.incoming_rate
 
 		consumed = frappe.get_all(
 			"Stock Ledger Entry",
@@ -3106,6 +3109,8 @@ def get_valuation_rate(
 					"actual_qty": -abs(flt(bundle.total_qty)),
 					"serial_and_batch_bundle": serial_and_batch_bundle,
 					"posting_datetime": bundle.posting_datetime,
+					"voucher_type": voucher_type,
+					"voucher_no": voucher_no,
 				}
 			)
 		)
