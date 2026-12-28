@@ -326,16 +326,31 @@ def get_receipt_row_reversals(invoice) -> dict:
 		if not row or row.parent != item.purchase_receipt:
 			continue
 
-		row = order_lines.get(item.pr_detail, row)
 		precision = item.precision("base_net_amount")
 		row.billed_qty += flt(item.qty)
-		billed_share = min(max(row.billed_qty / flt(row.qty), 0), 1) if flt(row.qty) else 0
+		billed_share = min(max(row.billed_qty / flt(row.qty), 0), 1)
 		amount = flt(flt(row.booked * billed_share, precision) - row.reversed, precision)
+		if line := order_lines.get(item.pr_detail):
+			amount = limit_to_open_provision(line, row.provisional_expense_account, item, amount, precision)
+
 		row.reversed += amount
 		if amount:
 			reversals[item.name] = frappe._dict(account=row.provisional_expense_account, amount=amount)
 
 	return reversals
+
+
+def limit_to_open_provision(line, account, item, amount, precision) -> float:
+	"""The row that bills the last of an order line reverses what is left, others never more than that"""
+	open_amount = flt(line.open.get(account), precision)
+	line.unbilled_qty -= flt(item.qty)
+	if flt(line.unbilled_qty, 6) <= 0:
+		amount = open_amount
+	elif amount > 0:
+		amount = min(amount, max(open_amount, 0))
+
+	line.open[account] = open_amount - amount
+	return amount
 
 
 def get_receipt_row_provisions(company, pr_details) -> dict:
@@ -365,28 +380,23 @@ def get_receipt_row_provisions(company, pr_details) -> dict:
 
 
 def get_order_billed_lines(invoice, po_details) -> dict:
-	"""Qty and provision of the whole order line, for the receipt rows of lines that other invoices bill
-	from the order. Those invoices name no receipt row, so a row alone does not show what they reversed"""
+	"""Unbilled qty and open provision of the order line, for the receipt rows of lines that other invoices
+	bill from the order. Those invoices name no receipt row, so a row alone does not show what is left"""
 	po_details = list(get_invoiced_qty("po_detail", list(po_details), invoice)) if po_details else []
-	if not po_details:
+	receipt_rows = {
+		row.name: row
+		for rows in (get_provisional_receipt_rows(invoice.company, po_details) if po_details else {}).values()
+		for row in rows
+	}
+	if not receipt_rows:
 		return {}
 
-	lines, receipt_rows, line_of_row = {}, {}, {}
-	for po_detail, rows in get_provisional_receipt_rows(invoice.company, po_details).items():
-		accounts = {row.provisional_expense_account for row in rows}
-		if len(accounts) > 1:
-			continue
-
-		lines[po_detail] = frappe._dict(
-			provisional_expense_account=accounts.pop(), qty=0.0, booked=0.0, billed_qty=0.0, reversed=0.0
-		)
-		for row in rows:
-			receipt_rows[row.name] = row
-			line_of_row[row.name] = po_detail
-			lines[po_detail].qty += flt(row.qty)
-
-	if not lines:
-		return {}
+	lines, line_of_row = {}, {}
+	for row in receipt_rows.values():
+		line = lines.setdefault(row.purchase_order_item, frappe._dict(unbilled_qty=0.0, open={}))
+		line.unbilled_qty += flt(row.qty)
+		line.open.setdefault(row.provisional_expense_account, 0.0)
+		line_of_row[row.name] = row.purchase_order_item
 
 	return_rows = frappe.get_all(
 		"Purchase Receipt Item",
@@ -395,24 +405,21 @@ def get_order_billed_lines(invoice, po_details) -> dict:
 	)
 	for d in return_rows:
 		row = receipt_rows[d.purchase_receipt_item]
+		returned_qty = flt(d.qty) * flt(d.conversion_factor) / (flt(row.conversion_factor) or 1)
+		lines[row.purchase_order_item].unbilled_qty += returned_qty
 		line_of_row[d.name] = row.purchase_order_item
-		lines[row.purchase_order_item].qty += (
-			flt(d.qty) * flt(d.conversion_factor) / (flt(row.conversion_factor) or 1)
-		)
 
 	invoice_rows = get_other_invoice_rows(line_of_row, invoice)
-	balances = get_provisional_balances(
-		[*line_of_row, *invoice_rows],
-		{line.provisional_expense_account for line in lines.values()},
-		exclude_voucher_no=invoice.name,
-	)
-	for name, po_detail in line_of_row.items():
-		lines[po_detail].booked += flt(balances.get(name))
-
-	for name, d in invoice_rows.items():
+	for d in invoice_rows.values():
 		if flt(d.base_net_amount):
-			lines[d.po_detail].billed_qty += flt(d.qty)
-			lines[d.po_detail].reversed -= flt(balances.get(name))
+			lines[d.po_detail].unbilled_qty -= flt(d.qty)
+
+	voucher_rows = {**line_of_row, **{name: d.po_detail for name, d in invoice_rows.items()}}
+	for account in {account for line in lines.values() for account in line.open}:
+		balances = get_provisional_balances(list(voucher_rows), {account}, exclude_voucher_no=invoice.name)
+		for name, balance in balances.items():
+			line = lines[voucher_rows[name]]
+			line.open[account] = flt(line.open.get(account)) + flt(balance)
 
 	return {name: lines[po_detail] for name, po_detail in line_of_row.items()}
 
