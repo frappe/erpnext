@@ -1080,6 +1080,42 @@ class TestInventoryDimension(ERPNextTestSuite):
 			frappe.db.get_value("Stock Ledger Entry", {"voucher_no": issue.name}, "rate_rack"), "Rack 1"
 		)
 
+	def test_cancel_reverses_the_posted_dimension(self):
+		item = make_item(properties={"is_stock_item": 1})
+		warehouse = create_warehouse("Cancelled Inventory Dimension Warehouse")
+		dimension = create_inventory_dimension(
+			apply_to_all_doctypes=0,
+			document_type="Stock Entry Detail",
+			dimension_name="Cancel Rack",
+			reference_document="Rack",
+			validate_negative_stock=0,
+			condition="doc.basic_rate < 50",
+		)
+		make_stock_entry(item_code=item.name, to_warehouse=warehouse, qty=1, basic_rate=10)
+
+		transfer = make_stock_entry(
+			item_code=item.name,
+			from_warehouse=warehouse,
+			to_warehouse=create_warehouse("Cancelled Inventory Dimension Target"),
+			qty=1,
+			do_not_submit=True,
+		)
+		transfer.items[0].update({"cancel_rack": "Rack 1", "to_cancel_rack": "Rack 2"})
+		transfer.submit()
+
+		# posting can change the rate that the condition reads
+		dimension.db_set("condition", "doc.basic_rate > 50")
+		frappe.local.request_cache.clear()
+		transfer.cancel()
+
+		entries = frappe.get_all(
+			"Stock Ledger Entry", {"voucher_no": transfer.name}, ["cancel_rack", "actual_qty"]
+		)
+		self.assertCountEqual(
+			[(entry.cancel_rack, entry.actual_qty) for entry in entries],
+			[("Rack 1", -1), ("Rack 1", 1), ("Rack 2", 1), ("Rack 2", -1)],
+		)
+
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
 	)
