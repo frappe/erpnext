@@ -2668,6 +2668,27 @@ class TestStockEntry(ERPNextTestSuite):
 
 		self.assert_output_values(entry, [1000, 500])
 
+	def test_repost_takes_manual_secondary_row_value_from_the_entry(self):
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		scrap_item = make_item(properties={"is_stock_item": 1}).name
+		entry, rm_item = self.make_manufacture_with_secondary_row(
+			stock_entry_row(fg_item, 1, t_warehouse="_Test Warehouse 1 - _TC", is_finished_item=1),
+			stock_entry_row(
+				scrap_item,
+				2,
+				t_warehouse="_Test Warehouse 1 - _TC",
+				secondary_item_type="Scrap",
+				valuation_type="Manual",
+				basic_rate=50,
+			),
+		)
+		self.assert_output_values(entry, [900, 100])
+		frappe.db.set_value("Stock Entry Detail", entry.items[2].name, "basic_rate", 80)
+
+		self.make_backdated_raw_material_receipt(rm_item)
+
+		self.assert_output_values(entry, [1340, 160])
+
 	def make_manufacture_with_secondary_row(self, finished_good_row, secondary_row):
 		rm_item = make_item(properties={"is_stock_item": 1, "valuation_method": "Moving Average"}).name
 		make_stock_entry(
