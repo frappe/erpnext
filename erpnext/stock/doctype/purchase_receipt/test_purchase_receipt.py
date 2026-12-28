@@ -10620,6 +10620,24 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		self.assertEqual(self.get_provisional_balance(*vouchers), 0)
 
+	def test_return_with_two_rows_of_a_receipt_row_releases_the_provision_once(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
+			setup_provisional_accounting,
+			toggle_provisional_accounting_setting,
+		)
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		setup_provisional_accounting()
+		self.addCleanup(toggle_provisional_accounting_setting)
+		receipt = make_purchase_receipt(item_code="_Test Non Stock Item", qty=10, rate=100)
+
+		receipt_return = make_return_doc("Purchase Receipt", receipt.name)
+		receipt_return.items[0].update({"qty": -1, "received_qty": -1})
+		receipt_return.append("items", receipt_return.items[0].as_dict(no_default_fields=True))
+		receipt_return.submit()
+
+		self.assertEqual(self.get_provisional_balance(receipt_return.name), 200)
+
 	def test_return_in_another_uom_releases_its_share_of_the_provision(self):
 		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
 			setup_provisional_accounting,
