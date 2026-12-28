@@ -834,9 +834,6 @@ class PurchaseReceipt(BuyingController):
 			):
 				warehouse_with_no_account.append(d.warehouse or d.rejected_warehouse)
 
-			if d.is_fixed_asset and d.landed_cost_voucher_amount:
-				self.update_assets(d, d.valuation_rate)
-
 			# a non-stock item puts no rejected qty in stock
 			if d.item_code in stock_items and self.has_booked_rejected_material(d):
 				stock_asset_rbnb = (
@@ -952,28 +949,6 @@ class PurchaseReceipt(BuyingController):
 					)
 
 					i += 1
-
-	def update_assets(self, item, valuation_rate):
-		assets = frappe.db.get_all(
-			"Asset",
-			filters={
-				"purchase_receipt": self.name,
-				"item_code": item.item_code,
-				"purchase_receipt_item": ("in", [item.name, ""]),
-			},
-			fields=["name", "asset_quantity"],
-		)
-
-		for asset in assets:
-			purchase_amount = flt(valuation_rate) * flt(item.conversion_factor or 1) * asset.asset_quantity
-			frappe.db.set_value(
-				"Asset",
-				asset.name,
-				{
-					"net_purchase_amount": purchase_amount,
-					"purchase_amount": purchase_amount,
-				},
-			)
 
 	def update_status(self, status):
 		self.set_status(update=True, status=status)
