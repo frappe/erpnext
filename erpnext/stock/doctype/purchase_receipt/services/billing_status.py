@@ -490,7 +490,7 @@ def take_from_invoices(invoices: list, pending_qty: float) -> frappe._dict:
 	for invoice in invoices:
 		qty = min(invoice.qty, pending_qty - taken.qty)
 		# unit conversion can leave a float residue
-		if flt(qty, 6) <= 0:
+		if flt(qty, 9) <= 0:
 			continue
 
 		amount = invoice.amount * qty / invoice.qty
@@ -544,7 +544,7 @@ def get_po_invoices(po_details: list) -> dict:
 	for invoices in po_invoices.values():
 		for invoice in invoices.values():
 			# drop float residue of a row that its debit notes took back
-			if not flt(invoice.qty, 6):
+			if not flt(invoice.qty, 9):
 				invoice.qty = 0.0
 
 	return {
