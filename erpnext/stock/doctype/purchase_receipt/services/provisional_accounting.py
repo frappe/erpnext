@@ -89,9 +89,9 @@ def get_returned_provision(item, provisional_account, amount) -> float:
 	less what the other returns released, so they add up exactly"""
 	original_row = item.purchase_receipt_item
 	original_qty = flt(frappe.db.get_value("Purchase Receipt Item", original_row, "stock_qty"))
-	booked = get_row_provisional_balances("Purchase Receipt", [original_row], {provisional_account}).get(
-		original_row
-	)
+	booked = get_provisional_balances(
+		[original_row], {provisional_account}, voucher_type="Purchase Receipt"
+	).get(original_row)
 	if not original_qty or booked is None:
 		return amount
 
@@ -102,8 +102,8 @@ def get_returned_provision(item, provisional_account, amount) -> float:
 	)
 	returned_qty = flt(item.stock_qty) + sum(flt(d.stock_qty) for d in other_returns)
 	released = (
-		get_row_provisional_balances(
-			"Purchase Receipt", [d.name for d in other_returns], {provisional_account}
+		get_provisional_balances(
+			[d.name for d in other_returns], {provisional_account}, voucher_type="Purchase Receipt"
 		)
 		if other_returns
 		else {}
@@ -194,7 +194,9 @@ def get_posted_provision(receipt_rows, invoice) -> frappe._dict:
 	invoice_rows = {name: row for name, row in other_rows.items() if not row.pr_detail}
 
 	accounts = {row.provisional_expense_account for rows in receipt_rows.values() for row in rows}
-	balances = get_provisional_balances([*booking_rows, *invoice_rows], accounts, invoice)
+	balances = get_provisional_balances(
+		[*booking_rows, *invoice_rows], accounts, exclude_voucher_no=invoice.name
+	)
 	posted = frappe._dict(booked={}, reversed={}, invoice_rows=invoice_rows)
 	for name, po_detail in booking_rows.items():
 		posted.booked[po_detail] = flt(posted.booked.get(po_detail)) + flt(balances.get(name))
@@ -278,8 +280,10 @@ def get_receipt_row_provisions(company, pr_details) -> dict:
 	for row in rows:
 		row.provisional_expense_account = row.provisional_expense_account or default_account
 
-	booked = get_row_provisional_balances(
-		"Purchase Receipt", [row.name for row in rows], {row.provisional_expense_account for row in rows}
+	booked = get_provisional_balances(
+		[row.name for row in rows],
+		{row.provisional_expense_account for row in rows},
+		voucher_type="Purchase Receipt",
 	)
 	return {
 		row.name: row.update(booked=flt(booked[row.name]), billed_qty=0.0, reversed=0.0)
@@ -309,8 +313,7 @@ def add_other_invoice_billing(receipt_rows, invoice) -> None:
 
 	# A reversal debits the provisional account. Older versions posted it under the
 	# receipt, also against the invoice row, so look it up by row in any voucher.
-	reversed_amounts = get_row_provisional_balances(
-		None,
+	reversed_amounts = get_provisional_balances(
 		[d.name for d in invoice_rows],
 		{row.provisional_expense_account for row in receipt_rows.values()},
 	)
@@ -320,7 +323,7 @@ def add_other_invoice_billing(receipt_rows, invoice) -> None:
 		row.reversed -= flt(reversed_amounts.get(d.name))
 
 
-def get_row_provisional_balances(voucher_type, names, accounts) -> dict:
+def get_provisional_balances(names, accounts, voucher_type=None, exclude_voucher_no=None) -> dict:
 	"""Credit balance of the provisional accounts for each voucher row"""
 	gle = frappe.qb.DocType("GL Entry")
 	query = (
@@ -331,6 +334,8 @@ def get_row_provisional_balances(voucher_type, names, accounts) -> dict:
 	)
 	if voucher_type:
 		query = query.where(gle.voucher_type == voucher_type)
+	if exclude_voucher_no:
+		query = query.where(gle.voucher_no != exclude_voucher_no)
 
 	return frappe._dict(query.run())
 
@@ -368,22 +373,6 @@ def get_other_invoice_rows(booking_rows, invoice) -> dict:
 	return {row.name: row for row in rows}
 
 
-def get_provisional_balances(names, accounts, invoice) -> dict:
-	gle = frappe.qb.DocType("GL Entry")
-	return frappe._dict(
-		frappe.qb.from_(gle)
-		.select(gle.voucher_detail_no, Sum(gle.credit - gle.debit))
-		.where(
-			(gle.voucher_detail_no.isin(names))
-			& (gle.account.isin(accounts))
-			& (gle.is_cancelled == 0)
-			& (gle.voucher_no != invoice.name)
-		)
-		.groupby(gle.voucher_detail_no)
-		.run()
-	)
-
-
 def get_provisional_receipt_rows(company, po_details) -> dict:
 	pr = frappe.qb.DocType("Purchase Receipt")
 	pr_item = frappe.qb.DocType("Purchase Receipt Item")
@@ -416,8 +405,10 @@ def group_rows_with_provisional_entries(rows) -> dict:
 
 	# Each row is valued at what it booked, which differs from its rate when the
 	# receipt has taxes included in the rate
-	booked = get_row_provisional_balances(
-		"Purchase Receipt", [d.name for d in rows], {d.provisional_expense_account for d in rows}
+	booked = get_provisional_balances(
+		[d.name for d in rows],
+		{d.provisional_expense_account for d in rows},
+		voucher_type="Purchase Receipt",
 	)
 
 	grouped = {}
