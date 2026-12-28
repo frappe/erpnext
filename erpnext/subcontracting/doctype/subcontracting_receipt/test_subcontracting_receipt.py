@@ -2519,6 +2519,24 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 				next_pr = make_purchase_receipt(scr.name)
 				self.assertEqual([t.tax_amount for t in next_pr.taxes], next_charges)
 
+	def test_next_purchase_receipt_keeps_repeated_charges_on_their_rows(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		# the freight rows of 30 and 300 are on one account, with a tax of 10% on the first
+		for first_charges, next_charges in (((18, 180), [12, 120, 1.2]), ((0, 300), [30, 0, 3])):
+			with self.subTest(first_charges=first_charges):
+				scr = self.make_receipt_with_taxed_freight(["Main - _TC", "Main - _TC"], freight_rows=2)
+				scr.submit()
+
+				pr = make_purchase_receipt(scr.name)
+				for item in pr.items:
+					item.update({"qty": 1, "received_qty": 1})
+				pr.taxes[0].tax_amount, pr.taxes[1].tax_amount = first_charges
+				pr.submit()
+
+				next_pr = make_purchase_receipt(scr.name)
+				self.assertEqual([t.tax_amount for t in next_pr.taxes], next_charges)
+
 	def test_receipt_refuses_orders_whose_taxed_freight_cannot_merge(self):
 		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "_Test Cost Center - _TC"])
 
