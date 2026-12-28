@@ -2404,6 +2404,85 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
+	def test_receipt_of_an_invoiced_order_takes_the_invoice_rate(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		po = create_purchase_order(qty=100, rate=50)
+		make_invoice_against_order(po.name, qty=60, rate=70)
+		receipts = make_receipts_against_order(po.name, ((60, "08:00"), (40, "10:00")))
+		self.assertEqual(get_amount_differences(receipts), [1200, 0])
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry",
+				{"voucher_no": receipts[0].name, "is_cancelled": 0},
+				"stock_value_difference",
+			),
+			4200,
+		)
+		# posted at the invoice rate, so there is nothing to repost
+		self.assertFalse(frappe.db.exists("Repost Item Valuation", {"voucher_no": receipts[0].name}))
+
+		# the invoice moves to the receipt that is left
+		receipts[0].reload()
+		receipts[0].cancel()
+		self.assertEqual(get_amount_differences(receipts[1:]), [800])
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_invoice_is_kept_for_the_receipt_made_from_it(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import (
+			make_purchase_receipt as make_receipt_from_invoice,
+		)
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		po = create_purchase_order(qty=100, rate=50)
+		pi = make_invoice_against_order(po.name, qty=60, rate=70)
+		receipts = make_receipts_against_order(po.name, ((40, "08:00"),))
+		self.assertEqual(get_amount_differences(receipts), [800])
+
+		receipt_of_invoice = make_receipt_from_invoice(pi.name)
+		receipt_of_invoice.submit()
+		self.assertEqual(receipt_of_invoice.items[0].base_net_amount, 4200)
+		self.assertEqual(get_amount_differences([*receipts, receipt_of_invoice]), [0, 0])
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_asset_receipt_of_an_invoiced_order_is_posted(self):
+		from erpnext.assets.doctype.asset.test_asset import create_fixed_asset_item
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_receipt_from_order,
+		)
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		company = frappe.get_doc(
+			{
+				"doctype": "Company",
+				"company_name": "Asset Company",
+				"country": "India",
+				"default_currency": "INR",
+			}
+		).insert()
+		asset_item = create_fixed_asset_item(
+			item_code="Test Fixed Asset Item for PR GL Test",
+			asset_category=create_asset_category_for_pr_test().name,
+		)
+		po = create_purchase_order(
+			company=company.name, item_code=asset_item.name, warehouse="Stores - AC", qty=1, rate=1000
+		)
+		make_invoice_against_order(po.name, qty=1, rate=1200)
+		pr = make_receipt_from_order(po.name)
+		pr.items[0].asset_location = "Test Location"
+		pr.submit()
+
+		self.assertEqual(get_amount_differences([pr]), [0])
+		gl_entries = get_gl_entries("Purchase Receipt", pr.name)
+		self.assertEqual({entry.debit or entry.credit for entry in gl_entries}, {1000})
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
 	def test_invoice_refresh_leaves_unchanged_receipt_alone(self):
 		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 
