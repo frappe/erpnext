@@ -459,8 +459,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 		validation.validate_serialized_batch()
 		self.calculate_rate_and_amount()
 		validate_putaway_capacity(self)
-		# validate() does not call super(), so the shared check runs here
-		self.validate_inventory_dimension_mandatory()
+		# validate() does not call super(), so the shared check runs here, and on submit after the bundles are picked
+		if self.docstatus == 0:
+			self.validate_inventory_dimension_mandatory()
 		self.validate_closed_subcontracting_order()
 		super().validate_subcontracting_inward()
 
@@ -566,7 +567,6 @@ class StockEntry(StockController, SubcontractingInwardController):
 		auto_picked_rows = StockEntrySABB(self).make_bundles_for_blank_rows()
 		validation = SerialBatchValidationService(self)
 		validation.validate_outward_bundle_batches(check_expiry=validation.is_expiry_check_needed())
-		# a rule can read the picked bundle
 		self.validate_inventory_dimension_mandatory()
 		BatchSplitFinishedGood(self).process()
 		self.update_stock_ledger(auto_picked_rows=auto_picked_rows)
