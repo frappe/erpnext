@@ -2537,6 +2537,26 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 				next_pr = make_purchase_receipt(scr.name)
 				self.assertEqual([t.tax_amount for t in next_pr.taxes], next_charges)
 
+	def test_next_purchase_receipt_takes_only_the_charge_that_a_return_refunds(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "Main - _TC"], freight_rows=2)
+		scr.submit()
+		for item in scr.items:
+			second_charge = {"parent": item.purchase_order, "idx": 2}
+			frappe.db.set_value("Purchase Taxes and Charges", second_charge, "description", "Handling")
+		pr = make_purchase_receipt(scr.name)
+		pr.submit()
+
+		# only the handling of 300 is refunded
+		purchase_return = make_purchase_return(pr.name)
+		for item in purchase_return.items:
+			item.update({"qty": -1, "received_qty": -1})
+		purchase_return.taxes = [purchase_return.taxes[1]]
+		purchase_return.submit()
+		self.assertEqual([t.tax_amount for t in make_purchase_receipt(scr.name).taxes], [0, 300, 0])
+
 	def test_receipt_refuses_orders_whose_taxed_freight_cannot_merge(self):
 		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "_Test Cost Center - _TC"])
 
@@ -5327,6 +5347,32 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr_return.items[0].qty = -2
 		scr_return.submit()
 
+		purchase_return.cancel()
+		self.assertEqual(purchase_return.docstatus, 2)
+
+	def test_purchase_return_can_be_cancelled_after_a_later_receipt_of_another_line(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "Main - _TC"])
+		scr.submit()
+		pr = make_purchase_receipt(scr.name)
+		pr.items[1].update({"qty": 6, "received_qty": 6})
+		pr.submit()
+		purchase_return = make_purchase_return(pr.name)
+		purchase_return.remove(purchase_return.items[1])
+		purchase_return.items[0].update({"qty": -2, "received_qty": -2})
+		purchase_return.submit()
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		scr_return.remove(scr_return.items[1])
+		scr_return.items[0].qty = -2
+		scr_return.submit()
+
+		next_pr = make_purchase_receipt(scr.name)
+		self.assertEqual(
+			[item.purchase_order_item for item in next_pr.items], [pr.items[1].purchase_order_item]
+		)
+		next_pr.submit()
 		purchase_return.cancel()
 		self.assertEqual(purchase_return.docstatus, 2)
 
