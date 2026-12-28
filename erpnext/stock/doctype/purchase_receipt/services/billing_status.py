@@ -478,40 +478,34 @@ def get_po_invoice_share(po_details: list, bill_for_rejected: bool) -> dict:
 		invoices = po_invoices.get(pr_item.purchase_order_item, [])
 		if pr_item.purchase_invoice_item:
 			invoices = [invoice for invoice in invoices if invoice.name == pr_item.purchase_invoice_item]
-		share[pr_item.name] = take_from_invoices(
-			invoices, billable_qty - direct_qty, pr_item.conversion_factor
-		)
+		conversion_factor = flt(pr_item.conversion_factor) or 1
+		taken = take_from_invoices(invoices, (billable_qty - direct_qty) * conversion_factor)
+		taken.qty /= conversion_factor
+		share[pr_item.name] = taken
 
 	return share
 
 
-def take_from_invoices(invoices: list, pending_qty: float, conversion_factor: float) -> frappe._dict:
-	"""Take the receipt row's pending qty from the oldest invoices first, each at its own rate."""
-	precision = frappe.get_precision("Purchase Invoice Item", "qty")
+def take_from_invoices(invoices: list, pending_qty: float) -> frappe._dict:
+	"""Take stock qty from the oldest invoices first, each at its own rate."""
 	taken = frappe._dict(qty=0.0, amount=0.0)
 	for invoice in invoices:
-		ratio = get_uom_ratio(conversion_factor, invoice.conversion_factor)
-		qty = min(invoice.qty, (pending_qty - taken.qty) * ratio)
-		if flt(qty, precision) <= 0:
+		qty = min(invoice.qty, pending_qty - taken.qty)
+		# unit conversion can leave a float residue
+		if flt(qty, 6) <= 0:
 			continue
 
 		amount = invoice.amount * qty / invoice.qty
 		invoice.qty -= qty
 		invoice.amount -= amount
-		taken.qty += qty / ratio
+		taken.qty += qty
 		taken.amount += amount
 
 	return taken
 
 
-def get_uom_ratio(from_factor: float, to_factor: float) -> float:
-	"""Exactly 1 for equal conversion factors, so their quantities stay free of float residue."""
-	return (flt(from_factor) or 1) / (flt(to_factor) or 1)
-
-
 def get_po_invoices(po_details: list) -> dict:
-	"""Net qty and base amount of each invoice row made against the Purchase Order, oldest first.
-	Quantities of an order line are in the UOM of its first invoice row.
+	"""Net stock qty and base amount of each invoice row made against the Purchase Order, oldest first.
 	Debit note rows net against the row they return; notes that do not update receipt billing are left out."""
 	purchase_invoice = frappe.qb.DocType("Purchase Invoice")
 	purchase_invoice_item = frappe.qb.DocType("Purchase Invoice Item")
@@ -541,17 +535,19 @@ def get_po_invoices(po_details: list) -> dict:
 		.orderby(purchase_invoice_item.idx)
 	).run(as_dict=True)
 
-	po_invoices, line_factors = {}, {}
+	po_invoices = {}
 	for row in rows:
 		invoice_row = row.purchase_invoice_item if row.is_return else row.name
 		invoices = po_invoices.setdefault(row.po_detail, {})
-		line_factor = line_factors.setdefault(row.po_detail, row.conversion_factor)
-		invoice = invoices.setdefault(
-			invoice_row,
-			frappe._dict(name=invoice_row, qty=0.0, amount=0.0, conversion_factor=line_factor),
-		)
-		invoice.qty += flt(row.qty) * get_uom_ratio(row.conversion_factor, line_factor)
+		invoice = invoices.setdefault(invoice_row, frappe._dict(name=invoice_row, qty=0.0, amount=0.0))
+		invoice.qty += flt(row.qty) * (flt(row.conversion_factor) or 1)
 		invoice.amount += flt(row.base_net_amount)
+
+	for invoices in po_invoices.values():
+		for invoice in invoices.values():
+			# drop float residue of a row that its debit notes took back
+			if not flt(invoice.qty, 6):
+				invoice.qty = 0.0
 
 	return {
 		po_detail: get_open_invoices(list(invoices.values())) for po_detail, invoices in po_invoices.items()
