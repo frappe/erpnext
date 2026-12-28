@@ -565,12 +565,14 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.update_wo_reservation_for_subcontracting()
 		# after the reservations are updated, and before the bundles of the rows are read
 		auto_picked_rows = StockEntrySABB(self).make_bundles_for_blank_rows()
+		if auto_picked_rows:
+			# dimension rules can read the rates of the picked bundles
+			self.calculate_rate_and_amount()
 		validation = SerialBatchValidationService(self)
 		validation.validate_outward_bundle_batches(check_expiry=validation.is_expiry_check_needed())
 		BatchSplitFinishedGood(self).process()
-		self.update_stock_ledger(auto_picked_rows=auto_picked_rows)
-		# a rule can read the picked bundles and the rates they give
 		self.validate_inventory_dimension_mandatory()
+		self.update_stock_ledger(auto_picked_rows=auto_picked_rows)
 		self.validate_future_batch_quantity()
 		# finished good serial / batch nos exist only after the stock ledger is posted
 		set_fg_mapping_on_submit(self)
