@@ -1409,10 +1409,11 @@ class SubcontractingReceipt(SubcontractingController):
 			fields=["purchase_order_item", "qty", "amount_difference_with_purchase_invoice"],
 		):
 			# a service row split over several Purchase Receipt rows has a difference on each
-			differences[row.purchase_order_item] += flt(row.amount_difference_with_purchase_invoice)
+			if row.amount_difference_with_purchase_invoice:
+				differences[row.purchase_order_item] += flt(row.amount_difference_with_purchase_invoice)
 			billable_qty[row.purchase_order_item] += flt(row.qty)
 
-		differences = {line: difference for line, difference in differences.items() if difference}
+		# differences that cancel out still need the shares to be rounded to add up
 		if not differences:
 			return {}
 
