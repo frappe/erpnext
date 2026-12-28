@@ -100,12 +100,14 @@ def get_gross_provisions(receipt, rows) -> dict:
 	return {
 		d.name: d.base_amount
 		for d in rows
-		if flt(d.base_amount) != flt(d.base_net_amount) and flt(d.base_amount) in booked.get(d.name, ())
+		if flt(d.base_amount) != flt(d.base_net_amount)
+		and flt(booked.get(d.name), d.precision("base_amount"))
+		== flt(d.base_amount, d.precision("base_amount"))
 	}
 
 
 def get_booked_provisions(receipt) -> dict:
-	"""Amounts each receipt row has booked, also in entries a repost has cancelled"""
+	"""Amount each receipt row has booked. A cost center allocation splits it into several entries"""
 	rows = [
 		d.name
 		for d in receipt.items
@@ -114,21 +116,19 @@ def get_booked_provisions(receipt) -> dict:
 	if not rows:
 		return {}
 
-	entries = frappe.get_all(
-		"GL Entry",
-		filters={
-			"voucher_type": "Purchase Receipt",
-			"voucher_no": receipt.name,
-			"voucher_detail_no": ("in", rows),
-			"credit": (">", 0),
-		},
-		fields=["voucher_detail_no", "credit"],
+	gle = frappe.qb.DocType("GL Entry")
+	return frappe._dict(
+		frappe.qb.from_(gle)
+		.select(gle.voucher_detail_no, Sum(gle.credit))
+		.where(
+			(gle.voucher_type == "Purchase Receipt")
+			& (gle.voucher_no == receipt.name)
+			& (gle.voucher_detail_no.isin(rows))
+			& (gle.is_cancelled == 0)
+		)
+		.groupby(gle.voucher_detail_no)
+		.run()
 	)
-	booked = {}
-	for d in entries:
-		booked.setdefault(d.voucher_detail_no, set()).add(flt(d.credit))
-
-	return booked
 
 
 def get_returned_provisions(receipt, rows) -> dict:
