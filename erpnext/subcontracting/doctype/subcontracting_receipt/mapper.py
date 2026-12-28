@@ -353,7 +353,7 @@ def can_combine_purchase_orders(purchase_orders: list[str]) -> bool:
 
 def get_purchase_order_terms(purchase_orders: list[str]) -> set[tuple]:
 	key_fields = get_charge_key_fields()
-	taxes = get_purchase_order_taxes(purchase_orders, key_fields)
+	taxes = get_purchase_taxes("Purchase Order", purchase_orders, key_fields)
 	return {
 		(order.currency, get_tax_terms(taxes[order.name], key_fields), get_discount_terms(order))
 		for order in frappe.get_all(
@@ -370,13 +370,13 @@ def get_purchase_order_terms(purchase_orders: list[str]) -> set[tuple]:
 	}
 
 
-def get_purchase_order_taxes(purchase_orders: list[str], key_fields: list[str]) -> dict[str, list]:
+def get_purchase_taxes(doctype: str, names: list[str], key_fields: list[str]) -> dict[str, list]:
 	taxes = defaultdict(list)
 	for row in frappe.get_all(
 		"Purchase Taxes and Charges",
 		filters={
-			"parenttype": "Purchase Order",
-			"parent": ["in", purchase_orders],
+			"parenttype": doctype,
+			"parent": ["in", names],
 			"is_tax_withholding_account": 0,
 		},
 		fields=[
@@ -472,34 +472,53 @@ def get_receipts_and_their_returns(receipt_rows: list) -> list[str]:
 def remove_charges_on_receipts(target_doc, receipts: list[str], orders_without_qty_left: set[str]):
 	"""Take the fixed charges that are on the other Purchase Receipts off the orders' charges."""
 	key_fields = get_charge_key_fields()
-	charged = defaultdict(float)
-	for row in frappe.get_all(
-		"Purchase Taxes and Charges",
-		filters={
-			"parenttype": "Purchase Receipt",
-			"parent": ["in", receipts],
-			"charge_type": "Actual",
-		},
-		fields=["tax_amount", *key_fields],
-	):
-		charged[get_charge_key(row, key_fields)] += flt(row.tax_amount)
+	charged, charged_by_position = defaultdict(float), defaultdict(float)
+	for taxes in get_purchase_taxes("Purchase Receipt", receipts, key_fields).values():
+		for key, position, tax in get_fixed_charges(taxes, key_fields):
+			charged[key] += flt(tax.tax_amount)
+			charged_by_position[key, position] += flt(tax.tax_amount)
 
-	def take_from_charged(tax) -> float:
-		key = get_charge_key(tax, key_fields)
-		amount = flt(tax.tax_amount)
-		# a deduction can be negative, and only takes from a negative amount
-		taken = min(amount, charged[key], key=abs) if amount * charged[key] > 0 else 0
-		charged[key] -= taken
-		return taken
+	def take_from_charged(charges: list[tuple]):
+		for key, position, tax in charges:
+			taken = get_shared_amount(tax.tax_amount, charged[key], charged_by_position[key, position])
+			tax.tax_amount -= taken
+			charged[key] -= taken
+			charged_by_position[key, position] -= taken
 
-	for taxes in get_purchase_order_taxes(list(orders_without_qty_left), key_fields).values():
-		for tax in taxes:
-			if tax.charge_type == "Actual":
-				take_from_charged(tax)
+		# a charge can be on another row of the receipt, or on fewer rows
+		for key, _position, tax in charges:
+			taken = get_shared_amount(tax.tax_amount, charged[key])
+			tax.tax_amount -= taken
+			charged[key] -= taken
 
-	for tax in target_doc.taxes:
+	orders = list(orders_without_qty_left)
+	for taxes in get_purchase_taxes("Purchase Order", orders, key_fields).values():
+		take_from_charged(get_fixed_charges(taxes, key_fields))
+
+	charges = get_fixed_charges(target_doc.taxes, key_fields)
+	take_from_charged(charges)
+	for _key, _position, tax in charges:
+		tax.tax_amount = flt(tax.tax_amount, tax.precision("tax_amount"))
+
+
+def get_fixed_charges(taxes: list, key_fields: list[str]) -> list[tuple]:
+	"""Key, position among the rows with that key, and row of each Actual charge."""
+	charges, rows_with_key = [], defaultdict(int)
+	for tax in taxes:
 		if tax.charge_type == "Actual":
-			tax.tax_amount = flt(tax.tax_amount - take_from_charged(tax), tax.precision("tax_amount"))
+			key = get_charge_key(tax, key_fields)
+			charges.append((key, rows_with_key[key], tax))
+			rows_with_key[key] += 1
+
+	return charges
+
+
+def get_shared_amount(*amounts: float) -> float:
+	"""The smallest amount, or 0 if the signs differ: a deduction can be negative."""
+	if all(amount > 0 for amount in amounts) or all(amount < 0 for amount in amounts):
+		return min(amounts, key=abs)
+
+	return 0
 
 
 def remove_discount_on_receipts(target_doc, receipts: list[str]):
