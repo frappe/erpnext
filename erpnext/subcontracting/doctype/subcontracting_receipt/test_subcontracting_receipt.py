@@ -4884,6 +4884,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		self.assertEqual([row.qty for row in make_purchase_receipt(scr.name).items], [6])
 
+	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
 	def test_purchase_receipt_without_order_line_splits_qty_over_order_lines(self):
 		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
 
