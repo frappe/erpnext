@@ -487,12 +487,12 @@ def get_po_invoice_share(po_details: list, bill_for_rejected: bool) -> dict:
 
 def take_from_invoices(invoices: list, pending_qty: float, conversion_factor: float) -> frappe._dict:
 	"""Take the receipt row's pending qty from the oldest invoices first, each at its own rate."""
+	precision = frappe.get_precision("Purchase Invoice Item", "qty")
 	taken = frappe._dict(qty=0.0, amount=0.0)
 	for invoice in invoices:
-		# exactly 1 for the same conversion factor, so only another factor can leave a float residue
-		ratio = (flt(conversion_factor) or 1) / (flt(invoice.conversion_factor) or 1)
+		ratio = get_uom_ratio(conversion_factor, invoice.conversion_factor)
 		qty = min(invoice.qty, (pending_qty - taken.qty) * ratio)
-		if flt(qty, 9) <= 0:
+		if flt(qty, precision) <= 0:
 			continue
 
 		amount = invoice.amount * qty / invoice.qty
@@ -504,8 +504,14 @@ def take_from_invoices(invoices: list, pending_qty: float, conversion_factor: fl
 	return taken
 
 
+def get_uom_ratio(from_factor: float, to_factor: float) -> float:
+	"""Exactly 1 for equal conversion factors, so their quantities stay free of float residue."""
+	return (flt(from_factor) or 1) / (flt(to_factor) or 1)
+
+
 def get_po_invoices(po_details: list) -> dict:
 	"""Net qty and base amount of each invoice row made against the Purchase Order, oldest first.
+	Quantities of an order line are in the UOM of its first invoice row.
 	Debit note rows net against the row they return; notes that do not update receipt billing are left out."""
 	purchase_invoice = frappe.qb.DocType("Purchase Invoice")
 	purchase_invoice_item = frappe.qb.DocType("Purchase Invoice Item")
@@ -535,15 +541,16 @@ def get_po_invoices(po_details: list) -> dict:
 		.orderby(purchase_invoice_item.idx)
 	).run(as_dict=True)
 
-	po_invoices = {}
+	po_invoices, line_factors = {}, {}
 	for row in rows:
 		invoice_row = row.purchase_invoice_item if row.is_return else row.name
 		invoices = po_invoices.setdefault(row.po_detail, {})
+		line_factor = line_factors.setdefault(row.po_detail, row.conversion_factor)
 		invoice = invoices.setdefault(
 			invoice_row,
-			frappe._dict(name=invoice_row, qty=0.0, amount=0.0, conversion_factor=row.conversion_factor),
+			frappe._dict(name=invoice_row, qty=0.0, amount=0.0, conversion_factor=line_factor),
 		)
-		invoice.qty += flt(row.qty)
+		invoice.qty += flt(row.qty) * get_uom_ratio(row.conversion_factor, line_factor)
 		invoice.amount += flt(row.base_net_amount)
 
 	return {
