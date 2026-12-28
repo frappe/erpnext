@@ -2237,8 +2237,8 @@ class TestStockEntry(ERPNextTestSuite):
 						"item_code": by_product,
 						"secondary_item_type": "By-Product",
 						"qty": 1,
-						"cost_allocation_per": 10,
-						"valuation_type": "% of Component Cost",
+						"cost": 90,
+						"valuation_type": "Manual",
 					},
 				)
 				bom_doc.save()
@@ -2266,8 +2266,7 @@ class TestStockEntry(ERPNextTestSuite):
 				rm_cost = sum(d.basic_amount for d in entry.items if d.s_warehouse)
 				self.assertEqual(rm_cost, 1000)
 
-				# valuation rate row is valued at its valuation rate and deducted from the
-				# basis; the percentage rows and the finished good split the remainder
+				# the valuation rate and manual rows take their own cost; the finished good takes the rest
 				scrap_row = next(d for d in entry.items if d.valuation_type == "Valuation Rate")
 				self.assertEqual(scrap_row.basic_rate, 50)
 				self.assertEqual(scrap_row.basic_amount, 100)
