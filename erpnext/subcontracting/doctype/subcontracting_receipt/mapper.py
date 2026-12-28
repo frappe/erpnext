@@ -507,8 +507,9 @@ def remove_discount_on_receipts(target_doc, receipts: list[str]):
 	if flt(target_doc.additional_discount_percentage) or not flt(target_doc.discount_amount):
 		return
 
+	# mapping the order already took off the discount of submitted receipts
 	discounts = frappe.get_all(
-		"Purchase Receipt", filters={"name": ["in", receipts]}, pluck="discount_amount"
+		"Purchase Receipt", filters={"name": ["in", receipts], "docstatus": 0}, pluck="discount_amount"
 	)
 	discount_left = max(flt(target_doc.discount_amount) - sum(flt(discount) for discount in discounts), 0)
 	target_doc.discount_amount = flt(discount_left, target_doc.precision("discount_amount"))
