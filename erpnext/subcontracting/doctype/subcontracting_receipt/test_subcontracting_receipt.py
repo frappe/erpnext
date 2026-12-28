@@ -5306,6 +5306,24 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		make_purchase_return(pr.name).submit()
 		self.assertEqual(make_purchase_receipt(scr.name).net_total, 900)
 
+	def test_next_purchase_receipt_takes_the_rest_of_a_lowered_discount(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr = make_service_receipt("Subcontracted Service Item 10", "Subcontracted Item SA10", 10, 100, 10)
+		frappe.db.set_value(
+			"Purchase Order",
+			scr.items[0].purchase_order,
+			{"apply_discount_on": "Net Total", "discount_amount": 100},
+		)
+		pr = make_purchase_receipt(scr.name)
+		pr.items[0].update({"qty": 6, "received_qty": 6})
+		pr.discount_amount = 60
+		pr.insert()
+		self.assertEqual(make_purchase_receipt(scr.name).discount_amount, 40)
+
+		pr.submit()
+		self.assertEqual(make_purchase_receipt(scr.name).discount_amount, 40)
+
 	def test_next_purchase_receipt_counts_qty_in_the_uom_of_the_order(self):
 		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
 
