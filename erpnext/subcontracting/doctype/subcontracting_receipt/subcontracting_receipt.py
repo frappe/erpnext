@@ -1450,12 +1450,7 @@ class SubcontractingReceipt(SubcontractingController):
 			return
 
 		receipt = frappe.get_doc("Subcontracting Receipt", self.return_against)
-		if not receipt.get_service_line_differences():
-			return
-
-		amounts = [flt(row.amount, row.precision("amount")) for row in receipt.items]
-		receipt.calculate_items_qty_and_amount()
-		if amounts != [flt(row.amount, row.precision("amount")) for row in receipt.items]:
+		if receipt.get_service_line_differences():
 			adjust_incoming_rate_for_scr(receipt)
 
 	def get_returned_invoice_differences(self) -> dict[str, float]:

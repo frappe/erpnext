@@ -720,7 +720,13 @@ def adjust_incoming_rate_for_scr(scr) -> None:
 	"""Revalue the finished goods with the service's Amount Difference with Purchase Invoice."""
 	from erpnext.controllers.stock_controller import create_accounting_repost_entry
 
+	# finer than the field, as rows can hide a change of the service amount they add up to
+	amounts = {item.name: flt(item.amount, 6) for item in scr.items}
 	scr.calculate_items_qty_and_amount()
+	changed_items = [item for item in scr.items if flt(item.amount, 6) != amounts[item.name]]
+	if not changed_items:
+		return
+
 	scr.db_update()
 	for item in scr.items:
 		item.db_update()
@@ -728,10 +734,29 @@ def adjust_incoming_rate_for_scr(scr) -> None:
 	scr.repost_future_sle_and_gle(force=True)
 
 	# a return takes back its share of the difference, also when its stock value stays the same
-	for scr_return in frappe.get_all(
-		"Subcontracting Receipt", filters={"return_against": scr.name, "docstatus": 1}, pluck="name"
-	):
+	for scr_return in get_returns_of_accepted_goods(changed_items):
 		create_accounting_repost_entry("Subcontracting Receipt", scr_return)
+
+
+def get_returns_of_accepted_goods(scr_items: list) -> set[str]:
+	"""Submitted returns of these receipt rows. Rejected goods hold no service cost."""
+	from erpnext.controllers.sales_and_purchase_return import is_rejected_subcontracting_return
+
+	rejected_warehouses = {item.name: item.rejected_warehouse for item in scr_items}
+	return {
+		row.parent
+		for row in frappe.get_all(
+			"Subcontracting Receipt Item",
+			filters={"subcontracting_receipt_item": ["in", list(rejected_warehouses)], "docstatus": 1},
+			fields=[
+				"parent",
+				"subcontracting_receipt_item",
+				"warehouse",
+				"return_qty_from_rejected_warehouse",
+			],
+		)
+		if not is_rejected_subcontracting_return(row, rejected_warehouses[row.subcontracting_receipt_item])
+	}
 
 
 def get_item_wise_returned_qty(items: list) -> dict:
