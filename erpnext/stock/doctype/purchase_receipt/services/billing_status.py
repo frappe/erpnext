@@ -718,12 +718,20 @@ def adjust_incoming_rate_for_pr(doc) -> None:
 
 def adjust_incoming_rate_for_scr(scr) -> None:
 	"""Revalue the finished goods with the service's Amount Difference with Purchase Invoice."""
+	from erpnext.controllers.stock_controller import create_accounting_repost_entry
+
 	scr.calculate_items_qty_and_amount()
 	scr.db_update()
 	for item in scr.items:
 		item.db_update()
 
 	scr.repost_future_sle_and_gle(force=True)
+
+	# a return takes back its share of the difference, also when its stock value stays the same
+	for scr_return in frappe.get_all(
+		"Subcontracting Receipt", filters={"return_against": scr.name, "docstatus": 1}, pluck="name"
+	):
+		create_accounting_repost_entry("Subcontracting Receipt", scr_return)
 
 
 def get_item_wise_returned_qty(items: list) -> dict:
