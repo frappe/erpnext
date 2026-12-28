@@ -5266,7 +5266,28 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 			frappe.ValidationError, "is on another Purchase Receipt", purchase_return.cancel
 		)
 
+	def test_purchase_return_cannot_be_cancelled_after_a_draft_took_its_qty(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr = make_service_receipt("Subcontracted Service Item 10", "Subcontracted Item SA10", 10, 100, 10)
+		pr = make_purchase_receipt(scr.name)
+		pr.items[0].update({"qty": 6, "received_qty": 6})
+		pr.submit()
+		draft = make_purchase_receipt(scr.name)
+		draft.insert()
+		purchase_return = make_purchase_return(pr.name)
+		purchase_return.items[0].update({"qty": -2, "received_qty": -2})
+		purchase_return.submit()
+		draft.items[0].update({"qty": 6, "received_qty": 6})
+		draft.submit()
+
+		self.assertRaisesRegex(
+			frappe.ValidationError, "is on another Purchase Receipt", purchase_return.cancel
+		)
+
 	def test_next_purchase_receipt_takes_only_the_discount_left(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
 		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
 
 		scr = make_service_receipt("Subcontracted Service Item 10", "Subcontracted Item SA10", 10, 100, 10)
@@ -5279,8 +5300,11 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		pr.items[0].update({"qty": 6, "received_qty": 6})
 		pr.submit()
 		self.assertEqual(pr.net_total, 500)
-
 		self.assertEqual(make_purchase_receipt(scr.name).net_total, 400)
+
+		# the return takes the discount back
+		make_purchase_return(pr.name).submit()
+		self.assertEqual(make_purchase_receipt(scr.name).net_total, 900)
 
 	def test_next_purchase_receipt_counts_qty_in_the_uom_of_the_order(self):
 		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
