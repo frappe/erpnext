@@ -2310,6 +2310,36 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(get_amount_differences(receipts), [1200, 0])
 
 	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 1,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_order_invoice_split_over_receipts_in_other_units(self):
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_receipt_from_order,
+		)
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		po = create_purchase_order(qty=4, rate=120, do_not_save=True)
+		po.items[0].update({"uom": "_Test UOM 1", "conversion_factor": 10})
+		po.submit()
+		receipts = make_receipts_against_order(po.name, ((2, "08:00"),))
+		pr = make_receipt_from_order(po.name)
+		pr.items[0].update({"qty": 2, "received_qty": 2, "conversion_factor": 5, "rate": 60})
+		pr.submit()
+		receipts.append(pr)
+
+		make_invoice_against_order(po.name, qty=2, rate=130)
+		self.assertEqual(get_amount_differences(receipts), [20, 0])
+
+		# the 10 units that the return leaves are 2 of the second receipt, invoiced at 65
+		make_receipt_return(receipts[0].name, qty=1)
+		self.assertEqual(get_amount_differences(receipts), [20, 10])
+
+	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_invoice_refresh_leaves_unchanged_receipt_alone(self):
