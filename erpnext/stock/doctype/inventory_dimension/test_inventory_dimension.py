@@ -1021,21 +1021,28 @@ class TestInventoryDimension(ERPNextTestSuite):
 			reference_document="Rack",
 			validate_negative_stock=0,
 			condition="doc.t_warehouse or doc.serial_and_batch_bundle",
+			mandatory_depends_on_backend="doc.serial_and_batch_bundle",
 		)
-		make_stock_entry(item_code=item.name, to_warehouse=warehouse, qty=1)
+		make_stock_entry(item_code=item.name, to_warehouse=warehouse, qty=2)
 
-		issue = make_stock_entry(
-			item_code=item.name,
-			from_warehouse=warehouse,
-			qty=1,
-			use_serial_batch_fields=1,
-			do_not_submit=True,
+		issue, issue_without_rack = (
+			make_stock_entry(
+				item_code=item.name,
+				from_warehouse=warehouse,
+				qty=1,
+				use_serial_batch_fields=1,
+				do_not_submit=True,
+			)
+			for _ in range(2)
 		)
 		issue.items[0].bundle_rack = "Rack 1"
 		issue.submit()
 
 		self.assertEqual(
 			frappe.db.get_value("Stock Ledger Entry", {"voucher_no": issue.name}, "bundle_rack"), "Rack 1"
+		)
+		self.assertRaisesRegex(
+			frappe.ValidationError, "mandatory for the Inventory Dimension", issue_without_rack.submit
 		)
 
 	def test_serial_no_cannot_be_issued_without_inventory_dimension(self):
