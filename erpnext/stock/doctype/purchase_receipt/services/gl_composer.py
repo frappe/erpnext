@@ -380,9 +380,6 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 			):
 				warehouse_with_no_account.append(d.warehouse or d.rejected_warehouse)
 
-			if d.is_fixed_asset and d.landed_cost_voucher_amount:
-				doc.update_assets(d, d.valuation_rate)
-
 			# a non-stock item puts no rejected qty in stock
 			if d.item_code in stock_items and self.has_booked_rejected_material(d):
 				stock_asset_rbnb = (

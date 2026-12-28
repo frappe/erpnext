@@ -552,10 +552,10 @@ class LandedCostVoucher(Document):
 			for item in doc.get("items"):
 				item.db_update()
 
-			# asset rate will be updated while creating asset gl entries from PI or PY
-
 			if d.receipt_document_type in ["Stock Entry", "Subcontracting Receipt"]:
 				continue
+
+			self.update_draft_assets(doc)
 
 			# update latest valuation rate in serial no
 			self.update_rate_in_serial_no_for_non_asset_items(doc)
@@ -614,6 +614,12 @@ class LandedCostVoucher(Document):
 									"{0} <b>{1}</b> has submitted Assets. Remove Item <b>{2}</b> from table to continue."
 								).format(item.receipt_document_type, item.receipt_document, item.item_code)
 							)
+
+	def update_draft_assets(self, receipt_document):
+		voucher_rows = {row.purchase_receipt_item for row in self.get("items")}
+		for item in receipt_document.get("items"):
+			if item.is_fixed_asset and item.name in voucher_rows:
+				update_draft_asset_amounts(receipt_document, item)
 
 	def update_rate_in_serial_no_for_non_asset_items(self, receipt_document):
 		for item in receipt_document.get("items"):
@@ -856,6 +862,23 @@ def get_row_dimensions(tax_row, lcv_item, dimension_fields):
 	return frappe._dict(
 		{field: (tax_row.get(field) or lcv_item.get(field) or None) for field in dimension_fields}
 	)
+
+
+def update_draft_asset_amounts(receipt_document, item):
+	link_field = frappe.scrub(receipt_document.doctype)
+	assets = frappe.get_all(
+		"Asset",
+		filters={
+			link_field: receipt_document.name,
+			"item_code": item.item_code,
+			f"{link_field}_item": ("in", [item.name, ""]),
+			"docstatus": 0,
+		},
+		fields=["name", "asset_quantity"],
+	)
+	for asset in assets:
+		amount = flt(item.valuation_rate) * flt(item.conversion_factor or 1) * asset.asset_quantity
+		frappe.db.set_value("Asset", asset.name, {"net_purchase_amount": amount, "purchase_amount": amount})
 
 
 def get_custom_dimension_overrides(entry):
