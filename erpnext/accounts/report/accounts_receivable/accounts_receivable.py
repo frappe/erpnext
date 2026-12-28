@@ -719,6 +719,7 @@ class ReceivablePayableReport:
 				).as_("future_amount_in_base_currency"),
 			)
 			.where(self.get_future_or_draft_condition(pe) & (pe.party_type.isin(self.party_type)))
+			.orderby(pe.posting_date, pe.name, pe_ref.idx)
 		).run(as_dict=True)
 
 	def get_future_payments_from_journal_entry(self):
