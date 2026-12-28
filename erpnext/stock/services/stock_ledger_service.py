@@ -206,7 +206,13 @@ class StockLedgerService:
 
 	def copy_posted_inventory_dimensions(self, sl_entries) -> None:
 		"""Reverse the posted dimensions, as a condition can read other values on cancel than on submit."""
-		fieldnames = [dimension.fieldname for dimension in get_inventory_dimensions()]
+		meta = frappe.get_meta("Stock Ledger Entry")
+		# a dimension can share its fieldname with another ledger field, such as is_cancelled
+		fieldnames = [
+			dimension.fieldname
+			for dimension in get_inventory_dimensions()
+			if meta.get_options(dimension.fieldname) == dimension.doctype
+		]
 		if not fieldnames:
 			return
 
