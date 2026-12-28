@@ -1999,6 +1999,15 @@ class AccountsController(TransactionBase):
 				d.exchange_gain_loss = difference
 
 	def make_precision_loss_gl_entry(self, gl_entries):
+		has_taxes = (
+			self.taxes_and_charges_added or self.taxes_and_charges_deducted
+			if self.doctype == "Purchase Invoice"
+			else self.total_taxes_and_charges
+		)
+		# without taxes, base grand total is the summed base net total and already holds the loss
+		if not has_taxes:
+			return
+
 		(
 			round_off_account,
 			round_off_cost_center,
