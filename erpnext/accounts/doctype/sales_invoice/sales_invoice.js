@@ -1131,7 +1131,7 @@ frappe.ui.form.on("Sales Invoice", {
 
 		const exchange_rates = await Promise.all(
 			timesheets.map((timesheet) =>
-				invoice_currency != timesheet.currency
+				timesheet.currency && invoice_currency != timesheet.currency
 					? frm.events
 							.get_exchange_rate(frm, timesheet.currency, invoice_currency)
 							.catch(() => null)
