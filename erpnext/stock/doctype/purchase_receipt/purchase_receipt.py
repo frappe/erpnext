@@ -28,7 +28,7 @@ from erpnext.stock.doctype.purchase_receipt.services.provisional_accounting impo
 from erpnext.stock.doctype.purchase_receipt.services.reservation import (
 	PurchaseReceiptStockReservation,
 )
-from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import validate_single_purchase_receipt
+from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import validate_purchase_receipt_qty
 
 form_grid_templates = {"items": "templates/form_grid/item_grid.html"}
 
@@ -296,7 +296,7 @@ class PurchaseReceipt(BuyingController):
 		self.check_purchase_order_on_hold_or_close("purchase_order")
 
 		if self.subcontracting_receipt and not self.is_return:
-			validate_single_purchase_receipt(self.subcontracting_receipt, self.name)
+			validate_purchase_receipt_qty(self)
 
 		if getdate(self.posting_date) > getdate(nowdate()):
 			throw(_("Posting Date cannot be a future date"))
@@ -401,6 +401,7 @@ class PurchaseReceipt(BuyingController):
 		self.make_gl_entries()
 		self.repost_future_sle_and_gle()
 		self.set_consumed_qty_in_subcontract_order()
+		self.revalue_subcontracting_receipt()
 		PurchaseReceiptStockReservation(self).reserve_stock()
 
 	def on_cancel(self):
@@ -427,6 +428,11 @@ class PurchaseReceipt(BuyingController):
 		self.set_consumed_qty_in_subcontract_order()
 		self.revalue_subcontracting_receipt_on_cancel()
 
+	def revalue_subcontracting_receipt(self):
+		"""The qty received or returned can change how the service's invoice difference is spread."""
+		if self.subcontracting_receipt:
+			frappe.get_doc("Subcontracting Receipt", self.subcontracting_receipt).revalue_changed_items()
+
 	def revalue_subcontracting_receipt_on_cancel(self):
 		"""Its Subcontracting Receipt drops the service's invoice difference this receipt held."""
 		if self.subcontracting_receipt and any(
@@ -435,6 +441,8 @@ class PurchaseReceipt(BuyingController):
 			adjust_incoming_rate_for_scr(
 				frappe.get_doc("Subcontracting Receipt", self.subcontracting_receipt)
 			)
+		else:
+			self.revalue_subcontracting_receipt()
 
 	def before_cancel(self):
 		super().before_cancel()

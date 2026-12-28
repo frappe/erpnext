@@ -30,6 +30,7 @@ from erpnext.stock.utils import get_combine_datetime
 from .mapper import (
 	can_combine_purchase_orders,
 	get_purchase_orders,
+	get_purchase_receipt_rows,
 	get_qty_left_after_returns,
 	get_uncombinable_orders_message,
 	make_purchase_receipt,
@@ -1402,29 +1403,29 @@ class SubcontractingReceipt(SubcontractingController):
 
 	def get_service_line_differences(self) -> dict[str, float]:
 		"""Service difference with its Purchase Invoice by order line, before returns take back their share."""
+		from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_item_wise_returned_qty
+
 		differences, billable_qty = defaultdict(float), defaultdict(float)
-		for row in frappe.get_all(
-			"Purchase Receipt Item",
-			filters={
-				"docstatus": 1,
-				"subcontracting_receipt_item": ("in", [row.name for row in self.items]),
-			},
-			fields=["purchase_order_item", "qty", "amount_difference_with_purchase_invoice"],
-		):
+		receipt_rows = [row for row in get_purchase_receipt_rows(self.name) if row.docstatus == 1 and row.qty]
+		returned_qty = get_item_wise_returned_qty([row.name for row in receipt_rows])
+		for row in receipt_rows:
+			qty_left = flt(row.qty) - flt(returned_qty.get(row.name))
 			# a service row split over several Purchase Receipt rows has a difference on each
 			if row.amount_difference_with_purchase_invoice:
-				differences[row.purchase_order_item] += flt(row.amount_difference_with_purchase_invoice)
-			billable_qty[row.purchase_order_item] += flt(row.qty)
+				differences[row.purchase_order_item] += (
+					flt(row.amount_difference_with_purchase_invoice) * qty_left / row.qty
+				)
+			billable_qty[row.purchase_order_item] += qty_left
 
 		# differences that cancel out still need the shares to be rounded to add up
 		if not differences:
 			return {}
 
 		received_qty, kept_qty = defaultdict(float), defaultdict(float)
-		qty_left = get_qty_left_after_returns(self)
+		qty_after_returns = get_qty_left_after_returns(self)
 		for row in self.items:
 			received_qty[row.purchase_order_item] += flt(row.qty) + flt(row.process_loss_qty)
-			kept_qty[row.purchase_order_item] += qty_left[row.name].qty
+			kept_qty[row.purchase_order_item] += qty_after_returns[row.name].qty
 
 		# returns take back a share of the difference, so the qty billed or kept is left with all of it
 		precision = frappe.get_precision("Purchase Receipt Item", "qty")
@@ -1442,16 +1443,17 @@ class SubcontractingReceipt(SubcontractingController):
 
 	def revalue_returned_receipt(self):
 		"""A return of goods that are not billed changes the invoice difference per qty of its receipt."""
+		if self.is_return and self.return_against:
+			frappe.get_doc("Subcontracting Receipt", self.return_against).revalue_changed_items()
+
+	def revalue_changed_items(self):
+		"""Revalue the finished goods when their share of the invoice difference is not what they hold."""
 		from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 			adjust_incoming_rate_for_scr,
 		)
 
-		if not (self.is_return and self.return_against):
-			return
-
-		receipt = frappe.get_doc("Subcontracting Receipt", self.return_against)
-		if receipt.get_service_line_differences():
-			adjust_incoming_rate_for_scr(receipt)
+		if self.get_service_line_differences():
+			adjust_incoming_rate_for_scr(self)
 
 	def get_returned_invoice_differences(self) -> dict[str, float]:
 		"""Share of the returned receipt's service difference that each return row takes back."""

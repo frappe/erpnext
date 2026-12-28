@@ -44,7 +44,14 @@ def make_purchase_receipt(
 	if source_doc.is_return:
 		return
 
-	validate_no_purchase_receipt_made(source_doc)
+	if source_doc.docstatus != 1:
+		frappe.throw(
+			_("Submit Subcontracting Receipt {0} before making a Purchase Receipt").format(source_doc.name)
+		)
+
+	receipt_rows = get_purchase_receipt_rows(source_doc.name)
+	if receipt_rows and has_rows_without_order_line(source_doc):
+		throw_purchase_receipt_already_made(receipt_rows[0].parent, source_doc.name)
 
 	if not get_purchase_orders(source_doc):
 		frappe.throw(
@@ -54,6 +61,7 @@ def make_purchase_receipt(
 		)
 
 	qty_left = get_qty_left_after_returns(source_doc)
+	service_qty_left = get_service_qty_left(source_doc, qty_left, receipt_rows)
 	po_sr_items = defaultdict(list)
 	purchase_orders = []
 	for item in source_doc.items:
@@ -61,12 +69,15 @@ def make_purchase_receipt(
 		has_qty_left = flt(left.qty, item.precision("qty")) or flt(
 			left.rejected_qty, item.precision("rejected_qty")
 		)
-		if item.purchase_order and has_qty_left:
+		service_left = service_qty_left.get(item.purchase_order_item)
+		if item.purchase_order and has_qty_left and (not service_left or service_left.received_qty > 0):
 			po_sr_items[item.purchase_order_item].append(item)
 			if item.purchase_order not in purchase_orders:
 				purchase_orders.append(item.purchase_order)
 
 	if not purchase_orders:
+		if receipt_rows:
+			throw_purchase_receipt_already_made(receipt_rows[0].parent, source_doc.name)
 		frappe.throw(_("All items of Subcontracting Receipt {0} are returned").format(source_doc.name))
 
 	if not can_combine_purchase_orders(purchase_orders):
@@ -74,12 +85,11 @@ def make_purchase_receipt(
 
 	def update_item(obj, target, source_parent):
 		sr_items = po_sr_items[obj.name]
-		ratio = flt(obj.qty) / flt(obj.fg_item_qty)
 
 		target.update(
 			{
-				"qty": ratio * sum(qty_left[item.name].qty for item in sr_items),
-				"rejected_qty": ratio * sum(qty_left[item.name].rejected_qty for item in sr_items),
+				"qty": service_qty_left[obj.name].qty,
+				"rejected_qty": service_qty_left[obj.name].rejected_qty,
 				"warehouse": sr_items[0].warehouse,
 				"rejected_warehouse": next(
 					(item.rejected_warehouse for item in sr_items if item.rejected_warehouse), None
@@ -102,6 +112,7 @@ def make_purchase_receipt(
 
 	target_doc = None
 	first_order_charges = 0
+	orders_on_receipts = {row.purchase_order for row in receipt_rows}
 	for po_name in purchase_orders:
 		is_first_order = target_doc is None
 		charges_before = len(target_doc.taxes) if target_doc else 0
@@ -138,6 +149,12 @@ def make_purchase_receipt(
 			target_doc,
 			postprocess=post_process,
 		)
+		# an order's fixed charges are on its first receipt
+		if po_name in orders_on_receipts:
+			for tax in target_doc.taxes[charges_before:]:
+				if tax.charge_type == "Actual":
+					tax.tax_amount = 0
+
 		if is_first_order:
 			first_order_charges = len(target_doc.taxes)
 		else:
@@ -210,6 +227,72 @@ def get_qty_left_after_returns(scr_doc) -> dict[str, dict]:
 		left.rejected_qty += flt(returned.rejected_qty)
 
 	return qty_left
+
+
+def get_service_qty_left(scr_doc, qty_left: dict, receipt_rows: list) -> dict[str, dict]:
+	"""Service qty by order line that is not on one of the Purchase Receipts in `receipt_rows`."""
+	accepted, rejected = defaultdict(float), defaultdict(float)
+	for item in scr_doc.items:
+		accepted[item.purchase_order_item] += qty_left[item.name].qty
+		rejected[item.purchase_order_item] += qty_left[item.name].rejected_qty
+
+	accepted_on_receipts, received_on_receipts = defaultdict(float), defaultdict(float)
+	for row in receipt_rows:
+		accepted_on_receipts[row.purchase_order_item] += flt(row.qty)
+		received_on_receipts[row.purchase_order_item] += flt(row.qty) + flt(row.rejected_qty)
+
+	precision = frappe.get_precision("Purchase Receipt Item", "qty")
+	service_qty_left = {}
+	for line in frappe.get_all(
+		"Purchase Order Item",
+		filters={"name": ["in", [name for name in accepted if name]], "fg_item_qty": [">", 0]},
+		fields=["name", "qty", "fg_item_qty"],
+	):
+		ratio = line.qty / line.fg_item_qty
+		# the receipts hold rounded qtys, so the whole qty is rounded before they are taken off
+		total_qty = flt(ratio * (accepted[line.name] + rejected[line.name]), precision)
+		accepted_qty = flt(ratio * accepted[line.name], precision)
+		received = flt(total_qty - received_on_receipts[line.name], precision)
+		# a receipt can reject units that were accepted here
+		qty = min(max(flt(accepted_qty - accepted_on_receipts[line.name], precision), 0), received)
+		service_qty_left[line.name] = frappe._dict(
+			qty=qty, rejected_qty=flt(received - qty, precision), received_qty=received
+		)
+
+	return service_qty_left
+
+
+def get_purchase_receipt_rows(
+	subcontracting_receipt: str, exclude: str | None = None, for_update: bool = False
+) -> list[dict]:
+	"""Rows of the draft and submitted Purchase Receipts made against a Subcontracting Receipt."""
+	receipt = frappe.qb.DocType("Purchase Receipt")
+	row = frappe.qb.DocType("Purchase Receipt Item")
+	query = (
+		frappe.qb.from_(row)
+		.inner_join(receipt)
+		.on(receipt.name == row.parent)
+		.select(
+			row.name,
+			row.parent,
+			row.docstatus,
+			row.purchase_order,
+			row.purchase_order_item,
+			row.qty,
+			row.rejected_qty,
+			row.amount_difference_with_purchase_invoice,
+		)
+		.where(
+			(receipt.subcontracting_receipt == subcontracting_receipt)
+			& (receipt.is_return == 0)
+			& (receipt.docstatus < 2)
+			& (receipt.name != (exclude or ""))
+		)
+	)
+	if for_update:
+		query = query.for_update()
+
+	return query.run(as_dict=True)
 
 
 def get_purchase_orders(scr_doc) -> list[str]:
@@ -322,30 +405,49 @@ def merge_order_charges(target_doc, first_order_charges: int, order_charges_star
 		row.idx = idx
 
 
-def validate_no_purchase_receipt_made(scr_doc):
-	if scr_doc.docstatus != 1:
-		frappe.throw(
-			_("Submit Subcontracting Receipt {0} before making a Purchase Receipt").format(scr_doc.name)
-		)
+def validate_purchase_receipt_qty(purchase_receipt):
+	"""Purchase Receipts of one Subcontracting Receipt cannot add up to more than it received."""
+	# locked, so two receipts submitted at once cannot take the same qty
+	scr_doc = frappe.get_doc(
+		"Subcontracting Receipt", purchase_receipt.subcontracting_receipt, for_update=True
+	)
+	receipt_rows = get_purchase_receipt_rows(scr_doc.name, exclude=purchase_receipt.name, for_update=True)
+	if not receipt_rows:
+		return
 
-	validate_single_purchase_receipt(scr_doc.name)
+	if has_rows_without_order_line(scr_doc):
+		throw_purchase_receipt_already_made(receipt_rows[0].parent, scr_doc.name)
 
+	service_qty_left = get_service_qty_left(scr_doc, get_qty_left_after_returns(scr_doc), receipt_rows)
+	received_qty = defaultdict(float)
+	for item in purchase_receipt.items:
+		received_qty[item.purchase_order_item] += flt(item.qty) + flt(item.rejected_qty)
 
-def validate_single_purchase_receipt(subcontracting_receipt, purchase_receipt=None):
-	if existing := frappe.db.get_value(
-		"Purchase Receipt",
-		{
-			"subcontracting_receipt": subcontracting_receipt,
-			"is_return": 0,
-			"docstatus": ("<", 2),
-			"name": ("!=", purchase_receipt or ""),
-		},
-	):
-		frappe.throw(
-			_("Purchase Receipt {0} is already made against Subcontracting Receipt {1}").format(
-				get_link_to_form("Purchase Receipt", existing), subcontracting_receipt
+	for line, qty in received_qty.items():
+		# the rows of a duplicated receipt have no order line
+		left = service_qty_left[line].received_qty if line in service_qty_left else 0
+		if left <= 0:
+			receipts = [row.parent for row in receipt_rows if row.purchase_order_item == line]
+			throw_purchase_receipt_already_made((receipts or [receipt_rows[0].parent])[0], scr_doc.name)
+		if flt(qty, purchase_receipt.precision("qty", "items")) > left:
+			frappe.throw(
+				_(
+					"Only {0} is left to receive against Subcontracting Receipt {1}, but the qty is {2}"
+				).format(left, get_link_to_form("Subcontracting Receipt", scr_doc.name), qty)
 			)
+
+
+def has_rows_without_order_line(scr_doc) -> bool:
+	"""Receipts made before the order line was stored cannot tell which qty is on a Purchase Receipt."""
+	return any(item.purchase_order and not item.purchase_order_item for item in scr_doc.items)
+
+
+def throw_purchase_receipt_already_made(purchase_receipt: str, subcontracting_receipt: str):
+	frappe.throw(
+		_("Purchase Receipt {0} is already made against Subcontracting Receipt {1}").format(
+			get_link_to_form("Purchase Receipt", purchase_receipt), subcontracting_receipt
 		)
+	)
 
 
 def add_po_items_to_pr(po_sr_items, qty_left, target_doc):
