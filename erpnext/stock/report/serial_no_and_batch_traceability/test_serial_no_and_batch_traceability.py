@@ -1677,6 +1677,23 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_backward_trace_from_a_scrap_item_received_before_v16(self):
+		raw, scrap = self.make_batch_item("TROLDR"), self.make_batch_item("TROLDS")
+		finished_good = self.make_subcontracted_batch_item("TROLDF", raw, scrap_item=scrap)
+		receipt = self.make_receipt(finished_good, raw)
+		receipt.save()
+		receipt.get_secondary_items()
+		raw_batch, _fg_batch = self.submit_receipt(receipt)
+		scrap_row = next(row for row in receipt.items if row.item_code == scrap)
+		# migration sets only the valuation type
+		scrap_row.db_set("secondary_item_type", None)
+
+		rows = self.get_traced_rows(
+			scrap, get_batch_from_bundle(scrap_row.serial_and_batch_bundle), "Backward"
+		)
+		self.assertIn(raw_batch, [row["batch_no"] for row in rows if row["indent"] == 1])
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
 	def test_forward_trace_ends_at_a_subcontracting_return(self):
 		raw = self.make_batch_item("TRRR")
 		finished_good = self.make_subcontracted_batch_item("TRRF", raw)
@@ -1769,7 +1786,10 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		raw_batch = get_batch_from_bundle(receipt.supplied_items[0].serial_and_batch_bundle)
 
 		rows = self.get_traced_rows(raw, raw_batch, "Forward")
-		self.assertEqual([row["qty"] for row in rows if row["item_code"] == finished_good], [10])
+		self.assertEqual(
+			[(row["qty"], row["warehouse"]) for row in rows if row["item_code"] == finished_good],
+			[(10, None)],
+		)
 
 	def test_backward_trace_skips_a_source_entry_of_another_company(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
