@@ -1971,6 +1971,48 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
+	def test_cancelled_invoice_reposts_standard_cost_return_from_another_warehouse(self):
+		from erpnext.stock.doctype.item_standard_cost.test_item_standard_cost import (
+			create_item_standard_cost,
+			create_standard_cost_item,
+			ensure_ppv_account,
+		)
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		company = "_Test Company with perpetual inventory"
+		ensure_ppv_account(company)
+		item_code = create_standard_cost_item().name
+		create_item_standard_cost(item_code, 100, company=company)
+		pr = make_purchase_receipt(
+			company=company,
+			warehouse="Stores - TCP1",
+			supplier_warehouse="Work In Progress - TCP1",
+			cost_center="Main - TCP1",
+			item_code=item_code,
+			qty=6,
+			rate=100,
+		)
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].rate = 120
+		pi.submit()
+		make_stock_entry(
+			item_code=item_code,
+			source="Stores - TCP1",
+			target="Finished Goods - TCP1",
+			qty=2,
+			company=company,
+		)
+		receipt_return = make_receipt_return(pr.name, qty=2, warehouse="Finished Goods - TCP1")
+		srbnb = "Stock Received But Not Billed - TCP1"
+		self.assertEqual(get_account_balance(srbnb, [receipt_return.name]), 240)
+
+		pi.reload()
+		pi.cancel()
+		self.assertEqual(get_account_balance(srbnb, [receipt_return.name]), 200)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
 	def test_debit_note_of_receipt_return_leaves_rate_debit_note_a_rate_change(self):
 		pr, pi = make_invoiced_receipt(invoice_rate=120)
 		receipt_return = make_receipt_return(pr.name, qty=2)
