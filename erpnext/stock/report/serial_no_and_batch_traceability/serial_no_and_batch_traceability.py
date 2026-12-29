@@ -6,6 +6,7 @@ from collections import defaultdict
 import frappe
 from frappe import _
 from frappe.desk.query_report import get_filtered_data
+from frappe.query_builder import Case
 from frappe.query_builder.functions import Coalesce, CombineDatetime
 from frappe.utils import flt
 from pypika.terms import ExistsCriterion
@@ -995,7 +996,13 @@ class ReportData:
 				item.item_name,
 				item.parenttype.as_("reference_doctype"),
 				item.parent.as_("reference_name"),
-				Coalesce(sabe.warehouse, item.warehouse).as_("warehouse"),
+				# untracked goods accepted and rejected in one row are in two warehouses
+				Coalesce(
+					sabe.warehouse,
+					Case()
+					.when(item.rejected_qty == 0, item.warehouse)
+					.when(item.qty == 0, item.rejected_warehouse),
+				).as_("warehouse"),
 				sabe.serial_no,
 				sabe.batch_no,
 				Coalesce(sabe.qty, (item.qty + item.rejected_qty) * Coalesce(item.conversion_factor, 1)).as_(
