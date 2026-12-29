@@ -733,6 +733,38 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			[("Stores - _TC", -3), ("Finished Goods - _TC", -1)],
 		)
 
+	def test_forward_trace_ends_at_a_transfer_without_a_target_warehouse(self):
+		item = self.make_batch_item("TRT")
+		batch = self.get_batch(
+			make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=4, rate=100), 0
+		)
+		transfer = frappe.new_doc("Stock Entry")
+		transfer.update(
+			{
+				"purpose": "Send to Subcontractor",
+				"stock_entry_type": "Send to Subcontractor",
+				"company": "_Test Company",
+			}
+		)
+		transfer.append(
+			"items",
+			{
+				"item_code": item,
+				"qty": 3,
+				"s_warehouse": "Stores - _TC",
+				"batch_no": batch,
+				"use_serial_batch_fields": 1,
+			},
+		)
+		transfer.submit()
+
+		rows = self.run_report(item_code=item, batches=[batch], traceability_direction="Forward")
+
+		self.assertEqual(
+			[row["qty"] for row in rows if row.get("reference_name") == transfer.name],
+			[-3],
+		)
+
 	def test_forward_trace_shows_the_customer_only_to_users_who_can_read_the_invoice(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
 
