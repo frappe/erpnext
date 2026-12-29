@@ -269,7 +269,7 @@ def update_billing_percentage(
 		changed_rows = set_amount_difference_with_purchase_invoice(items, billing_data.invoiced)
 		if changed_rows:
 			adjust_incoming_rate_for_pr(pr_doc)
-			repost_returns(changed_rows, pr_doc.company)
+			repost_returns(changed_rows, pr_doc)
 
 
 def get_percent_billed(
@@ -783,22 +783,37 @@ def adjust_incoming_rate_for_pr(doc) -> None:
 		adjust_incoming_rate_for_scr(frappe.get_doc("Subcontracting Receipt", doc.subcontracting_receipt))
 
 
-def repost_returns(received_rows: list[str], company: str) -> None:
-	"""The repost of a receipt updates its returns, except for Standard Cost items, whose stock value stays the same."""
+def repost_returns(received_rows: list[str], pr_doc) -> None:
+	"""The repost of a receipt misses the returns of Standard Cost items and those from a warehouse it did not receive in."""
 	from erpnext.controllers.stock_controller import create_accounting_repost_entry
 
 	returned_rows = frappe.get_all(
 		"Purchase Receipt Item",
 		filters={"purchase_receipt_item": ["in", received_rows], "docstatus": 1},
-		fields=["name", "parent", "item_code", "stock_qty", "return_qty_from_rejected_warehouse"],
+		fields=[
+			"name",
+			"parent",
+			"item_code",
+			"warehouse",
+			"stock_qty",
+			"return_qty_from_rejected_warehouse",
+		],
 	)
 	debited_rows = get_debited_rows([row.name for row in returned_rows])
+	received_in = {
+		(item.item_code, warehouse)
+		for item in pr_doc.items
+		for warehouse in (item.warehouse, item.rejected_warehouse)
+	}
 	returns = {
 		row.parent
 		for row in returned_rows
 		if row.name not in debited_rows
-		and is_posted_at_received_rate(row, company)
-		and get_valuation_method(row.item_code, company) == "Standard Cost"
+		and is_posted_at_received_rate(row, pr_doc.company)
+		and (
+			(row.item_code, row.warehouse) not in received_in
+			or get_valuation_method(row.item_code, pr_doc.company) == "Standard Cost"
+		)
 	}
 	for name in sorted(returns):
 		create_accounting_repost_entry("Purchase Receipt", name)
