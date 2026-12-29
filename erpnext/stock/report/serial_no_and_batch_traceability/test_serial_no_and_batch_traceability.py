@@ -1284,6 +1284,32 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_alternative_item_covers_the_material_it_replaces(self):
+		raw, alternative, fg = (self.make_batch_item(prefix) for prefix in ("TRALA", "TRALB", "TRALF"))
+		for item_code in (raw, alternative):
+			make_stock_entry(item_code=item_code, to_warehouse="Stores - _TC", qty=5, rate=100)
+		frappe.db.set_value("Item", raw, "allow_alternative_item", 1)
+		frappe.get_doc(
+			{"doctype": "Item Alternative", "item_code": raw, "alternative_item_code": alternative}
+		).insert()
+		order = self.make_work_order(fg, [(raw, 1)], qty=10)
+		order.db_set("allow_alternative_item", 1)
+
+		for item_code in (raw, alternative):
+			entry = frappe.get_doc(
+				make_work_order_entry(order.name, "Material Consumption for Manufacture", 5)
+			)
+			entry.items = entry.items[:1]
+			entry.items[0].update({"item_code": item_code, "original_item": raw, "qty": 5})
+			entry.insert().submit()
+
+		# half of the goods, so half of each material
+		output = self.make_work_order_entry(order, "Manufacture", 5)
+		self.assertEqual(
+			[qty for _, qty in self.get_backward_materials(fg, self.get_fg_batch(output))], [2.5, 2.5]
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_direct_and_separate_consumption_share_each_finished_serial(self):
 		raw, fg = self.make_batch_item("TRMSR"), self.make_fg_item()
 		batch = self.get_batch(
