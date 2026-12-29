@@ -4,6 +4,8 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+
 
 def keep_fg_mapping(doc):
 	"""Give the entries that replace a draft bundle's entries the finished good mapping of the ones they replace.
@@ -60,7 +62,7 @@ def keep_batch_fg_mapping(doc, batch_no, rows, replaced):
 		frappe.msgprint(
 			_(
 				"Batch {0} was split between finished goods and its quantities changed, so split and map it again"
-			).format(frappe.bold(batch_no)),
+			).format(frappe.bold(SerialBatchIdentity("Batch").get_label(batch_no))),
 			alert=True,
 		)
 		return

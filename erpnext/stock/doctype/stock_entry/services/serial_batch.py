@@ -610,7 +610,10 @@ def set_fg_mapping_on_submit(doc):
 			frappe.throw(
 				_(
 					"Raw material {0} is mapped to {1}, which is not a finished good of this entry. Map it again, or remove the raw material row and add it again."
-				).format(frappe.bold(row.serial_no or row.batch_no), frappe.bold(target[1]))
+				).format(
+					get_serial_batch_label(row.serial_no, row.batch_no),
+					get_serial_batch_label(row.fg_serial_no, row.fg_batch_no),
+				)
 			)
 
 		row.fg_target = target if target[1] else None
@@ -649,6 +652,14 @@ def set_fg_mapping_on_submit(doc):
 	sabe = frappe.qb.DocType("Serial and Batch Entry")
 	for (fg_field, fg_value), entry_names in entries_by_fg_target.items():
 		(frappe.qb.update(sabe).set(sabe[fg_field], fg_value).where(sabe.name.isin(entry_names))).run()
+
+
+def get_serial_batch_label(serial_no, batch_no):
+	"""Physical serial no, or batch no without one, for messages."""
+	return frappe.bold(
+		SerialBatchIdentity("Serial No").get_label(serial_no)
+		or SerialBatchIdentity("Batch").get_label(batch_no)
+	)
 
 
 def get_fg_target(target, fg_targets, stock_entry, labels=None):
