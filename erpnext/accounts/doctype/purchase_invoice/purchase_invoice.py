@@ -50,6 +50,7 @@ from erpnext.accounts.utils import (
 )
 from erpnext.assets.doctype.asset.asset import is_cwip_accounting_enabled
 from erpnext.assets.doctype.asset_category.asset_category import get_asset_category_account
+from erpnext.assets.doctype.asset_repair.asset_repair import validate_debit_note_against_repair_cost
 from erpnext.controllers.accounts_controller import (
 	merge_taxes,
 	validate_account_head,
@@ -1014,6 +1015,9 @@ class PurchaseInvoice(BuyingController):
 
 		# this sequence because outstanding may get -negative
 		self.make_gl_entries()
+
+		if self.is_return and self.return_against:
+			validate_debit_note_against_repair_cost(self)
 
 		if self.update_stock == 1:
 			self.repost_future_sle_and_gle()
