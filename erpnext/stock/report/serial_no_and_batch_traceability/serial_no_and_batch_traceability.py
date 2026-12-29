@@ -668,7 +668,7 @@ class ReportData:
 			value = fg_item.serial_no or fg_item.batch_no
 			key = (fg_item.item_code, fg_item.reference_name, value)
 			if key in batch_details:
-				batch_details[key].raw_materials[raw_key] = row
+				add_raw_material(batch_details[key], raw_key, row)
 				continue
 
 			fg_item.update(
@@ -1089,6 +1089,14 @@ class ReportData:
 			)
 
 		return columns
+
+
+def add_raw_material(good, raw_key, row):
+	"""Add the material to the good, adding up the rows of the same serial / batch no."""
+	if existing := good.raw_materials.get(raw_key):
+		row = frappe._dict(existing, qty=flt(existing.qty) + flt(row.qty))
+
+	good.raw_materials[raw_key] = row
 
 
 def get_consumption_run_starts(consumed_on, made_on):
