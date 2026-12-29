@@ -259,7 +259,7 @@ class TestAssetValueAdjustment(ERPNextTestSuite):
 			capitalize_repair_cost=1,
 			item="_Test Non Stock Item",
 			submit=1,
-			increase_in_asset_life=1,
+			increase_in_asset_life=12,
 		)
 
 		first_asset_depr_schedule = get_asset_depr_schedule_doc(asset_doc.name, "Active")
@@ -323,7 +323,7 @@ class TestAssetValueAdjustment(ERPNextTestSuite):
 			["2024-10-31", 2853.6, 108178.71],
 			["2024-11-30", 2853.6, 111032.31],
 			["2024-12-31", 2853.6, 113885.91],
-			["2025-01-31", 1288.8, 115174.71],
+			["2025-01-15", 1288.8, 115174.71],
 		]
 
 		schedules = [

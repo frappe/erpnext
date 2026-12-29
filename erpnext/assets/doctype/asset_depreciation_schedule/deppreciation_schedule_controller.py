@@ -73,9 +73,7 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 
 			if row_idx == 0:
 				self.set_depreciation_amount_for_first_row(row_idx)
-			elif (
-				self.has_pro_rata and row_idx == cint(self.final_number_of_depreciations) - 1
-			):  # for the last row
+			elif self.has_short_last_row(row_idx):
 				self.set_depreciation_amount_for_last_row(row_idx)
 
 			self.depreciation_amount = flt(
@@ -156,17 +154,45 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 			+ cint(self.fb_row.increase_in_asset_life),
 		)
 
-		number_of_pending_depreciations = cint(self.fb_row.total_number_of_depreciations) - cint(
-			self.asset_doc.opening_number_of_booked_depreciations
-		)
-		schedule_date = add_months(
-			self.fb_row.depreciation_start_date,
-			number_of_pending_depreciations * cint(self.fb_row.frequency_of_depreciation),
-		)
+		self.end_of_extended_life = None
+		increase_in_asset_life = cint(self.fb_row.increase_in_asset_life)
+		if not increase_in_asset_life:
+			return
 
-		if self.final_schedule_date > getdate(schedule_date):
-			months = month_diff(self.final_schedule_date, schedule_date)
-			self.final_number_of_depreciations += months // cint(self.fb_row.frequency_of_depreciation) + 1
+		# add rows until the last one reaches the end of the extended life
+		self.end_of_extended_life = self.get_end_of_extended_life(increase_in_asset_life)
+		while (
+			getdate(self.get_next_schedule_date(self.final_number_of_depreciations - 1))
+			< self.end_of_extended_life
+		):
+			self.final_number_of_depreciations += 1
+
+	def get_end_of_extended_life(self, increase_in_asset_life):
+		if self.has_pro_rata:
+			end_of_life = self.final_schedule_date
+			at_month_end = is_last_day_of_the_month(getdate(self.asset_doc.available_for_use_date))
+		else:
+			# without a pro-rata last row, the life is extended from the last regular schedule date
+			end_of_life = add_months(
+				self.fb_row.depreciation_start_date,
+				(self.final_number_of_depreciations - 1) * cint(self.fb_row.frequency_of_depreciation)
+				+ increase_in_asset_life,
+			)
+			at_month_end = self.should_get_last_day
+
+		return getdate(get_last_day(end_of_life) if at_month_end else end_of_life)
+
+	def has_short_last_row(self, row_idx) -> bool:
+		if row_idx != cint(self.final_number_of_depreciations) - 1:
+			return False
+
+		if self.has_pro_rata:
+			return True
+
+		# an increase that is not a whole number of periods ends the life between two schedule dates
+		return bool(self.end_of_extended_life) and (
+			getdate(self.get_next_schedule_date(row_idx)) > self.end_of_extended_life
+		)
 
 	def is_wdv_or_dd_non_yearly_pro_rata(self):
 		if (
@@ -400,7 +426,7 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 		remaining_depreciation = self.pending_depreciation_amount - flt(
 			self.fb_row.expected_value_after_useful_life
 		)
-		if self.has_pro_rata and row_idx == self.final_number_of_depreciations - 1:
+		if self.has_short_last_row(row_idx):
 			self.set_depreciation_amount_for_last_row(row_idx)
 			total_days = date_diff(self.schedule_date, from_date) + 1
 			days = min(date_diff(self.disposal_date, from_date) + 1, total_days)
@@ -445,7 +471,9 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 			self.validate_depreciation_amount_for_low_value_assets()
 
 	def set_depreciation_amount_for_last_row(self, row_idx):
-		if not self.fb_row.increase_in_asset_life:
+		if self.end_of_extended_life:
+			self.final_schedule_date = self.end_of_extended_life
+		else:
 			self.final_schedule_date = add_months(
 				self.asset_doc.available_for_use_date,
 				(row_idx + self.opening_number_of_booked_depreciations)
