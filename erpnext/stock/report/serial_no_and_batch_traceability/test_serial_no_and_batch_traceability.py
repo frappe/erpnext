@@ -2541,6 +2541,12 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		save_parts([4, 6])
 		self.assertEqual(self.get_bundle_parts(bundle), [(-6, batches[0]), (-4, batches[1])])
 
+		# the bundle form adds entries without a sign
+		doc = frappe.get_doc("Serial and Batch Bundle", bundle)
+		doc.set("entries", [{"batch_no": raw_entry.batch_no, "qty": qty} for qty in (4, 6)])
+		doc.save()
+		self.assertEqual(self.get_bundle_parts(bundle), [(-6, batches[0]), (-4, batches[1])])
+
 		# a part left unmapped stays unmapped
 		part = frappe.get_all("Serial and Batch Entry", filters={"parent": bundle, "qty": -4}, pluck="name")[
 			0
