@@ -141,10 +141,13 @@ class ReportData:
 
 		parties = {}
 		for doctype, party_field in PARTY_FIELDS.items():
-			if not names[doctype] or not frappe.has_permission(doctype, "read"):
+			if not names[doctype] or not frappe.has_permission(
+				doctype, "read", ignore_share_permissions=True
+			):
 				continue
 
-			for d in frappe.get_list(
+			# not get_list: Desk needs the party to drop the rows of one the user has no permission for
+			for d in frappe.get_all(
 				doctype, filters={"name": ("in", list(names[doctype]))}, fields=["name", party_field]
 			):
 				parties[(doctype, d.name)] = d[party_field]
