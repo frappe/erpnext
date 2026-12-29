@@ -41,7 +41,7 @@
   "base_tax_amount_after_discount_amount",
   "dont_recompute_tax",
   "allocate_by_item_wise_tax",
-  "purchase_order_charge"
+  "purchase_order_charges"
  ],
  "fields": [
   {
@@ -317,11 +317,11 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "Row of the Purchase Order that this charge was made from",
-   "fieldname": "purchase_order_charge",
-   "fieldtype": "Data",
+   "description": "Rows of the Purchase Orders that this charge was made from",
+   "fieldname": "purchase_order_charges",
+   "fieldtype": "Small Text",
    "hidden": 1,
-   "label": "Purchase Order Charge",
+   "label": "Purchase Order Charges",
    "print_hide": 1,
    "read_only": 1,
    "report_hide": 1

@@ -2,7 +2,6 @@
 # For license information, please see license.txt
 
 from collections import defaultdict
-from itertools import count
 
 import frappe
 from frappe import _
@@ -139,7 +138,7 @@ def make_purchase_receipt(
 				},
 				"Purchase Taxes and Charges": {
 					"doctype": "Purchase Taxes and Charges",
-					"field_map": {"name": "purchase_order_charge"},
+					"field_map": {"name": "purchase_order_charges"},
 					"reset_value": is_first_order,
 					# for POs created in earlier version with tax_withholding_row
 					"condition": lambda doc: (
@@ -162,7 +161,6 @@ def make_purchase_receipt(
 			target_doc,
 			receipts,
 			get_purchase_orders(source_doc),
-			# the charges of orders with nothing left are not on this receipt
 			orders_on_receipts - set(purchase_orders),
 		)
 		remove_discount_on_receipts(target_doc, receipts)
@@ -394,7 +392,7 @@ def get_purchase_taxes(doctype: str, names: list[str], key_fields: list[str]) ->
 			"rate",
 			"tax_amount",
 			"included_in_print_rate",
-			"purchase_order_charge",
+			"purchase_order_charges",
 			*key_fields,
 		],
 		order_by="idx",
@@ -464,6 +462,7 @@ def merge_order_charges(target_doc, first_order_charges: int, order_charges_star
 		if matching_rows := first_order_rows.get(get_charge_key(row, key_fields)):
 			first_row = matching_rows.pop(0)
 			first_row.tax_amount = flt(first_row.tax_amount) + flt(row.tax_amount)
+			first_row.purchase_order_charges += "\n" + row.purchase_order_charges
 			target_doc.remove(row)
 
 	for idx, row in enumerate(target_doc.taxes, 1):
@@ -484,56 +483,51 @@ def remove_charges_on_receipts(
 	"""Take the fixed charges that are on the other Purchase Receipts off the orders' charges."""
 	key_fields = get_charge_key_fields()
 	order_taxes = get_purchase_taxes("Purchase Order", orders, key_fields)
-	order_charges = {order: get_fixed_charges(order_taxes[order], key_fields) for order in orders}
-	slots = {tax.name: slot for charges in order_charges.values() for _key, slot, tax in charges}
+	# the charges of orders with nothing left are taken first, they are not on this receipt
+	orders = sorted(orders, key=lambda order: order not in orders_without_qty_left)
+	order_charges = {
+		tax.name: tax for order in orders for tax in order_taxes[order] if tax.charge_type == "Actual"
+	}
 
-	charged, charged_by_slot = defaultdict(float), defaultdict(float)
+	# the rest is on rows added by hand, or made before the order rows were stored
+	charged_by_key = defaultdict(float)
+	for (order_rows, key), amount in get_charges_on_receipts(receipts, key_fields).items():
+		charges = [order_charges[row] for row in order_rows if row in order_charges]
+		charged_by_key[key] += take_from_charges(charges, amount)
+
+	for key, amount in charged_by_key.items():
+		charges = [tax for tax in order_charges.values() if get_charge_key(tax, key_fields) == key]
+		take_from_charges(charges, amount)
+
+	for tax in target_doc.taxes:
+		if tax.charge_type == "Actual":
+			charges_left = [order_charges[row].tax_amount for row in get_order_rows(tax)]
+			tax.tax_amount = flt(sum(charges_left), tax.precision("tax_amount"))
+
+
+def get_charges_on_receipts(receipts: list[str], key_fields: list[str]) -> dict[tuple, float]:
+	"""Fixed charges by the order rows they were made from, and their key. Rows of fewer orders come first."""
+	charged = defaultdict(float)
 	for taxes in get_purchase_taxes("Purchase Receipt", receipts, key_fields).values():
-		for key, slot, tax in get_fixed_charges(taxes, key_fields, slots):
-			charged[key] += flt(tax.tax_amount)
-			charged_by_slot[slot] += flt(tax.tax_amount)
+		for tax in taxes:
+			if tax.charge_type == "Actual":
+				charged[(get_order_rows(tax), get_charge_key(tax, key_fields))] += flt(tax.tax_amount)
 
-	def take_from_charged(charges: list[tuple]):
-		for key, slot, tax in charges:
-			taken = get_shared_amount(tax.tax_amount, charged[key], charged_by_slot[slot])
-			tax.tax_amount -= taken
-			charged[key] -= taken
-			charged_by_slot[slot] -= taken
-
-		# a charge can be on another row of the receipt, or on fewer rows
-		for key, _slot, tax in charges:
-			taken = get_shared_amount(tax.tax_amount, charged[key])
-			tax.tax_amount -= taken
-			charged[key] -= taken
-
-	for order in orders:
-		if order in orders_without_qty_left:
-			take_from_charged(order_charges[order])
-
-	charges = get_fixed_charges(target_doc.taxes, key_fields)
-	take_from_charged(charges)
-	for _key, _slot, tax in charges:
-		tax.tax_amount = flt(tax.tax_amount, tax.precision("tax_amount"))
+	return dict(sorted(charged.items(), key=lambda charge: len(charge[0][0])))
 
 
-def get_fixed_charges(taxes: list, key_fields: list[str], slots: dict | None = None) -> list[tuple]:
-	"""Key, slot and row of each Actual charge. The slot is the key and position that orders are merged on.
-	`slots` has the slot of each order row, so a receipt row keeps it when it is moved."""
-	slots = slots or {}
-	taxes = [tax for tax in taxes if tax.charge_type == "Actual"]
-	taken = {slots.get(tax.purchase_order_charge) for tax in taxes}
-	charges = []
-	for tax in taxes:
-		key = get_charge_key(tax, key_fields)
-		slot = slots.get(tax.purchase_order_charge)
-		# rows added by hand, or made before the order row was stored
-		if not slot:
-			slot = next((key, position) for position in count() if (key, position) not in taken)
-			taken.add(slot)
+def get_order_rows(tax) -> tuple:
+	return tuple((tax.purchase_order_charges or "").split())
 
-		charges.append((key, slot, tax))
 
-	return charges
+def take_from_charges(charges: list, amount: float) -> float:
+	"""Take the amount off the charges in turn, and return what they do not cover."""
+	for tax in charges:
+		taken = get_shared_amount(tax.tax_amount, amount)
+		tax.tax_amount -= taken
+		amount -= taken
+
+	return amount
 
 
 def get_shared_amount(*amounts: float) -> float:

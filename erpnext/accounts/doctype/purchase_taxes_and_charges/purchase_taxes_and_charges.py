@@ -43,7 +43,7 @@ class PurchaseTaxesandCharges(Document):
 		parentfield: DF.Data
 		parenttype: DF.Data
 		project: DF.Link | None
-		purchase_order_charge: DF.Data | None
+		purchase_order_charges: DF.SmallText | None
 		rate: DF.Float
 		row_id: DF.Data | None
 		set_by_item_tax_template: DF.Check
