@@ -83,6 +83,7 @@ class ReportData:
 		self.doctype_name = self.get_doctype()
 		self.mapped_fg_entries = {}
 		self.consumed_materials = {}
+		self.work_order_consumption = {}
 		self.has_consumption = {}
 		self.finished_goods = {}
 		self.forward_trace_path = set()
@@ -473,31 +474,35 @@ class ReportData:
 		"""Materials of the work order's consumption entries that went into the finished good."""
 		key = (sabb_data.reference_name, sabb_data.item_code)
 		if key not in self.consumed_materials:
-			self.consumed_materials[key] = self.get_work_order_consumption(sabb_data)
+			work_order = self.get_work_order_of_finished_good(sabb_data)
+			self.consumed_materials[key] = work_order and [
+				material
+				for material in self.get_work_order_consumption(work_order.name)
+				if material.entry_datetime <= work_order.made_on
+			]
 
 		return [
 			frappe._dict(material, qty=get_material_qty(material, sabb_data.qty))
-			for material in self.consumed_materials[key]
+			for material in self.consumed_materials[key] or []
 		]
 
-	def get_work_order_consumption(self, sabb_data):
-		"""Materials of the work order's consumption entries up to the Manufacture, each shared by every
-		finished good made since its run of consumptions: a consumption entry consumes for the finished goods
-		still to be made."""
-		work_order = self.get_work_order_of_finished_good(sabb_data)
-		if not work_order:
-			return []
+	def get_work_order_consumption(self, work_order):
+		if work_order not in self.work_order_consumption:
+			self.work_order_consumption[work_order] = self.get_shared_consumption(work_order)
 
+		return self.work_order_consumption[work_order]
+
+	def get_shared_consumption(self, work_order):
+		"""Materials of the work order's consumption entries, each shared by every finished good made since its
+		run of consumptions: a consumption entry consumes for the finished goods still to be made."""
 		stock_entry = frappe.qb.DocType("Stock Entry")
 		materials = self.get_material_rows(
-			(stock_entry.purpose == CONSUMPTION)
-			& (stock_entry.work_order == work_order.name)
-			& (CombineDatetime(stock_entry.posting_date, stock_entry.posting_time) <= work_order.made_on)
+			(stock_entry.purpose == CONSUMPTION) & (stock_entry.work_order == work_order)
 		)
 		if not materials:
 			return []
 
-		made = get_made_qty(self.get_work_order_finished_goods(work_order.name))
+		made = get_made_qty(self.get_work_order_finished_goods(work_order))
 		operations = self.get_job_card_operations({row.job_card for row in materials if row.job_card})
 		starts = get_consumption_run_starts({row.entry_datetime for row in materials}, made)
 		produced = {
@@ -515,7 +520,7 @@ class ReportData:
 			)
 			covered[row.run][row.reference_name] = flt(row.fg_completed_qty)
 
-		order = frappe.get_lazy_doc("Work Order", work_order.name)
+		order = frappe.get_lazy_doc("Work Order", work_order)
 		still_to_make = max(order.target_qty - flt(order.produced_qty) - flt(order.process_loss_qty), 0)
 		for material in materials:
 			run_qty = produced[starts[material.entry_datetime]]
