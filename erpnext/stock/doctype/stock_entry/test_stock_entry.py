@@ -5942,7 +5942,7 @@ class TestStockEntry(ERPNextTestSuite):
 		wo = make_wo_order_test_record(item=fg_item, qty=qty, skip_transfer=1, source_warehouse=warehouse)
 		wo.db_set("creation", add_days(today(), -5))
 
-		def make_entry(purpose, qty, days, batches, source_stock_entry=None):
+		def make_entry(purpose, qty, days, batches, source_stock_entry=None, rm_qty=None, additional_cost=0):
 			entry = frappe.get_doc(
 				make_wo_stock_entry(wo.name, purpose, qty, source_stock_entry=source_stock_entry)
 			)
@@ -5952,6 +5952,17 @@ class TestStockEntry(ERPNextTestSuite):
 			for row in entry.items:
 				if row.item_code in batches:
 					row.update({"use_serial_batch_fields": 1, "batch_no": batches[row.item_code]})
+				if rm_qty and row.item_code == rm_item:
+					row.qty = rm_qty
+			if additional_cost:
+				entry.append(
+					"additional_costs",
+					{
+						"expense_account": "Expenses Included In Valuation - _TC",
+						"description": "Labour",
+						"amount": additional_cost,
+					},
+				)
 			return entry.insert().submit()
 
 		return frappe._dict(
@@ -6332,6 +6343,176 @@ class TestStockEntry(ERPNextTestSuite):
 				pluck="stock_value_difference",
 			),
 			[30, 30],
+		)
+
+	def test_remaining_components_keep_the_value_not_given_back(self):
+		from erpnext.stock.doctype.stock_entry.services.disassembly_components import remaining_by_item
+
+		def movement(entry, qty, rate, time, purpose="Manufacture", batch="X", posted=None, target="F"):
+			return frappe._dict(
+				name=entry,
+				row_name=(entry, time),
+				purpose=purpose,
+				item_code="Component",
+				qty=qty,
+				batch_no=batch,
+				fg_batch_no=target,
+				incoming_rate=rate,
+				creation=time,
+				posting_datetime=posted or time,
+			)
+
+		runs_at_three_rates = [movement("A", 2, 10, 1), movement("B", 2, 30, 2), movement("C", 1, 20, 3)]
+		for rows in (
+			# taken from B, though A comes first
+			[movement("A", 1, 10, 1), movement("B", 2, 30, 2), movement("R", 2, 30, 3, "Disassemble")],
+			# A and B's average is C's rate
+			[*runs_at_three_rates, movement("R", 4, 20, 4, "Disassemble")],
+			# backdated before B, which it still took a part of
+			[
+				movement("A", 1, 10, 1),
+				movement("B", 1, 30, 3, batch="Y"),
+				movement("R", 1, 30, 4, "Disassemble", batch="Y", posted=2),
+				movement("C", 4, 50, 5, batch="Y"),
+			],
+			# taken from B, which got its parts for free or not
+			[movement("A", 1, 0, 1), movement("B", 1, 100, 2), movement("R", 1, 100, 3, "Disassemble")],
+			[movement("A", 1, 100, 1), movement("B", 1, 0, 2), movement("R", 1, 0, 3, "Disassemble")],
+		):
+			consumed, returned = (
+				sum(row.qty * row.incoming_rate for row in rows if (row.name == "R") == is_return)
+				for is_return in (False, True)
+			)
+			parts = remaining_by_item(rows, selected_source=None, made={})["Component"]
+			self.assertAlmostEqual(sum(part.qty * part.incoming_rate for part in parts), consumed - returned)
+
+	def test_disassembly_takes_later_goods_only_after_all_parts_of_the_earlier_ones(self):
+		from erpnext.stock.doctype.stock_entry.services.disassembly_components import allocate_components
+
+		target = ("fg_batch_no", "F")
+		parts = [
+			frappe._dict(name="A", batch_no="X", qty=1),
+			frappe._dict(name="B", batch_no="Y", qty=7),
+			frappe._dict(name="C", batch_no="Z", qty=4, target=target),
+		]
+		sources = {("A", target): 0.5, ("B", target): 0.5, ("C", target): 0}
+		row = frappe.new_doc("Stock Entry Detail", item_code="Component", transfer_qty=4)
+		available = frappe._dict(batch_nos={"X": 1, "Y": 7, "Z": 4}, serial_nos=[])
+		selected = allocate_components(row, parts, sources, {}, available, None, 1)
+		given_back = defaultdict(float)
+		for part, qty, _target in selected:
+			given_back[part.batch_no] += qty
+		self.assertEqual(given_back, {"X": 1, "Y": 3})
+
+	def test_disassembly_takes_all_parts_of_a_finished_serial_before_unmapped_ones(self):
+		from erpnext.stock.doctype.stock_entry.services.disassembly_components import allocate_components
+
+		def part(entry, batch, qty, serial=None):
+			target = ("fg_serial_no", serial) if serial else None
+			return frappe._dict(name=entry, batch_no=batch, qty=qty, target=target)
+
+		parts = [part("A", "X", 3, "S1"), part("A", "X", 1, "S2"), part("B", "Y", 1, "S3"), part("B", "Z", 3)]
+		sources = {("A", ("fg_serial_no", "S1")): 1, ("B", ("fg_serial_no", "S3")): 1}
+		row = frappe.new_doc("Stock Entry Detail", item_code="Component", transfer_qty=4)
+		available = frappe._dict(batch_nos={"X": 4, "Y": 1, "Z": 3}, serial_nos=[])
+		selected = allocate_components(row, parts, sources, {}, available, None, 1)
+		self.assertEqual([(part.batch_no, qty) for part, qty, _target in selected], [("X", 3), ("Y", 1)])
+
+	def test_disassemblies_give_back_components_of_each_warehouse(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+
+		made = self.make_manufacture_with_component_rows(
+			"DEWR", (4,), ({0: 2}, {0: 2}), row_warehouses=("_Test Warehouse - _TC", "Stores - _TC")
+		)
+		for _ in range(2):
+			disassembly = frappe.get_doc(make_wo_stock_entry(made.wo.name, "Disassemble", 2)).insert()
+			disassembly.submit()
+			self.assertEqual([row.qty for row in disassembly.items if row.item_code == made.rm_item], [1, 1])
+
+	def test_part_returned_for_the_goods_of_another_entry_is_deducted(self):
+		from erpnext.stock.doctype.stock_entry.services.disassembly_components import remaining_by_item
+
+		def movement(entry, batch, qty, time, purpose="Manufacture", target=None):
+			return frappe._dict(
+				name=entry,
+				row_name=(entry, batch),
+				purpose=purpose,
+				item_code="Component",
+				qty=qty,
+				batch_no=batch,
+				fg_batch_no=target,
+				incoming_rate=90,
+				creation=time,
+				posting_datetime=time,
+			)
+
+		made = {entry: {("fg_batch_no", f"F{entry}")} for entry in "ABC"}
+		rows = [
+			movement("A", "X", 1, 1),
+			movement("B", "Y", 3, 2),
+			movement("R", "X", 1, 3, "Disassemble", target="FA"),
+			movement("R", "Y", 1, 3, "Disassemble", target="FA"),
+		]
+		parts = remaining_by_item(rows, selected_source=None, made=made)["Component"]
+		self.assertEqual([(part.qty, part.incoming_rate) for part in parts], [(0, 90), (2, 90)])
+
+		# B's goods got back the part A's took from B, and one from C
+		rows = [
+			movement("A", "X", 1, 1),
+			movement("B", "X", 3, 2),
+			movement("R1", "X", 2, 3, "Disassemble", target="FA"),
+			movement("C", "X", 5, 4),
+			movement("R2", "X", 4, 5, "Disassemble", target="FB"),
+		]
+		parts = remaining_by_item(rows, selected_source=None, made=made)["Component"]
+		self.assertEqual([(part.qty, part.incoming_rate) for part in parts], [(0, 90), (0, 90), (3, 90)])
+
+		# C is mapped, so it can not stand in for what A's goods took from B: the rate still holds
+		mapped = [
+			movement("A", "X", 1, 1),
+			movement("B", "X", 3, 2),
+			movement("R1", "X", 2, 3, "Disassemble", target="FA"),
+			movement("C", "X", 5, 5, target="FB"),
+			movement("R2", "X", 4, 6, "Disassemble", target="FB"),
+		]
+		mapped[-1].posting_datetime = 4
+		parts = remaining_by_item(mapped, selected_source=None, made=made)["Component"]
+		self.assertEqual({part.incoming_rate for part in parts}, {90})
+
+		# with parts at two rates listed, one too many, all are at the average of the value left
+		costly = movement("C", "Y", 2, 5, target="FB")
+		costly.incoming_rate = 180
+		for row in mapped:
+			row.qty = {"A": 1, "B": 3, "R1": 2, "C": 3, "R2": 4}[row.name]
+			row.incoming_rate = 90
+		parts = remaining_by_item([*mapped, costly], selected_source=None, made=made)["Component"]
+		self.assertEqual({part.incoming_rate for part in parts}, {150})
+
+	def test_additional_costs_of_a_disassembly_are_not_taken_from_the_next(self):
+		made = self.make_dated_work_order(2, ((2, 100),))
+		batches = {made.rm_item: made.rm_batches[0], made.fg_item: made.fg_batch}
+		made.make_entry("Manufacture", 2, -4, batches)
+		fg = {made.fg_item: made.fg_batch}
+		costly = made.make_entry("Disassemble", 1, -3, fg, additional_cost=20)
+		last = made.make_entry("Disassemble", 1, -2, fg)
+
+		costly_row, last_row = (
+			next(row for row in entry.items if row.item_code == made.rm_item) for entry in (costly, last)
+		)
+		self.assertEqual((costly_row.basic_rate, costly_row.valuation_rate), (100, 120))
+		self.assertEqual((last_row.basic_rate, last_row.valuation_rate), (100, 100))
+
+	def test_backdated_disassembly_is_covered_by_later_goods_when_short(self):
+		made = self.make_dated_work_order(2, ((1, 10), (3, 30)))
+		(rm_x, rm_y), fg = made.rm_batches, {made.fg_item: made.fg_batch}
+		made.make_entry("Manufacture", 1, -4, {made.rm_item: rm_x, **fg})
+		made.make_entry("Manufacture", 1, -2, {made.rm_item: rm_y, **fg}, rm_qty=3)
+		disassembly = made.make_entry("Disassemble", 1, -3, fg)
+
+		# the row asks for the average of both entries, more than the earlier one consumed
+		self.assertEqual(
+			self.get_parts_given_back(disassembly, made.rm_item),
+			{(rm_x, made.fg_batch): 1, (rm_y, made.fg_batch): 1},
 		)
 
 	@ERPNextTestSuite.change_settings(
