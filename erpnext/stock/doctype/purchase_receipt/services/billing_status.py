@@ -265,10 +265,11 @@ def update_billing_percentage(
 			pr_doc.notify_update()
 
 	if adjust_incoming_rate:
-		has_changed = set_amount_difference_with_purchase_invoice(items, billing_data.invoiced)
+		changed_rows = set_amount_difference_with_purchase_invoice(items, billing_data.invoiced)
 		# the debit note of a return replaces the invoice rate it was posted at
-		if has_changed or get_received_invoice_rates(pr_doc):
+		if changed_rows or get_received_invoice_rates(pr_doc):
 			adjust_incoming_rate_for_pr(pr_doc)
+			repost_returns(changed_rows, pr_doc.company)
 
 
 def get_percent_billed(
@@ -569,9 +570,9 @@ def get_invoiced_qty_against_po_items(po_items: list) -> dict:
 	return frappe._dict(query.run())
 
 
-def set_amount_difference_with_purchase_invoice(items: list, invoiced: dict) -> bool:
-	"""Store each row's gap to its invoiced value; returns True when any row moved."""
-	has_changed = False
+def set_amount_difference_with_purchase_invoice(items: list, invoiced: dict) -> list[str]:
+	"""Store each row's gap to its invoiced value; returns the rows that moved."""
+	changed_rows = []
 	for item in items:
 		adjusted_amt = 0.0
 		row = invoiced.get(item.name)
@@ -583,9 +584,9 @@ def set_amount_difference_with_purchase_invoice(items: list, invoiced: dict) -> 
 			continue
 
 		item.db_set("amount_difference_with_purchase_invoice", adjusted_amt, update_modified=False)
-		has_changed = True
+		changed_rows.append(item.name)
 
-	return has_changed
+	return changed_rows
 
 
 def get_received_invoice_rates(pr_doc) -> dict:
@@ -761,21 +762,25 @@ def adjust_incoming_rate_for_pr(doc) -> None:
 		doc.enable_recalculate_rate_in_sles()
 
 	doc.repost_future_sle_and_gle(force=True)
-	if doc.doctype == "Purchase Receipt":
-		repost_returns(doc)
 
 	if doc.get("subcontracting_receipt"):
 		adjust_incoming_rate_for_scr(frappe.get_doc("Subcontracting Receipt", doc.subcontracting_receipt))
 
 
-def repost_returns(pr_doc) -> None:
-	"""The repost of a receipt does not reach its returns if the item keeps its rate, as with Standard Cost."""
-	for name in frappe.get_all(
-		"Purchase Receipt", filters={"return_against": pr_doc.name, "docstatus": 1}, pluck="name"
+def repost_returns(received_rows: list[str], company: str) -> None:
+	"""The repost of a receipt does not reach the returns of items that keep their rate, as with Standard Cost."""
+	if not received_rows:
+		return
+
+	returned_rows = frappe.get_all(
+		"Purchase Receipt Item",
+		filters={"purchase_receipt_item": ["in", received_rows], "docstatus": 1},
+		fields=["parent", "item_code", "return_qty_from_rejected_warehouse"],
+	)
+	for name in sorted(
+		{row.parent for row in returned_rows if not is_rejected_at_standard_cost(row, company)}
 	):
-		receipt_return = frappe.get_doc("Purchase Receipt", name)
-		if not all(is_rejected_at_standard_cost(item, pr_doc.company) for item in receipt_return.items):
-			receipt_return.repost_future_sle_and_gle(force=True)
+		frappe.get_doc("Purchase Receipt", name).repost_future_sle_and_gle(force=True)
 
 
 def adjust_incoming_rate_for_scr(scr) -> None:
