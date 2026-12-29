@@ -59,14 +59,16 @@ def hide_unreadable_parties(columns, data):
 	# user permissions first: they drop a row by its party
 	data = get_filtered_data("Serial and Batch Bundle", columns, data, frappe.session.user)
 
-	hidden_fields = {
-		doctype: party_field
-		for doctype, party_field in PARTY_FIELDS.items()
-		if not frappe.has_permission(doctype, "read", ignore_share_permissions=True)
-	}
-	for row in data:
-		if party_field := hidden_fields.get(row.get("reference_doctype")):
-			row[party_field] = None
+	for doctype, party_field in PARTY_FIELDS.items():
+		rows = [row for row in data if row.get("reference_doctype") == doctype]
+		parties = {}
+		if rows and frappe.has_permission(doctype, "read"):
+			names = list({row["reference_name"] for row in rows})
+			vouchers = frappe.get_list(doctype, filters={"name": ("in", names)}, fields=["name", party_field])
+			parties = {voucher.name: voucher.get(party_field) for voucher in vouchers}
+
+		for row in rows:
+			row[party_field] = parties.get(row["reference_name"])
 
 	return data
 
