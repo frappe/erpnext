@@ -961,7 +961,9 @@ class Asset(AccountsController):
 
 					if flt(value_after_depreciation) <= expected_value_after_useful_life:
 						status = "Fully Depreciated"
-					elif flt(value_after_depreciation) < get_gross_asset_value(self, row.finance_book):
+					elif flt(
+						value_after_depreciation, self.precision("net_purchase_amount")
+					) < get_gross_asset_value(self, row.finance_book):
 						status = "Partially Depreciated"
 				elif self.is_fully_depreciated:
 					status = "Fully Depreciated"

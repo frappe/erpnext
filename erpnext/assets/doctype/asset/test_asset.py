@@ -1326,6 +1326,21 @@ class TestAsset(AssetSetup):
 				),
 			)
 
+	def test_uneven_split_keeps_undepreciated_asset_submitted(self):
+		asset = create_asset(
+			calculate_depreciation=1,
+			asset_quantity=3,
+			purchase_date="2025-04-01",
+			available_for_use_date="2025-04-01",
+			depreciation_start_date="2026-03-31",
+			submit=1,
+		)
+		split_asset(asset.name, 1)
+		asset.load_from_db()
+
+		# the split stores 66,666.666666667 while the gross asset value rounds to 66,666.67
+		self.assertEqual(asset.get_status(), "Submitted")
+
 	def test_value_adjustment_before_split_cannot_be_cancelled(self):
 		from erpnext.assets.doctype.asset_value_adjustment.test_asset_value_adjustment import (
 			make_asset_value_adjustment,
