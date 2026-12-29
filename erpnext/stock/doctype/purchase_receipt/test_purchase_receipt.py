@@ -1974,10 +1974,13 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_receipt_return_is_posted_at_the_invoice_rate_when_stock_qty_is_rounded(self):
-		item_code = make_item(
-			properties={"stock_uom": "Kg", "uoms": [{"uom": "Box", "conversion_factor": 0.3356}]}
-		).name
-		for return_uom, conversion_factor, cleared_amount in (("Box", 0.3356, 120), ("Kg", 1, 480)):
+		uoms = [{"uom": "Box", "conversion_factor": 0.3367}, {"uom": "Set", "conversion_factor": 1.0101}]
+		item_code = make_item(properties={"stock_uom": "Kg", "uoms": uoms}).name
+		for return_uom, conversion_factor, cleared_amount in (
+			("Box", 0.3367, 120),
+			("Set", 1.0101, 360),
+			("Kg", 1, 480),
+		):
 			with self.subTest(return_uom=return_uom):
 				pr = make_purchase_receipt(
 					company="_Test Company with perpetual inventory",
@@ -1987,7 +1990,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 					item_code=item_code,
 					uom="Box",
 					stock_uom="Kg",
-					conversion_factor=0.3356,
+					conversion_factor=0.3367,
 					qty=4,
 					rate=100,
 				)
@@ -1996,7 +1999,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 				pi.submit()
 				receipt_return = make_receipt_return(
 					pr.name,
-					qty=1 if return_uom == "Box" else pr.items[0].stock_qty,
+					qty=pr.items[0].stock_qty if return_uom == "Kg" else 1,
 					uom=return_uom,
 					conversion_factor=conversion_factor,
 				)
