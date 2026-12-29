@@ -43,6 +43,7 @@ def get_remaining_components(doc, sources):
 			ledger.creation,
 			se.source_stock_entry,
 			item.name.as_("row_name"),
+			item.ste_detail.as_("source_row"),
 			item.item_code,
 			item.s_warehouse,
 			part.serial_no,
@@ -50,8 +51,13 @@ def get_remaining_components(doc, sources):
 			part.qty,
 			part.fg_serial_no,
 			part.fg_batch_no,
+			# additional costs of a recovery are not part of the value consumed
 			Case()
-			.when((product.has_serial_no == 1) & (product.use_serial_no_wise_valuation == 0), item.basic_rate)
+			.when(
+				(se.purpose == "Disassemble")
+				| ((product.has_serial_no == 1) & (product.use_serial_no_wise_valuation == 0)),
+				item.basic_rate,
+			)
 			.else_(part.incoming_rate)
 			.as_("incoming_rate"),
 		)
@@ -78,9 +84,14 @@ def get_remaining_components(doc, sources):
 def remaining_by_item(rows, selected_source, made):
 	consumed = defaultdict(list)
 	returned = defaultdict(list)
+	quantities = defaultdict(float)
+	values = defaultdict(float)
 	for row in rows:
 		row.target = get_entry_target(row) if row.fg_serial_no or row.fg_batch_no else None
 		row.qty = abs(flt(row.qty))
+		sign = 1 if row.purpose == "Manufacture" else -1
+		quantities[row.item_code] += sign * row.qty
+		values[row.item_code] += sign * row.qty * flt(row.incoming_rate)
 		if row.purpose == "Manufacture":
 			consumed[row.item_code].append(row)
 		else:
@@ -88,18 +99,28 @@ def remaining_by_item(rows, selected_source, made):
 			returned[key].append(row)
 
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	returned_targets = list(dict.fromkeys(target for *_source, target in returned))
 	for item_code, parts in consumed.items():
 		if selected_source:
 			# A recovery without a source may have used an identical part from a different run.
 			# Reserve the selected run until the other runs' matching parts are exhausted.
 			parts.sort(key=lambda part: part.name == selected_source)
 			consumed[item_code] = [part for part in parts if part.name == selected_source]
-		for part in parts:
-			deduct_recoveries(part, returned, [part.target], precision)
-		# an unmapped part was mapped when it was given back, to a finished good its entry made
-		for part in parts:
-			if not part.target:
-				deduct_recoveries(part, returned, made.get(part.name, ()), precision)
+		# the row it was given back for, then any run before it, then one posted later but entered before
+		for matches in (is_same_row, is_posted_before, is_entered_before):
+			for part in parts:
+				deduct_recoveries(part, returned, [part.target], precision, matches)
+			# an unmapped part was mapped when it was given back, to a finished good its entry made
+			for part in parts:
+				if not part.target:
+					deduct_recoveries(part, returned, made.get(part.name, ()), precision, matches)
+		# or to one of another entry, whose own parts did not cover it. What is left after that was taken from a
+		# part since deducted for a later recovery, so any identical part stands in for it
+		for matches in (is_same_row, is_posted_before, is_entered_before, None):
+			for part in parts:
+				targets = [part.target] if part.target else returned_targets
+				deduct_recoveries(part, returned, targets, precision, matches)
+		value_remaining_parts(parts, flt(quantities[item_code], precision), values[item_code])
 
 	return {item: parts for item, parts in consumed.items() if parts}
 
@@ -135,14 +156,44 @@ def get_fg_targets_made(entries) -> dict:
 	return made
 
 
-def deduct_recoveries(part, returned, targets, precision):
+def is_same_row(part, recovery) -> bool:
+	return bool(recovery.source_row) and recovery.source_row == part.row_name
+
+
+def is_posted_before(part, recovery) -> bool:
+	return is_entered_before(part, recovery) and part.posting_datetime <= recovery.posting_datetime
+
+
+def is_entered_before(part, recovery) -> bool:
+	"""A Work Order reversal cannot have returned a part consumed by a later run."""
+	return part.creation <= recovery.creation
+
+
+def value_remaining_parts(parts, quantity, value):
+	"""Which run a part was given back from is not recorded: keep what is left at the value consumed less the
+	value given back, so that a full reversal gives back all of it."""
+	if quantity <= 0:
+		return
+
+	value = max(value, 0)
+	listed = flt(sum(part.qty for part in parts), frappe.get_precision("Serial and Batch Entry", "qty"))
+	expected = sum(part.qty * flt(part.incoming_rate) for part in parts)
+	if listed != quantity or not expected:
+		# a recovery that matched no part leaves too many: any of them can be the ones left, so at one rate
+		for part in parts:
+			part.incoming_rate = value / quantity
+	elif flt(value - expected, frappe.get_precision("Stock Entry Detail", "amount")):
+		for part in parts:
+			part.incoming_rate = flt(part.incoming_rate) * value / expected
+
+
+def deduct_recoveries(part, returned, targets, precision, matches=None):
 	for target in targets:
 		for source in (part.name, None):
 			for recovery in returned.get((source, part.serial_no, part.batch_no, target), ()):
 				if not part.qty:
 					return
-				# A Work Order reversal cannot have returned a part consumed by a later run.
-				if recovery.creation < part.creation or recovery.posting_datetime < part.posting_datetime:
+				if matches and not matches(part, recovery):
 					continue
 				recovered = min(recovery.qty, part.qty)
 				part.qty = flt(part.qty - recovered, precision)
@@ -189,6 +240,14 @@ def allocate_components(row, parts, sources, made, available, warehouse, unit):
 	# First give each selected identity its share. Then cover unequal assignments
 	# before using any unassigned material.
 	shares = get_component_shares(row, sources, unit)
+	# A finished serial is taken apart in full: its parts come before the shares of the others.
+	for key in sources:
+		if key[1] and key[1][0] == "fg_serial_no":
+			start = remaining
+			for part in by_source[key]:
+				take(part, part.qty, part.target)
+			shares[key] = max(flt(shares[key] - (start - remaining), precision), 0)
+
 	for key, share in shares.items():
 		start = remaining
 		for part in by_source[key]:
@@ -212,13 +271,20 @@ def allocate_components(row, parts, sources, made, available, warehouse, unit):
 			take(part, share, target if len(made.get(entry, ())) == 1 else only_target)
 			share = flt(share - (start - remaining), precision)
 
-	# a share that rounded to none, or that its entry can not cover, comes from the other entries selected
-	for key in sources:
-		for part in by_source[key]:
-			take(part, remaining, part.target)
-	for entry in {entry: None for entry, _target in [*sources, *by_source]}:
-		for part in by_source[entry, None]:
-			take(part, remaining, only_target)
+	# a share that rounded to none, or that its entry can not cover, comes from the other entries selected:
+	# those posted after a backdated disassembly have no share and come last
+	for is_later in (False, True):
+		keys = [key for key, qty in sources.items() if (not qty) == is_later]
+		for key in keys:
+			for part in by_source[key]:
+				take(part, remaining, part.target)
+		for entry in dict.fromkeys(entry for entry, _target in keys):
+			for part in by_source[entry, None]:
+				take(part, remaining, only_target)
+	for (_entry, target), candidates in by_source.items():
+		if target is None:
+			for part in candidates:
+				take(part, remaining, only_target)
 
 	if remaining:
 		frappe.throw(

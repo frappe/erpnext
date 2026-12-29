@@ -1168,6 +1168,9 @@ def get_manufacture_sources(item_code, serial_nos, batches, data, posted_on) -> 
 					sources[(row.name, ("fg_serial_no", serial_no))] += 1
 	else:
 		for batch_no, qty in batches.items():
+			for row in made:
+				if get_batch_qty_of_row(row, batch_no):
+					sources[(row.name, ("fg_batch_no", batch_no))] += 0
 			made_qty = get_made_batch_qty(item_code, batch_no, data)
 			# entries posted after a backdated disassembly only cover what the earlier ones cannot
 			for is_later in (False, True):
@@ -1182,7 +1185,7 @@ def get_manufacture_sources(item_code, serial_nos, batches, data, posted_on) -> 
 					for entry, entry_qty in shared_by.items():
 						sources[(entry, ("fg_batch_no", batch_no))] += covered * entry_qty / total
 
-	return {source: qty for source, qty in sources.items() if qty}
+	return sources
 
 
 def get_fg_targets(serial_nos, batches) -> dict:
