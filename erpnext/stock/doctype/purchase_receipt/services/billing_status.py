@@ -14,6 +14,7 @@ from frappe.query_builder.functions import CombineDatetime
 from frappe.utils import flt
 from pypika import functions as fn
 
+from erpnext import is_perpetual_inventory_enabled
 from erpnext.stock.utils import get_valuation_method
 
 
@@ -611,20 +612,32 @@ def get_received_invoice_rates(pr_doc) -> dict:
 
 
 def get_returned_invoice_amounts(pr_doc) -> dict:
-	"""Amount that each return row sends back at the invoice rate of its received row.
-	A row with a debit note of its own follows that note instead."""
+	"""Amount that each return row sends back at the invoice rate of its received row."""
 	invoice_rates = get_received_invoice_rates(pr_doc)
 	if not invoice_rates:
 		return {}
 
-	debit_notes = get_billed_amount_against_pr([item.name for item in pr_doc.items])
 	return {
 		item.name: invoice_rates[item.purchase_receipt_item] * flt(item.stock_qty)
-		for item in pr_doc.items
+		for item in get_rows_posted_at_received_rate(pr_doc.items, pr_doc.company)
 		if item.purchase_receipt_item in invoice_rates
-		and item.name not in debit_notes
-		and not is_rejected_at_standard_cost(item, pr_doc.company)
 	}
+
+
+def get_rows_posted_at_received_rate(return_rows: list, company: str) -> list:
+	"""Return rows whose ledger entry follows the invoice rate of their received row."""
+	if not is_perpetual_inventory_enabled(company):
+		return []
+
+	debit_notes = get_billed_amount_against_pr([row.name for row in return_rows])
+	return [
+		row
+		for row in return_rows
+		# a row with a debit note of its own follows that note
+		if row.name not in debit_notes
+		and frappe.get_cached_value("Item", row.item_code, "is_stock_item")
+		and not is_rejected_at_standard_cost(row, company)
+	]
 
 
 def is_rejected_at_standard_cost(item, company: str) -> bool:
@@ -775,11 +788,9 @@ def repost_returns(received_rows: list[str], company: str) -> None:
 	returned_rows = frappe.get_all(
 		"Purchase Receipt Item",
 		filters={"purchase_receipt_item": ["in", received_rows], "docstatus": 1},
-		fields=["parent", "item_code", "return_qty_from_rejected_warehouse"],
+		fields=["name", "parent", "item_code", "return_qty_from_rejected_warehouse"],
 	)
-	for name in sorted(
-		{row.parent for row in returned_rows if not is_rejected_at_standard_cost(row, company)}
-	):
+	for name in sorted({row.parent for row in get_rows_posted_at_received_rate(returned_rows, company)}):
 		frappe.get_doc("Purchase Receipt", name).repost_future_sle_and_gle(force=True)
 
 
