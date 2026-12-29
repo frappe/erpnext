@@ -262,8 +262,11 @@ def update_billing_percentage(
 			pr_doc.set_status(update=True)
 			pr_doc.notify_update()
 
-	if adjust_incoming_rate and set_amount_difference_with_purchase_invoice(items, billing_data.invoiced):
-		adjust_incoming_rate_for_pr(pr_doc)
+	if adjust_incoming_rate:
+		has_changed = set_amount_difference_with_purchase_invoice(items, billing_data.invoiced)
+		# the debit note of a return replaces the invoice rate it was posted at
+		if has_changed or get_received_invoice_rates(pr_doc):
+			adjust_incoming_rate_for_pr(pr_doc)
 
 
 def get_percent_billed(
@@ -581,6 +584,42 @@ def set_amount_difference_with_purchase_invoice(items: list, invoiced: dict) -> 
 		has_changed = True
 
 	return has_changed
+
+
+def get_received_invoice_rates(pr_doc) -> dict:
+	"""Invoice rate per stock unit of the received rows that a return sends back, if it differs from their own."""
+	if not pr_doc.is_return or pr_doc.is_internal_transfer():
+		return {}
+
+	returned_rows = [item.purchase_receipt_item for item in pr_doc.items if item.purchase_receipt_item]
+	received_rows = frappe.get_all(
+		"Purchase Receipt Item",
+		filters={
+			"name": ["in", returned_rows],
+			"amount_difference_with_purchase_invoice": ["!=", 0],
+			"stock_qty": ["!=", 0],
+		},
+		fields=["name", "stock_qty", "base_net_amount", "amount_difference_with_purchase_invoice"],
+	)
+	return {
+		row.name: (row.base_net_amount + row.amount_difference_with_purchase_invoice) / row.stock_qty
+		for row in received_rows
+	}
+
+
+def get_returned_invoice_amounts(pr_doc) -> dict:
+	"""Amount that each return row sends back at the invoice rate of its received row.
+	A row with a debit note of its own follows that note instead."""
+	invoice_rates = get_received_invoice_rates(pr_doc)
+	if not invoice_rates:
+		return {}
+
+	debit_notes = get_billed_amount_against_pr([item.name for item in pr_doc.items])
+	return {
+		item.name: invoice_rates[item.purchase_receipt_item] * flt(item.stock_qty)
+		for item in pr_doc.items
+		if item.purchase_receipt_item in invoice_rates and item.name not in debit_notes
+	}
 
 
 def get_billed_qty_amount_against_purchase_receipt(pr_names: list) -> dict:

@@ -16,6 +16,7 @@ from erpnext.accounts.default_accounts import (
 from erpnext.accounts.general_ledger import process_gl_map
 from erpnext.accounts.utils import get_account_currency
 from erpnext.stock import get_warehouse_account
+from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_returned_invoice_amounts
 from erpnext.stock.services.base_stock_gl_composer import BaseStockGLComposer
 
 
@@ -60,6 +61,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 
 		exchange_rate_map, net_rate_map = get_purchase_document_details(doc)
 		stock_value_differences = get_stock_value_differences(doc.name)
+		returned_invoice_amounts = get_returned_invoice_amounts(doc)
 		rows_at_invoice_rate = get_rows_at_invoice_rate(doc, net_rate_map)
 		stock_items = doc.get_stock_items()
 		perpetual_inventory = erpnext.is_perpetual_inventory_enabled(doc.company)
@@ -123,6 +125,10 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 			):
 				# A receipt with accepted qty credited its rejected stock qty at the net rate, without charges.
 				outgoing_amount = flt(item.stock_qty) * flt(item.base_net_rate) / flt(item.conversion_factor)
+				credit_amount = outgoing_amount
+
+			if item.name in returned_invoice_amounts:
+				outgoing_amount = returned_invoice_amounts[item.name]
 				credit_amount = outgoing_amount
 
 			if (
