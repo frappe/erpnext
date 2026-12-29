@@ -456,7 +456,7 @@ class TaxWithholdingController:
 			return entries
 
 		# Case 2: Tax on excess amount - handle threshold exemption first
-		if category.unused_threshold:
+		if flt(category.unused_threshold) > 0:
 			entries.append(self._create_threshold_exemption_entry(category))
 			if category.taxable_amount <= 0:
 				return entries
@@ -754,7 +754,7 @@ class TaxWithholdingController:
 			.run()
 		)
 
-		return category.cumulative_threshold - result.get("Settled", 0)
+		return max(flt(category.cumulative_threshold) - flt(result.get("Settled", 0)), 0)
 
 	def _base_threshold_query(self, category):
 		entry = frappe.qb.DocType(DOCTYPE)
@@ -925,7 +925,7 @@ class TaxWithholdingController:
 
 			total_taxable_amount = category_totals.get(category.name, 0)
 
-			if category.unused_threshold and total_taxable_amount:
+			if flt(category.unused_threshold) > 0 and total_taxable_amount:
 				# Proportionately deduct unused threshold from item's base taxable
 				item_threshold_deduction = (
 					item_base_taxable / total_taxable_amount
