@@ -14,6 +14,8 @@ from frappe.query_builder.functions import CombineDatetime
 from frappe.utils import flt
 from pypika import functions as fn
 
+from erpnext.stock.utils import get_valuation_method
+
 
 class BillingStatusService:
 	def __init__(self, doc):
@@ -618,8 +620,17 @@ def get_returned_invoice_amounts(pr_doc) -> dict:
 	return {
 		item.name: invoice_rates[item.purchase_receipt_item] * flt(item.stock_qty)
 		for item in pr_doc.items
-		if item.purchase_receipt_item in invoice_rates and item.name not in debit_notes
+		if item.purchase_receipt_item in invoice_rates
+		and item.name not in debit_notes
+		and not is_rejected_at_standard_cost(item, pr_doc.company)
 	}
+
+
+def is_rejected_at_standard_cost(item, company: str) -> bool:
+	"""Rejected stock at Standard Cost is not valued at the invoice rate."""
+	return bool(item.return_qty_from_rejected_warehouse) and (
+		get_valuation_method(item.item_code, company) == "Standard Cost"
+	)
 
 
 def get_billed_qty_amount_against_purchase_receipt(pr_names: list) -> dict:
@@ -750,9 +761,19 @@ def adjust_incoming_rate_for_pr(doc) -> None:
 		doc.enable_recalculate_rate_in_sles()
 
 	doc.repost_future_sle_and_gle(force=True)
+	if doc.doctype == "Purchase Receipt":
+		repost_returns(doc)
 
 	if doc.get("subcontracting_receipt"):
 		adjust_incoming_rate_for_scr(frappe.get_doc("Subcontracting Receipt", doc.subcontracting_receipt))
+
+
+def repost_returns(pr_doc) -> None:
+	"""The repost of a receipt does not reach its returns if the item keeps its rate, as with Standard Cost."""
+	for receipt_return in frappe.get_all(
+		"Purchase Receipt", filters={"return_against": pr_doc.name, "docstatus": 1}, pluck="name"
+	):
+		frappe.get_doc("Purchase Receipt", receipt_return).repost_future_sle_and_gle(force=True)
 
 
 def adjust_incoming_rate_for_scr(scr) -> None:
