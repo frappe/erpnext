@@ -499,31 +499,33 @@ class ReportData:
 
 		goods = self.get_work_order_finished_goods(work_order.name)
 		operations = self.get_job_card_operations({row.job_card for row in materials if row.job_card})
-		# Count a consumption once per operation and item, even if it used several batches.
-		consumptions = defaultdict(dict)
-		for row in materials:
-			key = (operations.get(row.job_card), row.item_code)
-			consumptions[key][row.reference_name] = (row.entry_datetime, flt(row.fg_completed_qty))
-
 		starts = get_consumption_run_starts(
 			{row.entry_datetime for row in materials}, {good.posting_datetime for good in goods}
 		)
+		eligible = {
+			since: [good for good in goods if good.posting_datetime >= since]
+			for since in set(starts.values())
+		}
+		produced = {since: get_produced_qty(run_goods) for since, run_goods in eligible.items()}
+
+		# Count an entry once per operation and required item, even if it used several batches or alternatives.
+		covered = defaultdict(dict)
+		for row in materials:
+			row.run = (
+				starts[row.entry_datetime],
+				operations.get(row.job_card),
+				row.original_item or row.item_code,
+			)
+			covered[row.run][row.reference_name] = flt(row.fg_completed_qty)
+
 		order = frappe.get_lazy_doc("Work Order", work_order.name)
 		still_to_make = max(order.target_qty - flt(order.produced_qty) - flt(order.process_loss_qty), 0)
 		for material in materials:
-			key = (operations.get(material.job_card), material.item_code)
-			since = starts[material.entry_datetime]
-			eligible = [good for good in goods if good.posting_datetime >= since]
-			# a good comes once for each serial / batch no, the loss once for each entry
-			losses = {good.reference_name: flt(good.process_loss_qty) for good in eligible}
-			produced = sum(flt(good.qty) for good in eligible) + sum(losses.values())
-			covered = sum(
-				fg_completed_qty
-				for entry_datetime, fg_completed_qty in consumptions[key].values()
-				if starts[entry_datetime] == since
-			)
+			run_qty = produced[starts[material.entry_datetime]]
 			# entries of several stages can cover the same goods, so no more than are still to be made
-			material.fg_completed_qty = max(min(covered, produced + still_to_make), produced)
+			material.fg_completed_qty = max(
+				min(sum(covered[material.run].values()), run_qty + still_to_make), run_qty
+			)
 
 		return materials
 
@@ -577,6 +579,7 @@ class ReportData:
 			.select(
 				stock_entry_detail.s_warehouse.as_("warehouse"),
 				stock_entry_detail.item_code,
+				stock_entry_detail.original_item,
 				stock_entry_detail.name,
 				stock_entry_detail.item_name,
 				stock_entry_detail.parenttype.as_("reference_doctype"),
@@ -1136,6 +1139,12 @@ class ReportData:
 			)
 
 		return columns
+
+
+def get_produced_qty(goods):
+	"""Qty made, process loss included: a good comes once for each serial / batch no, the loss once for each entry."""
+	losses = {good.reference_name: flt(good.process_loss_qty) for good in goods}
+	return sum(flt(good.qty) for good in goods) + sum(losses.values())
 
 
 def get_consumption_run_starts(consumed_on, made_on):
