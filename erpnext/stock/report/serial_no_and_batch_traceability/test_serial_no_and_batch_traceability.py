@@ -1258,6 +1258,31 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		rows = self.get_traced_rows(fg, self.get_fg_batch(output), "Backward")
 		self.assertEqual([row["qty"] for row in rows if row["item_code"] == second_raw], [5, 5])
 
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{"material_consumption": 1, "complete_work_order_based_on": "Manufactured Qty + Process Loss Qty"},
+	)
+	def test_process_loss_is_not_still_to_be_made(self):
+		raw, fg = self.make_batch_item("TRPLR"), self.make_batch_item("TRPLF")
+		make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=12, rate=100)
+		order = self.make_work_order(fg, [(raw, 1)], qty=12)
+		lossy = frappe.get_doc(make_work_order_entry(order.name, "Manufacture", 2))
+		next(row for row in lossy.items if row.is_finished_item).qty = 1
+		lossy.insert().submit()
+
+		# both entries cover the 10 left, each with half of the material
+		for qty in (5, 10):
+			entry = frappe.get_doc(
+				make_work_order_entry(order.name, "Material Consumption for Manufacture", qty)
+			)
+			entry.items[0].qty = 5
+			entry.insert().submit()
+
+		output = self.make_work_order_entry(order, "Manufacture", 10)
+		self.assertEqual(
+			[qty for _, qty in self.get_backward_materials(fg, self.get_fg_batch(output))], [5, 5]
+		)
+
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_direct_and_separate_consumption_share_each_finished_serial(self):
 		raw, fg = self.make_batch_item("TRMSR"), self.make_fg_item()
