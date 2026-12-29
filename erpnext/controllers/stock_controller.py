@@ -2047,11 +2047,17 @@ class StockController(AccountsController):
 					"as": "ref_amount",
 				}
 
+			from erpnext.stock.doctype.delivery_note.delivery_note import (
+				get_return_billing_percentage,
+				get_zero_amount_billing_percentage,
+			)
+
 			# A return deducted on the original's invoice counts as credited.
 			if self.is_return and self.return_against:
-				from erpnext.stock.doctype.delivery_note.delivery_note import get_return_billing_percentage
-
 				billing_percentage = get_return_billing_percentage(self, settled_return_qty)
+			# A zero-amount Delivery Note has no amount to bill against, so bill it by qty.
+			elif not any(flt(item.amount) for item in self.items):
+				billing_percentage = get_zero_amount_billing_percentage(self)
 
 		self._update_percent_field(
 			{

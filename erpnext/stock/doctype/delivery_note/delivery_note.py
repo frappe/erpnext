@@ -1228,6 +1228,29 @@ def get_return_billing_percentage(return_doc, settled_qty=None) -> float:
 	return round(total_billed / total_amount * 100, 6) if total_amount else 0
 
 
+def get_zero_amount_billing_percentage(delivery_note) -> float:
+	"""Billed percentage of a zero-amount Delivery Note, by invoiced qty."""
+	invoiced_qty = get_invoiced_qty_against_dn(delivery_note=delivery_note.name)
+	if so_details := {item.so_detail for item in delivery_note.items if item.so_detail}:
+		invoiced_qty.update(get_invoiced_qty_based_on_so(so_details))
+
+	total_qty = total_billed = 0.0
+	for item in delivery_note.items:
+		# returned_qty is in stock UOM; bring it to the row's UOM
+		returned_qty = flt(item.returned_qty) / (flt(item.conversion_factor) or 1)
+		net_qty = flt(flt(item.qty) - returned_qty, item.precision("qty"))
+		if not net_qty:
+			continue
+
+		# A row delivered against a Sales Invoice is invoiced in full.
+		row_invoiced_qty = invoiced_qty.get(item.name, flt(item.qty) if item.si_detail else 0)
+		total_qty += abs(net_qty)
+		# UOM rounding can leave a fully returned row slightly over-returned: never bill below zero.
+		total_billed += abs(net_qty) * max(min(flt(row_invoiced_qty) / net_qty, 1), 0)
+
+	return round(total_billed / total_qty * 100, 6) if total_qty else 0
+
+
 def limit_to_creditable_qty(return_invoice, creditable_qty: dict) -> None:
 	rows = []
 	for row in return_invoice.items:

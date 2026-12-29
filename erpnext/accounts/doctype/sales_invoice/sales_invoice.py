@@ -617,7 +617,6 @@ class SalesInvoice(SellingController):
 			self.update_project_consumed_material_cost()
 
 		if not self.is_return:
-			self.update_billing_status_for_zero_amount_refdoc("Delivery Note")
 			self.update_billing_status_for_zero_amount_refdoc("Sales Order")
 			if self.is_opening != "Yes":
 				self.check_credit_limit()
@@ -745,7 +744,6 @@ class SalesInvoice(SellingController):
 		self.update_billing_status_in_dn()
 
 		if not self.is_return:
-			self.update_billing_status_for_zero_amount_refdoc("Delivery Note")
 			self.update_billing_status_for_zero_amount_refdoc("Sales Order")
 
 		# Updating stock ledger should always be called after updating prevdoc status,
