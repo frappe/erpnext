@@ -626,13 +626,12 @@ def get_returned_amounts_at_invoice_rate(pr_doc) -> dict:
 
 
 def get_returned_share(return_row, received_row) -> float:
-	"""Accepted stock is billed by the qty of its row, rejected stock is booked at its rounded stock qty."""
-	if return_row.return_qty_from_rejected_warehouse:
-		return return_row.stock_qty / received_row.stock_qty
+	"""By qty, as invoices bill it. By stock qty in another UOM, and for rejected stock, which is booked at it."""
+	is_in_received_uom = return_row.conversion_factor == received_row.conversion_factor
+	if is_in_received_uom and not return_row.return_qty_from_rejected_warehouse:
+		return return_row.qty / received_row.qty
 
-	return (return_row.qty * return_row.conversion_factor) / (
-		received_row.qty * received_row.conversion_factor
-	)
+	return return_row.stock_qty / received_row.stock_qty
 
 
 def get_returned_invoice_amounts(pr_doc) -> dict:
