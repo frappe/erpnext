@@ -2716,6 +2716,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 						"cost_center": "Main - _TC",
 						"description": "Freight",
 						"tax_amount": 10,
+						"purchase_order_charges": "row-of-another-order",
 					}
 				],
 			}
