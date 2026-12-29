@@ -203,6 +203,20 @@ class TestSkipSemiFinishedGoods(ERPNextTestSuite):
 		consumption.reload()
 		self.assertRaises(frappe.ValidationError, consumption.cancel)
 
+	def test_difference_account_of_consumption_entry_is_fixed_while_carried(self):
+		self.company, self.warehouse, self.hour_rates = (
+			"_Test Company with perpetual inventory",
+			"Stores - TCP1",
+			(0, 0),
+		)
+		work_order = self.make_work_order()
+		consumption = self.make_entry(self.complete_step(work_order, 0, 5, 1))
+		self.make_entry(self.complete_step(work_order, 1, 5, 2))
+
+		consumption.reload()
+		consumption.items[0].expense_account = "Miscellaneous Expenses - TCP1"
+		self.assertRaisesRegex(frappe.ValidationError, "carries the cost", consumption.save)
+
 	def test_last_step_carries_whole_cost_after_process_loss(self):
 		work_order = self.make_work_order()
 		job_card = frappe.get_doc(

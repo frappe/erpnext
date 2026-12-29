@@ -357,7 +357,7 @@ class ManufactureEntry:
 			"item_name": item.item_name,
 			"description": item.description,
 			"stock_uom": item.stock_uom,
-			"expense_account": item.get("expense_account"),
+			"expense_account": get_default_account(self.company, STOCK_ADJUSTMENT),
 			"cost_center": item.get("buying_cost_center"),
 			"is_finished_item": 1,
 			"item_code": self.production_item,

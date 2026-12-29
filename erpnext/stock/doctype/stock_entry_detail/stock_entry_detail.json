@@ -342,6 +342,7 @@
    "label": "Accounting"
   },
   {
+   "allow_on_submit": 1,
    "depends_on": "eval:cint(erpnext.is_perpetual_inventory_enabled(parent.company))",
    "fieldname": "expense_account",
    "fieldtype": "Link",
@@ -705,7 +706,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-11-24 22:57:40.000000",
+ "modified": "2026-12-23 16:41:29.263862",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Entry Detail",
