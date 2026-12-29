@@ -68,21 +68,19 @@ def keep_batch_fg_mapping(doc, batch_no, rows, replaced):
 		return
 
 	for row in rows:
-		copy_fg_mapping(row, parts[get_part_qty(row)].pop())
+		copy_fg_mapping(row, parts[get_part_qty(row)].pop(0))
 
 
 def merge_batch_rows(doc, rows):
 	"""Keep one unmapped entry for the batch, as its parts no longer match the finished goods."""
 	first, *rest = rows
-	sign = 1 if doc.type_of_transaction == "Inward" else -1
-	first.qty = flt(sign * sum(abs(flt(row.qty)) for row in rows), first.precision("qty"))
+	first.qty = get_total_qty(rows)
 	for row in rest:
 		doc.remove(row)
 
 
 def split_batch_row(doc, first, replaced):
 	"""Split the batch entry into the parts the batch had."""
-	sign = 1 if doc.type_of_transaction == "Inward" else -1
 	position = doc.entries.index(first)
 	for idx, part in enumerate(replaced):
 		row = first
@@ -90,7 +88,7 @@ def split_batch_row(doc, first, replaced):
 			# parts follow the entry they were split from: entries are valued in order
 			row = doc.append("entries", first.as_dict(no_default_fields=True))
 			doc.entries.insert(position + idx, doc.entries.pop())
-		row.qty = sign * abs(get_part_qty(part))
+		row.qty = part.qty
 		copy_fg_mapping(row, part)
 
 	for idx, row in enumerate(doc.entries, 1):
@@ -98,11 +96,12 @@ def split_batch_row(doc, first, replaced):
 
 
 def get_total_qty(rows):
-	return flt(sum(abs(get_part_qty(row)) for row in rows), rows[0].precision("qty"))
+	return flt(sum(get_part_qty(row) for row in rows), rows[0].precision("qty"))
 
 
 def get_part_qty(row):
-	return flt(row.qty, row.precision("qty"))
+	"""Qty without its sign, which an entry added in the bundle form does not have yet."""
+	return abs(flt(row.qty, row.precision("qty")))
 
 
 def copy_fg_mapping(row, replaced_row):
