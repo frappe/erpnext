@@ -491,7 +491,7 @@ def remove_charges_on_receipts(
 	new_charges = [tax for tax in target_doc.taxes if tax.charge_type == "Actual"]
 	# what is left of the row comes from a tax template
 	for tax in new_charges:
-		tax.tax_amount -= sum(order_charges[row].tax_amount for row in get_order_rows(tax))
+		tax.tax_amount -= get_linked_amount(tax, order_charges)
 
 	charged_by_key = take_linked_charges(order_charges, get_charges_on_receipts(receipts, key_fields))
 	for key, amount in charged_by_key.items():
@@ -499,7 +499,7 @@ def remove_charges_on_receipts(
 		charged_by_key[key] = take_from_charges(charges, amount)
 
 	for tax in new_charges:
-		tax.tax_amount += sum(order_charges[row].tax_amount for row in get_order_rows(tax))
+		tax.tax_amount += get_linked_amount(tax, order_charges)
 		key = get_charge_key(tax, key_fields)
 		charged_by_key[key] = take_from_charges([tax], charged_by_key[key])
 		tax.tax_amount = flt(tax.tax_amount, tax.precision("tax_amount"))
@@ -537,6 +537,11 @@ def get_charges_on_receipts(receipts: list[str], key_fields: list[str]) -> dict[
 
 def get_order_rows(tax) -> tuple:
 	return tuple((tax.purchase_order_charges or "").split())
+
+
+def get_linked_amount(tax, order_charges: dict) -> float:
+	# a tax template can hold rows of another order
+	return sum(order_charges[row].tax_amount for row in get_order_rows(tax) if row in order_charges)
 
 
 def take_from_charges(charges: list, amount: float) -> float:
