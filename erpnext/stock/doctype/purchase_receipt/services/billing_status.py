@@ -589,8 +589,8 @@ def set_amount_difference_with_purchase_invoice(items: list, invoiced: dict) -> 
 	return changed_rows
 
 
-def get_received_invoice_rates(pr_doc) -> dict:
-	"""Invoice rate per stock unit of the received rows that a return sends back, if it differs from their own."""
+def get_returned_amounts_at_invoice_rate(pr_doc) -> dict:
+	"""Amount of each return row at the invoice rate of its received row, if that differs from the received rate."""
 	if not pr_doc.is_return or pr_doc.is_internal_transfer():
 		return {}
 
@@ -602,29 +602,48 @@ def get_received_invoice_rates(pr_doc) -> dict:
 			"amount_difference_with_purchase_invoice": ["!=", 0],
 			"stock_qty": ["!=", 0],
 		},
-		fields=["name", "stock_qty", "base_net_amount", "amount_difference_with_purchase_invoice"],
+		fields=[
+			"name",
+			"qty",
+			"conversion_factor",
+			"stock_qty",
+			"base_net_amount",
+			"amount_difference_with_purchase_invoice",
+		],
 	)
-	return {
-		row.name: (row.base_net_amount + row.amount_difference_with_purchase_invoice) / row.stock_qty
-		for row in received_rows
-	}
+	received_rows = {row.name: row for row in received_rows}
+
+	amounts = {}
+	for item in pr_doc.items:
+		received_row = received_rows.get(item.purchase_receipt_item)
+		if received_row and is_posted_at_received_rate(item, pr_doc.company):
+			invoiced_amount = (
+				received_row.base_net_amount + received_row.amount_difference_with_purchase_invoice
+			)
+			amounts[item.name] = invoiced_amount * get_returned_share(item, received_row)
+
+	return amounts
+
+
+def get_returned_share(return_row, received_row) -> float:
+	"""Accepted stock is billed by the qty of its row, rejected stock is booked at its rounded stock qty."""
+	if return_row.return_qty_from_rejected_warehouse:
+		return return_row.stock_qty / received_row.stock_qty
+
+	return (return_row.qty * return_row.conversion_factor) / (
+		received_row.qty * received_row.conversion_factor
+	)
 
 
 def get_returned_invoice_amounts(pr_doc) -> dict:
 	"""Amount that each return row sends back at the invoice rate of its received row.
 	A row with a debit note of its own follows that note instead."""
-	invoice_rates = get_received_invoice_rates(pr_doc)
-	if not invoice_rates:
+	amounts = get_returned_amounts_at_invoice_rate(pr_doc)
+	if not amounts:
 		return {}
 
-	debited_rows = get_debited_rows([item.name for item in pr_doc.items])
-	return {
-		item.name: invoice_rates[item.purchase_receipt_item] * flt(item.stock_qty)
-		for item in pr_doc.items
-		if item.purchase_receipt_item in invoice_rates
-		and item.name not in debited_rows
-		and is_posted_at_received_rate(item, pr_doc.company)
-	}
+	debited_rows = get_debited_rows(list(amounts))
+	return {row: amount for row, amount in amounts.items() if row not in debited_rows}
 
 
 def get_debited_rows(return_rows: list[str]) -> list[str]:
@@ -807,17 +826,17 @@ def repost_debited_returns(debit_note) -> None:
 	from erpnext.controllers.stock_controller import create_accounting_repost_entry
 
 	debited_rows = {item.pr_detail for item in debit_note.items if item.pr_detail}
-	for name in sorted({item.purchase_receipt for item in debit_note.items if item.pr_detail}):
+	receipts = [item.purchase_receipt for item in debit_note.items if item.pr_detail]
+	returns = frappe.get_all(
+		"Purchase Receipt", filters={"name": ["in", receipts], "is_return": 1}, pluck="name", order_by="name"
+	)
+	for name in returns:
 		pr_doc = frappe.get_lazy_doc("Purchase Receipt", name)
-		invoice_rates = get_received_invoice_rates(pr_doc)
+		amounts = get_returned_amounts_at_invoice_rate(pr_doc)
 		if any(
 			item.name in debited_rows
-			and item.purchase_receipt_item in invoice_rates
-			and is_posted_at_received_rate(item, pr_doc.company)
-			and flt(
-				invoice_rates[item.purchase_receipt_item] * item.stock_qty, item.precision("base_net_amount")
-			)
-			!= item.base_net_amount
+			and item.name in amounts
+			and flt(amounts[item.name], item.precision("base_net_amount")) != item.base_net_amount
 			for item in pr_doc.items
 		):
 			create_accounting_repost_entry("Purchase Receipt", name)
