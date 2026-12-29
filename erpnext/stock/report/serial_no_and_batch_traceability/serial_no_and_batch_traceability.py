@@ -929,7 +929,14 @@ class ReportData:
 				good.serial_no or good.batch_no,
 			)
 			if key not in batch_details:
-				good.update({"indent": 0, "raw_materials": frappe._dict(), "entries": set()})
+				good.update(
+					{
+						"posting_datetime": row.posting_datetime,
+						"indent": 0,
+						"raw_materials": frappe._dict(),
+						"entries": set(),
+					}
+				)
 				batch_details[key] = good
 				new_goods.append(good)
 
@@ -999,7 +1006,6 @@ class ReportData:
 					"qty"
 				),
 				Coalesce(sabe.name, item.name).as_("entry"),
-				sabe.posting_datetime,
 			)
 			.where(item.parent.isin(list(receipts)))
 		).run(as_dict=True)
