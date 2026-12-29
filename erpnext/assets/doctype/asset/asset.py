@@ -42,7 +42,7 @@ from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_sched
 	update_draft_asset_depr_schedules,
 )
 from erpnext.controllers.accounts_controller import AccountsController
-from erpnext.controllers.buying_controller import get_linked_asset_qty
+from erpnext.controllers.buying_controller import get_linked_asset_qty, get_purchase_row_balance
 
 
 class Asset(AccountsController):
@@ -1528,7 +1528,9 @@ def get_values_from_purchase_doc(purchase_doc_name, item_code, doctype, asset=No
 	return {
 		"company": purchase_doc.company,
 		"purchase_date": purchase_doc.get("posting_date"),
-		"gross_purchase_amount": flt(item.valuation_rate) * flt(item.conversion_factor or 1) * asset_quantity,
+		"gross_purchase_amount": get_purchase_row_balance(
+			fieldname + "_item", item, asset.name if asset else None, asset_quantity
+		),
 		"asset_quantity": asset_quantity,
 		"cost_center": item.cost_center or purchase_doc.get("cost_center"),
 		"asset_location": item.get("asset_location"),
