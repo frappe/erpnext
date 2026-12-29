@@ -336,11 +336,15 @@ class ReportData:
 	def set_backward_data_for_component(self, sabb_data, material):
 		value = material.serial_no or material.batch_no
 		key = (material.item_code, material.reference_name, material.name, value)
-		if key not in sabb_data.raw_materials:
-			for idx, details in enumerate(self.get_component_sources(value)):
+		if key in sabb_data.raw_materials:
+			sources = [
+				details for node_key, details in sabb_data.raw_materials.items() if node_key[:4] == key
+			]
+		else:
+			sources = self.get_component_sources(value)
+			for idx, details in enumerate(sources):
 				sabb_data.raw_materials[key if idx == 0 else (*key, details.reference_name)] = details
 
-		sources = [details for node_key, details in sabb_data.raw_materials.items() if node_key[:4] == key]
 		produced_qty = sum(abs(flt(details.qty)) for details in sources)
 		for details in sources:
 			share = abs(flt(details.qty)) / produced_qty if produced_qty else 1 / len(sources)
