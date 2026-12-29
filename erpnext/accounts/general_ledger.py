@@ -612,14 +612,13 @@ def make_round_off_gle(gl_map, debit_credit_diff, trx_cur_debit_credit_diff, pre
 		for d in gl_map:
 			if d.account == account:
 				round_off_gle = d
-				if d.debit:
-					debit_credit_diff -= flt(d.debit) - flt(d.credit)
-				else:
-					debit_credit_diff += flt(d.credit)
-				trx_cur_debit_credit_diff -= flt(d.debit_in_transaction_currency) - flt(
-					d.credit_in_transaction_currency
-				)
 				round_off_account_exists = True
+
+		if round_off_account_exists:
+			debit_credit_diff -= flt(round_off_gle.debit) - flt(round_off_gle.credit)
+			trx_cur_debit_credit_diff -= flt(round_off_gle.debit_in_transaction_currency) - flt(
+				round_off_gle.credit_in_transaction_currency
+			)
 
 		debit_credit_diff = flt(debit_credit_diff, precision)
 
