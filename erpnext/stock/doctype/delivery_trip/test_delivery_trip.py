@@ -390,7 +390,9 @@ class TestDeliveryTrip(ERPNextTestSuite):
 	def get_route_error(self, error):
 		from unittest.mock import patch
 
-		frappe.db.set_single_value("Google Settings", "api_key", "AIzaTestRouteKey")
+		google_settings = frappe.get_single("Google Settings")
+		google_settings.api_key = "AIzaTestRouteKey"
+		google_settings.save()
 		with patch("googlemaps.Client.directions", side_effect=error):
 			with self.assertRaises(frappe.ValidationError) as context:
 				self.delivery_trip.process_route(optimize=False)
