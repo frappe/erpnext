@@ -5527,10 +5527,13 @@ class TestStockEntry(ERPNextTestSuite):
 			for batch_no in batches:
 				self.assertEqual(get_batch_qty(batch_no, warehouse, rm_item), 5)
 
-	def make_disassembly_work_order(self, fg_properties, qty_per_entry=(2, 2), one_fg_batch=False):
+	def make_disassembly_work_order(
+		self, fg_properties, qty_per_entry=(2, 2), one_fg_batch=False, fg_warehouses=None
+	):
 		"""Work order whose Manufacture entries each consume their own batch of the raw material.
 
 		one_fg_batch: every Manufacture entry makes the finished good in the first one's batch
+		fg_warehouses: the warehouse each Manufacture entry makes the finished good in
 		"""
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
@@ -5552,12 +5555,16 @@ class TestStockEntry(ERPNextTestSuite):
 		)
 
 		entries = []
-		for qty in qty_per_entry:
+		for idx, qty in enumerate(qty_per_entry):
 			receipt = make_stock_entry(item_code=rm_item, target=warehouse, qty=qty, basic_rate=100)
 			manufacture = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", qty))
 			rm_row = next(row for row in manufacture.items if row.item_code == rm_item)
 			rm_row.use_serial_batch_fields = 1
 			rm_row.batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+			if fg_warehouses:
+				next(
+					row for row in manufacture.items if row.item_code == fg_item
+				).t_warehouse = fg_warehouses[idx]
 			if one_fg_batch and entries:
 				fg_row = next(row for row in manufacture.items if row.item_code == fg_item)
 				fg_row.use_serial_batch_fields = 1
@@ -5651,6 +5658,44 @@ class TestStockEntry(ERPNextTestSuite):
 		self.pick_in_draft(disassembly, fg_item, batches=frappe._dict({other_batch: 2}))
 
 		self.assertRaisesRegex(frappe.ValidationError, "left to take apart", disassembly.submit)
+
+	def test_disassembly_refuses_a_finished_good_of_another_work_order_picked_on_submit(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+
+		fg_properties = {"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DFOX-.#####"}
+		wo, _rm_item, fg_item, _entries = self.make_disassembly_work_order(fg_properties)
+		other_warehouse = "Stores - _TC"
+		make_stock_entry(item_code=fg_item, target=other_warehouse, qty=2, basic_rate=100)
+
+		disassembly = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 2))
+		next(row for row in disassembly.items if row.item_code == fg_item).s_warehouse = other_warehouse
+		disassembly.insert()
+
+		self.assertRaisesRegex(frappe.ValidationError, "left to take apart", disassembly.submit)
+
+	def test_disassembly_refuses_another_work_order_finished_good_once_the_warehouse_has_none_left(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+
+		fg_properties = {"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DFEX-.#####"}
+		warehouse = "_Test Warehouse - _TC"
+		wo, _rm_item, fg_item, _entries = self.make_disassembly_work_order(
+			fg_properties, qty_per_entry=(1, 1), fg_warehouses=(warehouse, "Stores - _TC")
+		)
+		disassembly = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 1))
+		next(row for row in disassembly.items if row.item_code == fg_item).s_warehouse = warehouse
+		disassembly.insert().submit()
+
+		# the work order has none left here, only another order's batch
+		make_stock_entry(item_code=fg_item, target=warehouse, qty=1, basic_rate=100)
+		for use_serial_batch_fields in (0, 1):
+			disassembly = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 1))
+			fg_row = next(row for row in disassembly.items if row.item_code == fg_item)
+			fg_row.s_warehouse = warehouse
+			# with the fields left blank, no bundle is made on submit
+			fg_row.use_serial_batch_fields = use_serial_batch_fields
+			disassembly.insert()
+
+			self.assertRaisesRegex(frappe.ValidationError, "left to take apart|add up to", disassembly.submit)
 
 	def test_disassembly_keeps_the_finished_serial_no_entered(self):
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
