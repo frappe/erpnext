@@ -1630,6 +1630,26 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		self.assertNotIn(raw_batch, [row["batch_no"] for row in backward])
 		self.assertNotIn(middle_batch, [row["batch_no"] for row in forward])
 
+	def test_backward_trace_skips_a_later_receipt_of_a_company_the_user_cannot_see(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.permissions import add_user_permission
+
+		raw = self.make_batch_item("TRHR")
+		finished_good = self.make_subcontracted_batch_item("TRHF", raw)
+		first = self.make_receipt(finished_good, raw)
+		_raw_batch, fg_batch = self.submit_receipt(first)
+		second = self.make_receipt(finished_good, raw)
+		second.items[0].update({"use_serial_batch_fields": 1, "batch_no": fg_batch})
+		second.submit()
+		second.db_set("company", "_Test Company 1")
+		user = create_user("traceability_later_receipt_user@example.com", "Stock User")
+		add_user_permission("Company", "_Test Company", user.name, applicable_for="Subcontracting Receipt")
+
+		with self.set_user(user.name):
+			rows = self.get_traced_rows(finished_good, fg_batch, "Backward")
+
+		self.assertEqual([row["reference_name"] for row in rows if row["indent"] == 0], [first.name])
+
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
 	def test_backward_trace_shares_a_receipt_row_between_its_batches(self):
 		raw = self.make_batch_item("TRPR")
