@@ -84,6 +84,8 @@ class ReportData:
 		self.mapped_fg_entries = {}
 		self.consumed_materials = {}
 		self.work_order_consumption = {}
+		self.component_sources = {}
+		self.voucher_materials = {}
 		self.has_consumption = {}
 		self.finished_goods = {}
 		self.forward_trace_path = set()
@@ -345,26 +347,32 @@ class ReportData:
 			self.set_backward_data(details, flt(material.qty) * share)
 
 	def get_component_sources(self, value):
+		"""Vouchers that made the component, else the one it first came in with, except those being traced."""
+		if value not in self.component_sources:
+			self.component_sources[value] = self.load_component_sources(value)
+
+		made, original = self.component_sources[value]
+		sources = [source for source in made if source.reference_name not in self.backward_trace_path] or [
+			source for source in original if source.reference_name not in self.backward_trace_path
+		]
+		# callers change the sources they get
+		return [frappe._dict(source) for source in sources]
+
+	def load_component_sources(self, value):
 		details = self.get_serial_no_batches(value)
 		if not details:
 			inward_data = self.get_sabb_entries(value, "Inward")
 			details = inward_data[-1] if inward_data else None
 
 		if not details:
-			return []
+			return [], []
 
-		sources = [
-			source
-			for source in self.split_by_production_entries([details])
-			if source.reference_name not in self.backward_trace_path
-		]
-		if not sources and details.reference_name not in self.backward_trace_path:
-			sources = [details]
-
-		for source in sources:
+		made = self.split_by_production_entries([details])
+		original = [] if details in made else [details]
+		for source in [*made, *original]:
 			source.update(self.get_data_from_sabb(source))
 
-		return sources
+		return made, original
 
 	def get_serial_no_batches(self, name=None):
 		batches = self.filters.get("batches", [])
@@ -460,15 +468,20 @@ class ReportData:
 		return "Batch"
 
 	def get_materials(self, sabb_data):
-		stock_entry = frappe.qb.DocType("Stock Entry")
-		materials = self.get_material_rows(
-			stock_entry.purpose.isin(["Manufacture", "Repack"])
-			& (stock_entry.name == sabb_data.reference_name)
-		)
+		materials = [frappe._dict(row) for row in self.get_voucher_materials(sabb_data.reference_name)]
 		for material in materials:
 			material.qty = get_material_qty(material, sabb_data.qty, self.get_mapped_fg_batch_qty(material))
 
 		return materials + self.get_consumed_materials(sabb_data)
+
+	def get_voucher_materials(self, reference_name):
+		if reference_name not in self.voucher_materials:
+			stock_entry = frappe.qb.DocType("Stock Entry")
+			self.voucher_materials[reference_name] = self.get_material_rows(
+				stock_entry.purpose.isin(["Manufacture", "Repack"]) & (stock_entry.name == reference_name)
+			)
+
+		return self.voucher_materials[reference_name]
 
 	def get_consumed_materials(self, sabb_data):
 		"""Materials of the work order's consumption entries that went into the finished good."""
