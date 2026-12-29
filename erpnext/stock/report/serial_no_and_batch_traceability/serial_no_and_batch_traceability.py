@@ -507,12 +507,15 @@ class ReportData:
 		starts = get_consumption_run_starts(
 			{row.entry_datetime for row in materials}, {good.posting_datetime for good in goods}
 		)
-		still_to_make = max(flt(work_order.qty) - flt(work_order.produced_qty), 0)
+		order = frappe.get_cached_doc("Work Order", work_order.name)
+		still_to_make = max(order.target_qty - flt(order.produced_qty) - flt(order.process_loss_qty), 0)
 		for material in materials:
 			key = (operations.get(material.job_card), material.item_code)
 			since = starts[material.entry_datetime]
 			eligible = [good for good in goods if good.posting_datetime >= since]
-			produced = sum(flt(good.qty) for good in eligible)
+			# a good comes once for each serial / batch no, the loss once for each entry
+			losses = {good.reference_name: flt(good.process_loss_qty) for good in eligible}
+			produced = sum(flt(good.qty) for good in eligible) + sum(losses.values())
 			covered = sum(
 				fg_completed_qty
 				for entry_datetime, fg_completed_qty in consumptions[key].values()
@@ -550,10 +553,7 @@ class ReportData:
 			return
 
 		work_order = frappe.db.get_value(
-			"Work Order",
-			manufacture.work_order,
-			["name", "production_item", "qty", "produced_qty"],
-			as_dict=True,
+			"Work Order", manufacture.work_order, ["name", "production_item"], as_dict=True
 		)
 		if work_order.production_item == sabb_data.item_code:
 			work_order.made_on = get_combine_datetime(manufacture.posting_date, manufacture.posting_time)
@@ -760,6 +760,7 @@ class ReportData:
 				stock_entry_detail.parent.as_("reference_name"),
 				stock_entry_detail.t_warehouse.as_("warehouse"),
 				posting_datetime.as_("posting_datetime"),
+				stock_entry.process_loss_qty,
 			)
 			.where(
 				(stock_entry.docstatus == 1)
