@@ -594,11 +594,15 @@ class ReportData:
 			row.serial_no,
 			row.batch_no,
 		)
-		if key in batch_details:
-			batch_details[key].qty += row.qty
-		else:
-			row["indent"] = 0
-			batch_details[key] = row
+		if key not in batch_details:
+			batch_details[key] = frappe._dict(row, indent=0, bundle_entries={row.bundle_entry})
+			return
+
+		existing = batch_details[key]
+		# a serial no and a batch with the same name both find the entry
+		if row.bundle_entry not in existing.bundle_entries:
+			existing.bundle_entries.add(row.bundle_entry)
+			existing.qty += row.qty
 
 	def get_sabb_entries(self, value, type_of_transaction=None):
 		if not type_of_transaction:
@@ -622,6 +626,7 @@ class ReportData:
 				SABB.voucher_type.as_("reference_doctype"),
 				SABB.voucher_no.as_("reference_name"),
 				SABB.voucher_detail_no,
+				SABE.name.as_("bundle_entry"),
 				SABE.batch_no,
 				SABE.serial_no,
 				SABE.qty,
