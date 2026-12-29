@@ -111,7 +111,7 @@ class ReportData:
 			batch_details = frappe._dict({})
 			for row in data:
 				value = row.serial_no or row.batch_no
-				self.set_forward_data(value, batch_details)
+				self.set_forward_data(value, batch_details, "serial_no" if row.serial_no else "batch_no")
 
 			self.parse_batch_details(batch_details, result_data, "Forward")
 
@@ -507,16 +507,16 @@ class ReportData:
 			if entry.batch_no == material.fg_batch_no and not entry.serial_no
 		)
 
-	def set_forward_data(self, value, sabb_data):
+	def set_forward_data(self, value, sabb_data, value_field=None):
 		if value in self.forward_trace_path:
 			return
 
 		self.forward_trace_path.add(value)
 		try:
-			rows = self.get_sabb_entries(value)
+			rows = self.get_sabb_entries(value, value_field=value_field)
 			stock_entries = self.get_stock_entries(rows)
 			untargeted_rows = self.get_untargeted_transfer_rows(rows, stock_entries)
-			reconciled_qty = self.get_reconciled_qty(value, rows)
+			reconciled_qty = self.get_reconciled_qty(value, rows, value_field)
 			for row in rows:
 				if row.reference_doctype == "Stock Reconciliation":
 					self.add_written_off_entry(row, sabb_data, reconciled_qty)
@@ -566,13 +566,13 @@ class ReportData:
 			)
 		)
 
-	def get_reconciled_qty(self, value, rows):
+	def get_reconciled_qty(self, value, rows, value_field=None):
 		"""Net qty change of the serial / batch no by each Stock Reconciliation in rows, by voucher, warehouse and serial no."""
 		if not any(row.reference_doctype == "Stock Reconciliation" for row in rows):
 			return {}
 
 		reconciled_qty = defaultdict(float)
-		for row in [*rows, *self.get_sabb_entries(value, "Inward")]:
+		for row in [*rows, *self.get_sabb_entries(value, "Inward", value_field)]:
 			if row.reference_doctype == "Stock Reconciliation":
 				reconciled_qty[(row.reference_name, row.warehouse, row.serial_no)] += flt(row.qty)
 
@@ -594,17 +594,14 @@ class ReportData:
 			row.serial_no,
 			row.batch_no,
 		)
-		if key not in batch_details:
-			batch_details[key] = frappe._dict(row, indent=0, bundle_entries={row.bundle_entry})
-			return
+		if key in batch_details:
+			batch_details[key].qty += row.qty
+		else:
+			row["indent"] = 0
+			batch_details[key] = row
 
-		existing = batch_details[key]
-		# a serial no and a batch with the same name both find the entry
-		if row.bundle_entry not in existing.bundle_entries:
-			existing.bundle_entries.add(row.bundle_entry)
-			existing.qty += row.qty
-
-	def get_sabb_entries(self, value, type_of_transaction=None):
+	def get_sabb_entries(self, value, type_of_transaction=None, value_field=None):
+		"""Entries of a serial no or batch. A serial no and a batch can share a name: value_field tells which."""
 		if not type_of_transaction:
 			type_of_transaction = "Outward"
 
@@ -626,7 +623,6 @@ class ReportData:
 				SABB.voucher_type.as_("reference_doctype"),
 				SABB.voucher_no.as_("reference_name"),
 				SABB.voucher_detail_no,
-				SABE.name.as_("bundle_entry"),
 				SABE.batch_no,
 				SABE.serial_no,
 				SABE.qty,
@@ -646,7 +642,10 @@ class ReportData:
 			.orderby(SABB.posting_datetime)
 		)
 
-		query = query.where((SABE.serial_no == value) | (SABE.batch_no == value))
+		if value_field:
+			query = query.where(SABE[value_field] == value)
+		else:
+			query = query.where((SABE.serial_no == value) | (SABE.batch_no == value))
 
 		if condition := get_allowed_companies_condition(SABB.company, "Serial and Batch Bundle"):
 			query = query.where(condition)
@@ -703,7 +702,11 @@ class ReportData:
 				)
 				batch_details[key] = fg_item
 				if serial_no or batch_no:
-					self.set_forward_data(serial_no or batch_no, fg_item.raw_materials)
+					self.set_forward_data(
+						serial_no or batch_no,
+						fg_item.raw_materials,
+						"serial_no" if serial_no else "batch_no",
+					)
 			else:
 				batch_details[key].raw_materials[
 					(row.item_code, row.reference_name, row.serial_no, row.batch_no)
