@@ -6,13 +6,6 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 	frappe.ui.form.Controller
 ) {
 	onload() {
-		const default_company = frappe.defaults.get_default("company");
-		this.frm.set_value("company", default_company);
-
-		this.frm.set_value("party_type", "");
-		this.frm.set_value("party", "");
-		this.frm.set_value("receivable_payable_account", "");
-
 		this.frm.set_query("party_type", () => {
 			return {
 				filters: {
@@ -84,7 +77,9 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 
 	refresh() {
 		this.frm.disable_save();
+		this.set_default_company();
 		this.set_party_from_route();
+		this.set_party_labels();
 
 		this.frm.set_df_property("invoices", "cannot_delete_rows", true);
 		this.frm.set_df_property("payments", "cannot_delete_rows", true);
@@ -94,21 +89,18 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 		this.frm.set_df_property("payments", "cannot_add_rows", true);
 		this.frm.set_df_property("allocation", "cannot_add_rows", true);
 
+		this.frm.toggle_display("accounting_dimensions_section", false);
+		this.show_applied_filters();
 		if (this.frm.doc.receivable_payable_account) {
-			this.frm.add_custom_button(__("Get Unreconciled Entries"), () =>
-				this.frm.trigger("get_unreconciled_entries")
-			);
-			this.frm.change_custom_button_type(__("Get Unreconciled Entries"), null, "primary");
+			this.frm.add_custom_button(__("Filter"), () => this.show_filters_dialog());
 		}
 		if (this.frm.doc.invoices.length && this.frm.doc.payments.length) {
 			this.frm.add_custom_button(__("Allocate"), () => this.frm.trigger("allocate"));
 			this.frm.change_custom_button_type(__("Allocate"), null, "primary");
-			this.frm.change_custom_button_type(__("Get Unreconciled Entries"), null, "default");
 		}
 		if (this.frm.doc.allocation.length) {
 			this.frm.add_custom_button(__("Reconcile"), () => this.frm.trigger("reconcile"));
 			this.frm.change_custom_button_type(__("Reconcile"), null, "primary");
-			this.frm.change_custom_button_type(__("Get Unreconciled Entries"), null, "default");
 			this.frm.change_custom_button_type(__("Allocate"), null, "default");
 		}
 
@@ -158,9 +150,181 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 		const { company, party_type, party, payment_name } = frappe.route_options || {};
 		if (!party) return;
 		frappe.route_options = null;
-		this.frm.set_value({ company, party_type, party, payment_name: payment_name || "" }).then(() => {
-			if (this.frm.doc.receivable_payable_account) this.frm.trigger("get_unreconciled_entries");
+		this.frm.doc.payment_name = payment_name || "";
+		const same_party = party === this.frm.doc.party && party_type === this.frm.doc.party_type;
+		this.frm.set_value({ company, party_type, party }).then(() => same_party && this.refetch());
+	}
+
+	set_default_company() {
+		const default_company = frappe.defaults.get_user_default("Company");
+		if (!this.frm.doc.company && default_company) this.frm.set_value("company", default_company);
+	}
+
+	set_party_labels() {
+		const { party_type } = this.frm.doc;
+		this.frm.set_df_property("party", "label", party_type ? __(party_type) : __("Party"));
+		const account_type = party_type !== "Employee" && frappe.boot.party_account_types[party_type];
+		const label = { Receivable: __("Receivable Account"), Payable: __("Payable Account") }[account_type];
+		this.frm.set_df_property(
+			"receivable_payable_account",
+			"label",
+			label || __("Receivable / Payable Account")
+		);
+	}
+
+	refetch() {
+		if (this.frm.doc.receivable_payable_account) this.frm.trigger("get_unreconciled_entries");
+	}
+
+	show_filters_dialog() {
+		const fields = this.get_filter_fields();
+		const fieldnames = fields.filter((df) => df.fieldname).map((df) => df.fieldname);
+		this.filters_dialog ??= new frappe.ui.Dialog({
+			title: __("Filters"),
+			size: "large",
+			fields,
+			primary_action_label: __("Fetch"),
+			primary_action: () => {
+				const values = fieldnames.map((f) => [f, this.filters_dialog.get_value(f) || ""]);
+				this.filters_dialog.hide();
+				const { invoice_name, payment_name, ...others } = Object.fromEntries(values);
+				Object.assign(this.frm.doc, { invoice_name, payment_name });
+				this.frm.set_value(others).then(() => this.refetch());
+			},
 		});
+		this.filters_dialog.set_values(Object.fromEntries(fieldnames.map((f) => [f, this.frm.doc[f]])));
+		this.filters_dialog.show();
+	}
+
+	get_filter_groups() {
+		const dimensions = this.get_dimension_fields().filter(
+			(df) => !frappe.model.no_value_type.includes(df.fieldtype)
+		);
+		return [
+			{
+				label: __("Invoices"),
+				filters: {
+					invoice_name: __("Invoice Number"),
+					from_invoice_date: __("From Date"),
+					to_invoice_date: __("To Date"),
+					minimum_invoice_amount: __("Minimum Amount"),
+					maximum_invoice_amount: __("Maximum Amount"),
+					invoice_limit: __("Limit"),
+				},
+			},
+			{
+				label: __("Payments"),
+				filters: {
+					payment_name: __("Payment Number"),
+					from_payment_date: __("From Date"),
+					to_payment_date: __("To Date"),
+					minimum_payment_amount: __("Minimum Amount"),
+					maximum_payment_amount: __("Maximum Amount"),
+					payment_limit: __("Limit"),
+					bank_cash_account: __("Bank / Cash Account"),
+				},
+			},
+			{
+				label: __("Accounting Dimensions"),
+				filters: Object.fromEntries(
+					dimensions.map((df) => [df.fieldname, __(df.label, null, df.parent)])
+				),
+			},
+		];
+	}
+
+	get_filter_fields() {
+		const filter = (fieldname, label) => {
+			const { df } = this.frm.fields_dict[fieldname];
+			return {
+				fieldname,
+				label,
+				fieldtype: df.fieldtype,
+				options: df.options,
+				get_query: () => this.frm.fields_dict[fieldname].get_query?.(),
+			};
+		};
+		const [invoices, payments, dimensions] = this.get_filter_groups();
+		return [
+			...[invoices, payments].flatMap((group) => [
+				{ fieldtype: "Column Break", label: group.label },
+				...Object.entries(group.filters).map(([fieldname, label]) => filter(fieldname, label)),
+			]),
+			{ fieldtype: "Section Break", label: dimensions.label, collapsible: 1 },
+			...this.get_dimension_fields().map((df) =>
+				df.fieldtype === "Column Break"
+					? { fieldtype: "Column Break" }
+					: filter(df.fieldname, dimensions.filters[df.fieldname])
+			),
+		];
+	}
+
+	show_applied_filters() {
+		const dimensions = this.get_filter_groups()[2].filters;
+		this.show_table_filters(
+			"invoices",
+			["from_invoice_date", "to_invoice_date"],
+			["minimum_invoice_amount", "maximum_invoice_amount"],
+			{ invoice_limit: __("Limit"), ...dimensions }
+		);
+		this.show_table_filters(
+			"payments",
+			["from_payment_date", "to_payment_date"],
+			["minimum_payment_amount", "maximum_payment_amount"],
+			{ payment_limit: __("Limit"), bank_cash_account: __("Bank / Cash Account"), ...dimensions }
+		);
+	}
+
+	show_table_filters(table, date_fields, amount_fields, other_fields) {
+		const range = (label, fieldnames) => {
+			const [from, to] = fieldnames.map((f) =>
+				this.is_filter_applied(f) ? this.format_filter_value(f) : ""
+			);
+			if (from && to) return __("{0} {1} to {2}", [label, from, to]);
+			if (from) return __("{0} from {1}", [label, from]);
+			if (to) return __("{0} up to {1}", [label, to]);
+		};
+		const applied = [
+			range(__("Date"), date_fields),
+			range(__("Amount"), amount_fields),
+			...Object.entries(other_fields)
+				.filter(([fieldname]) => this.is_filter_applied(fieldname))
+				.map(([fieldname, label]) => `${label} ${this.format_filter_value(fieldname)}`),
+		].filter(Boolean);
+		const limit = cint(this.frm.doc[table === "invoices" ? "invoice_limit" : "payment_limit"]);
+		const notes = [];
+		if (this.entries_fetched && applied.length) {
+			notes.push(__("Filtered by {0}", [applied.join(", ")]));
+		}
+		if (limit && this.frm.doc[table].length >= limit) {
+			notes.push(__("Showing {0}, which is the limit. Use Filter to find others.", [limit]));
+		}
+		const summary = notes.join(" · ");
+		this.frm.fields_dict[table].grid.wrapper
+			?.find(".grid-description")
+			.text(summary)
+			.toggle(Boolean(summary));
+	}
+
+	is_filter_applied(fieldname) {
+		const { df } = this.frm.fields_dict[fieldname];
+		const value = this.frm.doc[fieldname];
+		if (df.fieldtype === "Int") return cint(value) && cint(value) !== cint(df.default);
+		return Boolean(value);
+	}
+
+	format_filter_value(fieldname) {
+		const { df } = this.frm.fields_dict[fieldname];
+		return strip_html(
+			frappe.format(this.frm.doc[fieldname], df, { only_value: true, inline: true }, this.frm.doc)
+		);
+	}
+
+	get_dimension_fields() {
+		const fields = this.frm.meta.fields;
+		const start = fields.findIndex((df) => df.fieldname === "accounting_dimensions_section");
+		const end = fields.findIndex((df, i) => i > start && df.fieldtype === "Section Break");
+		return fields.slice(start + 1, end);
 	}
 	set_query_for_dimension_filters() {
 		frappe.call({
@@ -190,48 +354,49 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 
 	party_type() {
 		this.frm.set_value("party", "");
+		this.set_party_labels();
 	}
 
 	party() {
+		this.frm.set_value("default_advance_account", "");
 		this.frm.set_value("receivable_payable_account", "");
 		this.frm.trigger("clear_child_tables");
 
-		if (!this.frm.doc.receivable_payable_account && this.frm.doc.party_type && this.frm.doc.party) {
-			return frappe.call({
-				method: "erpnext.accounts.party.get_party_account",
-				type: "GET",
-				args: {
-					company: this.frm.doc.company,
-					party_type: this.frm.doc.party_type,
-					party: this.frm.doc.party,
-					include_advance: 1,
-				},
-				callback: (r) => {
-					if (!r.exc && r.message) {
-						if (typeof r.message === "string") {
-							this.frm.set_value("receivable_payable_account", r.message);
-						} else if (Array.isArray(r.message)) {
-							this.frm.set_value("receivable_payable_account", r.message[0]);
-							this.frm.set_value("default_advance_account", r.message[1]);
-						}
-					}
-					this.frm.refresh();
-				},
-			});
+		if (this.frm.doc.party_type && this.frm.doc.party) {
+			return frappe
+				.call({
+					method: "erpnext.accounts.party.get_party_account",
+					type: "GET",
+					args: {
+						company: this.frm.doc.company,
+						party_type: this.frm.doc.party_type,
+						party: this.frm.doc.party,
+						include_advance: 1,
+					},
+				})
+				.then((r) => {
+					if (!r.message) return;
+					const [account, advance_account] = Array.isArray(r.message) ? r.message : [r.message];
+					return this.frm.set_value({
+						default_advance_account: advance_account || "",
+						receivable_payable_account: account,
+					});
+				});
 		}
 	}
 
 	receivable_payable_account() {
 		this.frm.trigger("clear_child_tables");
 		this.frm.refresh();
+		this.refetch();
 	}
 
 	invoice_name() {
-		this.frm.trigger("get_unreconciled_entries");
+		this.refetch();
 	}
 
 	payment_name() {
-		this.frm.trigger("get_unreconciled_entries");
+		this.refetch();
 	}
 
 	clear_child_tables() {
@@ -240,6 +405,7 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 		this.frm.clear_table("allocation");
 		this.frm.refresh_fields();
 		this.update_totals();
+		this.entries_fetched = false;
 	}
 
 	update_totals() {
@@ -271,17 +437,11 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 		return this.frm.call({
 			doc: this.frm.doc,
 			method: "get_unreconciled_entries",
+			freeze: true,
+			freeze_message: __("Fetching invoices and payments..."),
 			callback: () => {
+				this.entries_fetched = true;
 				this.update_totals();
-				if (!(this.frm.doc.payments.length || this.frm.doc.invoices.length)) {
-					frappe.throw({
-						message: __("No Unreconciled Invoices and Payments found for this party and account"),
-					});
-				} else if (!this.frm.doc.invoices.length) {
-					frappe.throw({ message: __("No Outstanding Invoices found for this party") });
-				} else if (!this.frm.doc.payments.length) {
-					frappe.throw({ message: __("No Unreconciled Payments found for this party") });
-				}
 				this.frm.refresh();
 			},
 		});
