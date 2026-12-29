@@ -7,6 +7,8 @@ Purchase Invoice imports the module-level allocation helpers from here —
 Purchase Receipt owns the shared buying billing logic.
 """
 
+from math import isclose
+
 import frappe
 from frappe import _
 from frappe.query_builder import Case
@@ -719,24 +721,26 @@ def get_returned_share(return_row, received_row) -> float:
 
 
 def get_returned_invoice_amounts(pr_doc) -> dict:
-	"""Amount that each return row sends back, less its own Amount Difference with Purchase Invoice.
-	The qty on its debit notes follows those notes, the rest follows the invoice rate of the received row."""
+	"""Amount that each return row sends back, less its own Amount Difference with Purchase Invoice."""
 	amounts = get_returned_amounts_without_debit_notes(pr_doc)
 	debit_notes = get_debit_notes_of_returns(list(amounts))
-	for item in pr_doc.items:
-		if item.name not in amounts:
-			continue
+	return {
+		item.name: get_debited_amount(item, amounts[item.name], debit_notes.get(item.name))
+		- flt(item.amount_difference_with_purchase_invoice)
+		for item in pr_doc.items
+		if item.name in amounts
+	}
 
-		if note := debit_notes.get(item.name):
-			returned_qty = item.qty * item.conversion_factor
-			# both quantities are negative
-			debited_qty = max(note.qty, returned_qty)
-			amounts[item.name] *= 1 - debited_qty / returned_qty
-			amounts[item.name] += note.amount * debited_qty / note.qty
 
-		amounts[item.name] -= flt(item.amount_difference_with_purchase_invoice)
+def get_debited_amount(return_row, amount: float, debit_notes) -> float:
+	"""The qty on the debit notes follows those notes, the rest follows the amount without them."""
+	if not debit_notes or not debit_notes.qty:
+		return amount
 
-	return amounts
+	returned_qty = return_row.qty * return_row.conversion_factor
+	# both quantities are negative
+	debited_qty = max(debit_notes.qty, returned_qty)
+	return amount * (1 - debited_qty / returned_qty) + debit_notes.amount * debited_qty / debit_notes.qty
 
 
 def get_returned_amounts_without_debit_notes(pr_doc) -> dict:
@@ -769,7 +773,7 @@ def get_debit_notes_of_returns(return_rows: list[str]) -> dict:
 		.groupby(invoice_item.pr_detail)
 		.run(as_dict=True)
 	)
-	return {row.pr_detail: row for row in rows if row.qty}
+	return {row.pr_detail: row for row in rows}
 
 
 def is_posted_at_received_rate(item, company: str) -> bool:
@@ -980,22 +984,34 @@ def repost_debited_returns(debit_note) -> None:
 		"Purchase Receipt", filters={"name": ["in", receipts], "is_return": 1}, pluck="name", order_by="name"
 	)
 	for name in returns:
-		pr_doc = frappe.get_lazy_doc("Purchase Receipt", name)
-		amounts = get_returned_amounts_without_debit_notes(pr_doc)
-		rates = {
-			item.name: amounts[item.name] / (item.qty * item.conversion_factor)
-			for item in pr_doc.items
-			if item.name in amounts
-		}
-		if any(
-			item.pr_detail in rates
-			and flt(
-				rates[item.pr_detail] * item.qty * item.conversion_factor, item.precision("base_net_amount")
-			)
-			!= item.base_net_amount
-			for item in debit_note.items
-		):
+		if is_return_amount_changed(frappe.get_lazy_doc("Purchase Receipt", name), debit_note):
 			create_accounting_repost_entry("Purchase Receipt", name)
+
+
+def is_return_amount_changed(pr_doc, debit_note) -> bool:
+	"""Whether the submission or cancellation of a debit note changes the amount of a return row.
+	Compared without rounding, as the ledger entry adds other amounts before it is rounded."""
+	amounts = get_returned_amounts_without_debit_notes(pr_doc)
+	debit_notes = get_debit_notes_of_returns(list(amounts))
+	note_rows = {row.pr_detail: row for row in debit_note.items}
+	sign = 1 if debit_note.docstatus == 1 else -1
+	for item in pr_doc.items:
+		note_row = note_rows.get(item.name)
+		if not note_row or item.name not in amounts:
+			continue
+
+		current = debit_notes.get(item.name) or frappe._dict(qty=0.0, amount=0.0)
+		previous = frappe._dict(
+			qty=current.qty - sign * note_row.qty * note_row.conversion_factor,
+			amount=current.amount - sign * note_row.base_net_amount,
+		)
+		current_amount = get_debited_amount(item, amounts[item.name], current)
+		previous_amount = get_debited_amount(item, amounts[item.name], previous)
+		# the tolerance covers only float residue
+		if not isclose(current_amount, previous_amount, rel_tol=1e-13):
+			return True
+
+	return False
 
 
 def adjust_incoming_rate_for_scr(scr) -> None:
