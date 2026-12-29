@@ -3,7 +3,7 @@ import collections
 import frappe
 from frappe import _, bold
 from frappe.query_builder.functions import Coalesce
-from frappe.utils import escape_html, get_link_to_form
+from frappe.utils import cint, escape_html, flt, get_link_to_form
 
 from erpnext.stock.doctype.serial_and_batch_bundle.services.future_transactions import (
 	BundleFutureTransactions,
@@ -222,6 +222,27 @@ class BundleValidation:
 							SerialBatchIdentity("Batch").get_label(batch_no)
 						)
 					)
+
+			self.validate_split_batch_qty(batch_nos)
+
+	def validate_split_batch_qty(self, batch_nos):
+		"""The parts of a batch split between finished goods are whole units when the item's UOM is."""
+		counts = collections.Counter(batch_no for batch_no, *_fg_values in batch_nos)
+		split_batches = {batch_no for batch_no, count in counts.items() if count > 1}
+		if not split_batches:
+			return
+
+		stock_uom = frappe.get_cached_value("Item", self.doc.item_code, "stock_uom")
+		if not cint(frappe.get_cached_value("UOM", stock_uom, "must_be_whole_number")):
+			return
+
+		for row in self.doc.entries:
+			if row.batch_no in split_batches and flt(row.qty) != int(flt(row.qty)):
+				self.doc.throw_error_message(
+					_("Batch {0} can only be split into whole {1}").format(
+						bold(SerialBatchIdentity("Batch").get_label(row.batch_no)), stock_uom
+					)
+				)
 
 	def allow_existing_serial_nos(self):
 		if self.doc.type_of_transaction == "Outward" or not self.doc.has_serial_no:
