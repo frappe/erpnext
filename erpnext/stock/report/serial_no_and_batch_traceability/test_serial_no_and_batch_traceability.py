@@ -895,6 +895,37 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			[(written_off.name, entries[2].serial_no, -1)],
 		)
 
+	def test_forward_trace_of_a_serial_no_named_like_a_batch(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "TRSN-.#####",
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRSNB-.#####",
+			}
+		).name
+		receipt = make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=2, rate=100)
+		entries = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": receipt.items[0].serial_and_batch_bundle},
+			fields=["serial_no", "batch_no"],
+			order_by="serial_no",
+		)
+		make_stock_entry(item_code=item, from_warehouse="Stores - _TC", qty=2, batch_no=entries[0].batch_no)
+
+		# documents from before serial nos and batches had their own ids can share a name
+		serial_no = entries[0].serial_no
+		sabe = frappe.qb.DocType("Serial and Batch Entry")
+		frappe.qb.update(sabe).set(sabe.batch_no, serial_no).where(sabe.batch_no == entries[0].batch_no).run()
+
+		rows = self.run_report(serial_nos=[serial_no], traceability_direction="Forward")
+
+		self.assertEqual(
+			[(row["serial_no"], row["qty"]) for row in rows if row.get("item_code")], [(serial_no, -1)]
+		)
+
 	def make_batch_item(self, prefix):
 		return make_item(
 			properties={
