@@ -92,25 +92,10 @@ class TestGLEntry(ERPNextTestSuite):
 		frappe.db.set_value("Company", "_Test Company", "round_off_account", "_Test Write Off - _TC")
 		frappe.db.set_value("Company", "_Test Company", "round_off_cost_center", "_Test Cost Center - _TC")
 
-		def make_entry(account, debit=0, credit=0):
-			return frappe._dict(
-				voucher_type="Journal Entry",
-				voucher_no="_Test Round Off JV",
-				company="_Test Company",
-				posting_date="2024-01-01",
-				remarks="",
-				is_opening="No",
-				account=account,
-				debit=debit,
-				credit=credit,
-				debit_in_account_currency=debit,
-				credit_in_account_currency=credit,
-			)
-
-		round_off_gle = make_entry("_Test Write Off - _TC", debit=0.03)
+		round_off_gle = make_gl_map_entry("_Test Write Off - _TC", debit=0.03)
 		gl_map = [
-			make_entry("_Test Account Cost for Goods Sold - _TC", debit=100),
-			make_entry("_Test Bank - _TC", credit=100.01),
+			make_gl_map_entry("_Test Account Cost for Goods Sold - _TC", debit=100),
+			make_gl_map_entry("_Test Bank - _TC", credit=100.01),
 			round_off_gle,
 		]
 
@@ -120,6 +105,25 @@ class TestGLEntry(ERPNextTestSuite):
 		self.assertIn(round_off_gle, gl_map)
 		self.assertEqual(round_off_gle.debit, 0.01)
 		self.assertEqual(round_off_gle.credit, 0)
+		self.assertEqual(flt(sum(d.debit - d.credit for d in gl_map), 2), 0)
+
+	def test_round_off_keeps_earlier_entries_on_round_off_account(self):
+		frappe.db.set_value("Company", "_Test Company", "round_off_account", "_Test Write Off - _TC")
+		frappe.db.set_value("Company", "_Test Company", "round_off_cost_center", "_Test Cost Center - _TC")
+
+		precision_loss_gle = make_gl_map_entry("_Test Write Off - _TC", debit=0.02)
+		rounding_adjustment_gle = make_gl_map_entry("_Test Write Off - _TC", debit=0.01)
+		gl_map = [
+			make_gl_map_entry("_Test Account Cost for Goods Sold - _TC", debit=194.06),
+			make_gl_map_entry("_Test Bank - _TC", credit=194.07),
+			precision_loss_gle,
+			rounding_adjustment_gle,
+		]
+
+		make_round_off_gle(gl_map, 0.02, 0.02, 2)
+
+		self.assertEqual(precision_loss_gle.debit, 0.02)
+		self.assertEqual(rounding_adjustment_gle.credit, 0.01)
 		self.assertEqual(flt(sum(d.debit - d.credit for d in gl_map), 2), 0)
 
 	def test_validate_account_party_type(self):
@@ -204,3 +208,19 @@ class TestGLEntry(ERPNextTestSuite):
 		closing_entry = frappe._dict(debit=100, credit=0)
 		set_amount_in_reporting_currency(closing_entry, company, je.posting_date)
 		self.assertEqual(closing_entry, {"debit": 100, "credit": 0})
+
+
+def make_gl_map_entry(account, debit=0, credit=0):
+	return frappe._dict(
+		voucher_type="Journal Entry",
+		voucher_no="_Test Round Off JV",
+		company="_Test Company",
+		posting_date="2024-01-01",
+		remarks="",
+		is_opening="No",
+		account=account,
+		debit=debit,
+		credit=credit,
+		debit_in_account_currency=debit,
+		credit_in_account_currency=credit,
+	)
