@@ -65,6 +65,7 @@ def get_supplied_material_entries(receipt, draft_only=False, for_update=False):
 			supplied_item.rm_item_code.as_("item_code"),
 			supplied_item.item_name,
 			supplied_item.reference_name.as_("group"),
+			supplied_item.main_item_code.as_("fg_item_code"),
 			sabe.serial_no,
 			sabe.batch_no,
 			sabe.qty,

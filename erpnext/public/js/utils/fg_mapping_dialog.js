@@ -91,6 +91,19 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 						in_list_view: 1,
 						read_only: 1,
 					},
+					// a subcontracting receipt's raw material only goes into the finished good of its own row
+					...(raw_materials.some((row) => row.fg_item_code)
+						? [
+								{
+									fieldtype: "Link",
+									fieldname: "fg_item_code",
+									options: "Item",
+									label: __("For Finished Good"),
+									in_list_view: 1,
+									read_only: 1,
+								},
+						  ]
+						: []),
 					{
 						fieldtype: "Link",
 						fieldname: "serial_no",
