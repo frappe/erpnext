@@ -979,15 +979,15 @@ def repost_returns(received_rows: list[str], company: str) -> None:
 
 
 def is_posted_at_debit_notes(return_row, debit_notes) -> bool:
-	"""Whether debit notes cover the full qty and amount of a return row, so an invoice does not change it."""
+	"""Whether debit notes cover exactly the qty and amount of a return row, so an invoice does not change it."""
 	if not debit_notes:
 		return False
 
 	precision = frappe.get_precision("Purchase Receipt Item", "base_net_amount")
 	returned_qty = return_row.qty * return_row.conversion_factor
 	amount = return_row.base_net_amount + return_row.amount_difference_with_purchase_invoice
-	# both quantities are negative, 9 decimals drop only the float residue
-	return flt(debit_notes.qty - returned_qty, 9) <= 0 and (
+	# more debited than returned is posted in proportion; 9 decimals drop only the float residue
+	return flt(debit_notes.qty - returned_qty, 9) == 0 and (
 		flt(amount, precision) == flt(debit_notes.amount, precision)
 	)
 
