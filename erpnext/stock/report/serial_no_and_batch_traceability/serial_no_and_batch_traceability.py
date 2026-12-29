@@ -83,6 +83,7 @@ class ReportData:
 		self.doctype_name = self.get_doctype()
 		self.mapped_fg_entries = {}
 		self.consumed_materials = {}
+		self.has_consumption = {}
 		self.finished_goods = {}
 		self.forward_trace_path = set()
 		self.backward_trace_path = set()
@@ -619,7 +620,7 @@ class ReportData:
 			stock_entries = self.get_stock_entries(rows)
 			untargeted_rows = self.get_untargeted_transfer_rows(rows, stock_entries)
 			reconciled_qty = self.get_reconciled_qty(value, rows, value_field)
-			consumption_orders = self.get_consumption_work_orders(stock_entries.values())
+			self.load_consumption_work_orders(stock_entries.values())
 			for row in rows:
 				if row.reference_doctype == "Stock Reconciliation":
 					self.add_written_off_entry(row, sabb_data, reconciled_qty)
@@ -630,7 +631,7 @@ class ReportData:
 					continue
 
 				ste = stock_entries.get(row.reference_name)
-				if ste.work_order in consumption_orders and (goods := self.get_consuming_goods(row, ste)):
+				if self.has_consumption.get(ste.work_order) and (goods := self.get_consuming_goods(row, ste)):
 					self.add_finished_goods(row, sabb_data, goods)
 				elif ste.purpose in ("Manufacture", "Repack"):
 					self.process_manufacture_or_repack_entry(row, sabb_data, ste)
@@ -671,21 +672,21 @@ class ReportData:
 			)
 		)
 
-	def get_consumption_work_orders(self, stock_entries):
-		"""Work orders of the stock entries that have consumption entries."""
+	def load_consumption_work_orders(self, stock_entries):
+		"""Load once per work order whether it has consumption entries."""
 		work_orders = {
 			d.work_order for d in stock_entries if d.work_order and d.purpose in ("Manufacture", CONSUMPTION)
-		}
+		} - self.has_consumption.keys()
 		if not work_orders:
-			return set()
+			return
 
-		return set(
-			frappe.get_all(
-				"Stock Entry",
-				filters={"work_order": ("in", list(work_orders)), "purpose": CONSUMPTION, "docstatus": 1},
-				pluck="work_order",
-			)
+		consumed = frappe.get_all(
+			"Stock Entry",
+			filters={"work_order": ("in", list(work_orders)), "purpose": CONSUMPTION, "docstatus": 1},
+			pluck="work_order",
+			distinct=True,
 		)
+		self.has_consumption.update({work_order: work_order in consumed for work_order in work_orders})
 
 	def get_consuming_goods(self, row, ste):
 		"""Finished goods of the work order the outward row went into: a consumption entry consumes for every
