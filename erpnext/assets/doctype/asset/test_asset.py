@@ -1079,6 +1079,27 @@ class TestAsset(AssetSetup):
 				),
 			)
 
+	def test_uneven_split_keeps_undepreciated_asset_submitted(self):
+		from erpnext.assets.doctype.asset_value_adjustment.test_asset_value_adjustment import (
+			make_asset_value_adjustment,
+		)
+
+		asset = create_asset(
+			asset_quantity=3,
+			purchase_date="2025-04-01",
+			available_for_use_date="2025-04-01",
+			submit=1,
+		)
+		make_asset_value_adjustment(
+			asset=asset.name, date="2025-06-15", current_asset_value=100000, new_asset_value=100010
+		).submit()
+
+		new_asset = split_asset(asset.name, 2)
+		new_asset.load_from_db()
+
+		# the split value is 66,673.33, but the separately rounded cost and adjustment add up to 66,673.34
+		self.assertEqual(new_asset.get_status(), "Submitted")
+
 	def test_value_adjustment_before_split_cannot_be_cancelled(self):
 		from erpnext.assets.doctype.asset_value_adjustment.test_asset_value_adjustment import (
 			make_asset_value_adjustment,
