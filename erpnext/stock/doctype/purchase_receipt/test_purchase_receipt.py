@@ -2013,6 +2013,40 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
+	@ERPNextTestSuite.change_settings("Stock Reposting Settings", {"item_based_reposting": 1})
+	def test_invoice_leaves_standard_cost_return_with_a_debit_note_alone(self):
+		from erpnext.stock.doctype.item_standard_cost.test_item_standard_cost import (
+			create_item_standard_cost,
+			create_standard_cost_item,
+			ensure_ppv_account,
+		)
+
+		company = "_Test Company with perpetual inventory"
+		ensure_ppv_account(company)
+		item_code = create_standard_cost_item().name
+		create_item_standard_cost(item_code, 100, company=company)
+		pr = make_purchase_receipt(
+			company=company,
+			warehouse="Stores - TCP1",
+			supplier_warehouse="Work In Progress - TCP1",
+			cost_center="Main - TCP1",
+			item_code=item_code,
+			qty=6,
+			rate=100,
+		)
+		receipt_return = make_receipt_return(pr.name, qty=2)
+		make_purchase_invoice(receipt_return.name).submit()
+		reposts = {"voucher_no": receipt_return.name}
+		repost_count = frappe.db.count("Repost Item Valuation", reposts)
+
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].rate = 120
+		pi.submit()
+		self.assertEqual(frappe.db.count("Repost Item Valuation", reposts), repost_count)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
 	def test_debit_note_of_receipt_return_leaves_rate_debit_note_a_rate_change(self):
 		pr, pi = make_invoiced_receipt(invoice_rate=120)
 		receipt_return = make_receipt_return(pr.name, qty=2)
