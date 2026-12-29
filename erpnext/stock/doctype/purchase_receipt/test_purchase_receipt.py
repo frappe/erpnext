@@ -1935,13 +1935,14 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	)
 	def test_receipt_return_is_posted_at_the_invoice_rate(self):
 		# rate of the return, and of its own debit note, None to debit the invoice
-		for return_rate, note_rate, cost_of_goods_sold in (
-			(100, None, 0),
-			(120, None, 0),
-			(100, 120, 0),
-			(100, 100, 40),
+		for return_rate, note_rate, updates_receipt, cost_of_goods_sold in (
+			(100, None, 1, 0),
+			(120, None, 1, 0),
+			(100, 120, 1, 0),
+			(100, 100, 1, 40),
+			(100, 100, 0, 40),
 		):
-			with self.subTest(return_rate=return_rate, note_rate=note_rate):
+			with self.subTest(return_rate=return_rate, note_rate=note_rate, updates_receipt=updates_receipt):
 				pr = make_purchase_receipt(
 					company="_Test Company with perpetual inventory",
 					warehouse="Stores - TCP1",
@@ -1960,6 +1961,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 				else:
 					debit_note = make_purchase_invoice(receipt_return.name)
 					debit_note.items[0].rate = note_rate
+					debit_note.update_billed_amount_in_purchase_receipt = updates_receipt
 					debit_note.submit()
 
 				vouchers = [pr.name, pi.name, receipt_return.name, debit_note.name]
