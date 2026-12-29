@@ -107,7 +107,7 @@ class TestGLEntry(unittest.TestCase):
 		self.assertEqual(flt(sum(d.debit - d.credit for d in gl_map), 2), 0)
 
 	def test_round_off_keeps_earlier_entries_on_round_off_account(self):
-		set_default_account("_Test Company", ROUND_OFF, "_Test Write Off - _TC")
+		frappe.db.set_value("Company", "_Test Company", "round_off_account", "_Test Write Off - _TC")
 		frappe.db.set_value("Company", "_Test Company", "round_off_cost_center", "_Test Cost Center - _TC")
 
 		precision_loss_gle = make_gl_map_entry("_Test Write Off - _TC", debit=0.02)
@@ -186,29 +186,6 @@ class TestGLEntry(unittest.TestCase):
 
 		jv.save().submit()
 		self.assertEqual(1, jv.docstatus)
-<<<<<<< HEAD
-=======
-
-	def test_no_reporting_currency_conversion_without_reporting_currency(self):
-		company = "_Test Company"
-		frappe.db.set_value("Company", company, "reporting_currency", None)
-		frappe.clear_document_cache("Company", company)
-		self.addCleanup(frappe.clear_document_cache, "Company", company)
-
-		je = make_journal_entry(
-			"_Test Account Cost for Goods Sold - _TC", "_Test Bank - _TC", 100, submit=True
-		)
-		exchange_rates = frappe.get_all(
-			"GL Entry",
-			filters={"voucher_type": "Journal Entry", "voucher_no": je.name},
-			pluck="reporting_currency_exchange_rate",
-		)
-		self.assertTrue(exchange_rates)
-		self.assertFalse(any(exchange_rates))
-
-		closing_entry = frappe._dict(debit=100, credit=0)
-		set_amount_in_reporting_currency(closing_entry, company, je.posting_date)
-		self.assertEqual(closing_entry, {"debit": 100, "credit": 0})
 
 
 def make_gl_map_entry(account, debit=0, credit=0):
@@ -225,4 +202,3 @@ def make_gl_map_entry(account, debit=0, credit=0):
 		debit_in_account_currency=debit,
 		credit_in_account_currency=credit,
 	)
->>>>>>> 1fb040f (fix(accounts): keep earlier round off entries when balancing a voucher (#73092))
