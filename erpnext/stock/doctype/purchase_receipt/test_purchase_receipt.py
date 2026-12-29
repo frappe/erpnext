@@ -1933,6 +1933,44 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
+	def test_receipt_return_is_posted_at_the_invoice_rate(self):
+		# rate of the return, and of its own debit note, None to debit the invoice
+		for return_rate, note_rate, cost_of_goods_sold in (
+			(100, None, 0),
+			(120, None, 0),
+			(100, 120, 0),
+			(100, 100, 40),
+		):
+			with self.subTest(return_rate=return_rate, note_rate=note_rate):
+				pr = make_purchase_receipt(
+					company="_Test Company with perpetual inventory",
+					warehouse="Stores - TCP1",
+					supplier_warehouse="Work In Progress - TCP1",
+					cost_center="Main - TCP1",
+					qty=6,
+					rate=100,
+				)
+				pi = make_purchase_invoice(pr.name)
+				pi.items[0].rate = 120
+				pi.submit()
+				receipt_return = make_receipt_return(pr.name, qty=2, rate=return_rate)
+
+				if note_rate is None:
+					debit_note = make_debit_note_against_invoice(pi.name, qty=-2, rate=120)
+				else:
+					debit_note = make_purchase_invoice(receipt_return.name)
+					debit_note.items[0].rate = note_rate
+					debit_note.submit()
+
+				vouchers = [pr.name, pi.name, receipt_return.name, debit_note.name]
+				self.assertEqual(get_account_balance("Stock Received But Not Billed - TCP1", vouchers), 0)
+				self.assertEqual(
+					get_account_balance("Cost of Goods Sold - TCP1", vouchers), cost_of_goods_sold
+				)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
 	def test_debit_note_of_receipt_return_leaves_rate_debit_note_a_rate_change(self):
 		pr, pi = make_invoiced_receipt(invoice_rate=120)
 		receipt_return = make_receipt_return(pr.name, qty=2)
@@ -11622,12 +11660,22 @@ def make_debit_note_against_invoice(purchase_invoice: str, qty: float, rate: flo
 	return debit_note
 
 
-def make_receipt_return(purchase_receipt: str, qty: float):
+def get_account_balance(account: str, vouchers: list) -> float:
+	entries = frappe.get_all(
+		"GL Entry",
+		filters={"account": account, "voucher_no": ["in", vouchers], "is_cancelled": 0},
+		fields=["debit", "credit"],
+	)
+	return sum(entry.debit - entry.credit for entry in entries)
+
+
+def make_receipt_return(purchase_receipt: str, qty: float, **row_values):
 	from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
 
 	receipt_return = make_purchase_return(purchase_receipt)
 	receipt_return.items[0].qty = -qty
 	receipt_return.items[0].received_qty = -qty
+	receipt_return.items[0].update(row_values)
 	receipt_return.submit()
 
 	return receipt_return
