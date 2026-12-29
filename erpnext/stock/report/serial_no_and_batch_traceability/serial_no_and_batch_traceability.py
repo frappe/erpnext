@@ -508,7 +508,7 @@ class ReportData:
 		starts = get_consumption_run_starts(
 			{row.entry_datetime for row in materials}, {good.posting_datetime for good in goods}
 		)
-		order = frappe.get_cached_doc("Work Order", work_order.name)
+		order = frappe.get_lazy_doc("Work Order", work_order.name)
 		still_to_make = max(order.target_qty - flt(order.produced_qty) - flt(order.process_loss_qty), 0)
 		for material in materials:
 			key = (operations.get(material.job_card), material.item_code)
