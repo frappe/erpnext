@@ -770,10 +770,12 @@ def adjust_incoming_rate_for_pr(doc) -> None:
 
 def repost_returns(pr_doc) -> None:
 	"""The repost of a receipt does not reach its returns if the item keeps its rate, as with Standard Cost."""
-	for receipt_return in frappe.get_all(
+	for name in frappe.get_all(
 		"Purchase Receipt", filters={"return_against": pr_doc.name, "docstatus": 1}, pluck="name"
 	):
-		frappe.get_doc("Purchase Receipt", receipt_return).repost_future_sle_and_gle(force=True)
+		receipt_return = frappe.get_doc("Purchase Receipt", name)
+		if not all(is_rejected_at_standard_cost(item, pr_doc.company) for item in receipt_return.items):
+			receipt_return.repost_future_sle_and_gle(force=True)
 
 
 def adjust_incoming_rate_for_scr(scr) -> None:
