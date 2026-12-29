@@ -10,11 +10,12 @@ from typing import Any, Union
 
 import frappe
 from frappe import _
-from frappe.database.operator_map import OPERATOR_MAP
+from frappe.database.operator_map import NESTED_SET_OPERATORS, OPERATOR_MAP
 from frappe.model import numeric_fieldtypes
 from frappe.query_builder import Case
 from frappe.query_builder.functions import Cast_, Sum
 from frappe.utils import cstr, date_diff, escape_html, flt, getdate
+from frappe.utils.nestedset import get_ancestors_of, get_descendants_of
 from frappe.utils.xlsxutils import XLSXMetadata, XLSXStyleBuilder
 from pypika.terms import Bracket, LiteralValue
 
@@ -881,7 +882,12 @@ class FilterExpressionParser:
 			return None
 
 		field = getattr(table, field_name, None)
-		operator_fn = OPERATOR_MAP.get(operator.casefold())
+		normalized_operator = operator.casefold()
+
+		if normalized_operator in NESTED_SET_OPERATORS:
+			return self._build_nested_set_condition(field, normalized_operator, value)
+
+		operator_fn = OPERATOR_MAP.get(normalized_operator)
 
 		if "like" in operator.casefold():
 			if "%" not in value:
@@ -894,6 +900,20 @@ class FilterExpressionParser:
 				field = Cast_(field, "varchar")
 
 		return operator_fn(field, value)
+
+	def _build_nested_set_condition(self, field, operator: str, value: str):
+		if not isinstance(value, str) or not frappe.db.exists("Account", value):
+			names = []
+		elif "descendants of" in operator:
+			names = get_descendants_of("Account", value)
+			if operator == "descendants of (inclusive)":
+				names.append(value)
+		else:
+			names = get_ancestors_of("Account", value)
+
+		if operator.startswith("not "):
+			return field.notin(names or [""])
+		return field.isin(names or [""])
 
 	def _build_logical_condition(self, condition_dict: dict, table):
 		"""Build SQL condition from logical {"and/or": [...]} format"""
