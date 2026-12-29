@@ -2557,6 +2557,33 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		purchase_return.submit()
 		self.assertEqual([t.tax_amount for t in make_purchase_receipt(scr.name).taxes], [0, 300, 0])
 
+	def test_next_purchase_receipt_keeps_charges_of_orders_with_other_rows(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		# rows of 30 and 300, with a tax of 10% on the first; each order is for 10
+		for second_order, first_order_qty, second_charge, keeps_first_row, next_charges in (
+			(("Packing", "Freight"), 10, 100, True, [0, 200, 0]),
+			(("Handling", "Freight"), 5, 300, False, [30, 0, 3]),
+		):
+			with self.subTest(second_order=second_order):
+				scr = self.make_receipt_with_taxed_freight(["Main - _TC", "Main - _TC"], freight_rows=2)
+				scr.submit()
+				for item, charges in zip(scr.items, (("Freight", "Handling"), second_order), strict=True):
+					for idx, description in enumerate(charges, 1):
+						charge = {"parent": item.purchase_order, "idx": idx}
+						frappe.db.set_value("Purchase Taxes and Charges", charge, "description", description)
+
+				pr = make_purchase_receipt(scr.name)
+				for item, qty in zip(pr.items, (first_order_qty, 5), strict=True):
+					item.update({"qty": qty, "received_qty": qty})
+				pr.taxes[1].tax_amount = second_charge
+				if not keeps_first_row:
+					pr.taxes = [pr.taxes[1]]
+				pr.submit()
+
+				next_pr = make_purchase_receipt(scr.name)
+				self.assertEqual([t.tax_amount for t in next_pr.taxes], next_charges)
+
 	def test_receipt_refuses_orders_whose_taxed_freight_cannot_merge(self):
 		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "_Test Cost Center - _TC"])
 
