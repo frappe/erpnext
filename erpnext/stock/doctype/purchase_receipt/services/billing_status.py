@@ -7,17 +7,14 @@ Purchase Invoice imports the module-level allocation helpers from here —
 Purchase Receipt owns the shared buying billing logic.
 """
 
-from collections import defaultdict
-
 import frappe
 from frappe import _
-from frappe.model.meta import get_field_precision
 from frappe.query_builder import Case
 from frappe.query_builder.functions import CombineDatetime
 from frappe.utils import flt
 from pypika import functions as fn
 
-from erpnext.accounts.utils import get_voucherwise_gl_entries
+from erpnext import is_perpetual_inventory_enabled
 from erpnext.stock.utils import get_valuation_method
 
 
@@ -272,10 +269,7 @@ def update_billing_percentage(
 		changed_rows = set_amount_difference_with_purchase_invoice(items, billing_data.invoiced)
 		if changed_rows:
 			adjust_incoming_rate_for_pr(pr_doc)
-			repost_changed_returns(get_returns_of_rows(changed_rows))
-		# the debit note of a return replaces the invoice rate it was posted at
-		elif get_received_invoice_rates(pr_doc):
-			repost_changed_returns([pr_doc.name])
+			repost_returns(changed_rows, pr_doc.company)
 
 
 def get_percent_billed(
@@ -623,18 +617,30 @@ def get_returned_invoice_amounts(pr_doc) -> dict:
 	if not invoice_rates:
 		return {}
 
-	debited_rows = frappe.get_all(
-		"Purchase Invoice Item",
-		filters={"pr_detail": ["in", [item.name for item in pr_doc.items]], "docstatus": 1},
-		pluck="pr_detail",
-	)
+	debited_rows = get_debited_rows([item.name for item in pr_doc.items])
 	return {
 		item.name: invoice_rates[item.purchase_receipt_item] * flt(item.stock_qty)
 		for item in pr_doc.items
 		if item.purchase_receipt_item in invoice_rates
 		and item.name not in debited_rows
-		and not is_rejected_at_standard_cost(item, pr_doc.company)
+		and is_posted_at_received_rate(item, pr_doc.company)
 	}
+
+
+def get_debited_rows(return_rows: list[str]) -> list[str]:
+	return frappe.get_all(
+		"Purchase Invoice Item", filters={"pr_detail": ["in", return_rows], "docstatus": 1}, pluck="pr_detail"
+	)
+
+
+def is_posted_at_received_rate(item, company: str) -> bool:
+	"""Whether the ledger entry of a return row without a debit note follows the rate of its received row."""
+	return bool(
+		flt(item.stock_qty)
+		and is_perpetual_inventory_enabled(company)
+		and frappe.get_cached_value("Item", item.item_code, "is_stock_item")
+		and not is_rejected_at_standard_cost(item, company)
+	)
 
 
 def is_rejected_at_standard_cost(item, company: str) -> bool:
@@ -777,44 +783,44 @@ def adjust_incoming_rate_for_pr(doc) -> None:
 		adjust_incoming_rate_for_scr(frappe.get_doc("Subcontracting Receipt", doc.subcontracting_receipt))
 
 
-def get_returns_of_rows(received_rows: list[str]) -> list[str]:
-	return frappe.get_all(
+def repost_returns(received_rows: list[str], company: str) -> None:
+	"""The repost of a receipt does not reach the returns of items that keep their rate, as with Standard Cost."""
+	from erpnext.controllers.stock_controller import create_accounting_repost_entry
+
+	returned_rows = frappe.get_all(
 		"Purchase Receipt Item",
 		filters={"purchase_receipt_item": ["in", received_rows], "docstatus": 1},
-		pluck="parent",
-		distinct=True,
-		order_by="parent",
+		fields=["name", "parent", "item_code", "stock_qty", "return_qty_from_rejected_warehouse"],
 	)
+	debited_rows = get_debited_rows([row.name for row in returned_rows])
+	returns = {
+		row.parent
+		for row in returned_rows
+		if row.name not in debited_rows and is_posted_at_received_rate(row, company)
+	}
+	for name in sorted(returns):
+		create_accounting_repost_entry("Purchase Receipt", name)
 
 
-def repost_changed_returns(purchase_receipts: list[str]) -> None:
-	"""The repost of a receipt does not reach the returns of items that keep their rate, as with Standard Cost.
-	A return whose ledger entry stays the same is left alone, as it can be in a closed period."""
-	for name in frappe.get_all(
-		"Purchase Receipt",
-		filters={"name": ["in", purchase_receipts], "is_return": 1, "docstatus": 1},
-		pluck="name",
-	):
-		receipt_return = frappe.get_doc("Purchase Receipt", name)
-		if has_ledger_entry_changed(receipt_return):
-			receipt_return.repost_future_sle_and_gle(force=True)
+def repost_debited_returns(debit_note) -> None:
+	"""A debit note of a return replaces the invoice rate that the return was posted at."""
+	from erpnext.controllers.stock_controller import create_accounting_repost_entry
 
-
-def has_ledger_entry_changed(doc) -> bool:
-	voucher = (doc.doctype, doc.name)
-	posted = get_voucherwise_gl_entries([voucher], doc.posting_date).get(voucher, [])
-	expected = doc.get_gl_entries(doc.get_inventory_account_map())
-	return get_net_ledger_amounts(posted) != get_net_ledger_amounts(expected)
-
-
-def get_net_ledger_amounts(gl_entries: list) -> dict[tuple, float]:
-	amounts = defaultdict(float)
-	for entry in gl_entries:
-		key = (entry.account, entry.cost_center or None, entry.project or None)
-		amounts[key] += flt(entry.debit) - flt(entry.credit)
-
-	precision = get_field_precision(frappe.get_meta("GL Entry").get_field("debit")) or 2
-	return {key: flt(amount, precision) for key, amount in amounts.items() if flt(amount, precision)}
+	debited_rows = {item.pr_detail for item in debit_note.items if item.pr_detail}
+	for name in sorted({item.purchase_receipt for item in debit_note.items if item.pr_detail}):
+		pr_doc = frappe.get_lazy_doc("Purchase Receipt", name)
+		invoice_rates = get_received_invoice_rates(pr_doc)
+		if any(
+			item.name in debited_rows
+			and item.purchase_receipt_item in invoice_rates
+			and is_posted_at_received_rate(item, pr_doc.company)
+			and flt(
+				invoice_rates[item.purchase_receipt_item] * item.stock_qty, item.precision("base_net_amount")
+			)
+			!= item.base_net_amount
+			for item in pr_doc.items
+		):
+			create_accounting_repost_entry("Purchase Receipt", name)
 
 
 def adjust_incoming_rate_for_scr(scr) -> None:

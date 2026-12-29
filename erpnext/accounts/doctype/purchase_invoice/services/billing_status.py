@@ -13,7 +13,7 @@ from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 	get_receipt_billing_data,
 	get_returned_receipts_with_invoice_debit_notes,
 	is_billed_by_qty,
-	repost_changed_returns,
+	repost_debited_returns,
 	update_billed_amount_based_on_po,
 	update_billing_percentage,
 )
@@ -25,9 +25,10 @@ class BillingStatusService:
 
 	def update_billing_status_in_pr(self, update_modified: bool = True) -> None:
 		doc = self.doc
+		if doc.is_return and is_billed_by_qty():
+			repost_debited_returns(doc)
+
 		if doc.is_return and not doc.update_billed_amount_in_purchase_receipt:
-			if is_billed_by_qty():
-				repost_changed_returns([d.purchase_receipt for d in doc.items if d.pr_detail])
 			return
 
 		updated_pr = []
