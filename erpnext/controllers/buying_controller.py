@@ -1950,14 +1950,15 @@ class BuyingController(SubcontractingController):
 					# If asset has to be auto created
 					# Check for asset naming series
 					if item_data.get("asset_naming_series"):
+						asset_quantities = [d.qty] if item_data.get("is_grouped_asset") else [1] * cint(d.qty)
+						unit_amount = flt(d.valuation_rate) * flt(d.conversion_factor or 1)
+						purchase_amounts = get_asset_purchase_amounts(unit_amount, asset_quantities)
 						created_assets = []
-						if item_data.get("is_grouped_asset"):
-							asset = self.make_asset(d, accounting_dimensions, is_grouped_asset=True)
+						for asset_quantity, purchase_amount in zip(
+							asset_quantities, purchase_amounts, strict=True
+						):
+							asset = self.make_asset(d, accounting_dimensions, asset_quantity, purchase_amount)
 							created_assets.append(asset)
-						else:
-							for _qty in range(cint(d.qty)):
-								asset = self.make_asset(d, accounting_dimensions)
-								created_assets.append(asset)
 
 						if len(created_assets) > 5:
 							# dont show asset form links if more than 5 assets are created
@@ -2000,7 +2001,7 @@ class BuyingController(SubcontractingController):
 		for message in messages:
 			frappe.msgprint(message, title=_("Success"), indicator="green", alert=alert)
 
-	def make_asset(self, row, accounting_dimensions, is_grouped_asset=False):
+	def make_asset(self, row, accounting_dimensions, asset_quantity, purchase_amount):
 		if not row.asset_location:
 			frappe.throw(
 				_("Row #{idx}: Please enter a location for the asset item {item_code}.").format(
@@ -2012,8 +2013,6 @@ class BuyingController(SubcontractingController):
 		item_data = frappe.get_cached_value(
 			"Item", row.item_code, ["asset_naming_series", "asset_category"], as_dict=1
 		)
-		asset_quantity = row.qty if is_grouped_asset else 1
-		purchase_amount = flt(row.valuation_rate) * flt(row.conversion_factor or 1) * asset_quantity
 
 		asset = frappe.get_doc(
 			{
@@ -2316,3 +2315,39 @@ def rounds_received_stock_qty(row) -> bool:
 		"Item", row.item_code, ["is_stock_item", "is_fixed_asset"]
 	)
 	return bool(is_stock_item or is_fixed_asset or rounds_stock_qty(row))
+
+
+def get_asset_purchase_amounts(unit_amount, asset_quantities):
+	# rounding the running total keeps each asset within one rounding step and the sum equal to the row
+	precision = frappe.get_precision("Asset", "net_purchase_amount")
+	amounts, allotted, quantity = [], 0, 0
+	for asset_quantity in asset_quantities:
+		quantity += flt(asset_quantity)
+		total = flt(unit_amount * quantity, precision)
+		amounts.append(flt(total - allotted, precision))
+		allotted = total
+
+	return amounts
+
+
+def get_purchase_row_balance(fieldname, item, asset_name, asset_quantity):
+	# the row's amount less what its other assets hold, with units not yet linked at the unit amount
+	precision = frappe.get_precision("Asset", "net_purchase_amount")
+	unit_amount = flt(item.valuation_rate) * flt(item.conversion_factor or 1)
+	others = frappe.get_all(
+		"Asset",
+		filters={fieldname: item.name, "docstatus": ("<", 2), "name": ("!=", asset_name or "")},
+		fields=["asset_quantity", "net_purchase_amount"],
+	)
+	unlinked_qty = flt(item.qty) - flt(asset_quantity) - sum(flt(asset.asset_quantity) for asset in others)
+	balance = (
+		flt(unit_amount * flt(item.qty), precision)
+		- sum(flt(asset.net_purchase_amount) for asset in others)
+		- flt(unit_amount, precision) * unlinked_qty
+	)
+
+	# only a rounding remainder may move between the assets of a row
+	if abs(balance - unit_amount * flt(asset_quantity)) > flt(item.qty) / 10**precision:
+		return flt(unit_amount * flt(asset_quantity), precision)
+
+	return flt(balance, precision)
