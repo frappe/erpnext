@@ -753,6 +753,31 @@ class TestAsset(AssetSetup):
 		gle = get_gl_entries("Sales Invoice", si.name)
 		self.assertCountEqual(gle, expected_gle)
 
+	def test_existing_asset_sale_before_first_month_end_row(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date="2025-03-31",
+			purchase_date="2025-03-31",
+			total_number_of_depreciations=36,
+			opening_number_of_booked_depreciations=12,
+			opening_accumulated_depreciation=120000,
+			frequency_of_depreciation=1,
+			depreciation_start_date="2026-04-30",
+			net_purchase_amount=360000,
+			submit=1,
+		)
+
+		create_sales_invoice(
+			item_code="Macbook Pro", asset=asset.name, qty=1, rate=230000, posting_date="2026-04-20"
+		)
+
+		schedules = [
+			[cstr(d.schedule_date), d.depreciation_amount] for d in get_depr_schedule(asset.name, "Active")
+		]
+		self.assertEqual(schedules, [["2026-04-20", 6666.67]])
+
 	def test_sale_on_last_schedule_date_takes_the_last_row(self):
 		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 
