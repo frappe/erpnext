@@ -976,12 +976,15 @@ class Asset(AccountsController):
 					row = self.finance_books[self.get_default_finance_book_idx() or 0]
 					expected_value_after_useful_life = row.expected_value_after_useful_life
 					value_after_depreciation = row.value_after_depreciation
+					precision = self.precision("net_purchase_amount")
+					depreciated_amount = get_gross_asset_value(self, row.finance_book) - flt(
+						value_after_depreciation
+					)
 
 					if flt(value_after_depreciation) <= expected_value_after_useful_life:
 						status = "Fully Depreciated"
-					elif flt(
-						value_after_depreciation, self.precision("net_purchase_amount")
-					) < get_gross_asset_value(self, row.finance_book):
+					# a split rounds only the purchase amount, so allow two units of drift
+					elif flt(depreciated_amount, precision) > 2 / 10**precision:
 						status = "Partially Depreciated"
 				elif self.is_fully_depreciated:
 					status = "Fully Depreciated"
