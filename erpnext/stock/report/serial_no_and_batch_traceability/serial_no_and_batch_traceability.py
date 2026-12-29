@@ -502,11 +502,10 @@ class ReportData:
 		starts = get_consumption_run_starts(
 			{row.entry_datetime for row in materials}, {good.posting_datetime for good in goods}
 		)
-		eligible = {
-			since: [good for good in goods if good.posting_datetime >= since]
+		produced = {
+			since: get_produced_qty([good for good in goods if good.posting_datetime >= since])
 			for since in set(starts.values())
 		}
-		produced = {since: get_produced_qty(run_goods) for since, run_goods in eligible.items()}
 
 		# Count an entry once per operation and required item, even if it used several batches or alternatives.
 		covered = defaultdict(dict)
