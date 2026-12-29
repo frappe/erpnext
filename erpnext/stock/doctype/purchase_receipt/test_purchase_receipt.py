@@ -1973,6 +1973,34 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
+	def test_receipt_return_is_posted_at_the_invoice_rate_when_stock_qty_is_rounded(self):
+		item_code = make_item(
+			properties={"stock_uom": "Kg", "uoms": [{"uom": "Box", "conversion_factor": 0.3356}]}
+		).name
+		pr = make_purchase_receipt(
+			company="_Test Company with perpetual inventory",
+			warehouse="Stores - TCP1",
+			supplier_warehouse="Work In Progress - TCP1",
+			cost_center="Main - TCP1",
+			item_code=item_code,
+			uom="Box",
+			stock_uom="Kg",
+			conversion_factor=0.3356,
+			qty=4,
+			rate=100,
+		)
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].rate = 120
+		pi.submit()
+		receipt_return = make_receipt_return(pr.name, qty=1)
+
+		self.assertEqual(
+			get_account_balance("Stock Received But Not Billed - TCP1", [receipt_return.name]), 120
+		)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
 	def test_cancelled_invoice_reposts_standard_cost_return_from_another_warehouse(self):
 		from erpnext.stock.doctype.item_standard_cost.test_item_standard_cost import (
 			create_item_standard_cost,
