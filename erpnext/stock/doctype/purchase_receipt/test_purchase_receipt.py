@@ -1977,26 +1977,34 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		item_code = make_item(
 			properties={"stock_uom": "Kg", "uoms": [{"uom": "Box", "conversion_factor": 0.3356}]}
 		).name
-		pr = make_purchase_receipt(
-			company="_Test Company with perpetual inventory",
-			warehouse="Stores - TCP1",
-			supplier_warehouse="Work In Progress - TCP1",
-			cost_center="Main - TCP1",
-			item_code=item_code,
-			uom="Box",
-			stock_uom="Kg",
-			conversion_factor=0.3356,
-			qty=4,
-			rate=100,
-		)
-		pi = make_purchase_invoice(pr.name)
-		pi.items[0].rate = 120
-		pi.submit()
-		receipt_return = make_receipt_return(pr.name, qty=1)
+		for return_uom, conversion_factor, cleared_amount in (("Box", 0.3356, 120), ("Kg", 1, 480)):
+			with self.subTest(return_uom=return_uom):
+				pr = make_purchase_receipt(
+					company="_Test Company with perpetual inventory",
+					warehouse="Stores - TCP1",
+					supplier_warehouse="Work In Progress - TCP1",
+					cost_center="Main - TCP1",
+					item_code=item_code,
+					uom="Box",
+					stock_uom="Kg",
+					conversion_factor=0.3356,
+					qty=4,
+					rate=100,
+				)
+				pi = make_purchase_invoice(pr.name)
+				pi.items[0].rate = 120
+				pi.submit()
+				receipt_return = make_receipt_return(
+					pr.name,
+					qty=1 if return_uom == "Box" else pr.items[0].stock_qty,
+					uom=return_uom,
+					conversion_factor=conversion_factor,
+				)
 
-		self.assertEqual(
-			get_account_balance("Stock Received But Not Billed - TCP1", [receipt_return.name]), 120
-		)
+				self.assertEqual(
+					get_account_balance("Stock Received But Not Billed - TCP1", [receipt_return.name]),
+					cleared_amount,
+				)
 
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
