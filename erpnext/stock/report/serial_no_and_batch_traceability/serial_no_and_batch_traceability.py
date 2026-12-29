@@ -581,7 +581,7 @@ class ReportData:
 				stock_entry_detail.item_name,
 				stock_entry_detail.parenttype.as_("reference_doctype"),
 				stock_entry.name.as_("reference_name"),
-				stock_entry_detail.qty.as_("row_qty"),
+				stock_entry_detail.transfer_qty.as_("row_qty"),
 				stock_entry.fg_completed_qty,
 				stock_entry.job_card,
 				CombineDatetime(stock_entry.posting_date, stock_entry.posting_time).as_("entry_datetime"),
