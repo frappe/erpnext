@@ -2475,8 +2475,11 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 				itemwise_details=copy.deepcopy(itemwise_details),
 			)
 
-		scr = make_subcontracting_receipt(orders[0].name)
-		return make_subcontracting_receipt(orders[1].name, scr)
+		scr = None
+		for sco in orders:
+			scr = make_subcontracting_receipt(sco.name, scr)
+
+		return scr
 
 	def test_purchase_receipt_keeps_charges_of_every_order(self):
 		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
@@ -2610,6 +2613,50 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 				next_pr = make_purchase_receipt(scr.name)
 				self.assertEqual([t.tax_amount for t in next_pr.taxes], [30, 0, 3])
+
+	def test_next_purchase_receipt_keeps_charges_of_orders_that_did_not_merge(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr = self.make_receipt_with_taxed_freight(["Main - _TC"] * 3)
+		orders = [item.purchase_order for item in scr.items]
+		frappe.db.delete(
+			"Purchase Taxes and Charges",
+			{"parent": ["in", orders], "charge_type": "On Previous Row Amount"},
+		)
+		# the first order has another account, so the other two keep their own rows
+		first_order_charge = {"parent": orders[0], "charge_type": "Actual"}
+		frappe.db.set_value(
+			"Purchase Taxes and Charges",
+			first_order_charge,
+			"account_head",
+			"_Test Account Excise Duty - _TC",
+		)
+		scr.submit()
+
+		pr = make_purchase_receipt(scr.name)
+		self.assertEqual([t.tax_amount for t in pr.taxes], [10, 20, 30])
+		for item in pr.items:
+			item.update({"qty": 5, "received_qty": 5})
+		pr.taxes[1].tax_amount = 0
+		pr.submit()
+
+		self.assertEqual([t.tax_amount for t in make_purchase_receipt(scr.name).taxes], [0, 20, 0])
+
+	def test_next_purchase_receipt_keeps_charge_whose_account_was_changed(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "Main - _TC"], freight_rows=2)
+		scr.submit()
+
+		pr = make_purchase_receipt(scr.name)
+		for item in pr.items:
+			item.update({"qty": 5, "received_qty": 5})
+		pr.taxes = pr.taxes[:2]
+		pr.taxes[0].account_head = "_Test Account Excise Duty - _TC"
+		pr.taxes[1].tax_amount = 30
+		pr.submit()
+
+		self.assertEqual([t.tax_amount for t in make_purchase_receipt(scr.name).taxes], [0, 270, 0])
 
 	def test_receipt_refuses_orders_whose_taxed_freight_cannot_merge(self):
 		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "_Test Cost Center - _TC"])
