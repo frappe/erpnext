@@ -92,7 +92,7 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 		this.frm.toggle_display("accounting_dimensions_section", false);
 		this.show_applied_filters();
 		if (this.frm.doc.receivable_payable_account) {
-			this.frm.add_custom_button(__("Filter"), () => this.show_filters_dialog());
+			this.frm.add_custom_button(__("Filter Unreconciled Entries"), () => this.show_filters_dialog());
 		}
 		if (this.frm.doc.invoices.length && this.frm.doc.payments.length) {
 			this.frm.add_custom_button(__("Allocate"), () => this.frm.trigger("allocate"));
@@ -180,7 +180,7 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 		const fields = this.get_filter_fields();
 		const fieldnames = fields.filter((df) => df.fieldname).map((df) => df.fieldname);
 		this.filters_dialog ??= new frappe.ui.Dialog({
-			title: __("Filters"),
+			title: __("Filter Unreconciled Entries"),
 			size: "large",
 			fields,
 			primary_action_label: __("Fetch"),
@@ -297,7 +297,11 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 			notes.push(__("Filtered by {0}", [applied.join(", ")]));
 		}
 		if (limit && this.frm.doc[table].length >= limit) {
-			notes.push(__("Showing {0}, which is the limit. Use Filter to find others.", [limit]));
+			notes.push(
+				__("Showing {0}, which is the limit. Use Filter Unreconciled Entries to find others.", [
+					limit,
+				])
+			);
 		}
 		const summary = notes.join(" · ");
 		this.frm.fields_dict[table].grid.wrapper
