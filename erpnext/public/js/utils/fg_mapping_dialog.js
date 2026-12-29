@@ -245,9 +245,17 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 				}
 
 				row.qty -= qty;
-				const { entry, item_code, item_name, batch_no, group } = row;
+				const { entry, item_code, item_name, fg_item_code, batch_no, group } = row;
 				const data = grid.df.data;
-				data.splice(data.indexOf(row) + 1, 0, { entry, item_code, item_name, batch_no, group, qty });
+				data.splice(data.indexOf(row) + 1, 0, {
+					entry,
+					item_code,
+					item_name,
+					fg_item_code,
+					batch_no,
+					group,
+					qty,
+				});
 				grid.refresh();
 			},
 			__("Split Batch")
