@@ -505,6 +505,18 @@ class TestAssetRepair(ERPNextTestSuite):
 		debit_note.items[0].qty = -1
 		self.assertRaises(frappe.ValidationError, debit_note.submit)
 
+		# a repair that doesn't capitalize leaves the expense in place, so it doesn't limit returns
+		other_pi = make_purchase_invoice(
+			item="_Test Non Stock Item", expense_account=expense_account, cost_center="Main - _TC"
+		)
+		asset_repair = frappe.copy_doc(asset_repair)
+		asset_repair.capitalize_repair_cost = 0
+		asset_repair.invoices[0].purchase_invoice = other_pi.name
+		asset_repair.invoices[0].repair_cost = other_pi.items[0].amount
+		asset_repair.submit()
+
+		make_return_doc("Purchase Invoice", other_pi.name).submit()
+
 		# with no repair on the invoice, a debit note that nets an account below 0 must still pass
 		other_pi = make_purchase_invoice(
 			item="_Test Non Stock Item", expense_account=expense_account, cost_center="Main - _TC"
