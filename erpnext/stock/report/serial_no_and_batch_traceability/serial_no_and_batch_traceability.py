@@ -497,13 +497,11 @@ class ReportData:
 		if not materials:
 			return []
 
-		goods = self.get_work_order_finished_goods(work_order.name)
+		made = get_made_qty(self.get_work_order_finished_goods(work_order.name))
 		operations = self.get_job_card_operations({row.job_card for row in materials if row.job_card})
-		starts = get_consumption_run_starts(
-			{row.entry_datetime for row in materials}, {good.posting_datetime for good in goods}
-		)
+		starts = get_consumption_run_starts({row.entry_datetime for row in materials}, made)
 		produced = {
-			since: get_produced_qty([good for good in goods if good.posting_datetime >= since])
+			since: sum(qty for made_on, qty in made.items() if made_on >= since)
 			for since in set(starts.values())
 		}
 
@@ -1140,10 +1138,17 @@ class ReportData:
 		return columns
 
 
-def get_produced_qty(goods):
-	"""Qty made, process loss included: a good comes once for each serial / batch no, the loss once for each entry."""
-	losses = {good.reference_name: flt(good.process_loss_qty) for good in goods}
-	return sum(flt(good.qty) for good in goods) + sum(losses.values())
+def get_made_qty(goods):
+	"""Qty made at each posting datetime, process loss included."""
+	made, entries = defaultdict(float), set()
+	for good in goods:
+		made[good.posting_datetime] += flt(good.qty)
+		# a good comes once for each serial / batch no, the loss once for each entry
+		if good.reference_name not in entries:
+			entries.add(good.reference_name)
+			made[good.posting_datetime] += flt(good.process_loss_qty)
+
+	return made
 
 
 def get_consumption_run_starts(consumed_on, made_on):
