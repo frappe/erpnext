@@ -666,7 +666,7 @@ def set_amount_difference_with_purchase_invoice(pr_doc, invoiced: dict) -> list[
 
 
 def get_returned_amounts_at_invoice_rate(pr_doc) -> dict:
-	"""Amount of each return row at the invoice rate of its received row, if that differs from the received rate."""
+	"""Amount of each return row at the invoice rate of its received row, if an invoice or a debit note changed its rate."""
 	if not pr_doc.is_return or pr_doc.is_internal_transfer():
 		return {}
 
@@ -675,7 +675,6 @@ def get_returned_amounts_at_invoice_rate(pr_doc) -> dict:
 		"Purchase Receipt Item",
 		filters={
 			"name": ["in", returned_rows],
-			"amount_difference_with_purchase_invoice": ["!=", 0],
 			"stock_qty": ["!=", 0],
 		},
 		fields=[
@@ -692,7 +691,14 @@ def get_returned_amounts_at_invoice_rate(pr_doc) -> dict:
 	amounts = {}
 	for item in pr_doc.items:
 		received_row = received_rows.get(item.purchase_receipt_item)
-		if received_row and is_posted_at_received_rate(item, pr_doc.company):
+		if (
+			received_row
+			and (
+				received_row.amount_difference_with_purchase_invoice
+				or item.amount_difference_with_purchase_invoice
+			)
+			and is_posted_at_received_rate(item, pr_doc.company)
+		):
 			invoiced_amount = (
 				received_row.base_net_amount + received_row.amount_difference_with_purchase_invoice
 			)
