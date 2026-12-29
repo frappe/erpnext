@@ -187,6 +187,119 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 				invoice.reload().cancel()
 				opening.cancel()
 
+	def test_amounts_use_pos_profile_currency(self):
+		from frappe.model.meta import get_field_currency
+
+		company_currency = frappe.get_cached_value("Company", self.pos_profile.company, "default_currency")
+		self.assertNotEqual(company_currency, "CDF")
+		self.pos_profile.db_set("currency", "CDF")
+		opening_entry = create_opening_entry(self.pos_profile, self.test_user.name, get_obj=True)
+		self.assertEqual(opening_entry.currency, "CDF")
+
+		closing_entry = make_closing_entry_from_opening(opening_entry)
+		self.assertEqual(closing_entry.currency, "CDF")
+		closing_entry.append(
+			"payment_reconciliation", {"mode_of_payment": "Cash", "opening_amount": 0, "closing_amount": 0}
+		)
+		closing_entry.insert()
+
+		meta = frappe.get_meta("POS Closing Entry")
+		self.assertEqual(get_field_currency(meta.get_field("grand_total"), closing_entry), "CDF")
+		row = closing_entry.payment_reconciliation[0]
+		row_meta = frappe.get_meta("POS Closing Entry Detail")
+		self.assertEqual(get_field_currency(row_meta.get_field("closing_amount"), row), "CDF")
+
+	def test_closing_keeps_opening_currency_after_profile_change(self):
+		self.pos_profile.db_set("currency", "CDF")
+		opening_entry = create_opening_entry(self.pos_profile, self.test_user.name, get_obj=True)
+		self.pos_profile.db_set("currency", "USD")
+
+		closing_entry = make_closing_entry_from_opening(opening_entry)
+		self.assertEqual(closing_entry.currency, "CDF")
+		closing_entry.append(
+			"payment_reconciliation", {"mode_of_payment": "Cash", "opening_amount": 0, "closing_amount": 0}
+		)
+		closing_entry.insert()
+		closing_entry.save()
+		self.assertEqual(closing_entry.reload().currency, "CDF")
+
+	def test_invoice_rows_keep_invoice_currency(self):
+		from frappe.model.meta import get_field_currency
+
+		self.pos_profile.db_set("currency", "CDF")
+		frappe.db.set_value("Customer", "_Test Customer", "default_currency", "INR")
+		opening_entry = create_opening_entry(self.pos_profile, self.test_user.name, get_obj=True)
+		pos_inv = create_pos_invoice(rate=100, do_not_submit=1)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 100})
+		pos_inv.submit()
+		self.assertEqual(pos_inv.currency, "INR")
+
+		closing_entry = make_closing_entry_from_opening(opening_entry)
+		row = closing_entry.pos_invoices[0]
+		self.assertEqual(row.currency, pos_inv.currency)
+
+		closing_entry.payment_reconciliation[0].closing_amount = 100
+		closing_entry.insert()
+
+		row = closing_entry.pos_invoices[0]
+		grand_total = frappe.get_meta(row.doctype).get_field("grand_total")
+		self.assertEqual(closing_entry.currency, "CDF")
+		self.assertEqual(get_field_currency(grand_total, row), pos_inv.currency)
+
+	def test_currency_patch_uses_open_session_invoices(self):
+		from erpnext.patches.v16_0.set_currency_in_pos_opening_and_closing_entries import execute
+
+		company_currency = frappe.get_cached_value("Company", self.pos_profile.company, "default_currency")
+		opening_entry = create_opening_entry(self.pos_profile, self.test_user.name, get_obj=True)
+		pos_inv = create_pos_invoice(rate=100, do_not_submit=1)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 100})
+		pos_inv.submit()
+
+		# entry made before the currency field existed, profile currency changed while the session is open
+		opening_entry.db_set("currency", None)
+		self.pos_profile.db_set("currency", "CDF")
+		execute()
+
+		self.assertEqual(opening_entry.reload().currency, company_currency)
+
+	def test_currency_patch_ignores_customer_currency_invoices(self):
+		from erpnext.patches.v16_0.set_currency_in_pos_opening_and_closing_entries import execute
+
+		company_currency = frappe.get_cached_value("Company", self.pos_profile.company, "default_currency")
+		frappe.db.set_value("Customer", "_Test Customer", "default_currency", "CDF")
+		opening_entry = create_opening_entry(self.pos_profile, self.test_user.name, get_obj=True)
+		pos_inv = create_pos_invoice(rate=100, do_not_submit=1)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 100})
+		pos_inv.submit()
+		self.assertEqual(pos_inv.currency, "CDF")
+
+		opening_entry.db_set("currency", None)
+		execute()
+
+		self.assertEqual(opening_entry.reload().currency, company_currency)
+
+	def test_currency_patch_sets_invoice_reference_currency(self):
+		from erpnext.patches.v16_0.set_currency_in_pos_opening_and_closing_entries import execute
+
+		opening_entry = create_opening_entry(self.pos_profile, self.test_user.name)
+		pos_inv = create_pos_invoice(rate=100, do_not_submit=1)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 100})
+		pos_inv.submit()
+		closing_entry = make_closing_entry_from_opening(opening_entry)
+		closing_entry.payment_reconciliation[0].closing_amount = 100
+		closing_entry.flags.in_test = True
+		closing_entry.submit()
+
+		reference = frappe.db.get_value(
+			"POS Invoice Reference", {"pos_invoice": pos_inv.name, "parenttype": "POS Invoice Merge Log"}
+		)
+		frappe.db.set_value("POS Invoice Reference", reference, "currency", None)
+		execute()
+
+		self.assertEqual(
+			frappe.db.get_value("POS Invoice Reference", reference, "currency"), pos_inv.currency
+		)
+
 	def test_pos_closing_without_item_code(self):
 		"""
 		Test if POS Closing Entry is created without item code
@@ -857,8 +970,9 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 		closing_entry = make_closing_entry_from_opening(opening_entry)
 		closing_entry.submit()
 
-		with failures_handled_outside_tests(), patch(
-			f"{MERGE_LOG_CLASS}.cancel", side_effect=frappe.ValidationError
+		with (
+			failures_handled_outside_tests(),
+			patch(f"{MERGE_LOG_CLASS}.cancel", side_effect=frappe.ValidationError),
 		):
 			self.assertRaises(frappe.ValidationError, closing_entry.cancel)
 
@@ -872,8 +986,9 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 		make_paid_pos_invoice([("Cash", 90)])
 		closing_entry = make_closing_entry_from_opening(opening_entry).insert()
 
-		with failures_handled_outside_tests(), patch(
-			f"{MERGE_LOG_CLASS}.submit", side_effect=frappe.ValidationError
+		with (
+			failures_handled_outside_tests(),
+			patch(f"{MERGE_LOG_CLASS}.submit", side_effect=frappe.ValidationError),
 		):
 			self.assertRaises(frappe.ValidationError, closing_entry.submit)
 
@@ -895,8 +1010,9 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 			closing_entry.cancel()
 
 		job, job_arguments = enqueue.call_args.args[0], enqueue.call_args.kwargs
-		with failures_handled_outside_tests(), patch(
-			f"{MERGE_LOG_CLASS}.cancel", side_effect=frappe.ValidationError
+		with (
+			failures_handled_outside_tests(),
+			patch(f"{MERGE_LOG_CLASS}.cancel", side_effect=frappe.ValidationError),
 		):
 			self.assertRaises(
 				frappe.ValidationError,
