@@ -576,3 +576,8 @@ erpnext.patches.v16_0.recalculate_ordered_qty_of_material_requests_ordered_by_ol
 erpnext.patches.v16_0.add_item_code_warehouse_creation_index_to_serial_no
 erpnext.patches.v16_0.delete_orphan_mint_rule_link_fields
 erpnext.patches.v16_0.recalculate_purchase_receipt_billing_without_receipt_neutral_debit_notes
+<<<<<<< HEAD
+=======
+erpnext.patches.v17_0.unflag_unpacked_product_bundle_rows
+erpnext.patches.v16_0.backfill_under_withheld_purchase_invoices
+>>>>>>> 1cea485 (fix(accounts): count below-threshold purchase invoices after the tax withholding migration (#73073))
