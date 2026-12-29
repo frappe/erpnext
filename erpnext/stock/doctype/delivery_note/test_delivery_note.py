@@ -1790,7 +1790,6 @@ class TestDeliveryNote(ERPNextTestSuite):
 		self.assertEqual(dn.items[0].billed_amt, 0)
 		self.assertEqual(dn.per_billed, 0)
 
-<<<<<<< HEAD
 	def test_return_in_stock_uom_is_billed_in_row_uom(self):
 		# returned_qty is in stock UOM: 1 Box returned is 4 units, not 4 Boxes
 		item = make_item(uoms=[{"uom": "Box", "conversion_factor": 4}])
@@ -1809,11 +1808,11 @@ class TestDeliveryNote(ERPNextTestSuite):
 		self.assertEqual(dn.items[0].returned_qty, 4)
 		self.assertEqual(dn.per_billed, 100)
 
-=======
 	def test_zero_amount_dn_is_billed_by_qty(self):
-		from erpnext.accounts.doctype.sales_invoice.mapper import make_delivery_note as make_dn_from_si
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note as make_dn_from_so
-		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_delivery_note as make_dn_from_si
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note as make_dn_from_so
+		from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice as make_si_from_so
 
 		item = make_item(properties={"is_stock_item": 0}).name
 
@@ -1850,9 +1849,6 @@ class TestDeliveryNote(ERPNextTestSuite):
 		dn.reload()
 		self.assertEqual(dn.per_billed, 0)
 
-<<<<<<< HEAD
->>>>>>> d163e1a (test: zero-amount delivery note is billed by qty)
-=======
 		# Invoiced 1 of 5 at a rate: still billed by qty
 		si = make_sales_invoice(dn.name)
 		si.items[0].qty = 1
@@ -1861,7 +1857,6 @@ class TestDeliveryNote(ERPNextTestSuite):
 		dn.reload()
 		self.assertEqual(dn.per_billed, 20)
 
->>>>>>> dea4bce (test: zero-amount delivery note invoiced at a rate is billed by qty)
 	def test_delivery_trip(self):
 		dn = create_delivery_note()
 		dt = make_delivery_trip(dn.name)
