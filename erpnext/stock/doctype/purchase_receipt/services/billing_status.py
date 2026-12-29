@@ -713,20 +713,57 @@ def get_returned_share(return_row, received_row) -> float:
 
 
 def get_returned_invoice_amounts(pr_doc) -> dict:
-	"""Amount that each return row sends back at the invoice rate of its received row.
-	A row with a debit note of its own follows that note instead."""
-	amounts = get_returned_amounts_at_invoice_rate(pr_doc)
-	if not amounts:
+	"""Amount that each return row sends back, less its own Amount Difference with Purchase Invoice.
+	The qty on its debit notes follows those notes, the rest follows the invoice rate of the received row."""
+	amounts = get_returned_amounts_without_debit_notes(pr_doc)
+	debit_notes = get_debit_notes_of_returns(list(amounts))
+	for item in pr_doc.items:
+		if item.name not in amounts:
+			continue
+
+		if note := debit_notes.get(item.name):
+			returned_qty = item.qty * item.conversion_factor
+			# both quantities are negative
+			debited_qty = max(note.qty, returned_qty)
+			amounts[item.name] *= 1 - debited_qty / returned_qty
+			amounts[item.name] += note.amount * debited_qty / note.qty
+
+		amounts[item.name] -= flt(item.amount_difference_with_purchase_invoice)
+
+	return amounts
+
+
+def get_returned_amounts_without_debit_notes(pr_doc) -> dict:
+	"""Full amount of the return rows that an invoice or a debit note of their own gives another rate."""
+	if not pr_doc.is_return or pr_doc.is_internal_transfer():
 		return {}
 
-	debited_rows = get_debited_rows(list(amounts))
-	return {row: amount for row, amount in amounts.items() if row not in debited_rows}
+	own_amounts = {
+		item.name: item.base_net_amount
+		for item in pr_doc.items
+		if item.amount_difference_with_purchase_invoice and is_posted_at_received_rate(item, pr_doc.company)
+	}
+	return own_amounts | get_returned_amounts_at_invoice_rate(pr_doc)
 
 
-def get_debited_rows(return_rows: list[str]) -> list[str]:
-	return frappe.get_all(
-		"Purchase Invoice Item", filters={"pr_detail": ["in", return_rows], "docstatus": 1}, pluck="pr_detail"
+def get_debit_notes_of_returns(return_rows: list[str]) -> dict:
+	"""Unrounded stock qty and amount on the debit notes of each return row, both negative."""
+	if not return_rows:
+		return {}
+
+	invoice_item = frappe.qb.DocType("Purchase Invoice Item")
+	rows = (
+		frappe.qb.from_(invoice_item)
+		.select(
+			invoice_item.pr_detail,
+			fn.Sum(invoice_item.qty * invoice_item.conversion_factor).as_("qty"),
+			fn.Sum(invoice_item.base_net_amount).as_("amount"),
+		)
+		.where(invoice_item.pr_detail.isin(return_rows) & (invoice_item.docstatus == 1))
+		.groupby(invoice_item.pr_detail)
+		.run(as_dict=True)
 	)
+	return {row.pr_detail: row for row in rows if row.qty}
 
 
 def is_posted_at_received_rate(item, company: str) -> bool:
@@ -891,35 +928,67 @@ def repost_returns(received_rows: list[str], company: str) -> None:
 	returned_rows = frappe.get_all(
 		"Purchase Receipt Item",
 		filters={"purchase_receipt_item": ["in", received_rows], "docstatus": 1},
-		fields=["name", "parent", "item_code", "stock_qty", "return_qty_from_rejected_warehouse"],
+		fields=[
+			"name",
+			"parent",
+			"item_code",
+			"qty",
+			"conversion_factor",
+			"stock_qty",
+			"base_net_amount",
+			"amount_difference_with_purchase_invoice",
+			"return_qty_from_rejected_warehouse",
+		],
 	)
-	debited_rows = get_debited_rows([row.name for row in returned_rows])
+	debit_notes = get_debit_notes_of_returns([row.name for row in returned_rows])
 	returns = {
 		row.parent
 		for row in returned_rows
-		if row.name not in debited_rows and is_posted_at_received_rate(row, company)
+		if is_posted_at_received_rate(row, company)
+		and not is_posted_at_debit_notes(row, debit_notes.get(row.name))
 	}
 	for name in sorted(returns):
 		create_accounting_repost_entry("Purchase Receipt", name)
 
 
+def is_posted_at_debit_notes(return_row, debit_notes) -> bool:
+	"""Whether debit notes cover the full qty and amount of a return row, so an invoice does not change it."""
+	if not debit_notes:
+		return False
+
+	qty_precision = frappe.get_precision("Purchase Receipt Item", "stock_qty")
+	precision = frappe.get_precision("Purchase Receipt Item", "base_net_amount")
+	returned_qty = return_row.qty * return_row.conversion_factor
+	amount = return_row.base_net_amount + return_row.amount_difference_with_purchase_invoice
+	# both quantities are negative
+	return flt(debit_notes.qty - returned_qty, qty_precision) <= 0 and (
+		flt(amount, precision) == flt(debit_notes.amount, precision)
+	)
+
+
 def repost_debited_returns(debit_note) -> None:
-	"""A debit note of a return replaces the invoice rate that the return was posted at."""
+	"""A debit note replaces the rate that its qty of the return was posted at."""
 	from erpnext.controllers.stock_controller import create_accounting_repost_entry
 
-	debited_rows = {item.pr_detail for item in debit_note.items if item.pr_detail}
 	receipts = [item.purchase_receipt for item in debit_note.items if item.pr_detail]
 	returns = frappe.get_all(
 		"Purchase Receipt", filters={"name": ["in", receipts], "is_return": 1}, pluck="name", order_by="name"
 	)
 	for name in returns:
 		pr_doc = frappe.get_lazy_doc("Purchase Receipt", name)
-		amounts = get_returned_amounts_at_invoice_rate(pr_doc)
-		if any(
-			item.name in debited_rows
-			and item.name in amounts
-			and flt(amounts[item.name], item.precision("base_net_amount")) != item.base_net_amount
+		amounts = get_returned_amounts_without_debit_notes(pr_doc)
+		rates = {
+			item.name: amounts[item.name] / (item.qty * item.conversion_factor)
 			for item in pr_doc.items
+			if item.name in amounts
+		}
+		if any(
+			item.pr_detail in rates
+			and flt(
+				rates[item.pr_detail] * item.qty * item.conversion_factor, item.precision("base_net_amount")
+			)
+			!= item.base_net_amount
+			for item in debit_note.items
 		):
 			create_accounting_repost_entry("Purchase Receipt", name)
 
