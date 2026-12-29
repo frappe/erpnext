@@ -121,6 +121,7 @@ class ReportData:
 		if parties is None:
 			parties = self.get_parties(sabb_data_details)
 
+		precision = frappe.get_precision("Serial and Batch Entry", "qty")
 		for key in sabb_data_details:
 			sabb = sabb_data_details[key]
 			row = {
@@ -128,7 +129,7 @@ class ReportData:
 				"batch_no": sabb.batch_no,
 				"serial_no": sabb.serial_no,
 				"warehouse": sabb.warehouse,
-				"qty": sabb.qty,
+				"qty": flt(sabb.qty, precision),
 				"reference_doctype": sabb.reference_doctype,
 				"reference_name": sabb.reference_name,
 				"item_name": sabb.item_name,
@@ -594,8 +595,7 @@ class ReportData:
 			row.batch_no,
 		)
 		if key in batch_details:
-			existing = batch_details[key]
-			existing.qty = flt(existing.qty + row.qty, frappe.get_precision("Serial and Batch Entry", "qty"))
+			batch_details[key].qty += row.qty
 		else:
 			row["indent"] = 0
 			batch_details[key] = row
