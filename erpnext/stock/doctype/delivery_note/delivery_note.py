@@ -1245,7 +1245,8 @@ def get_zero_amount_billing_percentage(delivery_note) -> float:
 		# A row delivered against a Sales Invoice is invoiced in full.
 		row_invoiced_qty = invoiced_qty.get(item.name, flt(item.qty) if item.si_detail else 0)
 		total_qty += abs(net_qty)
-		total_billed += abs(net_qty) * min(flt(row_invoiced_qty) / net_qty, 1)
+		# UOM rounding can leave a fully returned row slightly over-returned: never bill below zero.
+		total_billed += abs(net_qty) * max(min(flt(row_invoiced_qty) / net_qty, 1), 0)
 
 	return round(total_billed / total_qty * 100, 6) if total_qty else 0
 
