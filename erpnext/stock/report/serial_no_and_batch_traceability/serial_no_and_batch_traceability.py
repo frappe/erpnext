@@ -82,6 +82,8 @@ class ReportData:
 		self.filters = filters
 		self.doctype_name = self.get_doctype()
 		self.mapped_fg_entries = {}
+		self.consumed_materials = {}
+		self.finished_goods = {}
 		self.forward_trace_path = set()
 		self.backward_trace_path = set()
 
@@ -467,6 +469,17 @@ class ReportData:
 		return materials + self.get_consumed_materials(sabb_data)
 
 	def get_consumed_materials(self, sabb_data):
+		"""Materials of the work order's consumption entries that went into the finished good."""
+		key = (sabb_data.reference_name, sabb_data.item_code)
+		if key not in self.consumed_materials:
+			self.consumed_materials[key] = self.get_work_order_consumption(sabb_data)
+
+		return [
+			frappe._dict(material, qty=get_material_qty(material, sabb_data.qty))
+			for material in self.consumed_materials[key]
+		]
+
+	def get_work_order_consumption(self, sabb_data):
 		"""Materials of the work order's consumption entries up to the Manufacture, each shared by every
 		finished good made since its run of consumptions: a consumption entry consumes for the finished goods
 		still to be made."""
@@ -507,7 +520,6 @@ class ReportData:
 			)
 			# entries of several stages can cover the same goods, so no more than are still to be made
 			material.fg_completed_qty = max(min(covered, produced + still_to_make), produced)
-			material.qty = get_material_qty(material, sabb_data.qty)
 
 		return materials
 
@@ -720,6 +732,12 @@ class ReportData:
 				)
 
 	def get_work_order_finished_goods(self, work_order):
+		if work_order not in self.finished_goods:
+			self.finished_goods[work_order] = self.get_finished_good_rows(work_order)
+
+		return self.finished_goods[work_order]
+
+	def get_finished_good_rows(self, work_order):
 		stock_entry = frappe.qb.DocType("Stock Entry")
 		stock_entry_detail = frappe.qb.DocType("Stock Entry Detail")
 		sabe = frappe.qb.DocType("Serial and Batch Entry")
