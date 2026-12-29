@@ -956,12 +956,11 @@ def is_posted_at_debit_notes(return_row, debit_notes) -> bool:
 	if not debit_notes:
 		return False
 
-	qty_precision = frappe.get_precision("Purchase Receipt Item", "stock_qty")
 	precision = frappe.get_precision("Purchase Receipt Item", "base_net_amount")
 	returned_qty = return_row.qty * return_row.conversion_factor
 	amount = return_row.base_net_amount + return_row.amount_difference_with_purchase_invoice
-	# both quantities are negative
-	return flt(debit_notes.qty - returned_qty, qty_precision) <= 0 and (
+	# both quantities are negative, 9 decimals drop only the float residue
+	return flt(debit_notes.qty - returned_qty, 9) <= 0 and (
 		flt(amount, precision) == flt(debit_notes.amount, precision)
 	)
 
