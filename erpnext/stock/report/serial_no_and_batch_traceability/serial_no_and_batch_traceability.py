@@ -5,6 +5,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
+from frappe.desk.query_report import get_filtered_data
 from frappe.utils import flt
 from pypika.terms import ExistsCriterion
 
@@ -22,7 +23,7 @@ def execute(filters: dict | None = None):
 	has_serial_no, has_batch_no = check_has_serial_no_in_data(data)
 	columns = report.get_columns(has_serial_no, has_batch_no)
 
-	return prepare_serial_batch_report(columns, data)
+	return prepare_serial_batch_report(columns, hide_unreadable_parties(columns, data))
 
 
 def check_has_serial_no_in_data(data):
@@ -51,6 +52,23 @@ PARTY_FIELDS = {
 
 # the batch moves within stock, so the trace goes on from its next outward entry
 TRANSFER_PURPOSES = ("Material Transfer", "Material Transfer for Manufacture", "Send to Subcontractor")
+
+
+def hide_unreadable_parties(columns, data):
+	"""Blank the party of vouchers the user cannot read."""
+	# user permissions first: they drop a row by its party
+	data = get_filtered_data("Serial and Batch Bundle", columns, data, frappe.session.user)
+
+	hidden_fields = {
+		doctype: party_field
+		for doctype, party_field in PARTY_FIELDS.items()
+		if not frappe.has_permission(doctype, "read", ignore_share_permissions=True)
+	}
+	for row in data:
+		if party_field := hidden_fields.get(row.get("reference_doctype")):
+			row[party_field] = None
+
+	return data
 
 
 class ReportData:
@@ -141,12 +159,9 @@ class ReportData:
 
 		parties = {}
 		for doctype, party_field in PARTY_FIELDS.items():
-			if not names[doctype] or not frappe.has_permission(
-				doctype, "read", ignore_share_permissions=True
-			):
+			if not names[doctype]:
 				continue
 
-			# not get_list: Desk needs the party to drop the rows of one the user has no permission for
 			for d in frappe.get_all(
 				doctype, filters={"name": ("in", list(names[doctype]))}, fields=["name", party_field]
 			):
