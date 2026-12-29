@@ -1282,6 +1282,67 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			rows = self.get_traced_rows(finished_good, fg_batch, "Backward")
 			self.assertEqual([row["batch_no"] for row in rows if row["indent"] == 1], [raw_batch])
 
+	def make_consumption_sequence(self, prefix, purposes):
+		"""A raw batch of one unit for each consumption entry, and a work order for as many, whose entries of
+		the given purposes post an hour apart from 09:00; its consumption entries consume every raw material."""
+		raw, finished_good = self.make_batch_item(f"{prefix}R"), self.make_batch_item(f"{prefix}F")
+		yesterday = add_days(today(), -1)
+		qty = purposes.count("Material Consumption for Manufacture")
+		raw_batches = [
+			self.get_batch(
+				make_stock_entry(
+					item_code=raw,
+					to_warehouse="Stores - _TC",
+					qty=1,
+					rate=100,
+					posting_date=yesterday,
+					posting_time=posting_time,
+				),
+				0,
+			)
+			for posting_time in (f"08:{minute:02d}:00" for minute in range(0, qty * 10, 10))
+		]
+		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=qty)
+		fg_batches = []
+		for hour, purpose in enumerate(purposes, start=9):
+			entry = frappe.get_doc(make_work_order_entry(work_order.name, purpose, 1))
+			entry.update(dict(posting_date=yesterday, posting_time=f"{hour}:00:00", set_posting_time=1))
+			if purpose == "Manufacture":
+				entry.items = [row for row in entry.items if row.t_warehouse]
+			entry.insert().submit()
+			if purpose == "Manufacture":
+				fg_batches.append(self.get_fg_batch(entry))
+
+		return finished_good, raw_batches, fg_batches
+
+	def get_backward_materials(self, finished_good, fg_batch):
+		rows = self.get_traced_rows(finished_good, fg_batch, "Backward")
+		return [(row["batch_no"], row["qty"]) for row in rows if row["indent"] == 1]
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_consumptions_before_the_same_manufacture_share_the_goods_still_to_be_made(self):
+		finished_good, (first, second), fg_batches = self.make_consumption_sequence(
+			"TRCS",
+			("Material Consumption for Manufacture", "Material Consumption for Manufacture", "Manufacture"),
+		)
+
+		self.assertCountEqual(
+			self.get_backward_materials(finished_good, fg_batches[0]), [(first, 0.5), (second, 0.5)]
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_consumption_run_is_shared_alike_by_the_finished_goods_made_after_it(self):
+		consumption = "Material Consumption for Manufacture"
+		finished_good, (first, second, third), fg_batches = self.make_consumption_sequence(
+			"TRCR", (consumption, consumption, "Manufacture", consumption, "Manufacture")
+		)
+
+		# the later run's consumption does not change the earlier run's shares
+		for fg_batch, later in zip(fg_batches, ([], [(third, 1)]), strict=True):
+			self.assertCountEqual(
+				self.get_backward_materials(finished_good, fg_batch), [(first, 0.5), (second, 0.5), *later]
+			)
+
 	def test_backward_trace_counts_consumption_of_every_skipped_operation(self):
 		raw, paint, finished_good = (self.make_batch_item(prefix) for prefix in ("TRSA", "TRSB", "TRSC"))
 		raw_batch = self.get_batch(
