@@ -2658,6 +2658,80 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		self.assertEqual([t.tax_amount for t in make_purchase_receipt(scr.name).taxes], [0, 270, 0])
 
+	def test_next_purchase_receipt_keeps_the_charge_of_the_order_left_out(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		# freight of 10 and 20 on one row
+		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "Main - _TC"])
+		scr.submit()
+
+		pr = make_purchase_receipt(scr.name)
+		pr.items = [pr.items[1]]
+		pr.taxes[0].tax_amount = 20
+		pr.submit()
+
+		self.assertEqual([t.tax_amount for t in make_purchase_receipt(scr.name).taxes], [10, 1])
+
+	def test_next_purchase_receipt_after_a_refund_added_by_hand(self):
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "Main - _TC"])
+		scr.submit()
+
+		pr = make_purchase_receipt(scr.name)
+		for item in pr.items:
+			item.update({"qty": 5, "received_qty": 5})
+		pr.taxes[0].tax_amount = 18
+		pr.submit()
+
+		purchase_return = make_purchase_return(pr.name)
+		for item in purchase_return.items:
+			item.update({"qty": -1, "received_qty": -1})
+		purchase_return.taxes = [purchase_return.taxes[0]]
+		purchase_return.taxes[0].update({"tax_amount": -18, "purchase_order_charges": None})
+		purchase_return.submit()
+
+		self.assertEqual([t.tax_amount for t in make_purchase_receipt(scr.name).taxes], [30, 3])
+
+	def test_purchase_receipts_share_the_charge_of_a_tax_template(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "Main - _TC"])
+		orders = [item.purchase_order for item in scr.items]
+		# the first order has a template without its rows, the second one only freight
+		frappe.db.delete("Purchase Taxes and Charges", {"parent": orders[0]})
+		frappe.db.delete("Purchase Taxes and Charges", {"parent": orders[1], "charge_type": ["!=", "Actual"]})
+		template = frappe.get_doc(
+			{
+				"doctype": "Purchase Taxes and Charges Template",
+				"title": "_Test Fixed Freight",
+				"company": "_Test Company",
+				"taxes": [
+					{
+						"category": "Total",
+						"add_deduct_tax": "Add",
+						"charge_type": "Actual",
+						"account_head": "_Test Account Shipping Charges - _TC",
+						"cost_center": "Main - _TC",
+						"description": "Freight",
+						"tax_amount": 10,
+					}
+				],
+			}
+		).insert()
+		frappe.db.set_value("Purchase Order", orders[0], "taxes_and_charges", template.name)
+		scr.submit()
+
+		pr = make_purchase_receipt(scr.name)
+		self.assertEqual([t.tax_amount for t in pr.taxes], [30])
+		for item in pr.items:
+			item.update({"qty": 5, "received_qty": 5})
+		pr.taxes[0].tax_amount = 24
+		pr.submit()
+
+		self.assertEqual([t.tax_amount for t in make_purchase_receipt(scr.name).taxes], [6])
+
 	def test_receipt_refuses_orders_whose_taxed_freight_cannot_merge(self):
 		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "_Test Cost Center - _TC"])
 
