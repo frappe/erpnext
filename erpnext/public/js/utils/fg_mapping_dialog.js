@@ -95,9 +95,9 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 					...(raw_materials.some((row) => row.fg_item_code)
 						? [
 								{
-									fieldtype: "Link",
+									// not a Link: that would show it with the raw material's item name
+									fieldtype: "Data",
 									fieldname: "fg_item_code",
-									options: "Item",
 									label: __("For Finished Good"),
 									in_list_view: 1,
 									read_only: 1,
