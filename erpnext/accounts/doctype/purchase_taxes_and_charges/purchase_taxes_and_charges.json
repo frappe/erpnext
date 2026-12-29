@@ -40,7 +40,8 @@
   "base_total",
   "base_tax_amount_after_discount_amount",
   "dont_recompute_tax",
-  "allocate_by_item_wise_tax"
+  "allocate_by_item_wise_tax",
+  "purchase_order_charge"
  ],
  "fields": [
   {
@@ -314,13 +315,23 @@
   {
    "fieldname": "column_break_zqtz",
    "fieldtype": "Column Break"
+  },
+  {
+   "description": "Row of the Purchase Order that this charge was made from",
+   "fieldname": "purchase_order_charge",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Purchase Order Charge",
+   "print_hide": 1,
+   "read_only": 1,
+   "report_hide": 1
   }
  ],
  "grid_page_length": 50,
  "idx": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-03 12:00:00.000000",
+ "modified": "2026-12-29 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Purchase Taxes and Charges",

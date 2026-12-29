@@ -139,6 +139,7 @@ def make_purchase_receipt(
 				},
 				"Purchase Taxes and Charges": {
 					"doctype": "Purchase Taxes and Charges",
+					"field_map": {"name": "purchase_order_charge"},
 					"reset_value": is_first_order,
 					# for POs created in earlier version with tax_withholding_row
 					"condition": lambda doc: (
@@ -156,8 +157,15 @@ def make_purchase_receipt(
 
 	if receipt_rows:
 		receipts = get_receipts_and_their_returns(receipt_rows)
-		remove_charges_on_receipts(target_doc, receipts, receipt_rows, purchase_orders)
-		remove_discount_on_receipts(target_doc, list(receipts))
+		orders_on_receipts = {row.purchase_order for row in receipt_rows}
+		remove_charges_on_receipts(
+			target_doc,
+			receipts,
+			get_purchase_orders(source_doc),
+			# the charges of orders with nothing left are not on this receipt
+			orders_on_receipts - set(purchase_orders),
+		)
+		remove_discount_on_receipts(target_doc, receipts)
 
 	target_doc.calculate_taxes_and_totals()
 
@@ -300,8 +308,6 @@ def get_purchase_receipt_rows(
 			& (receipt.docstatus < 2)
 			& (receipt.name != (exclude or ""))
 		)
-		.orderby(row.parent)
-		.orderby(row.idx)
 	)
 	if for_update:
 		query = query.for_update()
@@ -381,13 +387,14 @@ def get_purchase_taxes(doctype: str, names: list[str], key_fields: list[str]) ->
 			"is_tax_withholding_account": 0,
 		},
 		fields=[
+			"name",
 			"parent",
 			"charge_type",
 			"row_id",
 			"rate",
 			"tax_amount",
 			"included_in_print_rate",
-			"description",
+			"purchase_order_charge",
 			*key_fields,
 		],
 		order_by="idx",
@@ -463,32 +470,28 @@ def merge_order_charges(target_doc, first_order_charges: int, order_charges_star
 		row.idx = idx
 
 
-def get_receipts_and_their_returns(receipt_rows: list) -> dict[str, str | None]:
-	"""Receipt that each document returns, None for a receipt. Returns take back charges with negative amounts."""
-	receipts = {row.parent: None for row in receipt_rows}
-	returns = frappe.get_all(
-		"Purchase Receipt",
-		filters={"return_against": ["in", list(receipts)], "docstatus": 1},
-		fields=["name", "return_against"],
+def get_receipts_and_their_returns(receipt_rows: list) -> list[str]:
+	"""Returns take back charges and discount with negative amounts."""
+	receipts = list({row.parent for row in receipt_rows})
+	return receipts + frappe.get_all(
+		"Purchase Receipt", filters={"return_against": ["in", receipts], "docstatus": 1}, pluck="name"
 	)
-	return receipts | {row.name: row.return_against for row in returns}
 
 
-def remove_charges_on_receipts(target_doc, receipts: dict, receipt_rows: list, purchase_orders: list[str]):
+def remove_charges_on_receipts(
+	target_doc, receipts: list[str], orders: list[str], orders_without_qty_left: set[str]
+):
 	"""Take the fixed charges that are on the other Purchase Receipts off the orders' charges."""
 	key_fields = get_charge_key_fields()
-	orders_by_receipt = defaultdict(list)
-	for row in receipt_rows:
-		orders_by_receipt[row.parent].append(row.purchase_order)
-
-	orders = {row.purchase_order for row in receipt_rows}
-	order_taxes = get_purchase_taxes("Purchase Order", list(orders), key_fields)
+	order_taxes = get_purchase_taxes("Purchase Order", orders, key_fields)
 	order_charges = {order: get_fixed_charges(order_taxes[order], key_fields) for order in orders}
+	slots = {tax.name: slot for charges in order_charges.values() for _key, slot, tax in charges}
 
 	charged, charged_by_slot = defaultdict(float), defaultdict(float)
-	for key, slot, tax in get_charges_on_receipts(receipts, orders_by_receipt, order_charges, key_fields):
-		charged[key] += flt(tax.tax_amount)
-		charged_by_slot[slot] += flt(tax.tax_amount)
+	for taxes in get_purchase_taxes("Purchase Receipt", receipts, key_fields).values():
+		for key, slot, tax in get_fixed_charges(taxes, key_fields, slots):
+			charged[key] += flt(tax.tax_amount)
+			charged_by_slot[slot] += flt(tax.tax_amount)
 
 	def take_from_charged(charges: list[tuple]):
 		for key, slot, tax in charges:
@@ -503,9 +506,9 @@ def remove_charges_on_receipts(target_doc, receipts: dict, receipt_rows: list, p
 			tax.tax_amount -= taken
 			charged[key] -= taken
 
-	# the charges of orders with nothing left are not on this receipt
-	for order in orders - set(purchase_orders):
-		take_from_charged(order_charges[order])
+	for order in orders:
+		if order in orders_without_qty_left:
+			take_from_charged(order_charges[order])
 
 	charges = get_fixed_charges(target_doc.taxes, key_fields)
 	take_from_charged(charges)
@@ -513,44 +516,21 @@ def remove_charges_on_receipts(target_doc, receipts: dict, receipt_rows: list, p
 		tax.tax_amount = flt(tax.tax_amount, tax.precision("tax_amount"))
 
 
-def get_charges_on_receipts(
-	receipts: dict, orders_by_receipt: dict, order_charges: dict, key_fields: list[str]
-) -> list[tuple]:
-	"""Fixed charges of receipts and their returns, each in the slot that the orders gave it."""
-	taxes = get_purchase_taxes("Purchase Receipt", list(receipts), key_fields)
-	charges = {}
-	# receipts come before the returns that follow their rows
-	for receipt, return_against in receipts.items():
-		if return_against:
-			source_charges = charges[return_against]
-		else:
-			source_charges = [
-				charge for order in orders_by_receipt[receipt] for charge in order_charges[order]
-			]
-
-		# a merged row keeps the description of the first order
-		descriptions = {}
-		for _key, slot, tax in source_charges:
-			descriptions.setdefault(slot, tax.description)
-		charges[receipt] = get_fixed_charges(taxes[receipt], key_fields, descriptions)
-
-	return [charge for receipt_charges in charges.values() for charge in receipt_charges]
-
-
-def get_fixed_charges(taxes: list, key_fields: list[str], descriptions: dict | None = None) -> list[tuple]:
+def get_fixed_charges(taxes: list, key_fields: list[str], slots: dict | None = None) -> list[tuple]:
 	"""Key, slot and row of each Actual charge. The slot is the key and position that orders are merged on.
-	If rows were removed, the `descriptions` of the slots tell which ones are left."""
+	`slots` has the slot of each order row, so a receipt row keeps it when it is moved."""
+	slots = slots or {}
 	taxes = [tax for tax in taxes if tax.charge_type == "Actual"]
-	has_removed_rows = len(taxes) < len(descriptions or {})
-	charges, taken = [], set()
+	taken = {slots.get(tax.purchase_order_charge) for tax in taxes}
+	charges = []
 	for tax in taxes:
 		key = get_charge_key(tax, key_fields)
-		slot = next((key, position) for position in count() if (key, position) not in taken)
-		if has_removed_rows:
-			slots_left = [other for other in descriptions if other[0] == key and other not in taken]
-			slot = next((other for other in slots_left if descriptions[other] == tax.description), slot)
+		slot = slots.get(tax.purchase_order_charge)
+		# rows added by hand, or made before the order row was stored
+		if not slot:
+			slot = next((key, position) for position in count() if (key, position) not in taken)
+			taken.add(slot)
 
-		taken.add(slot)
 		charges.append((key, slot, tax))
 
 	return charges
