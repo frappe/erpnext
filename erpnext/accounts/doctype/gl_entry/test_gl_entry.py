@@ -108,7 +108,7 @@ class TestGLEntry(ERPNextTestSuite):
 		self.assertEqual(flt(sum(d.debit - d.credit for d in gl_map), 2), 0)
 
 	def test_round_off_keeps_earlier_entries_on_round_off_account(self):
-		set_default_account("_Test Company", ROUND_OFF, "_Test Write Off - _TC")
+		frappe.db.set_value("Company", "_Test Company", "round_off_account", "_Test Write Off - _TC")
 		frappe.db.set_value("Company", "_Test Company", "round_off_cost_center", "_Test Cost Center - _TC")
 
 		precision_loss_gle = make_gl_map_entry("_Test Write Off - _TC", debit=0.02)
