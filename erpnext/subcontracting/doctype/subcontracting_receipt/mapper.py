@@ -462,7 +462,7 @@ def merge_order_charges(target_doc, first_order_charges: int, order_charges_star
 		if matching_rows := first_order_rows.get(get_charge_key(row, key_fields)):
 			first_row = matching_rows.pop(0)
 			first_row.tax_amount = flt(first_row.tax_amount) + flt(row.tax_amount)
-			first_row.purchase_order_charges += "\n" + row.purchase_order_charges
+			first_row.purchase_order_charges = "\n".join([*get_order_rows(first_row), *get_order_rows(row)])
 			target_doc.remove(row)
 
 	for idx, row in enumerate(target_doc.taxes, 1):
@@ -488,32 +488,51 @@ def remove_charges_on_receipts(
 	order_charges = {
 		tax.name: tax for order in orders for tax in order_taxes[order] if tax.charge_type == "Actual"
 	}
+	new_charges = [tax for tax in target_doc.taxes if tax.charge_type == "Actual"]
+	# what is left of the row comes from a tax template
+	for tax in new_charges:
+		tax.tax_amount -= sum(order_charges[row].tax_amount for row in get_order_rows(tax))
 
-	# the rest is on rows added by hand, or made before the order rows were stored
-	charged_by_key = defaultdict(float)
-	for (order_rows, key), amount in get_charges_on_receipts(receipts, key_fields).items():
-		charges = [order_charges[row] for row in order_rows if row in order_charges]
-		charged_by_key[key] += take_from_charges(charges, amount)
-
+	charged_by_key = take_linked_charges(order_charges, get_charges_on_receipts(receipts, key_fields))
 	for key, amount in charged_by_key.items():
 		charges = [tax for tax in order_charges.values() if get_charge_key(tax, key_fields) == key]
-		take_from_charges(charges, amount)
+		charged_by_key[key] = take_from_charges(charges, amount)
 
-	for tax in target_doc.taxes:
-		if tax.charge_type == "Actual":
-			charges_left = [order_charges[row].tax_amount for row in get_order_rows(tax)]
-			tax.tax_amount = flt(sum(charges_left), tax.precision("tax_amount"))
+	for tax in new_charges:
+		tax.tax_amount += sum(order_charges[row].tax_amount for row in get_order_rows(tax))
+		key = get_charge_key(tax, key_fields)
+		charged_by_key[key] = take_from_charges([tax], charged_by_key[key])
+		tax.tax_amount = flt(tax.tax_amount, tax.precision("tax_amount"))
 
 
-def get_charges_on_receipts(receipts: list[str], key_fields: list[str]) -> dict[tuple, float]:
+def take_linked_charges(order_charges: dict, charges_on_receipts: dict) -> dict[tuple, float]:
+	"""Take what receipts charged off the order rows they name, and return the rest by key.
+	Rows added by hand, or made before the order rows were stored, name none."""
+	charged_by_key = defaultdict(float)
+	linked = {rows_and_key: tax for rows_and_key, tax in charges_on_receipts.items() if rows_and_key[0]}
+	for (order_rows, key), tax in charges_on_receipts.items():
+		if not order_rows:
+			# a refund added by hand takes back the linked charges
+			charges = [other for (_rows, other_key), other in linked.items() if other_key == key]
+			charged_by_key[key] = -take_from_charges(charges, -tax.tax_amount)
+
+	for (order_rows, key), tax in linked.items():
+		charges = [charge for row, charge in order_charges.items() if row in order_rows]
+		charged_by_key[key] += take_from_charges(charges, tax.tax_amount)
+
+	return charged_by_key
+
+
+def get_charges_on_receipts(receipts: list[str], key_fields: list[str]) -> dict[tuple, dict]:
 	"""Fixed charges by the order rows they were made from, and their key. Rows of fewer orders come first."""
-	charged = defaultdict(float)
+	charges = defaultdict(lambda: frappe._dict(tax_amount=0.0))
 	for taxes in get_purchase_taxes("Purchase Receipt", receipts, key_fields).values():
 		for tax in taxes:
 			if tax.charge_type == "Actual":
-				charged[(get_order_rows(tax), get_charge_key(tax, key_fields))] += flt(tax.tax_amount)
+				rows_and_key = (get_order_rows(tax), get_charge_key(tax, key_fields))
+				charges[rows_and_key].tax_amount += flt(tax.tax_amount)
 
-	return dict(sorted(charged.items(), key=lambda charge: len(charge[0][0])))
+	return dict(sorted(charges.items(), key=lambda charge: len(charge[0][0])))
 
 
 def get_order_rows(tax) -> tuple:
