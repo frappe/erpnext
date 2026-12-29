@@ -786,6 +786,33 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		with self.set_user(create_user("traceability_stock_user@example.com", "Stock User").name):
 			self.assertIsNone(get_customer())
 
+	def test_forward_trace_hides_the_deliveries_of_a_customer_the_user_may_not_see(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.desk.query_report import run
+
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		item = self.make_batch_item("TRU")
+		batch = self.get_batch(
+			make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=4, rate=100), 0
+		)
+		deliveries = [
+			create_delivery_note(
+				item_code=item, qty=1, warehouse="Stores - _TC", batch_no=batch, customer=customer
+			).name
+			for customer in ("_Test Customer", "_Test Customer 1")
+		]
+		user = create_user("traceability_customer_user@example.com", "Stock User").name
+		frappe.permissions.add_user_permission("Customer", "_Test Customer 1", user)
+
+		with self.set_user(user):
+			rows = run(
+				"Serial No and Batch Traceability",
+				{"item_code": item, "batches": [batch], "traceability_direction": "Forward"},
+			)["result"]
+
+		self.assertEqual([row["reference_name"] for row in rows if row.get("item_code")], deliveries[1:])
+
 	def test_forward_trace_shows_what_a_stock_reconciliation_wrote_off(self):
 		item = self.make_batch_item("TRW")
 		batch = self.get_batch(
