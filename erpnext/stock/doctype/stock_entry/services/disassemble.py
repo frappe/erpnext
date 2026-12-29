@@ -754,26 +754,24 @@ class DisassembleStockEntry(BaseStockEntry):
 		if not saved_row or not saved_row.serial_and_batch_bundle:
 			return None
 
-		entries = frappe.get_all(
-			"Serial and Batch Entry",
-			filters={"parent": saved_row.serial_and_batch_bundle},
-			fields=["serial_no", "batch_no", "qty"],
-			order_by="idx",
-		)
-		batches = defaultdict(float)
-		for entry in entries:
-			if entry.batch_no:
-				batches[entry.batch_no] += abs(flt(entry.qty))
+		return get_bundle_serial_batch(saved_row.serial_and_batch_bundle)
 
-		return [entry.serial_no for entry in entries if entry.serial_no], batches
+	def get_picked_qty(self, row, picked):
+		serial_nos, batches = picked
+		if frappe.get_cached_value("Item", row.item_code, "has_serial_no"):
+			return len(serial_nos)
+		return sum(batches.values())
+
+	def covers_row(self, row, picked):
+		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+		return bool(picked) and flt(self.get_picked_qty(row, picked), precision) >= flt(
+			row.transfer_qty, precision
+		)
 
 	def validate_picked_serial_batch(self, row, picked, batch_details, serial_nos):
 		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
 		picked_serial_nos, picked_batches = picked
-		if frappe.get_cached_value("Item", row.item_code, "has_serial_no"):
-			picked_qty = len(picked_serial_nos)
-		else:
-			picked_qty = sum(picked_batches.values())
+		picked_qty = self.get_picked_qty(row, picked)
 		if flt(picked_qty, precision) != flt(row.transfer_qty, precision):
 			frappe.throw(
 				_("Row #{0}: the serial / batch nos picked for {1} add up to {2}, not {3}").format(
@@ -837,12 +835,9 @@ class DisassembleStockEntry(BaseStockEntry):
 		oldest left in the row's warehouse."""
 		key = (row.item_code, row.s_warehouse)
 		picked = self.get_finished_good_pick(row, left.batch_details, left.serial_nos)
-		if not picked and key not in available_materials:
-			return [], {}
-
-		materials = available_materials.setdefault(key, get_empty_material(row))
-		if not picked:
+		if not picked and key in available_materials:
 			# the oldest in the warehouse, up to what the work order has left
+			materials = available_materials[key]
 			left_serial_nos = set(left.serial_nos)
 			picked = self.get_oldest_serial_batch(
 				row,
@@ -853,6 +848,15 @@ class DisassembleStockEntry(BaseStockEntry):
 				[serial_no for serial_no in materials.serial_nos if serial_no in left_serial_nos],
 			)
 
+		if not self.covers_row(row, picked) and has_serial_or_batch(row.item_code):
+			# too few left here: the bundle made on submit took the oldest in stock, whoever made it
+			picked = get_bundle_serial_batch(row.serial_and_batch_bundle)
+			self.validate_picked_serial_batch(row, picked, left.batch_details, left.serial_nos)
+
+		if not picked:
+			return [], {}
+
+		materials = available_materials.setdefault(key, get_empty_material(row))
 		serial_nos, batches = picked
 		self._set_serial_batch_bundle_for_disassembly_row(row, serial_nos, batches)
 
@@ -978,6 +982,30 @@ def get_running_share(row, ratio) -> float:
 		unit = whole_number_units[1]
 		return round(qty / unit) * unit
 	return qty
+
+
+def has_serial_or_batch(item_code) -> bool:
+	return any(frappe.get_cached_value("Item", item_code, ["has_serial_no", "has_batch_no"]))
+
+
+def get_bundle_serial_batch(bundle) -> tuple[list, dict]:
+	"""Serial nos and batch qty of a bundle, in order."""
+	serial_nos, batches = [], defaultdict(float)
+	if not bundle:
+		return serial_nos, batches
+
+	for entry in frappe.get_all(
+		"Serial and Batch Entry",
+		filters={"parent": bundle},
+		fields=["serial_no", "batch_no", "qty"],
+		order_by="idx",
+	):
+		if entry.serial_no:
+			serial_nos.append(entry.serial_no)
+		if entry.batch_no:
+			batches[entry.batch_no] += abs(flt(entry.qty))
+
+	return serial_nos, batches
 
 
 def get_finished_goods_left(item_code, data) -> frappe._dict:
