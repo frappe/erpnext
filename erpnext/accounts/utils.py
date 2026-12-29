@@ -1610,10 +1610,9 @@ def get_account_balances_coa(company: str, include_default_fb_balances: bool = F
 	get_ledger_balances_query = (
 		frappe.get_query(GLEntry, fields=[GLEntry.account], ignore_permissions=False)
 		.select(
-			(Sum(Round(GLEntry.debit, precision)) - Sum(Round(GLEntry.credit, precision))).as_("balance"),
-			(
-				Sum(Round(GLEntry.debit_in_account_currency, precision))
-				- Sum(Round(GLEntry.credit_in_account_currency, precision))
+			Round(Sum(GLEntry.debit) - Sum(GLEntry.credit), precision).as_("balance"),
+			Round(
+				Sum(GLEntry.debit_in_account_currency) - Sum(GLEntry.credit_in_account_currency), precision
 			).as_("balance_in_account_currency"),
 		)
 		.groupby(GLEntry.account)
@@ -1642,7 +1641,9 @@ def get_account_balances_coa(company: str, include_default_fb_balances: bool = F
 	for account in reversed(account_list):
 		parent = account.get("parent_account")
 		if parent:
-			account_balances_cc[parent] += account_balances_cc.get(account.get("name"))
+			account_balances_cc[parent] = flt(
+				account_balances_cc[parent] + account_balances_cc.get(account.get("name")), precision
+			)
 
 	accounts_data = [
 		{
