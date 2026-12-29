@@ -216,13 +216,21 @@ class TestAssetRepair(unittest.TestCase):
 		self.assertEqual(increase_in_asset_value, 0)
 
 	def test_increase_in_asset_value_due_to_repair_cost_capitalisation(self):
-		asset = create_asset(calculate_depreciation=1, submit=1)
+		asset = create_asset(
+			calculate_depreciation=1,
+			opening_accumulated_depreciation=20,
+			opening_number_of_booked_depreciations=1,
+			depreciation_start_date="2021-12-31",
+			submit=1,
+		)
 		initial_asset_value = get_asset_value_after_depreciation(asset.name)
 		asset_repair = create_asset_repair(asset=asset, capitalize_repair_cost=1, submit=1)
 		asset.reload()
 
 		increase_in_asset_value = get_asset_value_after_depreciation(asset.name) - initial_asset_value
 		self.assertEqual(asset_repair.repair_cost, increase_in_asset_value)
+		# repair lifts the value above the purchase amount, but the asset is still partly depreciated
+		self.assertEqual(asset.status, "Partially Depreciated")
 
 	def test_purchase_invoice(self):
 		asset_repair = create_asset_repair(capitalize_repair_cost=1, submit=1)
