@@ -633,9 +633,10 @@ def get_fg_target(target, fg_targets, stock_entry):
 
 	matches = [(field, val) for field, val in fg_targets if val == value and fg_field in (None, field)]
 	if not matches:
+		doctype = "Batch" if fg_field == "fg_batch_no" else "Serial No"
 		frappe.throw(
-			_("{0} is not a finished good serial / batch produced by {1}").format(
-				frappe.bold(escape_html(cstr(value))), stock_entry
+			_("{0} is not a finished good serial / batch this raw material can be mapped to in {1}").format(
+				frappe.bold(SerialBatchIdentity(doctype).get_label(cstr(value))), stock_entry
 			)
 		)
 
