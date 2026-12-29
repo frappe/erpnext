@@ -802,16 +802,21 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			).name
 			for customer in ("_Test Customer", "_Test Customer 1")
 		]
-		user = create_user("traceability_customer_user@example.com", "Stock User").name
-		frappe.permissions.add_user_permission("Customer", "_Test Customer 1", user)
+		# a Manufacturing User cannot read a Delivery Note
+		for role, customer in (("Stock User", "_Test Customer 1"), ("Manufacturing User", None)):
+			user = create_user(f"traceability_{frappe.scrub(role)}@example.com", role).name
+			frappe.permissions.add_user_permission("Customer", "_Test Customer 1", user)
 
-		with self.set_user(user):
-			rows = run(
-				"Serial No and Batch Traceability",
-				{"item_code": item, "batches": [batch], "traceability_direction": "Forward"},
-			)["result"]
+			with self.set_user(user):
+				rows = run(
+					"Serial No and Batch Traceability",
+					{"item_code": item, "batches": [batch], "traceability_direction": "Forward"},
+				)["result"]
 
-		self.assertEqual([row["reference_name"] for row in rows if row.get("item_code")], deliveries[1:])
+			self.assertEqual(
+				[(row["reference_name"], row["customer"]) for row in rows if row.get("item_code")],
+				[(deliveries[1], customer)],
+			)
 
 	def test_forward_trace_shows_what_a_stock_reconciliation_wrote_off(self):
 		item = self.make_batch_item("TRW")
