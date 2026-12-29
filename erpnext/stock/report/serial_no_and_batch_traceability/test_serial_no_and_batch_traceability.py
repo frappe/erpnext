@@ -2261,6 +2261,40 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_split_batch_adds_up_on_a_receipt_of_a_company_the_user_cannot_see(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.permissions import add_user_permission
+
+		raw = self.make_batch_item("TRUR")
+		receipt, _batches, raw_entry = self.make_split_receipt("TRU", raw)
+		receipt.submit()
+		user = create_user("traceability_split_company_user@example.com", "Stock User")
+		add_user_permission("Company", "_Test Company 1", user.name, applicable_for="Subcontracting Receipt")
+
+		with self.set_user(user.name):
+			rows = self.get_traced_rows(raw, raw_entry.batch_no, "Forward")
+
+		self.assertEqual(
+			[(row["batch_no"], row["qty"]) for row in rows if row.get("reference_name") == receipt.name],
+			[(raw_entry.batch_no, -10)],
+		)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_batch_of_a_whole_number_item_is_split_into_whole_units(self):
+		raw = self.make_batch_item("TRWR")
+		frappe.db.set_value("UOM", frappe.db.get_value("Item", raw, "stock_uom"), "must_be_whole_number", 1)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "can only be split into whole"):
+			self.make_split_receipt("TRW", raw, quantities=(6.5, 3.5))
+
+		# nor by editing the parts of a split on the bundle
+		receipt, _batches, _raw_entry = self.make_split_receipt("TRV", raw)
+		bundle = frappe.get_doc("Serial and Batch Bundle", receipt.supplied_items[0].serial_and_batch_bundle)
+		for entry, qty in zip(bundle.entries, (6.5, 3.5), strict=True):
+			entry.qty = qty
+		self.assertRaisesRegex(frappe.ValidationError, "can only be split into whole", bundle.save)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
 	def test_secondary_item_traces_every_part_of_a_split_batch(self):
 		raw, scrap = self.make_batch_item("TRZR"), self.make_batch_item("TRZS")
 		receipt, _batches, raw_entry = self.make_split_receipt("TRZ", raw, scrap_item=scrap)
@@ -2273,6 +2307,14 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 		self.assertEqual(
 			[(row["batch_no"], row["qty"]) for row in rows if row["indent"] == 1], [(raw_entry.batch_no, 10)]
+		)
+
+		rows = self.get_traced_rows(raw, raw_entry.batch_no, "Forward")
+		scrap_at = next(
+			idx for idx, row in enumerate(rows) if row["indent"] == 0 and row["item_code"] == scrap
+		)
+		self.assertEqual(
+			(rows[scrap_at + 1]["batch_no"], rows[scrap_at + 1]["qty"]), (raw_entry.batch_no, -10)
 		)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
