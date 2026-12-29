@@ -535,7 +535,6 @@ class ReportData:
 			.select(
 				item.name,
 				item.reference_name,
-				item.secondary_item_type,
 				item.qty,
 				item.rejected_qty,
 				item.conversion_factor,
@@ -552,10 +551,7 @@ class ReportData:
 		rows, counted = {}, set()
 		for entry in entries:
 			# a secondary item comes from the supplied items of its finished good row
-			main_row = entry.reference_name if entry.secondary_item_type else entry.name
-			if not main_row:
-				continue
-
+			main_row = entry.reference_name or entry.name
 			row = rows.setdefault(main_row, frappe._dict(made_qty=0, received_qty=0))
 			row.made_qty += abs(flt(entry.made_qty))
 			# a receipt row comes once for each of its accepted and rejected entries
