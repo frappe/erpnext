@@ -1216,6 +1216,27 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_forward_trace_adds_up_a_batch_consumed_from_two_warehouses(self):
+		raw, fg = self.make_batch_item("TRTWR"), self.make_batch_item("TRTWF")
+		batch = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=5, rate=100), 0
+		)
+		make_stock_entry(
+			item_code=raw, from_warehouse="Stores - _TC", to_warehouse="_Test Warehouse - _TC", qty=2
+		)
+		order = self.make_work_order(fg, [(raw, 1)], qty=5)
+		consumption = frappe.get_doc(
+			make_work_order_entry(order.name, "Material Consumption for Manufacture", 5)
+		)
+		consumption.items[0].qty = 3
+		consumption.append("items", {"item_code": raw, "qty": 2, "s_warehouse": "_Test Warehouse - _TC"})
+		consumption.insert().submit()
+		self.make_work_order_entry(order, "Manufacture", 5)
+
+		rows = self.get_traced_rows(raw, batch, "Forward")
+		self.assertEqual([row["qty"] for row in rows if row["indent"] == 1], [-5])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_later_consumption_is_not_shared_with_earlier_production(self):
 		raw, fg = self.make_batch_item("TRLCR"), self.make_batch_item("TLCFG")
 		for qty in (2, 1, 1):
