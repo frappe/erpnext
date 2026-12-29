@@ -1612,6 +1612,24 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		rows = self.get_traced_rows(raw, raw_batch, "Forward")
 		self.assertIn((fg_batch, second.name), [(row["batch_no"], row["reference_name"]) for row in rows])
 
+	def test_trace_skips_a_receipt_of_a_company_the_user_cannot_see(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.permissions import add_user_permission
+
+		raw = self.make_batch_item("TRKR")
+		middle = self.make_subcontracted_batch_item("TRKM", raw)
+		receipt = self.make_receipt(middle, raw)
+		raw_batch, middle_batch = self.submit_receipt(receipt)
+		user = create_user("traceability_receipt_company_user@example.com", "Stock User")
+		add_user_permission("Company", "_Test Company 1", user.name, applicable_for="Subcontracting Receipt")
+
+		with self.set_user(user.name):
+			backward = self.get_traced_rows(middle, middle_batch, "Backward")
+			forward = self.get_traced_rows(raw, raw_batch, "Forward")
+
+		self.assertNotIn(raw_batch, [row["batch_no"] for row in backward])
+		self.assertNotIn(middle_batch, [row["batch_no"] for row in forward])
+
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
 	def test_backward_trace_shares_a_receipt_row_between_its_batches(self):
 		raw = self.make_batch_item("TRPR")
