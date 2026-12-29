@@ -784,7 +784,7 @@ def adjust_incoming_rate_for_pr(doc) -> None:
 
 
 def repost_returns(received_rows: list[str], company: str) -> None:
-	"""The repost of a receipt does not reach the returns of items that keep their rate, as with Standard Cost."""
+	"""The repost of a receipt updates its returns, except for Standard Cost items, whose stock value stays the same."""
 	from erpnext.controllers.stock_controller import create_accounting_repost_entry
 
 	returned_rows = frappe.get_all(
@@ -796,7 +796,9 @@ def repost_returns(received_rows: list[str], company: str) -> None:
 	returns = {
 		row.parent
 		for row in returned_rows
-		if row.name not in debited_rows and is_posted_at_received_rate(row, company)
+		if row.name not in debited_rows
+		and is_posted_at_received_rate(row, company)
+		and get_valuation_method(row.item_code, company) == "Standard Cost"
 	}
 	for name in sorted(returns):
 		create_accounting_repost_entry("Purchase Receipt", name)

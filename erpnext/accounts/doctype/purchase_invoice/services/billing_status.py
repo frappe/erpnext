@@ -25,7 +25,7 @@ class BillingStatusService:
 
 	def update_billing_status_in_pr(self, update_modified: bool = True) -> None:
 		doc = self.doc
-		if doc.is_return and is_billed_by_qty():
+		if doc.is_return:
 			repost_debited_returns(doc)
 
 		if doc.is_return and not doc.update_billed_amount_in_purchase_receipt:
