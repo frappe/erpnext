@@ -30,7 +30,6 @@ class ItemPrice(Document):
 		item_code: DF.Link
 		item_description: DF.TextEditor | None
 		item_name: DF.Data | None
-		lead_time_days: DF.Int
 		note: DF.Text | None
 		packing_unit: DF.Int
 		price_list: DF.Link

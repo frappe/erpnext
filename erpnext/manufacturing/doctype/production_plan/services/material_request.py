@@ -45,6 +45,7 @@ from erpnext.manufacturing.doctype.production_plan.services.sub_assembly_queries
 from erpnext.manufacturing.scheduling.plan_adapter import get_supplier_lead_times
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock.doctype.item.item import get_item_defaults
+from erpnext.stock.doctype.item_lead_time.item_lead_time import get_purchase_lead_days
 from erpnext.stock.get_item_details import get_conversion_factor
 
 
@@ -69,6 +70,7 @@ class MaterialRequestService:
 		material_request_map = {}
 		material_request_list = []
 		draft_qty = self.get_draft_requested_qty()
+		lead_days = get_purchase_lead_days((item.item_code, item.supplier) for item in self.doc.mr_items)
 		for item in self.doc.mr_items:
 			qty_to_request = flt(
 				flt(item.quantity)
@@ -81,7 +83,7 @@ class MaterialRequestService:
 			if frappe.get_cached_value("UOM", item.uom, "must_be_whole_number"):
 				qty_to_request = ceil(qty_to_request)
 			self._add_item_to_material_request(
-				item, qty_to_request, material_request_map, material_request_list
+				item, qty_to_request, material_request_map, material_request_list, lead_days
 			)
 
 		if not material_request_list:
@@ -102,7 +104,7 @@ class MaterialRequestService:
 		)
 
 	def _add_item_to_material_request(
-		self, item, qty_to_request, material_request_map, material_request_list
+		self, item, qty_to_request, material_request_map, material_request_list, lead_days
 	):
 		item_doc = frappe.get_cached_doc("Item", item.item_code)
 		material_request_type = item.material_request_type or item_doc.default_material_request_type
@@ -113,7 +115,7 @@ class MaterialRequestService:
 			material_request_map[key] = self._new_material_request(material_request_type)
 			material_request_list.append(material_request_map[key])
 
-		schedule_date = item.schedule_date or add_days(nowdate(), cint(item_doc.lead_time_days))
+		schedule_date = item.schedule_date or add_days(nowdate(), lead_days[(item.item_code, item.supplier)])
 		row = self._material_request_item(item, material_request_type, schedule_date, qty_to_request)
 		material_request_map[key].append("items", row)
 

@@ -15,6 +15,10 @@ from erpnext.manufacturing.doctype.manufacturing_settings.manufacturing_settings
 from erpnext.manufacturing.scheduling import loaders
 from erpnext.manufacturing.scheduling.engine import SchedulingEngine
 from erpnext.manufacturing.scheduling.models import Task
+from erpnext.stock.doctype.item_lead_time.item_lead_time import (
+	get_supplier_lead_times,
+	resolve_purchase_lead_time,
+)
 
 
 @frappe.whitelist(methods=["GET"])
@@ -174,27 +178,6 @@ def get_build_context(plan):
 	)
 
 
-def get_supplier_lead_times(item_codes):
-	if not item_codes:
-		return {}
-
-	lead_time = frappe.qb.DocType("Item Lead Time")
-	table = frappe.qb.DocType("Item Lead Time Supplier")
-	rows = (
-		frappe.qb.from_(table)
-		.join(lead_time)
-		.on(lead_time.name == table.parent)
-		.select(lead_time.item_code, table.supplier, table.purchase_time, table.buffer_time, table.is_default)
-		.where(lead_time.item_code.isin(list(item_codes)) & (table.parenttype == "Item Lead Time"))
-		.run(as_dict=True)
-	)
-
-	grouped = defaultdict(dict)
-	for row in rows:
-		grouped[row.item_code][row.supplier] = row
-	return dict(grouped)
-
-
 def get_chosen_suppliers(plan):
 	chosen = defaultdict(set)
 	for row in plan.get("mr_items") or []:
@@ -221,47 +204,16 @@ def get_bom_materials(plan):
 
 
 def get_material_lead_days(material_items, lead_times, supplier_lead_times, chosen_suppliers):
-	missing = [item for item in material_items if item not in lead_times and item not in supplier_lead_times]
-	item_master_days = {}
-	if missing:
-		item_master_days = dict(
-			frappe.get_all(
-				"Item", filters={"name": ("in", missing)}, fields=["name", "lead_time_days"], as_list=True
-			)
-		)
-
 	lead_days, suppliers = {}, {}
 	for item in material_items:
 		days, supplier = resolve_purchase_lead_time(
 			lead_times.get(item), supplier_lead_times.get(item), chosen_suppliers.get(item)
 		)
-		lead_days[item] = cint(item_master_days.get(item)) if days is None else days
+		lead_days[item] = cint(days)
 		if supplier:
 			suppliers[item] = supplier
 
 	return lead_days, suppliers
-
-
-def resolve_purchase_lead_time(lead_time, supplier_rows, chosen_suppliers=None):
-	rows = supplier_rows or {}
-	item_days = cint(lead_time.purchase_time) + cint(lead_time.buffer_time) if lead_time else None
-
-	candidates = []
-	for supplier in chosen_suppliers or []:
-		if supplier in rows:
-			candidates.append(
-				(cint(rows[supplier].purchase_time) + cint(rows[supplier].buffer_time), supplier)
-			)
-		elif item_days is not None:
-			candidates.append((item_days, supplier))
-
-	if candidates:
-		return max(candidates)
-
-	default_row = next((r for r in rows.values() if r.is_default), None)
-	if default_row:
-		return cint(default_row.purchase_time) + cint(default_row.buffer_time), default_row.supplier
-	return (item_days, None) if lead_time else (None, None)
 
 
 def wire_material_dependencies(bom_no, first_tasks, ctx, consumer_row=None):
@@ -622,22 +574,10 @@ def update_material_request_row_dates(plan, rows):
 
 def get_fallback_lead_days(plan, item_codes):
 	lead_times = get_lead_time_details(plan, item_codes)
-	missing = [item for item in item_codes if not lead_times.get(item)]
-	master_days = {}
-	if missing:
-		master_days = dict(
-			frappe.get_all(
-				"Item", filters={"name": ("in", missing)}, fields=["name", "lead_time_days"], as_list=True
-			)
-		)
-
 	days = {}
 	for item in item_codes:
 		lead_time = lead_times.get(item)
-		if lead_time:
-			days[item] = cint(lead_time.purchase_time) + cint(lead_time.buffer_time)
-		else:
-			days[item] = cint(master_days.get(item)) or None
+		days[item] = cint(lead_time.purchase_time) + cint(lead_time.buffer_time) if lead_time else None
 	return days
 
 

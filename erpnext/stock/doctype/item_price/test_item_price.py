@@ -46,7 +46,6 @@ class TestItemPrice(ERPNextTestSuite):
 			"supplier",
 			"customer",
 			"uom",
-			"lead_time_days",
 			"packing_unit",
 			"valid_from",
 			"valid_upto",

@@ -201,8 +201,9 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 		self.assertAlmostEqual(lead_time, 7 / 1440 + 2, places=8)
 
 	def test_purchase_lead_time_uses_supplier_and_item_lead_times(self):
-		rm_a = make_item("_Test MRP Supplier Lead RM A", {"is_stock_item": 1, "lead_time_days": 4}).name
-		rm_b = make_item("_Test MRP Supplier Lead RM B", {"is_stock_item": 1, "lead_time_days": 9}).name
+		rm_a = make_item("_Test MRP Supplier Lead RM A", {"is_stock_item": 1}).name
+		rm_b = make_item("_Test MRP Supplier Lead RM B", {"is_stock_item": 1}).name
+		frappe.get_doc({"doctype": "Item Lead Time", "item_code": rm_b, "purchase_time": 9}).insert()
 		frappe.get_doc(
 			{
 				"doctype": "Item Lead Time",

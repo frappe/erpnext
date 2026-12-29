@@ -25,9 +25,19 @@ class TestItemwiseRecommendedReorderLevel(ERPNextTestSuite):
 				return row
 		return None
 
+	def make_lead_time(self, item_code, **kwargs):
+		frappe.get_doc({"doctype": "Item Lead Time", "item_code": item_code, **kwargs}).insert()
+
 	def test_consumption_drives_recommendation(self):
 		item = "_Test Item"
-		frappe.db.set_value("Item", item, {"lead_time_days": 3, "safety_stock": 5})
+		frappe.db.set_value("Item", item, "safety_stock", 5)
+		self.make_lead_time(
+			item,
+			purchase_time=10,
+			supplier_lead_times=[
+				{"supplier": "_Test Supplier", "purchase_time": 2, "buffer_time": 1, "is_default": 1}
+			],
+		)
 
 		# Receive stock, then issue a known total across dates inside the report window.
 		make_stock_entry(item_code=item, to_warehouse=WAREHOUSE, qty=100, rate=10, posting_date="2026-06-01")
@@ -56,7 +66,8 @@ class TestItemwiseRecommendedReorderLevel(ERPNextTestSuite):
 
 	def test_no_consumption_yields_zero_outgoing(self):
 		item = "_Test Item 2"
-		frappe.db.set_value("Item", item, {"lead_time_days": 3, "safety_stock": 5})
+		frappe.db.set_value("Item", item, "safety_stock", 5)
+		self.make_lead_time(item, purchase_time=3)
 		make_stock_entry(item_code=item, to_warehouse=WAREHOUSE, qty=100, rate=10, posting_date="2026-06-01")
 
 		row = self.find_row(self.run_report(), item)
