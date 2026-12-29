@@ -14,6 +14,7 @@ from frappe.utils import cint, flt
 
 import erpnext
 from erpnext import is_perpetual_inventory_enabled
+from erpnext.controllers.buying_controller import get_asset_purchase_amounts
 from erpnext.controllers.taxes_and_totals import init_landed_taxes_and_totals
 from erpnext.projects.doctype.project.project import update_purchase_cost
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
@@ -876,8 +877,9 @@ def update_draft_asset_amounts(receipt_document, item):
 		},
 		fields=["name", "asset_quantity"],
 	)
-	for asset in assets:
-		amount = flt(item.valuation_rate) * flt(item.conversion_factor or 1) * asset.asset_quantity
+	unit_amount = flt(item.valuation_rate) * flt(item.conversion_factor or 1)
+	amounts = get_asset_purchase_amounts(unit_amount, [asset.asset_quantity for asset in assets])
+	for asset, amount in zip(assets, amounts, strict=True):
 		frappe.db.set_value("Asset", asset.name, {"net_purchase_amount": amount, "purchase_amount": amount})
 
 
