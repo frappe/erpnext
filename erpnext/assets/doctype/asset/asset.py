@@ -894,14 +894,20 @@ class Asset(AccountsController):
 					# only finance book values rise by stock consumed in an uncapitalised repair
 					additional_asset_cost = flt(self.additional_asset_cost)
 
+				precision = self.precision("gross_purchase_amount")
+				depreciated_amount = (
+					get_gross_asset_value(self, finance_book)
+					+ additional_asset_cost
+					- flt(value_after_depreciation)
+				)
+
 				if (
 					flt(value_after_depreciation) <= expected_value_after_useful_life
 					or self.is_fully_depreciated
 				):
 					status = "Fully Depreciated"
-				elif flt(value_after_depreciation) < (
-					get_gross_asset_value(self, finance_book) + additional_asset_cost
-				):
+				# a split rounds cost, additions and value one by one, leaving up to two units of drift
+				elif flt(depreciated_amount, precision) > 2 / 10**precision:
 					status = "Partially Depreciated"
 		elif self.docstatus == 2:
 			status = "Cancelled"
