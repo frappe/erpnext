@@ -467,8 +467,9 @@ class ReportData:
 		return materials + self.get_consumed_materials(sabb_data)
 
 	def get_consumed_materials(self, sabb_data):
-		"""Materials of the work order's consumption entries up to the Manufacture, shared by every finished
-		good made since: a consumption entry consumes for the finished goods still to be made."""
+		"""Materials of the work order's consumption entries up to the Manufacture, each shared by every
+		finished good made since its run of consumptions: a consumption entry consumes for the finished goods
+		still to be made."""
 		work_order = self.get_work_order_of_finished_good(sabb_data)
 		if not work_order:
 			return []
@@ -490,16 +491,20 @@ class ReportData:
 		consumptions = defaultdict(dict)
 		for row in materials:
 			key = (operations.get(row.job_card), row.item_code)
-			consumptions[key][row.reference_name] = row
+			consumptions[key][row.reference_name] = (row.entry_datetime, flt(row.fg_completed_qty))
 
+		starts = get_consumption_run_starts(
+			{row.entry_datetime for row in materials}, {good.made_on for good in goods}
+		)
 		for material in materials:
 			key = (operations.get(material.job_card), material.item_code)
-			eligible = [good for good in goods if good.made_on >= material.entry_datetime]
+			since = starts[material.entry_datetime]
+			eligible = [good for good in goods if good.made_on >= since]
 			produced = sum(flt(good.qty) for good in eligible)
 			covered = sum(
-				flt(row.fg_completed_qty)
-				for row in consumptions[key].values()
-				if row.entry_datetime >= material.entry_datetime
+				fg_completed_qty
+				for entry_datetime, fg_completed_qty in consumptions[key].values()
+				if starts[entry_datetime] == since
 			)
 			material.fg_completed_qty = max(covered, produced)
 			material.qty = get_material_qty(material, sabb_data.qty)
@@ -1084,6 +1089,18 @@ class ReportData:
 			)
 
 		return columns
+
+
+def get_consumption_run_starts(consumed_on, made_on):
+	"""First consumption of each consumption's run: consumptions with no Manufacture between them cover the
+	same finished goods still to be made."""
+	starts, start, previous = {}, None, None
+	for entry_datetime in sorted(consumed_on):
+		if start is None or any(previous <= made < entry_datetime for made in made_on):
+			start = entry_datetime
+		starts[entry_datetime], previous = start, entry_datetime
+
+	return starts
 
 
 def get_material_qty(material, fg_qty, mapped_fg_qty=0):
