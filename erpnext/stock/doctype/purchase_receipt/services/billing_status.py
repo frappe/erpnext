@@ -9,12 +9,14 @@ Purchase Receipt owns the shared buying billing logic.
 
 import frappe
 from frappe import _
+from frappe.model.meta import get_field_precision
 from frappe.query_builder import Case
 from frappe.query_builder.functions import CombineDatetime
 from frappe.utils import flt
 from pypika import functions as fn
 
-from erpnext import is_perpetual_inventory_enabled
+from erpnext.accounts.general_ledger import toggle_debit_credit_if_negative
+from erpnext.accounts.utils import compare_existing_and_expected_gle, get_voucherwise_gl_entries
 from erpnext.stock.utils import get_valuation_method
 
 
@@ -267,10 +269,12 @@ def update_billing_percentage(
 
 	if adjust_incoming_rate:
 		changed_rows = set_amount_difference_with_purchase_invoice(items, billing_data.invoiced)
-		# the debit note of a return replaces the invoice rate it was posted at
-		if changed_rows or get_received_invoice_rates(pr_doc):
+		if changed_rows:
 			adjust_incoming_rate_for_pr(pr_doc)
-			repost_returns(changed_rows, pr_doc.company)
+			repost_changed_returns(get_returns_of_rows(changed_rows))
+		# the debit note of a return replaces the invoice rate it was posted at
+		elif get_received_invoice_rates(pr_doc):
+			repost_changed_returns([pr_doc.name])
 
 
 def get_percent_billed(
@@ -612,32 +616,24 @@ def get_received_invoice_rates(pr_doc) -> dict:
 
 
 def get_returned_invoice_amounts(pr_doc) -> dict:
-	"""Amount that each return row sends back at the invoice rate of its received row."""
+	"""Amount that each return row sends back at the invoice rate of its received row.
+	A row with a debit note of its own follows that note instead."""
 	invoice_rates = get_received_invoice_rates(pr_doc)
 	if not invoice_rates:
 		return {}
 
+	debited_rows = frappe.get_all(
+		"Purchase Invoice Item",
+		filters={"pr_detail": ["in", [item.name for item in pr_doc.items]], "docstatus": 1},
+		pluck="pr_detail",
+	)
 	return {
 		item.name: invoice_rates[item.purchase_receipt_item] * flt(item.stock_qty)
-		for item in get_rows_posted_at_received_rate(pr_doc.items, pr_doc.company)
+		for item in pr_doc.items
 		if item.purchase_receipt_item in invoice_rates
+		and item.name not in debited_rows
+		and not is_rejected_at_standard_cost(item, pr_doc.company)
 	}
-
-
-def get_rows_posted_at_received_rate(return_rows: list, company: str) -> list:
-	"""Return rows whose ledger entry follows the invoice rate of their received row."""
-	if not is_perpetual_inventory_enabled(company):
-		return []
-
-	debit_notes = get_billed_amount_against_pr([row.name for row in return_rows])
-	return [
-		row
-		for row in return_rows
-		# a row with a debit note of its own follows that note
-		if row.name not in debit_notes
-		and frappe.get_cached_value("Item", row.item_code, "is_stock_item")
-		and not is_rejected_at_standard_cost(row, company)
-	]
 
 
 def is_rejected_at_standard_cost(item, company: str) -> bool:
@@ -780,18 +776,35 @@ def adjust_incoming_rate_for_pr(doc) -> None:
 		adjust_incoming_rate_for_scr(frappe.get_doc("Subcontracting Receipt", doc.subcontracting_receipt))
 
 
-def repost_returns(received_rows: list[str], company: str) -> None:
-	"""The repost of a receipt does not reach the returns of items that keep their rate, as with Standard Cost."""
-	if not received_rows:
-		return
-
-	returned_rows = frappe.get_all(
+def get_returns_of_rows(received_rows: list[str]) -> list[str]:
+	return frappe.get_all(
 		"Purchase Receipt Item",
 		filters={"purchase_receipt_item": ["in", received_rows], "docstatus": 1},
-		fields=["name", "parent", "item_code", "return_qty_from_rejected_warehouse"],
+		pluck="parent",
+		distinct=True,
+		order_by="parent",
 	)
-	for name in sorted({row.parent for row in get_rows_posted_at_received_rate(returned_rows, company)}):
-		frappe.get_doc("Purchase Receipt", name).repost_future_sle_and_gle(force=True)
+
+
+def repost_changed_returns(purchase_receipts: list[str]) -> None:
+	"""The repost of a receipt does not reach the returns of items that keep their rate, as with Standard Cost.
+	A return whose ledger entry stays the same is left alone, as it can be in a closed period."""
+	for name in frappe.get_all(
+		"Purchase Receipt",
+		filters={"name": ["in", purchase_receipts], "is_return": 1, "docstatus": 1},
+		pluck="name",
+	):
+		receipt_return = frappe.get_doc("Purchase Receipt", name)
+		if has_ledger_entry_changed(receipt_return):
+			receipt_return.repost_future_sle_and_gle(force=True)
+
+
+def has_ledger_entry_changed(doc) -> bool:
+	voucher = (doc.doctype, doc.name)
+	posted = get_voucherwise_gl_entries([voucher], doc.posting_date).get(voucher, [])
+	expected = toggle_debit_credit_if_negative(doc.get_gl_entries(doc.get_inventory_account_map()))
+	precision = get_field_precision(frappe.get_meta("GL Entry").get_field("debit")) or 2
+	return not compare_existing_and_expected_gle(posted, expected, precision)
 
 
 def adjust_incoming_rate_for_scr(scr) -> None:
