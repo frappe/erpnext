@@ -659,14 +659,15 @@ def is_posted_at_received_rate(item, company: str) -> bool:
 		flt(item.stock_qty)
 		and is_perpetual_inventory_enabled(company)
 		and frappe.get_cached_value("Item", item.item_code, "is_stock_item")
-		and not is_rejected_at_standard_cost(item, company)
+		and not is_rejected_without_invoice_rate(item, company)
 	)
 
 
-def is_rejected_at_standard_cost(item, company: str) -> bool:
-	"""Rejected stock at Standard Cost is not valued at the invoice rate."""
+def is_rejected_without_invoice_rate(item, company: str) -> bool:
+	"""Rejected stock does not take the invoice rate at Standard Cost, or if the settings give it no value."""
 	return bool(item.return_qty_from_rejected_warehouse) and (
-		get_valuation_method(item.item_code, company) == "Standard Cost"
+		not frappe.db.get_single_value("Buying Settings", "set_valuation_rate_for_rejected_materials")
+		or get_valuation_method(item.item_code, company) == "Standard Cost"
 	)
 
 
