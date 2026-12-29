@@ -503,6 +503,9 @@ class ReportData:
 
 	def get_supplied_materials(self, sabb_data):
 		"""Supplied items of the receipt rows that brought in the serial / batch, shared by each row's received qty."""
+		if self.get_other_company_references([sabb_data]):
+			return []
+
 		rows = self.get_receipt_rows(sabb_data)
 		made_qty = sum(row.made_qty for row in rows.values())
 		if not made_qty:
@@ -949,12 +952,19 @@ class ReportData:
 
 	def load_receipts(self, rows):
 		"""Load supplied bundles and their outputs once per receipt."""
-		receipts = {row.reference_name for row in rows if row.reference_doctype == "Subcontracting Receipt"}
-		receipts -= self.loaded_receipts
+		receipt_rows = [
+			row
+			for row in rows
+			if row.reference_doctype == "Subcontracting Receipt"
+			and row.reference_name not in self.loaded_receipts
+		]
+		receipts = {row.reference_name for row in receipt_rows}
+		self.loaded_receipts.update(receipts)
+		# a receipt of a company the user cannot see shows no finished goods
+		receipts -= {name for _doctype, name in self.get_other_company_references(receipt_rows)}
 		if not receipts:
 			return
 
-		self.loaded_receipts.update(receipts)
 		for supplied in frappe.get_all(
 			"Subcontracting Receipt Supplied Item",
 			filters={"parent": ("in", list(receipts))},
