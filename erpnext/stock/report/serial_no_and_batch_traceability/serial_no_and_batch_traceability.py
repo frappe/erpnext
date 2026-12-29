@@ -496,6 +496,7 @@ class ReportData:
 		starts = get_consumption_run_starts(
 			{row.entry_datetime for row in materials}, {good.posting_datetime for good in goods}
 		)
+		still_to_make = max(flt(work_order.qty) - flt(work_order.produced_qty), 0)
 		for material in materials:
 			key = (operations.get(material.job_card), material.item_code)
 			since = starts[material.entry_datetime]
@@ -506,7 +507,8 @@ class ReportData:
 				for entry_datetime, fg_completed_qty in consumptions[key].values()
 				if starts[entry_datetime] == since
 			)
-			material.fg_completed_qty = max(covered, produced)
+			# entries of several stages can cover the same goods, so no more than are still to be made
+			material.fg_completed_qty = max(min(covered, produced + still_to_make), produced)
 			material.qty = get_material_qty(material, sabb_data.qty)
 
 		return materials
@@ -538,7 +540,10 @@ class ReportData:
 			return
 
 		work_order = frappe.db.get_value(
-			"Work Order", manufacture.work_order, ["name", "production_item"], as_dict=True
+			"Work Order",
+			manufacture.work_order,
+			["name", "production_item", "qty", "produced_qty"],
+			as_dict=True,
 		)
 		if work_order.production_item == sabb_data.item_code:
 			work_order.made_on = get_combine_datetime(manufacture.posting_date, manufacture.posting_time)
