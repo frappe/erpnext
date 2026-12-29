@@ -7,6 +7,8 @@ Purchase Invoice imports the module-level allocation helpers from here —
 Purchase Receipt owns the shared buying billing logic.
 """
 
+from collections import defaultdict
+
 import frappe
 from frappe import _
 from frappe.model.meta import get_field_precision
@@ -15,8 +17,7 @@ from frappe.query_builder.functions import CombineDatetime
 from frappe.utils import flt
 from pypika import functions as fn
 
-from erpnext.accounts.general_ledger import toggle_debit_credit_if_negative
-from erpnext.accounts.utils import compare_existing_and_expected_gle, get_voucherwise_gl_entries
+from erpnext.accounts.utils import get_voucherwise_gl_entries
 from erpnext.stock.utils import get_valuation_method
 
 
@@ -802,9 +803,18 @@ def repost_changed_returns(purchase_receipts: list[str]) -> None:
 def has_ledger_entry_changed(doc) -> bool:
 	voucher = (doc.doctype, doc.name)
 	posted = get_voucherwise_gl_entries([voucher], doc.posting_date).get(voucher, [])
-	expected = toggle_debit_credit_if_negative(doc.get_gl_entries(doc.get_inventory_account_map()))
+	expected = doc.get_gl_entries(doc.get_inventory_account_map())
+	return get_net_ledger_amounts(posted) != get_net_ledger_amounts(expected)
+
+
+def get_net_ledger_amounts(gl_entries: list) -> dict[tuple, float]:
+	amounts = defaultdict(float)
+	for entry in gl_entries:
+		key = (entry.account, entry.cost_center or None, entry.project or None)
+		amounts[key] += flt(entry.debit) - flt(entry.credit)
+
 	precision = get_field_precision(frappe.get_meta("GL Entry").get_field("debit")) or 2
-	return not compare_existing_and_expected_gle(posted, expected, precision)
+	return {key: flt(amount, precision) for key, amount in amounts.items() if flt(amount, precision)}
 
 
 def adjust_incoming_rate_for_scr(scr) -> None:
