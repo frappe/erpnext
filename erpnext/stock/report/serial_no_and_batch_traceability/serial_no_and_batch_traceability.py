@@ -245,12 +245,10 @@ class ReportData:
 		if condition := get_allowed_companies_condition(sabb.company, "Serial and Batch Bundle"):
 			query = query.where(condition)
 
-		rows = query.run(as_dict=True)
-		hidden_references = self.get_other_company_references(rows)
 		production_entries = defaultdict(list)
-		for row in rows:
+		for row in self.get_visible_rows(query.run(as_dict=True)):
 			entry = (row.reference_doctype, row.reference_name)
-			if entry not in hidden_references and entry not in production_entries[row.value]:
+			if entry not in production_entries[row.value]:
 				production_entries[row.value].append(entry)
 
 		return production_entries
@@ -382,7 +380,7 @@ class ReportData:
 		# the masters are those of the traced type, and a serial no and a batch can share a name
 		details = self.get_serial_no_batches(value) if value_field == self.value_field else None
 		if not details:
-			inward_data = self.get_sabb_entries(value, "Inward", value_field)
+			inward_data = self.get_visible_rows(self.get_sabb_entries(value, "Inward", value_field))
 			details = inward_data[-1] if inward_data else None
 
 		if not details:
@@ -422,10 +420,8 @@ class ReportData:
 
 		if name:
 			query = query.where(doctype.name == name)
-			data = query.run(as_dict=True)
-			if not data or self.get_other_company_references(data):
-				return {}
-			return data[0]
+			data = self.get_visible_rows(query.run(as_dict=True))
+			return data[0] if data else {}
 
 		if batches and self.doctype_name == "Serial No":
 			query = query.where(doctype.batch_no.isin(batches))
@@ -445,7 +441,10 @@ class ReportData:
 			query = query.where(condition)
 
 		number_field = doctype.serial_no if self.doctype_name == "Serial No" else doctype.batch_id
-		rows = query.orderby(number_field).orderby(item_field).run(as_dict=True)
+		return self.get_visible_rows(query.orderby(number_field).orderby(item_field).run(as_dict=True))
+
+	def get_visible_rows(self, rows):
+		"""Rows whose voucher is not of a company the user cannot see."""
 		hidden_references = self.get_other_company_references(rows)
 		return [row for row in rows if (row.reference_doctype, row.reference_name) not in hidden_references]
 
