@@ -494,12 +494,12 @@ class ReportData:
 			consumptions[key][row.reference_name] = (row.entry_datetime, flt(row.fg_completed_qty))
 
 		starts = get_consumption_run_starts(
-			{row.entry_datetime for row in materials}, {good.made_on for good in goods}
+			{row.entry_datetime for row in materials}, {good.posting_datetime for good in goods}
 		)
 		for material in materials:
 			key = (operations.get(material.job_card), material.item_code)
 			since = starts[material.entry_datetime]
-			eligible = [good for good in goods if good.made_on >= since]
+			eligible = [good for good in goods if good.posting_datetime >= since]
 			produced = sum(flt(good.qty) for good in eligible)
 			covered = sum(
 				fg_completed_qty
@@ -688,30 +688,26 @@ class ReportData:
 
 		stock_entry = frappe.qb.DocType("Stock Entry")
 		stock_entry_detail = frappe.qb.DocType("Stock Entry Detail")
-		sabb = frappe.qb.DocType("Serial and Batch Bundle")
 		sabe = frappe.qb.DocType("Serial and Batch Entry")
+		posting_datetime = CombineDatetime(stock_entry.posting_date, stock_entry.posting_time)
 		production_item = frappe.db.get_value("Work Order", work_order, "production_item")
 
 		query = (
 			frappe.qb.from_(stock_entry)
 			.inner_join(stock_entry_detail)
 			.on(stock_entry.name == stock_entry_detail.parent)
-			.left_join(sabb)
-			.on(sabb.name == stock_entry_detail.serial_and_batch_bundle)
 			.left_join(sabe)
-			.on((sabe.parent == sabb.name) & (sabe.docstatus == 1))
+			.on((sabe.parent == stock_entry_detail.serial_and_batch_bundle) & (sabe.docstatus == 1))
 			.select(
-				stock_entry_detail.name,
 				stock_entry_detail.item_code,
 				stock_entry_detail.item_name,
 				sabe.serial_no,
 				sabe.batch_no,
 				Coalesce(sabe.qty, stock_entry_detail.transfer_qty).as_("qty"),
-				CombineDatetime(stock_entry.posting_date, stock_entry.posting_time).as_("made_on"),
 				stock_entry_detail.parenttype.as_("reference_doctype"),
 				stock_entry_detail.parent.as_("reference_name"),
 				stock_entry_detail.t_warehouse.as_("warehouse"),
-				sabb.posting_datetime,
+				posting_datetime.as_("posting_datetime"),
 			)
 			.where(
 				(stock_entry.docstatus == 1)
@@ -719,7 +715,7 @@ class ReportData:
 				& (stock_entry.work_order == work_order)
 				& (stock_entry_detail.is_finished_item == 1)
 				& (stock_entry_detail.item_code == production_item)
-				& (CombineDatetime(stock_entry.posting_date, stock_entry.posting_time) >= since)
+				& (posting_datetime >= since)
 			)
 		)
 
