@@ -494,6 +494,7 @@ class ReportData:
 		try:
 			rows = self.get_sabb_entries(value)
 			stock_entries = self.get_stock_entries(rows)
+			untargeted_rows = self.get_untargeted_transfer_rows(rows, stock_entries)
 			reconciled_qty = self.get_reconciled_qty(value, rows)
 			for row in rows:
 				if row.reference_doctype == "Stock Reconciliation":
@@ -507,8 +508,8 @@ class ReportData:
 				ste = stock_entries.get(row.reference_name)
 				if ste.purpose in ("Manufacture", "Repack"):
 					self.process_manufacture_or_repack_entry(row, sabb_data, ste)
-				elif ste.purpose not in TRANSFER_PURPOSES:
-					# issued, disassembled or sent to a customer
+				elif ste.purpose not in TRANSFER_PURPOSES or row.voucher_detail_no in untargeted_rows:
+					# issued, disassembled, sent to a customer or moved to no warehouse
 					self.add_direct_outward_entry(row, sabb_data)
 		finally:
 			self.forward_trace_path.discard(value)
@@ -524,6 +525,25 @@ class ReportData:
 				"Stock Entry", filters={"name": ("in", list(names))}, fields=["name", "purpose", "work_order"]
 			)
 		}
+
+	def get_untargeted_transfer_rows(self, rows, stock_entries):
+		"""Transfer rows without a target warehouse: the stock leaves like an issue."""
+		detail_names = [
+			row.voucher_detail_no
+			for row in rows
+			if row.reference_doctype == "Stock Entry"
+			and stock_entries[row.reference_name].purpose in TRANSFER_PURPOSES
+		]
+		if not detail_names:
+			return set()
+
+		return set(
+			frappe.get_all(
+				"Stock Entry Detail",
+				filters={"name": ("in", detail_names), "t_warehouse": ("is", "not set")},
+				pluck="name",
+			)
+		)
 
 	def get_reconciled_qty(self, value, rows):
 		"""Qty of the serial / batch no each Stock Reconciliation in rows put back, by voucher, warehouse and serial no."""
@@ -575,6 +595,7 @@ class ReportData:
 			.select(
 				SABB.voucher_type.as_("reference_doctype"),
 				SABB.voucher_no.as_("reference_name"),
+				SABB.voucher_detail_no,
 				SABE.batch_no,
 				SABE.serial_no,
 				SABE.qty,
