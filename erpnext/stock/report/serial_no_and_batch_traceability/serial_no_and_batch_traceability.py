@@ -508,10 +508,11 @@ class ReportData:
 		)
 
 	def set_forward_data(self, value, sabb_data, value_field=None):
-		if value in self.forward_trace_path:
+		path_key = (value_field, value)
+		if path_key in self.forward_trace_path:
 			return
 
-		self.forward_trace_path.add(value)
+		self.forward_trace_path.add(path_key)
 		try:
 			rows = self.get_sabb_entries(value, value_field=value_field)
 			stock_entries = self.get_stock_entries(rows)
@@ -533,7 +534,7 @@ class ReportData:
 					# issued, disassembled, sent to a customer or moved to no warehouse
 					self.add_direct_outward_entry(row, sabb_data)
 		finally:
-			self.forward_trace_path.discard(value)
+			self.forward_trace_path.discard(path_key)
 
 	def get_stock_entries(self, rows):
 		names = {row.reference_name for row in rows if row.reference_doctype == "Stock Entry"}
