@@ -25,6 +25,14 @@ from frappe.utils import (
 )
 from frappe.utils.nestedset import NestedSet, get_root_of, rebuild_tree
 
+from erpnext.accounts.default_accounts import (
+	CASH,
+	INVENTORY,
+	PROVISIONAL,
+	STOCK_DELIVERED_BUT_NOT_BILLED,
+	get_purpose,
+	get_purposes,
+)
 from erpnext.accounts.doctype.account.account import get_account_currency
 from erpnext.accounts.doctype.financial_report_template.financial_report_template import (
 	sync_financial_report_templates,
@@ -157,6 +165,11 @@ class Company(NestedSet):
 
 	@frappe.whitelist()
 	def check_if_transactions_exist(self):
+		if frappe.db.exists("GL Entry", {"company": self.name, "is_cancelled": 0}) or frappe.db.exists(
+			"Stock Ledger Entry", {"company": self.name, "is_cancelled": 0}
+		):
+			return True
+
 		exists = False
 		for doctype in [
 			"Sales Invoice",
@@ -184,9 +197,8 @@ class Company(NestedSet):
 			self.update_default_account = True
 
 		self.validate_abbr()
-		self.validate_default_accounts()
 		self.validate_currency()
-		self.validate_advance_account_currency()
+		self.validate_default_accounts()
 		self.validate_coa_input()
 		self.validate_perpetual_inventory()
 		self.validate_provisional_account_for_non_stock_items()
@@ -238,17 +250,19 @@ class Company(NestedSet):
 		if self.get("__islocal"):
 			return
 
-		if self.enable_stock_delivered_but_not_billed and not self.stock_delivered_but_not_billed:
+		sdbnb_account = self.get_default_account(STOCK_DELIVERED_BUT_NOT_BILLED)
+		if self.enable_stock_delivered_but_not_billed and not sdbnb_account:
 			frappe.throw(_("Please select Stock Delivered But Not Billed Account"))
 
 		doc_before_save = self.get_doc_before_save()
-
-		if not (doc_before_save and doc_before_save.stock_delivered_but_not_billed):
+		if not doc_before_save:
 			return
 
-		account_changed = (
-			self.stock_delivered_but_not_billed != doc_before_save.stock_delivered_but_not_billed
-		)
+		old_sdbnb_account = doc_before_save.get_default_account(STOCK_DELIVERED_BUT_NOT_BILLED)
+		if not old_sdbnb_account:
+			return
+
+		account_changed = sdbnb_account != old_sdbnb_account
 
 		feature_disabled = (
 			doc_before_save.enable_stock_delivered_but_not_billed
@@ -256,7 +270,7 @@ class Company(NestedSet):
 		)
 
 		if account_changed or feature_disabled:
-			self.validate_outstanding_sdbnb_transactions(doc_before_save.stock_delivered_but_not_billed)
+			self.validate_outstanding_sdbnb_transactions(old_sdbnb_account)
 
 	def cant_change_valuation_method(self):
 		doc_before_save = self.get_doc_before_save()
@@ -323,7 +337,9 @@ class Company(NestedSet):
 			if not warehouse:
 				continue
 
-			details = frappe.db.get_value("Warehouse", warehouse, ["is_group", "company"], as_dict=True)
+			details = frappe.db.get_value(
+				"Warehouse", warehouse, ["is_group", "company", "disabled", "warehouse_type"], as_dict=True
+			)
 			if not details:
 				continue
 
@@ -345,6 +361,15 @@ class Company(NestedSet):
 					title=_("Incorrect Warehouse"),
 				)
 
+			if not self.is_value_new_or_changed(fieldname):
+				continue
+
+			if details.disabled:
+				frappe.throw(_("{0} {1} is disabled").format(bold(label), bold(warehouse)))
+
+			if fieldname == "default_in_transit_warehouse" and details.warehouse_type != "Transit":
+				frappe.throw(_("{0} must be a Transit Warehouse").format(bold(label)))
+
 	def validate_abbr(self):
 		if not self.abbr:
 			self.abbr = "".join(c[0] for c in self.company_name.split()).upper()
@@ -359,97 +384,99 @@ class Company(NestedSet):
 
 	@frappe.whitelist()
 	def create_default_tax_template(self):
+		frappe.only_for(("System Manager", "Accounts Manager"))
 		setup_taxes_and_charges(self.name, self.country)
 
 	def validate_default_accounts(self):
-		accounts = [
-			["Default Bank Account", "default_bank_account"],
-			["Default Cash Account", "default_cash_account"],
-			["Default Receivable Account", "default_receivable_account"],
-			["Default Payable Account", "default_payable_account"],
-			["Default Expense Account", "default_expense_account"],
-			["Default Income Account", "default_income_account"],
-			["Stock Received But Not Billed Account", "stock_received_but_not_billed"],
-			["Stock Delivered But Not Billed Account", "stock_delivered_but_not_billed"],
-			["Stock Adjustment Account", "stock_adjustment_account"],
-			["Write Off Account", "write_off_account"],
-			["Bank Charges Account", "bank_charges_account"],
-			["Default Payment Discount Account", "default_discount_account"],
-			["Unrealized Profit / Loss Account", "unrealized_profit_loss_account"],
-			["Exchange Gain / Loss Account", "exchange_gain_loss_account"],
-			["Exchange Gain Account", "exchange_gain_account"],
-			["Exchange Loss Account", "exchange_loss_account"],
-			["Unrealized Exchange Gain / Loss Account", "unrealized_exchange_gain_loss_account"],
-			["Round Off Account", "round_off_account"],
-			["Default Deferred Revenue Account", "default_deferred_revenue_account"],
-			["Default Deferred Expense Account", "default_deferred_expense_account"],
-			["Accumulated Depreciation Account", "accumulated_depreciation_account"],
-			["Depreciation Expense Account", "depreciation_expense_account"],
-			["Gain/Loss Account on Asset Disposal", "disposal_account"],
-		]
+		for purpose in get_purposes().values():
+			fieldname = purpose.fieldname
+			account = self.get(fieldname)
+			if not account:
+				continue
 
-		for account in accounts:
-			if self.get(account[1]):
-				for_company, is_group, disabled = frappe.db.get_value(
-					"Account", self.get(account[1]), ["company", "is_group", "disabled"]
-				)
+			label = _(purpose.label)
+			if self.is_value_new_or_changed(fieldname):
+				self.validate_default_account(account, label, purpose.filters)
 
-				if disabled:
-					frappe.throw(_("Account {0} is disabled.").format(frappe.bold(self.get(account[1]))))
-
-				if is_group:
+			if self.is_value_new_or_changed(fieldname) or self.currency_changed:
+				if get_account_currency(account) not in {
+					self.default_currency,
+					self.previous_default_currency,
+				}:
 					frappe.throw(
-						_("{0}: {1} is a group account.").format(
-							frappe.bold(account[0]), frappe.bold(self.get(account[1]))
-						)
+						_(
+							"{0} currency must be same as company's default currency. Please select another account."
+						).format(bold(label))
 					)
 
-				if for_company != self.name:
-					frappe.throw(
-						_("Account {0} does not belong to company: {1}").format(
-							self.get(account[1]), self.name
-						)
+		for fieldname in ("cost_center", "round_off_cost_center", "depreciation_cost_center"):
+			cost_center = self.get(fieldname)
+			if not cost_center or not self.is_value_new_or_changed(fieldname):
+				continue
+
+			company, is_group = frappe.db.get_value("Cost Center", cost_center, ["company", "is_group"])
+			if company != self.name or is_group:
+				frappe.throw(
+					_("{0} must be a non-group Cost Center of {1}").format(
+						self.meta.get_translated_label(fieldname), self.name
 					)
-
-				if get_account_currency(self.get(account[1])) != self.default_currency:
-					error_message = _(
-						"{0} currency must be same as company's default currency. Please select another account."
-					).format(frappe.bold(account[0]))
-					frappe.throw(error_message)
-
-	def validate_advance_account_currency(self):
-		if (
-			self.default_advance_received_account
-			and frappe.get_cached_value("Account", self.default_advance_received_account, "account_currency")
-			!= self.default_currency
-		):
-			frappe.throw(
-				_("'{0}' should be in company currency {1}.").format(
-					frappe.bold(_("Default Advance Received Account")), frappe.bold(self.default_currency)
 				)
-			)
 
-		if (
-			self.default_advance_paid_account
-			and frappe.get_cached_value("Account", self.default_advance_paid_account, "account_currency")
-			!= self.default_currency
-		):
-			frappe.throw(
-				_("'{0}' should be in company currency {1}.").format(
-					frappe.bold(_("Default Advance Paid Account")), frappe.bold(self.default_currency)
-				)
-			)
+	def get_default_account(self, purpose: str, required: bool = False) -> str | None:
+		"""Return the account of this purpose, else the account of its fallback purpose."""
+		default_purpose = get_purpose(purpose)
+		account = self.get(default_purpose.fieldname)
+		if not account and default_purpose.fallback:
+			account = self.get_default_account(default_purpose.fallback)
+
+		if not account and required:
+			frappe.throw(_("Please set {0} in Company {1}").format(_(default_purpose.label), self.name))
+
+		return account
+
+	def set_default_account(self, purpose: str, account: str | None) -> None:
+		"""Set the account of this purpose. The caller saves the Company."""
+		self.set(get_purpose(purpose).fieldname, account)
+
+	def is_value_new_or_changed(self, fieldname):
+		"""Validate a default only when it is set, so existing defaults do not block unrelated saves."""
+		return self.is_new() or self.has_value_changed(fieldname)
+
+	def validate_default_account(self, account, label, filters):
+		details = frappe.db.get_value(
+			"Account",
+			account,
+			["company", "is_group", "disabled", "root_type", "account_type", "report_type"],
+			as_dict=True,
+		)
+
+		if details.disabled:
+			frappe.throw(_("Account {0} is disabled.").format(bold(account)))
+
+		if details.is_group:
+			frappe.throw(_("{0}: {1} is a group account.").format(bold(label), bold(account)))
+
+		if details.company != self.name:
+			frappe.throw(_("Account {0} does not belong to company: {1}").format(account, self.name))
+
+		for key, expected in filters.items():
+			# a filter value is a str or ["in", [...]]
+			allowed_values = expected[1] if isinstance(expected, list) else [expected]
+			if details.get(key) not in allowed_values:
+				frappe.throw(_("{0}: {1} has an invalid {2}").format(label, account, key))
 
 	def validate_currency(self):
+		self.previous_default_currency = None
+		self.currency_changed = False
 		if self.is_new():
 			return
 		self.previous_default_currency = frappe.get_cached_value("Company", self.name, "default_currency")
-		if (
+		self.currency_changed = bool(
 			self.default_currency
 			and self.previous_default_currency
 			and self.default_currency != self.previous_default_currency
-			and self.check_if_transactions_exist()
-		):
+		)
+		if self.currency_changed and self.check_if_transactions_exist():
 			frappe.throw(
 				_(
 					"Cannot change company's default currency, because there are existing transactions. Transactions must be cancelled to change the default currency."
@@ -458,6 +485,16 @@ class Company(NestedSet):
 
 	def on_update(self):
 		NestedSet.on_update(self)
+		if self.currency_changed:
+			frappe.db.set_value(
+				"Account",
+				{"company": self.name, "account_currency": self.previous_default_currency},
+				"account_currency",
+				self.default_currency,
+				update_modified=False,
+			)
+			frappe.local.cache.pop("account_currency", None)
+
 		if not frappe.db.exists("Account", {"company": self.name, "docstatus": ["<", 2]}):
 			if not frappe.local.flags.ignore_chart_of_accounts:
 				frappe.flags.country_change = True
@@ -470,14 +507,14 @@ class Company(NestedSet):
 
 		if frappe.flags.country_change:
 			install_country_fixtures(self.name, self.country)
-			self.create_default_tax_template()
+			setup_taxes_and_charges(self.name, self.country)
 
 		if not frappe.db.get_value("Department", {"company": self.name}):
 			self.create_default_departments()
 
 		if not frappe.local.flags.ignore_chart_of_accounts:
 			self.set_default_accounts()
-			if self.default_cash_account:
+			if self.get_default_account(CASH):
 				self.set_mode_of_payment_account()
 
 		if self.default_currency:
@@ -542,6 +579,7 @@ class Company(NestedSet):
 
 		frappe.local.flags.ignore_root_company_validation = True
 		create_charts(self.name, self.chart_of_accounts, self.existing_company)
+		self.create_round_off_account()
 
 		self.db_set(
 			"default_receivable_account",
@@ -554,6 +592,37 @@ class Company(NestedSet):
 			"default_payable_account",
 			frappe.db.get_value("Account", {"company": self.name, "account_type": "Payable", "is_group": 0}),
 		)
+
+	def create_round_off_account(self):
+		"""Add a Round Off account under the expense root when the chart has none."""
+		if frappe.db.exists("Account", {"company": self.name, "account_type": "Round Off"}):
+			return
+
+		expense_root = frappe.db.get_value(
+			"Account",
+			{
+				"company": self.name,
+				"root_type": "Expense",
+				"is_group": 1,
+				"parent_account": ["is", "not set"],
+			},
+			order_by="lft",
+		)
+		if not expense_root:
+			return
+
+		account = frappe.get_doc(
+			{
+				"doctype": "Account",
+				"account_name": _("Round Off"),
+				"company": self.name,
+				"parent_account": expense_root,
+				"account_type": "Round Off",
+				"account_currency": self.default_currency,
+			}
+		)
+		account.flags.ignore_permissions = True
+		account.insert()
 
 	def create_default_departments(self):
 		root = get_root_of("Department") or "All Departments"
@@ -668,7 +737,7 @@ class Company(NestedSet):
 
 	def validate_perpetual_inventory(self):
 		if not self.get("__islocal"):
-			if cint(self.enable_perpetual_inventory) == 1 and not self.default_inventory_account:
+			if cint(self.enable_perpetual_inventory) == 1 and not self.get_default_account(INVENTORY):
 				frappe.msgprint(
 					_("Set default inventory account for perpetual inventory"), alert=True, indicator="orange"
 				)
@@ -677,11 +746,7 @@ class Company(NestedSet):
 		if not doc_before_save:
 			return
 
-		if (
-			doc_before_save.enable_perpetual_inventory
-			and not self.enable_perpetual_inventory
-			and doc_before_save.enable_item_wise_inventory_account != self.enable_item_wise_inventory_account
-		):
+		if doc_before_save.enable_perpetual_inventory and not self.enable_perpetual_inventory:
 			if frappe.db.get_value("Stock Ledger Entry", {"is_cancelled": 0, "company": self.name}, "name"):
 				frappe.throw(
 					_(
@@ -691,24 +756,32 @@ class Company(NestedSet):
 
 	def validate_provisional_account_for_non_stock_items(self):
 		if not self.get("__islocal"):
-			if (
-				cint(self.enable_provisional_accounting_for_non_stock_items) == 1
-				and not self.default_provisional_account
-			):
+			provisional_enabled = cint(self.enable_provisional_accounting_for_non_stock_items) == 1
+			if provisional_enabled and not self.get_default_account(PROVISIONAL):
 				frappe.throw(
 					_("Set default {0} account for non stock items").format(
 						frappe.bold(_("Provisional Account"))
 					)
 				)
 
-			make_property_setter(
-				"Purchase Receipt",
-				"provisional_expense_account",
-				"hidden",
-				not self.enable_provisional_accounting_for_non_stock_items,
-				"Check",
-				validate_fields_for_doctype=False,
-			)
+			self.set_provisional_expense_visibility(self.enable_provisional_accounting_for_non_stock_items)
+
+	def set_provisional_expense_visibility(self, enabled):
+		other_company_enabled = frappe.db.exists(
+			"Company",
+			{
+				"name": ["!=", self.name],
+				"enable_provisional_accounting_for_non_stock_items": 1,
+			},
+		)
+		make_property_setter(
+			"Purchase Receipt",
+			"provisional_expense_account",
+			"hidden",
+			not (enabled or other_company_enabled),
+			"Check",
+			validate_fields_for_doctype=False,
+		)
 
 	def check_country_change(self):
 		frappe.flags.country_change = False
@@ -743,30 +816,18 @@ class Company(NestedSet):
 				check_pending_reposting(self.accounts_frozen_till_date, self.name)
 
 	def set_default_accounts(self):
-		default_accounts = {
-			"default_cash_account": "Cash",
-			"default_bank_account": "Bank",
-			"round_off_account": "Round Off",
-			"accumulated_depreciation_account": "Accumulated Depreciation",
-			"depreciation_expense_account": "Depreciation",
-			"capital_work_in_progress_account": "Capital Work in Progress",
-			"asset_received_but_not_billed": "Asset Received But Not Billed",
-			"default_expense_account": "Cost of Goods Sold",
-		}
+		if not self.update_default_account:
+			return
 
-		if self.enable_perpetual_inventory:
-			default_accounts.update(
-				{
-					"stock_received_but_not_billed": "Stock Received But Not Billed",
-					"stock_delivered_but_not_billed": "Stock Delivered But Not Billed",
-					"default_inventory_account": "Stock",
-					"stock_adjustment_account": "Stock Adjustment",
-				}
-			)
+		for purpose in get_purposes().values():
+			# a purpose of another app can have no Company field
+			if not purpose.account_type or not purpose.fieldname:
+				continue
 
-		if self.update_default_account:
-			for default_account in default_accounts:
-				self._set_default_account(default_account, default_accounts.get(default_account))
+			if purpose.depends_on and not self.get(purpose.depends_on):
+				continue
+
+			self._set_default_account(purpose.fieldname, purpose.account_type)
 
 		if not self.default_income_account:
 			income_account = frappe.db.get_all(
@@ -845,15 +906,14 @@ class Company(NestedSet):
 
 	def set_mode_of_payment_account(self):
 		cash = frappe.db.get_value("Mode of Payment", {"type": "Cash"}, "name")
+		cash_account = self.get_default_account(CASH)
 		if (
 			cash
-			and self.default_cash_account
+			and cash_account
 			and not frappe.db.get_value("Mode of Payment Account", {"company": self.name, "parent": cash})
 		):
 			mode_of_payment = frappe.get_doc("Mode of Payment", cash, for_update=True)
-			mode_of_payment.append(
-				"accounts", {"company": self.name, "default_account": self.default_cash_account}
-			)
+			mode_of_payment.append("accounts", {"company": self.name, "default_account": cash_account})
 			mode_of_payment.save(ignore_permissions=True)
 
 	def create_default_cost_center(self):
@@ -911,8 +971,12 @@ class Company(NestedSet):
 			)
 
 		NestedSet.validate_if_child_exists(self)
+		for doctype in ("BOM", "Employee"):
+			if frappe.db.exists(doctype, {"company": self.name}):
+				frappe.throw(_("Cannot delete {0} while {1} records exist").format(self.name, doctype))
 		frappe.utils.nestedset.update_nsm(self)
 
+		warehouses = frappe.get_all("Warehouse", filters={"company": self.name}, pluck="name")
 		if not frappe.db.exists("GL Entry", {"company": self.name}):
 			budgets = frappe.get_all("Budget", filters={"company": self.name}, pluck="name")
 			if budgets:
@@ -922,16 +986,16 @@ class Company(NestedSet):
 				frappe.db.delete(doctype, {"company": self.name})
 
 		if not frappe.db.get_value("Stock Ledger Entry", {"company": self.name}):
+			if warehouses:
+				frappe.db.delete("Item Reorder", {"warehouse": ["in", warehouses]})
+				frappe.db.set_value(
+					"Item Reorder", {"warehouse_group": ["in", warehouses]}, "warehouse_group", None
+				)
 			frappe.db.delete("Warehouse", {"company": self.name})
 
 		frappe.defaults.clear_default("company", value=self.name)
 		for doctype in ["Mode of Payment Account", "Item Default"]:
 			frappe.db.delete(doctype, {"company": self.name})
-
-		# clear default accounts, warehouses from item
-		warehouses = frappe.get_all("Warehouse", filters={"company": self.name}, pluck="name")
-		if warehouses:
-			frappe.db.delete("Item Reorder", {"warehouse": ["in", warehouses]})
 
 		# reset default company
 		singles = frappe.qb.DocType("Singles")
@@ -956,26 +1020,29 @@ class Company(NestedSet):
 			)
 		).run()
 
-		# delete BOMs
-		boms = frappe.get_all("BOM", filters={"company": self.name}, pluck="name")
-		if boms:
-			frappe.db.delete("BOM", {"company": self.name})
-			for dt in ("BOM Operation", "BOM Item", "BOM Secondary Item", "BOM Explosion Item"):
-				frappe.db.delete(dt, {"parent": ["in", boms]})
-
-		frappe.db.delete("Employee", {"company": self.name})
 		frappe.db.delete("Department", {"company": self.name})
 		frappe.db.delete("Tax Withholding Account", {"company": self.name})
 		frappe.db.delete("Transaction Deletion Record", {"company": self.name})
 
-		# delete tax templates
-		frappe.db.delete("Sales Taxes and Charges Template", {"company": self.name})
-		frappe.db.delete("Purchase Taxes and Charges Template", {"company": self.name})
-		frappe.db.delete("Item Tax Template", {"company": self.name})
+		# Delete template details and item links with their parent templates.
+		for template, child in (
+			("Sales Taxes and Charges Template", "Sales Taxes and Charges"),
+			("Purchase Taxes and Charges Template", "Purchase Taxes and Charges"),
+			("Item Tax Template", "Item Tax Template Detail"),
+		):
+			names = frappe.get_all(template, filters={"company": self.name}, pluck="name")
+			if names:
+				if template == "Item Tax Template":
+					frappe.db.delete("Item Tax", {"item_tax_template": ["in", names]})
+				frappe.db.delete(child, {"parent": ["in", names], "parenttype": template})
+				frappe.db.delete(template, {"name": ["in", names]})
 
 		# delete Process Deferred Accounts if no GL Entry found
 		if not frappe.db.get_value("GL Entry", {"company": self.name}):
 			frappe.db.delete("Process Deferred Accounting", {"company": self.name})
+
+		if self.enable_provisional_accounting_for_non_stock_items:
+			self.set_provisional_expense_visibility(False)
 
 	def check_parent_changed(self):
 		frappe.flags.parent_company_changed = False
@@ -1034,6 +1101,7 @@ def update_company_current_month_sales(company):
 		.where(
 			(si.docstatus == 1)
 			& (si.company == company)
+			& (si.is_opening != "Yes")
 			& (si.posting_date >= start_date)
 			& (si.posting_date <= end_date)
 		)
@@ -1053,7 +1121,7 @@ def update_company_monthly_sales(company):
 	"""Cache past year monthly sales of every company based on sales invoices"""
 	from frappe.utils.goal import get_monthly_results
 
-	filter_dict = {"company": company, "status": ["!=", "Draft"], "docstatus": 1}
+	filter_dict = {"company": company, "status": ["!=", "Draft"], "docstatus": 1, "is_opening": ["!=", "Yes"]}
 	month_to_value_dict = get_monthly_results(
 		"Sales Invoice", "base_grand_total", "posting_date", filter_dict, "sum"
 	)
@@ -1066,6 +1134,7 @@ def update_transactions_annual_history(company, commit=False):
 	frappe.db.set_value("Company", company, "transactions_annual_history", json.dumps(transactions_history))
 
 	if commit and not frappe.in_test:
+		# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
 		frappe.db.commit()
 
 
@@ -1079,6 +1148,7 @@ def cache_companies_monthly_sales_history():
 			update_company_current_month_sales(company)
 
 	if not frappe.in_test:
+		# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
 		frappe.db.commit()
 
 

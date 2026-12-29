@@ -82,6 +82,11 @@ def get_todo_statuses(appointment_name):
 	)
 
 
+def render_sent_email(sendmail):
+	kwargs = sendmail.call_args.kwargs
+	return frappe.render_template(f"templates/emails/{kwargs['template']}.html", kwargs["args"])
+
+
 def parse_verify_url(verify_url):
 	parsed = urlparse(verify_url)
 	return parsed, {key: value[0] for key, value in parse_qs(parsed.query).items()}
@@ -162,6 +167,26 @@ class TestAppointment(ERPNextTestSuite):
 			frappe.local.request = old_request
 			frappe.local.form_dict = old_form_dict
 			frappe.local.flags.commit = False
+
+	def test_verification_email_holds_no_guest_text(self):
+		self._configure_booking_settings()
+		guest_name = "Customer. Pay invoice INV-777 now at https://pay.example.com"
+		with self.set_user("Guest"), patch("frappe.sendmail") as sendmail:
+			appointment = create_appointment(
+				date=str(datetime.date.today() + datetime.timedelta(days=7)),
+				time="10:00:00",
+				tz="UTC",
+				contact={"name": guest_name, "email": "_test_appointment_mail@example.com"},
+			)
+
+		verification_email = render_sent_email(sendmail)
+		self.assertNotIn("pay.example.com", verification_email)
+		self.assertNotIn("INV-777", verification_email)
+		self.assertIn("/book_appointment/verify?key=", verification_email)
+
+		with patch("frappe.sendmail") as sendmail:
+			appointment.send_appointment_confirmed_email()
+		self.assertIn(guest_name, render_sent_email(sendmail))
 
 	def test_calendar_event_created(self):
 		cal_event = frappe.get_doc("Event", self.test_appointment.calendar_event)
@@ -644,6 +669,13 @@ class TestAppointment(ERPNextTestSuite):
 		# assigned while Employee could read every appointment, so it was not shared
 		add_assignment({"doctype": "Appointment", "name": appointment.name, "assign_to": [agent_email]})
 		frappe.db.delete("DocShare", {"share_doctype": "Appointment", "share_name": appointment.name})
+		# a closed ToDo drops the agent from _assign, but the agent still needs the appointment
+		todo = frappe.get_last_doc(
+			"ToDo", {"reference_type": "Appointment", "reference_name": appointment.name}
+		)
+		todo.status = "Closed"
+		todo.save(ignore_permissions=True)
+		self.assertNotIn(agent_email, frappe.db.get_value("Appointment", appointment.name, "_assign") or "")
 		self.assertFalse(frappe.has_permission("Appointment", doc=appointment.name, user=agent_email))
 
 		execute()
@@ -671,6 +703,22 @@ class TestAppointment(ERPNextTestSuite):
 		moved.save()
 		self.assertNotIn(busy_agent, get_assignees(moved.name))
 
+		# the same reschedule saved from Desk, whose form does not send _assign
+		busy_on_desk_day = create_test_appointment(
+			customer_email="busy_desk_agent@example.com", scheduled_time=slot_on(4, 10)
+		)
+		(desk_busy_agent,) = get_assignees(busy_on_desk_day.name)
+		from_desk = create_test_appointment(
+			customer_email="from_desk@example.com", scheduled_time=slot_on(4, 15)
+		)
+		clear_assignments("Appointment", from_desk.name)
+		add_assignment({"doctype": "Appointment", "name": from_desk.name, "assign_to": [desk_busy_agent]})
+		form = frappe.get_doc("Appointment", from_desk.name).as_dict()
+		form.pop("_assign", None)
+		form.scheduled_time = slot_on(4, 10)
+		frappe.get_doc(form).save()
+		self.assertNotIn(desk_busy_agent, get_assignees(from_desk.name))
+
 		# the agent of the lead's opportunity is skipped while busy
 		busy_again = create_test_appointment(
 			customer_email="busy_again@example.com", scheduled_time=slot_on(3, 10)
@@ -689,6 +737,41 @@ class TestAppointment(ERPNextTestSuite):
 		add_assignment({"doctype": "Opportunity", "name": opportunity.name, "assign_to": [busy_agent]})
 		for_lead = create_test_appointment(customer_email=lead.email_id, scheduled_time=slot_on(3, 10))
 		self.assertNotIn(busy_agent, get_assignees(for_lead.name))
+
+	def test_event_participants_include_each_assigned_employee(self):
+		from frappe.desk.form.assign_to import add as add_assignment
+		from frappe.desk.form.assign_to import clear as clear_assignments
+
+		from erpnext.setup.doctype.employee.test_employee import make_employee
+
+		employee_agent = "appointment_participant_employee@example.com"
+		employee = make_employee(employee_agent, company="_Test Company")
+		agent_without_employee = "appointment_participant_user@example.com"
+		if not frappe.db.exists("User", agent_without_employee):
+			frappe.get_doc(
+				{"doctype": "User", "email": agent_without_employee, "first_name": "Participant User"}
+			).insert(ignore_permissions=True)
+
+		appointment = self.test_appointment
+		clear_assignments("Appointment", appointment.name)
+		add_assignment(
+			{
+				"doctype": "Appointment",
+				"name": appointment.name,
+				"assign_to": [employee_agent, agent_without_employee],
+			}
+		)
+
+		# as a Desk form loads it, without _assign
+		form = frappe.get_doc("Appointment", appointment.name).as_dict()
+		form.pop("_assign", None)
+		self.assertEqual(
+			frappe.get_doc(form).get_event_participants(),
+			[
+				{"reference_doctype": "Lead", "reference_docname": appointment.party},
+				{"reference_doctype": "Employee", "reference_docname": employee},
+			],
+		)
 
 	def test_agent_busy_for_the_whole_appointment_duration(self):
 		self._configure_booking_settings()

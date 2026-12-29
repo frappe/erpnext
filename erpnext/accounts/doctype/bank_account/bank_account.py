@@ -120,7 +120,11 @@ def get_party_bank_account(party_type, party):
 
 
 def get_default_company_bank_account(company, party_type, party, ignore_permissions=True):
-	default_company_bank_account = frappe.db.get_value(party_type, party, "default_bank_account")
+	default_company_bank_account = None
+	# only customers and suppliers can name a company account, a student can't
+	if frappe.get_meta(party_type).has_field("default_bank_account"):
+		default_company_bank_account = frappe.db.get_value(party_type, party, "default_bank_account")
+
 	if default_company_bank_account:
 		bank_account = frappe.get_cached_value(
 			"Bank Account", default_company_bank_account, ["company", "disabled"], as_dict=True

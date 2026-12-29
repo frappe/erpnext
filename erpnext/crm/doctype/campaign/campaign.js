@@ -16,8 +16,12 @@ frappe.ui.form.on("Campaign", {
 				function () {
 					// leads link to the UTM Campaign mirror, named after campaign_name
 					frappe
-						.call("erpnext.crm.doctype.campaign.campaign.get_utm_campaign", {
-							campaign: frm.doc.name,
+						.call({
+							method: "erpnext.crm.doctype.campaign.campaign.get_utm_campaign",
+							type: "GET",
+							args: {
+								campaign: frm.doc.name,
+							},
 						})
 						.then(({ message }) => {
 							frappe.route_options = { utm_campaign: message };

@@ -17,11 +17,13 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
+from frappe.query_builder.functions import Coalesce, IfNull
 from frappe.utils import cint, flt, get_link_to_form, nowdate
 
-from erpnext.manufacturing.doctype.bom.bom import get_bom_item_rate
+from erpnext.manufacturing.doctype.bom.bom import get_backflush_based_on
 from erpnext.stock.doctype.item.item import get_item_defaults
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+from erpnext.stock.get_item_details import get_conversion_factor
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 
 
@@ -165,9 +167,13 @@ def _add_variant_row(item, wo_doc, bom_no, table_name):
 	bom_doc = frappe.get_cached_doc("BOM", bom_no)
 	args = _variant_item_args(item, wo_doc, bom_doc)
 
-	existing_row = (
-		get_template_rm_item(wo_doc, item.get("item_code")) if table_name == "required_items" else None
-	)
+	if table_name != "required_items":
+		# bom rows are costed per row uom, work order rows per stock uom
+		args["rate"] = flt(args.rate * args.conversion_factor, frappe.get_precision("BOM Item", "rate"))
+		wo_doc.append(table_name, args)
+		return
+
+	existing_row = get_template_rm_item(wo_doc, item.get("item_code"))
 	if existing_row:
 		existing_row.update(args)
 	else:
@@ -177,26 +183,41 @@ def _add_variant_row(item, wo_doc, bom_no, table_name):
 def _variant_item_args(item, wo_doc, bom_doc):
 	args = frappe._dict(
 		item_code=item.get("variant_item_code"),
-		required_qty=item.get("qty"),
-		qty=item.get("qty"),  # for bom
 		source_warehouse=item.get("source_warehouse"),
 		operation=item.get("operation"),
 	)
 	item_data = get_item_details(args.item_code, skip_bom_info=True)
 	args.update(item_data)
+	args.update(_variant_row_qty(args.item_code, item, item_data.stock_uom))
 
-	args["rate"] = _variant_item_rate(args, wo_doc, bom_doc)
+	args["rate"] = get_raw_material_rate(args, wo_doc, bom_doc)
 	if not args.source_warehouse:
 		default = get_item_defaults(item.get("variant_item_code"), wo_doc.company)
 		args["source_warehouse"] = default.default_warehouse
 
 	args["amount"] = flt(args.get("required_qty")) * flt(args.get("rate"))
-	args["uom"] = item_data.stock_uom
 	return args
 
 
-def _variant_item_rate(args, wo_doc, bom_doc):
-	return get_bom_item_rate(
+def _variant_row_qty(item_code, item, stock_uom):
+	"""The dialog qty is in the template row's uom; the work order needs the stock qty."""
+	uom = item.get("uom") or stock_uom
+	conversion_factor = flt(get_conversion_factor(item_code, uom)["conversion_factor"])
+	stock_qty = flt(
+		flt(item.get("qty")) * conversion_factor, frappe.get_precision("Work Order Item", "required_qty")
+	)
+	return {
+		"qty": flt(item.get("qty")),  # for bom
+		"uom": uom,
+		"conversion_factor": conversion_factor,
+		"stock_qty": stock_qty,
+		"required_qty": stock_qty,
+	}
+
+
+def get_raw_material_rate(args, wo_doc, bom_doc):
+	"""Rate in company currency, costed the way the BOM costs its raw materials."""
+	rate = bom_doc.get_rm_rate(
 		{
 			"company": wo_doc.company,
 			"item_code": args.get("item_code"),
@@ -204,9 +225,11 @@ def _variant_item_rate(args, wo_doc, bom_doc):
 			"uom": args.get("stock_uom"),
 			"stock_uom": args.get("stock_uom"),
 			"conversion_factor": 1,
+			"source_warehouse": args.get("source_warehouse"),
 		},
-		bom_doc,
+		notify=False,
 	)
+	return rate * flt(bom_doc.conversion_rate or 1)
 
 
 def get_template_rm_item(wo_doc, item_code):
@@ -262,10 +285,94 @@ def _new_manufacture_stock_entry(work_order, purpose, qty):
 	if purpose in ["Material Transfer for Manufacture", "Manufacture"]:
 		stock_entry.subcontracting_inward_order = work_order.subcontracting_inward_order
 	# accept 0 qty as well
-	stock_entry.fg_completed_qty = (
-		qty if qty is not None else (flt(work_order.qty) - flt(work_order.produced_qty))
-	)
+	if qty is None:
+		qty = (
+			get_pending_consumption_qty(work_order)
+			if purpose == "Material Consumption for Manufacture"
+			else flt(work_order.qty) - flt(work_order.produced_qty)
+		)
+	stock_entry.fg_completed_qty = qty
 	return stock_entry
+
+
+def get_pending_consumption_qty(work_order):
+	"""The qty still to consume, measured the way the consumption entry picks its materials."""
+	if (
+		not work_order.skip_transfer
+		and get_backflush_based_on(work_order.bom_no) == "Material Transferred for Manufacture"
+	):
+		return get_pending_consumption_qty_based_on_transfer(work_order)
+
+	return get_pending_consumption_qty_based_on_bom(work_order)
+
+
+def get_pending_consumption_qty_based_on_bom(work_order):
+	"""The qty the materials left for the order cover, as the consumption entry takes each per the BOM,
+	at most what is left to produce."""
+	basis_field = "required_qty" if work_order.skip_transfer else "transferred_qty"
+	materials = {}
+	for row in work_order.required_items:
+		if (row.include_item_in_manufacturing or row.is_additional_item) and flt(row.required_qty) > 0:
+			material = materials.setdefault(row.item_code, frappe._dict(left_qty=0.0, required_qty=0.0))
+			material.left_qty += flt(row.get(basis_field)) - flt(row.consumed_qty)
+			material.required_qty += flt(row.required_qty)
+
+	left_for_qty = min(
+		(material.left_qty * flt(work_order.qty) / material.required_qty for material in materials.values()),
+		default=0,
+	)
+	pending_to_produce = (
+		work_order.target_qty - flt(work_order.produced_qty) - flt(work_order.process_loss_qty)
+	)
+	# round down, so the proposal never needs more than is left
+	step = 10 ** work_order.precision("qty")
+	return max(math.floor(flt(min(left_for_qty, pending_to_produce) * step, 9)) / step, 0)
+
+
+def get_pending_consumption_qty_based_on_transfer(work_order):
+	"""A material left in WIP is pending for the transferred qty less the For Quantity of the entries
+	that consumed it, as the consumption entry counts it. One already covered is drained by any qty,
+	so it is pending for what is left to produce."""
+	precision = work_order.precision("qty")
+	transferred_qty = flt(work_order.material_transferred_for_manufacturing)
+	pending_to_produce = transferred_qty - flt(work_order.produced_qty) - flt(work_order.process_loss_qty)
+	covered_qty = get_covered_qty_by_item(work_order.name)
+	pending_qty = max(
+		(
+			max(flt(transferred_qty - covered_qty.get(row.item_code, 0), precision), 0) or pending_to_produce
+			for row in work_order.required_items
+			if flt(flt(row.transferred_qty) - flt(row.consumed_qty), row.precision("consumed_qty")) > 0
+		),
+		default=0,
+	)
+	return max(flt(min(pending_qty, pending_to_produce), precision), 0)
+
+
+def get_covered_qty_by_item(work_order):
+	stock_entry = frappe.qb.DocType("Stock Entry")
+	detail = frappe.qb.DocType("Stock Entry Detail")
+	entries = (
+		frappe.qb.from_(stock_entry)
+		.inner_join(detail)
+		.on(detail.parent == stock_entry.name)
+		.select(
+			Coalesce(detail.original_item, detail.item_code).as_("item_code"),
+			stock_entry.name,
+			stock_entry.fg_completed_qty,
+		)
+		.distinct()
+		.where(
+			(stock_entry.work_order == work_order)
+			& (stock_entry.docstatus == 1)
+			& stock_entry.purpose.isin(["Manufacture", "Material Consumption for Manufacture"])
+			& (IfNull(detail.s_warehouse, "") != "")
+		)
+	).run(as_dict=True)
+
+	covered_qty = {}
+	for entry in entries:
+		covered_qty[entry.item_code] = covered_qty.get(entry.item_code, 0) + flt(entry.fg_completed_qty)
+	return covered_qty
 
 
 def _set_stock_entry_warehouses(stock_entry, work_order, purpose, target_warehouse, source_stock_entry):
@@ -276,8 +383,9 @@ def _set_stock_entry_warehouses(stock_entry, work_order, purpose, target_warehou
 	if purpose == "Material Transfer for Manufacture":
 		stock_entry.to_warehouse = wip_warehouse
 	else:
-		skip = work_order.skip_transfer and not work_order.from_wip_warehouse
-		stock_entry.from_warehouse = work_order.source_warehouse if skip else wip_warehouse
+		stock_entry.from_warehouse = (
+			wip_warehouse if work_order.uses_wip_warehouse else work_order.source_warehouse
+		)
 		stock_entry.to_warehouse = work_order.fg_warehouse
 		if work_order.bom_no:
 			stock_entry.inspection_required = frappe.db.get_value(
@@ -295,7 +403,7 @@ def _set_stock_entry_warehouses(stock_entry, work_order, purpose, target_warehou
 def get_fg_conversion_details(work_order: str):
 	from erpnext.stock.doctype.stock_entry.services.manufacturing import (
 		get_alternative_finished_goods,
-		get_converted_fg_qty,
+		get_available_fg_qty,
 	)
 
 	if not work_order or not isinstance(work_order, str):
@@ -303,13 +411,11 @@ def get_fg_conversion_details(work_order: str):
 
 	frappe.has_permission("Work Order", "read", doc=work_order, throw=True)
 
-	wo_details = frappe.db.get_value(
-		"Work Order", work_order, ["production_item", "produced_qty"], as_dict=True
-	)
+	production_item = frappe.db.get_value("Work Order", work_order, "production_item")
 
 	return {
-		"alternative_items": get_alternative_finished_goods(wo_details.production_item),
-		"available_qty": flt(wo_details.produced_qty) - get_converted_fg_qty(work_order),
+		"alternative_items": get_alternative_finished_goods(production_item),
+		"available_qty": get_available_fg_qty(work_order),
 	}
 
 
@@ -443,7 +549,7 @@ def get_operation_target_qty(work_order, operation):
 
 
 def split_qty_based_on_batch_size(wo_doc, row, qty):
-	if not cint(frappe.db.get_value("Operation", row.operation, "create_job_card_based_on_batch_size")):
+	if not cint(frappe.get_cached_value("Operation", row.operation, "create_job_card_based_on_batch_size")):
 		row.batch_size = row.get("qty") or get_operation_qty(wo_doc, row)
 
 	row.job_card_qty = row.batch_size
@@ -558,7 +664,9 @@ def _job_card_core_values(work_order, row, qty):
 
 
 def _job_card_warehouse_values(work_order, row, qty):
-	if not work_order.skip_transfer or work_order.from_wip_warehouse:
+	if work_order.track_semi_finished_goods and work_order.uses_wip_warehouse and row.get("wip_warehouse"):
+		wip_warehouse = row.get("wip_warehouse")
+	elif work_order.uses_wip_warehouse:
 		wip_warehouse = work_order.wip_warehouse or row.get("wip_warehouse")
 	else:
 		wip_warehouse = work_order.source_warehouse or row.get("source_warehouse")
@@ -651,23 +759,27 @@ def _allocate_material_demand(work_order, fraction):
 	at the group's proportional share of the item's pending pool. Whole number UOMs
 	round up, within the item's rounded up total and its unrounded pending qty."""
 	required_by_item = {}
+	target_by_item = {}
 	covered_by_item = {}
 	required_by_group = {}
 	uom_by_item = {}
 	for row in work_order.required_items:
 		required_by_item[row.item_code] = required_by_item.get(row.item_code, 0.0) + flt(row.required_qty)
+		target_by_item[row.item_code] = target_by_item.get(
+			row.item_code, 0.0
+		) + work_order.get_required_qty_for_target(row.required_qty, row.stock_uom)
 		uom_by_item.setdefault(row.item_code, row.stock_uom)
 		covered_by_item.setdefault(row.item_code, flt(row.requested_qty) + flt(row.picked_qty))
 		covered_by_item[row.item_code] += flt(row.transferred_qty)
 		key = _allocation_key(row)
 		required_by_group[key] = required_by_group.get(key, 0.0) + flt(row.required_qty)
 
+	precision = frappe.get_precision("Work Order Item", "required_qty")
 	pending_pool = {
-		item_code: required_qty - covered_by_item[item_code]
-		for item_code, required_qty in required_by_item.items()
+		item_code: flt(target_qty - covered_by_item[item_code], precision)
+		for item_code, target_qty in target_by_item.items()
 	}
 
-	precision = frappe.get_precision("Work Order Item", "required_qty")
 	remaining_by_item = {
 		item_code: min(
 			_round_demand(required_qty * fraction, uom_by_item[item_code], precision),

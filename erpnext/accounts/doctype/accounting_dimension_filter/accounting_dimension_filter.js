@@ -19,18 +19,9 @@ frappe.ui.form.on("Accounting Dimension Filter", {
 			return {
 				filters: {
 					company: frm.doc.company,
+					is_group: 0,
 				},
 			};
-		});
-
-		frappe.db.get_list("Accounting Dimension", { fields: ["document_type"] }).then((res) => {
-			let options = ["Cost Center", "Project"];
-
-			res.forEach((dimension) => {
-				options.push(dimension.document_type);
-			});
-
-			frm.set_df_property("accounting_dimension", "options", options);
 		});
 
 		frm.trigger("setup_filters");

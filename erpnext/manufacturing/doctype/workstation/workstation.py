@@ -50,6 +50,7 @@ class Workstation(Document):
 			WorkstationWorkingHour,
 		)
 
+		batch_capacity: DF.Float
 		description: DF.Text | None
 		disabled: DF.Check
 		holiday_list: DF.Link | None
@@ -66,6 +67,10 @@ class Workstation(Document):
 		workstation_name: DF.Data
 		workstation_type: DF.Link | None
 	# end: auto-generated types
+
+	def before_insert(self):
+		if self.holiday_list is None:
+			self.holiday_list = get_default_holiday_list()
 
 	def validate(self):
 		self.validate_duplicate_operating_component()
@@ -244,21 +249,6 @@ class Workstation(Document):
 		return doc
 
 
-def get_status_color(status):
-	color_map = {
-		"Pending": "blue",
-		"In Process": "yellow",
-		"Submitted": "blue",
-		"Open": "gray",
-		"Closed": "green",
-		"Completed": "green",
-		"Work In Progress": "orange",
-		"To Manufacture": "purple",
-	}
-
-	return color_map.get(status, "blue")
-
-
 @frappe.whitelist()
 def get_raw_materials(job_card: str):
 	frappe.has_permission("Job Card", "read", doc=job_card, throw=True)
@@ -285,23 +275,13 @@ def get_raw_materials(job_card: str):
 		frappe.throw(_("This Job Card has no raw materials to transfer."))
 
 	for row in raw_materials:
-		warehouse = row.source_warehouse
+		row.warehouse = row.source_warehouse
 		if row.skip_material_transfer and row.backflush_from_wip_warehouse:
-			warehouse = row.wip_warehouse
+			row.warehouse = row.wip_warehouse
 
-		row.stock_qty = (
-			frappe.db.get_value(
-				"Bin",
-				{
-					"item_code": row.item_code,
-					"warehouse": warehouse,
-				},
-				"actual_qty",
-			)
-			or 0.0
-		)
-
-		row.warehouse = warehouse
+	bin_qty = get_bin_qty(raw_materials)
+	for row in raw_materials:
+		row.stock_qty = bin_qty.get((row.item_code, row.warehouse)) or 0.0
 
 		row.material_availability_status = 0
 		if row.skip_material_transfer and row.stock_qty >= row.required_qty:
@@ -312,27 +292,17 @@ def get_raw_materials(job_card: str):
 	return raw_materials
 
 
-def get_time_logs(job_cards):
-	time_logs = {}
-
-	data = frappe.get_all(
-		"Job Card Time Log",
-		fields=[
-			"parent",
-			"name",
-			"employee",
-			"from_time",
-			"to_time",
-			"time_in_mins",
-		],
-		filters={"parent": ["in", job_cards], "parentfield": "time_logs"},
-		order_by="parent, idx",
+def get_bin_qty(rows):
+	"""Return actual qty keyed by (item_code, warehouse) for the given rows."""
+	bins = frappe.get_all(
+		"Bin",
+		filters={
+			"item_code": ["in", list({row.item_code for row in rows})],
+			"warehouse": ["in", list({row.warehouse for row in rows})],
+		},
+		fields=["item_code", "warehouse", "actual_qty"],
 	)
-
-	for row in data:
-		time_logs.setdefault(row.parent, []).append(row)
-
-	return time_logs
+	return {(d.item_code, d.warehouse): d.actual_qty for d in bins}
 
 
 @frappe.whitelist()

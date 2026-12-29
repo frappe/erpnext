@@ -10,11 +10,12 @@ from erpnext.assets.doctype.asset.depreciation import (
 	post_depreciation_entries,
 )
 from erpnext.assets.doctype.asset.mapper import split_asset
-from erpnext.assets.doctype.asset.test_asset import create_asset
+from erpnext.assets.doctype.asset.test_asset import create_asset, get_gl_entries
 from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_schedule import (
 	get_asset_depr_schedule_doc,
 	get_asset_depreciation_schedule,
 	get_depr_schedule,
+	reschedule_depreciation,
 )
 from erpnext.assets.doctype.asset_repair.test_asset_repair import create_asset_repair
 from erpnext.assets.doctype.asset_value_adjustment.test_asset_value_adjustment import (
@@ -24,6 +25,48 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestAssetDepreciationSchedule(ERPNextTestSuite):
+	def test_wdv_schedule_uses_asset_company_fiscal_year(self):
+		self.addCleanup(frappe.cache.delete_value, "fiscal_years")
+
+		india_fiscal_year = frappe.get_doc(
+			{
+				"doctype": "Fiscal Year",
+				"year": "_Test Asset India FY 2032",
+				"year_start_date": "2032-04-01",
+				"year_end_date": "2033-03-31",
+				"companies": [{"company": "_Test Company"}],
+			}
+		).insert()
+		australia_fiscal_year = frappe.get_doc(
+			{
+				"doctype": "Fiscal Year",
+				"year": "_Test Asset Australia FY 2032",
+				"year_start_date": "2032-07-01",
+				"year_end_date": "2033-06-30",
+				"companies": [{"company": "_Test Company 1"}],
+			}
+		).insert()
+
+		self.assertEqual(india_fiscal_year.disabled, 0)
+		self.assertEqual(australia_fiscal_year.disabled, 0)
+
+		asset = create_asset(
+			company="_Test Company",
+			calculate_depreciation=1,
+			purchase_date="2032-11-01",
+			available_for_use_date="2032-11-01",
+			depreciation_start_date="2032-11-30",
+			depreciation_method="Written Down Value",
+			net_purchase_amount=100000,
+			rate_of_depreciation=40,
+			total_number_of_depreciations=12,
+			frequency_of_depreciation=1,
+		)
+
+		schedule = get_depr_schedule(asset.name, "Draft")
+		self.assertEqual(getdate(schedule[5].schedule_date), getdate("2033-04-30"))
+		self.assertEqual(flt(schedule[5].depreciation_amount, 2), 2777.78)
+
 	def test_complete_opening_periods(self):
 		for available in ("2026-08-01", "2024-02-01"):
 			for frequency in (1, 3, 6, 12):
@@ -183,6 +226,29 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 			for d in get_depr_schedule(asset.name, "Draft")
 		]
 		self.assertEqual(schedules, expected_schedules)
+
+	def test_existing_asset_partial_first_period_with_month_end_posting_date(self):
+		cases = (
+			("2024-04-15", "2026-04-30", 1, 60, 24, 46000, 2029.25, "2029-04-15"),
+			("2025-05-16", "2026-06-30", 3, 8, 4, 55000, 14462.1, "2027-05-16"),
+		)
+		for available, start, frequency, total, opening, opening_depr, amount, last_date in cases:
+			with self.subTest(frequency=frequency):
+				asset = create_asset(
+					calculate_depreciation=1,
+					available_for_use_date=available,
+					depreciation_start_date=start,
+					frequency_of_depreciation=frequency,
+					total_number_of_depreciations=total,
+					net_purchase_amount=120000,
+					opening_number_of_booked_depreciations=opening,
+					opening_accumulated_depreciation=opening_depr,
+				)
+				schedule = get_depr_schedule(asset.name, "Draft")
+				self.assertEqual(flt(schedule[0].depreciation_amount, 2), amount)
+				self.assertEqual(flt(schedule[1].depreciation_amount, 2), amount)
+				self.assertEqual(getdate(schedule[-1].schedule_date), getdate(last_date))
+				self.assertEqual(schedule[-1].accumulated_depreciation_amount, 120000)
 
 	def test_schedule_sl_method_for_existing_asset_with_frequency_of_3_months(self):
 		asset = create_asset(
@@ -799,7 +865,7 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 		current_asset_value = asset.finance_books[0].value_after_depreciation
 		asset_value_adjustment = make_asset_value_adjustment(
 			asset=asset.name,
-			date="2023-04-01",
+			date="2023-01-15",
 			current_asset_value=current_asset_value,
 			new_asset_value=1200,
 		)
@@ -903,7 +969,7 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 		current_asset_value = asset.finance_books[0].value_after_depreciation
 		asset_value_adjustment = make_asset_value_adjustment(
 			asset=asset.name,
-			date="2023-04-01",
+			date="2023-03-01",
 			current_asset_value=current_asset_value,
 			new_asset_value=600,
 		)
@@ -1105,6 +1171,76 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 		]
 		self.assertEqual(schedules, expected_depreciation_after_adjustment)
 
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"calculate_depr_using_total_days": 0})
+	def test_asset_sale_in_final_partial_period(self):
+		for salvage_value, partial_depreciation, full_depreciation in (
+			(0, 12444.45, 18666.67),
+			(12000, 11200, 16800),
+		):
+			asset = create_asset(
+				net_purchase_amount=120000,
+				calculate_depreciation=1,
+				available_for_use_date="2026-04-15",
+				depreciation_start_date="2026-04-30",
+				frequency_of_depreciation=1,
+				total_number_of_depreciations=3,
+				expected_value_after_useful_life=salvage_value,
+				submit=1,
+			)
+			schedule = get_asset_depr_schedule_doc(asset.name, "Active")
+			_make_depreciation_entry(schedule.name, "2026-06-30")
+			asset.reload()
+			original_value = asset.finance_books[0].value_after_depreciation
+			original_schedule = [
+				(row.schedule_date, row.depreciation_amount)
+				for row in get_depr_schedule(asset.name, "Active")
+			]
+
+			for sale_date, depreciation in (
+				("2026-07-10", partial_depreciation),
+				("2026-07-15", full_depreciation),
+				("2026-07-25", full_depreciation),
+			):
+				invoice = create_sales_invoice(
+					item_code=asset.item_code,
+					asset=asset.name,
+					qty=1,
+					rate=10000,
+					posting_date=sale_date,
+				)
+				with self.subTest(salvage_value=salvage_value, sale_date=sale_date):
+					asset.reload()
+					schedule = get_depr_schedule(asset.name, "Active")
+					self.assertEqual(schedule[-1].depreciation_amount, depreciation)
+					self.assertEqual(
+						asset.finance_books[0].value_after_depreciation, flt(original_value - depreciation, 2)
+					)
+					gain = flt(10000 - original_value + depreciation, 2)
+					self.assertCountEqual(
+						get_gl_entries("Sales Invoice", invoice.name),
+						[
+							("Debtors - _TC", 10000, 0),
+							("_Test Fixed Asset - _TC", 0, 120000),
+							(
+								"_Test Accumulated Depreciations - _TC",
+								flt(120000 - original_value + depreciation, 2),
+								0,
+							),
+							("_Test Gain/Loss on Asset Disposal - _TC", max(-gain, 0), max(gain, 0)),
+						],
+					)
+
+				invoice.cancel()
+				asset.reload()
+				self.assertEqual(asset.finance_books[0].value_after_depreciation, original_value)
+				self.assertEqual(
+					[
+						(row.schedule_date, row.depreciation_amount)
+						for row in get_depr_schedule(asset.name, "Active")
+					],
+					original_schedule,
+				)
+
 	def test_depreciation_schedule_after_sale_of_asset_wdv_method(self):
 		asset = create_asset(
 			item_code="Macbook Pro",
@@ -1203,16 +1339,15 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2023-05-31")
 		cancel_depreciation_entry(asset.name, "2023-02-28")
 
-		make_asset_value_adjustment(
-			asset=asset.name, date="2023-06-01", current_asset_value=800, new_asset_value=700
-		).submit()
+		asset.reload()
+		reschedule_depreciation(asset, "Rescheduled")
 
 		schedule = get_depr_schedule(asset.name, "Active")
 		booked_dates = [cstr(d.schedule_date) for d in schedule if d.journal_entry]
 		self.assertEqual(booked_dates, ["2023-01-31", "2023-03-31", "2023-04-30", "2023-05-31"])
 		self.assertEqual(len({d.schedule_date for d in schedule}), 12)
-		self.assertEqual(sum(d.depreciation_amount for d in schedule if not d.journal_entry), 700)
-		self.assertEqual(schedule[-1].accumulated_depreciation_amount, 1100)
+		self.assertEqual(sum(d.depreciation_amount for d in schedule if not d.journal_entry), 800)
+		self.assertEqual(schedule[-1].accumulated_depreciation_amount, 1200)
 
 	def test_manual_schedule_rows_are_validated(self):
 		asset = create_monthly_asset(depreciation_method="Manual", submit=0)
@@ -1285,6 +1420,29 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 		schedule = get_depr_schedule(asset.name, "Active")
 		self.assertEqual([d.depreciation_amount for d in schedule if not d.journal_entry], [90] * 7)
 
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"calculate_depr_using_total_days": 0})
+	def test_daily_prorata_reschedule_counts_booked_days(self):
+		asset = create_monthly_asset(
+			net_purchase_amount=120000,
+			available_for_use_date="2026-04-16",
+			depreciation_start_date="2026-04-30",
+			daily_prorata_based=1,
+		)
+		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2026-06-30")
+		original_schedule = [
+			(d.schedule_date, d.depreciation_amount) for d in get_depr_schedule(asset.name, "Active")
+		]
+
+		adjustment = make_asset_value_adjustment(
+			asset=asset.name, date="2026-07-01", current_asset_value=95013.70, new_asset_value=94913.70
+		)
+		adjustment.submit()
+		adjustment.cancel()
+
+		schedule = [(d.schedule_date, d.depreciation_amount) for d in get_depr_schedule(asset.name, "Active")]
+		self.assertEqual(schedule, original_schedule)
+		self.assertEqual(schedule[3][1], 10191.78)
+
 	def test_reschedule_of_fully_booked_schedule_adds_no_rows(self):
 		asset = create_monthly_asset(expected_value_after_useful_life=200)
 		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2023-12-31")
@@ -1300,18 +1458,12 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 		asset = create_monthly_asset(available_for_use_date="2023-01-16")
 		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2024-01-31")
 		cancel_depreciation_entry(asset.name, "2023-01-31")
-		current_value = frappe.db.get_value("Asset", asset.name, "value_after_depreciation")
-
-		make_asset_value_adjustment(
-			asset=asset.name,
-			date="2024-02-01",
-			current_asset_value=current_value,
-			new_asset_value=current_value - 10,
-		).submit()
+		asset.reload()
+		reschedule_depreciation(asset, "Rescheduled")
 
 		schedule = get_depr_schedule(asset.name, "Active")
 		pending = [d.depreciation_amount for d in schedule if not d.journal_entry]
-		self.assertEqual(flt(sum(pending), 2), flt(current_value - 10, 2))
+		self.assertEqual(flt(sum(pending), 2), flt(asset.value_after_depreciation, 2))
 
 	def test_reschedule_counts_short_month_rows_booked_after_a_cancelled_entry(self):
 		asset = create_monthly_asset(
@@ -1320,12 +1472,11 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2023-02-28")
 		cancel_depreciation_entry(asset.name, "2023-01-30")
 
-		make_asset_value_adjustment(
-			asset=asset.name, date="2023-03-01", current_asset_value=1100, new_asset_value=1000
-		).submit()
+		asset.reload()
+		reschedule_depreciation(asset, "Rescheduled")
 
 		schedule = get_depr_schedule(asset.name, "Active")
-		self.assertEqual(schedule[2].depreciation_amount, flt(1000 / 11, 2))
+		self.assertEqual(schedule[2].depreciation_amount, flt(1100 / 11, 2))
 
 	def test_manual_asset_split_with_rounded_rows(self):
 		asset = create_monthly_asset(depreciation_method="Manual", asset_quantity=3)
@@ -1393,6 +1544,8 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 	def test_reschedule_recomputes_derived_wdv_rate(self):
 		asset = create_yearly_wdv_asset()
 		finance_book = asset.finance_books[0]
+		# A salvage value without a percentage stays fixed on adjustment
+		finance_book.db_set("salvage_value_percentage", 0)
 		self.assertFalse(finance_book.is_rate_of_depreciation_entered)
 
 		rates = []
@@ -1417,6 +1570,63 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 
 		rate = frappe.db.get_value(finance_book.doctype, finance_book.name, "rate_of_depreciation")
 		self.assertNotEqual(flt(rate, 2), flt(initial_rate, 2))
+
+	def test_wdv_reschedule_mid_year_keeps_fiscal_year_opening_value(self):
+		asset = create_monthly_asset(
+			net_purchase_amount=120000,
+			depreciation_method="Written Down Value",
+			rate_of_depreciation=40,
+			depreciation_start_date="2023-03-31",
+			frequency_of_depreciation=3,
+			total_number_of_depreciations=20,
+		)
+		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2023-03-31")
+
+		def get_rows_of_2023():
+			return [
+				d.depreciation_amount
+				for d in get_depr_schedule(asset.name, "Active")
+				if getdate(d.schedule_date).year == 2023
+			]
+
+		self.assertEqual(get_rows_of_2023(), [12000, 12000, 12000, 12000])
+
+		adjustment = make_asset_value_adjustment(
+			asset=asset.name, date="2023-04-01", current_asset_value=108000, new_asset_value=107000
+		)
+		adjustment.submit()
+		self.assertEqual(get_rows_of_2023(), [12000, 11900, 11900, 11900])
+
+		adjustment.cancel()
+		self.assertEqual(get_rows_of_2023(), [12000, 12000, 12000, 12000])
+
+	def test_wdv_reschedule_mid_year_derives_rate_from_fiscal_year_opening_value(self):
+		asset = create_monthly_asset(
+			net_purchase_amount=120000,
+			depreciation_method="Written Down Value",
+			expected_value_after_useful_life=20000,
+			depreciation_start_date="2023-03-31",
+			frequency_of_depreciation=3,
+			total_number_of_depreciations=20,
+		)
+		finance_book = asset.finance_books[0]
+		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2023-03-31")
+		rows_before = [d.depreciation_amount for d in get_depr_schedule(asset.name, "Active")]
+
+		adjustment = make_asset_value_adjustment(
+			asset=asset.name,
+			date="2023-04-01",
+			current_asset_value=flt(120000 - rows_before[0], 2),
+			new_asset_value=flt(119000 - rows_before[0], 2),
+		)
+		adjustment.submit()
+		adjustment.cancel()
+
+		rate = frappe.db.get_value(finance_book.doctype, finance_book.name, "rate_of_depreciation")
+		self.assertEqual(rate, finance_book.rate_of_depreciation)
+		self.assertEqual(
+			[d.depreciation_amount for d in get_depr_schedule(asset.name, "Active")], rows_before
+		)
 
 
 def create_monthly_asset(**args):

@@ -19,12 +19,17 @@ from erpnext.buying.doctype.purchase_order.services.drop_ship import DropShipSer
 from erpnext.buying.doctype.purchase_order.services.status import StatusService
 from erpnext.buying.doctype.purchase_order.services.subcontracting import SubcontractingService
 from erpnext.buying.utils import validate_for_items
-from erpnext.controllers.buying_controller import BuyingController
+from erpnext.controllers.buying_controller import BuyingController, get_stock_qty_status_args
+from erpnext.controllers.taxes_and_totals import remove_margin
 from erpnext.manufacturing.doctype.blanket_order.blanket_order import (
+	clear_unticked_blanket_orders,
 	validate_against_blanket_order,
 )
 from erpnext.stock.doctype.item.item import get_last_purchase_details
 from erpnext.stock.stock_balance import get_ordered_qty, update_bin_qty
+from erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom import (
+	sync_service_and_finished_good_qty,
+)
 
 form_grid_templates = {"items": "templates/form_grid/item_grid.html"}
 
@@ -173,7 +178,7 @@ class PurchaseOrder(BuyingController):
 				"target_parent_dt": "Material Request",
 				"target_parent_field": "per_ordered",
 				"target_ref_field": "stock_qty",
-				"source_field": "stock_qty",
+				**get_stock_qty_status_args(),
 				"percent_join_field": "material_request",
 				"global_allowance_field": "over_order_allowance",
 				"global_allowance_doctype": "Buying Settings",
@@ -185,7 +190,10 @@ class PurchaseOrder(BuyingController):
 				"join_field": "supplier_quotation_item",
 				"target_field": "ordered_qty",
 				"target_ref_field": "stock_qty",
-				"source_field": "stock_qty",
+				**get_stock_qty_status_args(),
+				# a supplier quotation is a price offer, so more than quoted may be ordered
+				"validate_overflow": False,
+				"warn_on_overflow": True,
 			},
 		]
 
@@ -194,8 +202,10 @@ class PurchaseOrder(BuyingController):
 		self.set_onload("has_pending_receivable_qty", self.has_pending_receivable_qty())
 
 	def before_validate(self):
+		sync_service_and_finished_good_qty(self)
 		self.set_has_unit_price_items()
 		self.flags.allow_zero_qty = self.has_unit_price_items
+		clear_unticked_blanket_orders(self)
 
 	def validate(self):
 		super().validate()
@@ -214,6 +224,8 @@ class PurchaseOrder(BuyingController):
 		self.validate_with_previous_doc()
 		self.validate_minimum_order_qty()
 		validate_against_blanket_order(self)
+		if self.docstatus.is_draft():
+			self.warn_about_overflow()
 
 		SubcontractingService(self).validate_fg_item_for_subcontracting()
 
@@ -224,7 +236,6 @@ class PurchaseOrder(BuyingController):
 			self.doctype, self.supplier, self.company, self.inter_company_order_reference
 		)
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
-		self.set_missing_terms()
 
 	def set_last_purchase_rate(self):
 		if frappe.db.get_single_value("Buying Settings", "disable_last_purchase_rate"):
@@ -286,6 +297,9 @@ class PurchaseOrder(BuyingController):
 			}
 		)
 
+		self.validate_maintain_same_rate()
+
+	def validate_maintain_same_rate(self):
 		if cint(frappe.db.get_single_value("Buying Settings", "maintain_same_rate")):
 			self.validate_rate_with_reference_doc(
 				[["Supplier Quotation", "supplier_quotation", "supplier_quotation_item"]]
@@ -374,11 +388,20 @@ class PurchaseOrder(BuyingController):
 				)
 
 	def get_schedule_dates(self):
-		for d in self.get("items"):
-			if d.material_request_item and not d.schedule_date:
-				d.schedule_date = frappe.db.get_value(
-					"Material Request Item", d.material_request_item, "schedule_date"
-				)
+		rows = [d for d in self.get("items") if d.material_request_item and not d.schedule_date]
+		if not rows:
+			return
+
+		schedule_dates = dict(
+			frappe.get_all(
+				"Material Request Item",
+				filters={"name": ["in", [d.material_request_item for d in rows]]},
+				fields=["name", "schedule_date"],
+				as_list=True,
+			)
+		)
+		for d in rows:
+			d.schedule_date = schedule_dates.get(d.material_request_item)
 
 	@frappe.whitelist()
 	def get_last_purchase_rate(self):
@@ -393,10 +416,16 @@ class PurchaseOrder(BuyingController):
 						flt(d.conversion_factor) or 1.0
 					)
 					d.discount_percentage = last_purchase_details["discount_percentage"]
+					d.discount_amount = (
+						last_purchase_details["discount_amount"]
+						* (flt(d.conversion_factor) or 1.0)
+						/ conversion_rate
+					)
 					d.base_rate = last_purchase_details["base_rate"] * (flt(d.conversion_factor) or 1.0)
 					d.price_list_rate = d.base_price_list_rate / conversion_rate
 					d.rate = d.base_rate / conversion_rate
 					d.last_purchase_rate = d.rate
+					remove_margin(d)
 				else:
 					item_last_purchase_rate = frappe.get_cached_value(
 						"Item", d.item_code, "last_purchase_rate"
@@ -406,6 +435,7 @@ class PurchaseOrder(BuyingController):
 							flt(d.conversion_factor) or 1.0
 						)
 						d.price_list_rate = d.rate = d.last_purchase_rate = d.base_rate / conversion_rate
+						remove_margin(d)
 
 	def update_ordered_qty(self, po_item_rows=None):
 		"""update requested qty (before ordered_qty is updated)"""
@@ -431,9 +461,15 @@ class PurchaseOrder(BuyingController):
 	def is_item_closable(self, item):
 		return flt(item.received_qty) < flt(item.qty) or super().is_item_closable(item)
 
+	def validate_item_close(self, items):
+		SubcontractingService(self).validate_item_close(items)
+
 	def update_prevdoc_status(self):
 		if self.is_subcontracted:
-			self.status_updater[0]["source_field"] = "fg_item_qty"
+			# rows with a finished good add up its qty; other rows, such as old subcontracting flow ones, their stock qty
+			stock_qty = get_stock_qty_status_args()["source_field"]
+			source_field = f"case when coalesce(fg_item, '') != '' then fg_item_qty else {stock_qty} end"
+			self.status_updater[0]["source_field"] = source_field
 
 		super().update_prevdoc_status()
 
@@ -512,7 +548,11 @@ class PurchaseOrder(BuyingController):
 		unlink_inter_company_doc(self.doctype, self.name, self.inter_company_order_reference)
 
 	def update_status_updater(self):
-		self.status_updater.append(
+		self.status_updater.extend(self.get_sales_order_status_updater())
+
+	@staticmethod
+	def get_sales_order_status_updater():
+		return [
 			{
 				"source_dt": "Purchase Order Item",
 				"target_dt": "Sales Order Item",
@@ -521,10 +561,10 @@ class PurchaseOrder(BuyingController):
 				"target_parent_field": "",
 				"join_field": "sales_order_item",
 				"target_ref_field": "stock_qty",
-				"source_field": "stock_qty",
-			}
-		)
-		self.status_updater.append(
+				**get_stock_qty_status_args(
+					frappe.get_single_value("Stock Settings", "allow_to_edit_stock_uom_qty_for_sales")
+				),
+			},
 			{
 				"source_dt": "Purchase Order Item",
 				"target_dt": "Packed Item",
@@ -533,9 +573,9 @@ class PurchaseOrder(BuyingController):
 				"target_parent_field": "",
 				"join_field": "sales_order_packed_item",
 				"target_ref_field": "qty",
-				"source_field": "stock_qty",
-			}
-		)
+				**get_stock_qty_status_args(),
+			},
+		]
 
 	def update_status_updater_if_from_pp(self):
 		self.status_updater.append(
@@ -583,28 +623,13 @@ class PurchaseOrder(BuyingController):
 		return False
 
 	def update_ordered_qty_in_so_for_removed_items(self, removed_items):
-		"""
-		Updates ordered_qty in linked SO when item rows are removed using Update Items
-		"""
-		if not self.is_against_so():
+		"""Recalculate the ordered qty of Sales Order rows linked to rows removed through Update Items."""
+		if not removed_items:
 			return
-		for item in removed_items:
-			sales_order_item = item.get("sales_order_item")
-			if not sales_order_item:
-				continue
 
-			prev_ordered_qty = flt(
-				frappe.get_cached_value("Sales Order Item", sales_order_item, "ordered_qty")
-			)
-			# `Sales Order Item.ordered_qty` is tracked in stock UOM (see status_updater);
-			# use the row's stock_qty so PO UOMs that differ from stock UOM decrement correctly.
-			qty_in_stock_uom = flt(item.get("stock_qty")) or flt(item.qty) * flt(
-				item.get("conversion_factor") or 1
-			)
-
-			frappe.db.set_value(
-				"Sales Order Item", sales_order_item, "ordered_qty", prev_ordered_qty - qty_in_stock_uom
-			)
+		# the removed rows are still in self.items, so their Sales Order rows are recalculated too
+		for args in self.get_sales_order_status_updater():
+			self._update_children({**args, "cond": ""}, update_modified=True)
 
 
 @frappe.request_cache
@@ -662,7 +687,6 @@ def get_list_context(context=None):
 			"show_search": True,
 			"no_breadcrumbs": True,
 			"title": _("Purchase Orders"),
-			"list_template": "templates/includes/list/list.html",
 		}
 	)
 	return list_context

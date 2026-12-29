@@ -106,7 +106,9 @@ def get_reserved_qty(item_code, warehouse):
 	# nothing anyway -- are excluded on both databases.
 	reservable = (so_item.qty != 0) & (so_item.qty >= so_item.delivered_qty)
 	if dont_reserve_on_return:
+		# delivered_qty is net of returns, so a replacement delivery takes this below 0
 		net_reserved = so_item.qty - so_item.delivered_qty - so_item.returned_qty
+		net_reserved = Case().when(net_reserved > 0, net_reserved).else_(0)
 	else:
 		net_reserved = so_item.qty - so_item.delivered_qty
 
@@ -256,16 +258,19 @@ def get_subcontracting_order_qty(item_code, warehouse, precision=None):
 
 
 def get_planned_qty(item_code, warehouse):
+	from erpnext.manufacturing.doctype.work_order.services.status import counted_process_loss_qty
+
 	wo = frappe.qb.DocType("Work Order")
+	pending_qty = wo.qty - wo.produced_qty - counted_process_loss_qty(wo)
 	planned_qty = (
 		frappe.qb.from_(wo)
-		.select(Sum(wo.qty - wo.produced_qty - wo.process_loss_qty))
+		.select(Sum(pending_qty))
 		.where(
 			(wo.production_item == item_code)
 			& (wo.fg_warehouse == warehouse)
 			& wo.status.notin(["Stopped", "Completed", "Closed"])
 			& (wo.docstatus == 1)
-			& (wo.qty > wo.produced_qty + wo.process_loss_qty)
+			& (pending_qty > 0)
 		)
 		.run()
 	)

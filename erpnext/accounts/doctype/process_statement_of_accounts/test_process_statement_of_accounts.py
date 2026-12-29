@@ -4,7 +4,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import add_days, add_months, getdate, today
+from frappe.utils import add_days, add_months, extract_email_id, getdate, today
 from freezegun import freeze_time
 
 from erpnext.accounts.doctype.process_statement_of_accounts.process_statement_of_accounts import (
@@ -22,7 +22,7 @@ class TestProcessStatementOfAccounts(ERPNextTestSuite, AccountsTestMixin):
 		frappe.db.set_single_value("Selling Settings", "validate_selling_price", 0)
 		frappe.db.set_value(
 			"Letter Head",
-			"Company Letterhead - Grey",
+			"Company Letterhead",
 			"is_default",
 			0,
 			update_modified=False,
@@ -102,6 +102,20 @@ class TestProcessStatementOfAccounts(ERPNextTestSuite, AccountsTestMixin):
 			range5=0,
 		)
 		self.check_ageing_summary(ageing_summary, expected_summary)
+
+	def test_statement_for_ar_shows_draft_payments(self):
+		from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+
+		get_payment_entry(self.si.doctype, self.si.name, party_amount=30).insert()
+		process_soa = create_process_soa(name="_Test Process SOA for AR drafts", report="Accounts Receivable")
+		process_soa.show_future_payments = 1
+
+		total_row = get_statement_dict(process_soa, get_statement_dict=True)["_Test Customer"][0][-1]
+		self.assertEqual(
+			[total_row.outstanding, total_row.draft_payment_amount, total_row.remaining_balance],
+			[100.0, 30.0, 70.0],
+		)
+		self.assertIn("PDC (Draft)", get_statement_dict(process_soa)["_Test Customer"])
 
 	def test_ageing_uses_the_statement_report_date(self):
 		with freeze_time("2026-12-02"):
@@ -280,6 +294,44 @@ class TestProcessStatementOfAccounts(ERPNextTestSuite, AccountsTestMixin):
 	def check_ageing_summary(self, ageing, expected_ageing):
 		for age_range in expected_ageing:
 			self.assertEqual(expected_ageing[age_range], ageing.get(age_range))
+
+	def test_emails_are_sent_from_the_session_users_email(self):
+		from frappe.core.doctype.user.test_user import test_user
+
+		process_soa = create_process_soa(
+			name="_Test Statement Sender",
+			customers=[{"customer": "_Test Customer", "billing_email": "billing@example.com"}],
+		)
+		with (
+			patch(
+				"erpnext.accounts.doctype.process_statement_of_accounts.process_statement_of_accounts.get_report_pdf",
+				return_value={"_Test Customer": b"%PDF"},
+			),
+			patch("frappe.enqueue") as enqueue,
+			test_user(roles=["Accounts User"], generated_id=True) as user,
+			self.set_user(user.name),
+		):
+			send_emails(process_soa.name)
+
+			self.assertEqual(extract_email_id(enqueue.call_args.kwargs["sender"]), user.email)
+
+	def test_statements_sent_as_administrator_go_out_from_the_outgoing_account(self):
+		process_soa = create_process_soa(
+			name="_Test Statement Admin Sender",
+			customers=[{"customer": "_Test Customer", "billing_email": "billing@example.com"}],
+		)
+		with (
+			patch(
+				"erpnext.accounts.doctype.process_statement_of_accounts.process_statement_of_accounts.get_report_pdf",
+				return_value={"_Test Customer": b"%PDF"},
+			),
+			patch("frappe.enqueue") as enqueue,
+			self.set_user("Administrator"),
+		):
+			send_emails(process_soa.name)
+
+			# scheduled runs are Administrator; sendmail sends a standard user's mail from the default outgoing account
+			self.assertEqual(enqueue.call_args.kwargs["sender"], "Administrator")
 
 
 def create_process_soa(**args):

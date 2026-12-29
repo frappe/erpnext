@@ -7,13 +7,18 @@ frappe.ui.form.on("Subcontracting Inward Order Item", {
 	qty(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
 		const service_item = frm.doc.service_items[row.idx - 1];
-		frappe.model.set_value(
-			service_item.doctype,
-			service_item.name,
-			"qty",
-			row.qty * row.subcontracting_conversion_factor
-		);
 		frappe.model.set_value(service_item.doctype, service_item.name, "fg_item_qty", row.qty);
+		frappe.db
+			.get_value("Sales Order Item", row.sales_order_item, ["qty", "fg_item_qty"], null, "Sales Order")
+			.then(({ message }) => {
+				const qty = (row.qty * message.qty) / message.fg_item_qty;
+				frappe.model.set_value(
+					service_item.doctype,
+					service_item.name,
+					"qty",
+					flt(qty, precision("qty", service_item))
+				);
+			});
 	},
 	before_items_remove(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
@@ -153,7 +158,13 @@ frappe.ui.form.on("Subcontracting Inward Order", {
 						__("Receive")
 					);
 				}
-				if (frm.doc.per_produced > 0 && frm.doc.per_delivered < 100) {
+				const has_overproduced_to_deliver =
+					frm.doc.__onload?.allow_delivery_of_overproduced_qty &&
+					frm.doc.items.some((item) => item.produced_qty > item.delivered_qty);
+				if (
+					frm.doc.per_produced > 0 &&
+					(frm.doc.per_delivered < 100 || has_overproduced_to_deliver)
+				) {
 					frm.add_custom_button(
 						__("Subcontracting Delivery"),
 						() => frm.events.make_subcontracting_delivery(frm),

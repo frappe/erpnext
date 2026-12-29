@@ -9,24 +9,30 @@ import frappe
 from frappe import _, bold
 from frappe.model.document import Document
 from frappe.query_builder import Case
-from frappe.query_builder.functions import Coalesce, GroupConcat, Locate, Lower, Max, Replace, Sum
+from frappe.query_builder.functions import Coalesce, GroupConcat, Locate, Lower, Max, Replace, Round, Sum
 from frappe.utils import cint, escape_html, floor, flt, get_link_to_form
 from frappe.utils.nestedset import get_descendants_of
 from pypika.terms import ExistsCriterion
 
 from erpnext.selling.doctype.product_bundle.product_bundle import get_active_product_bundle
-from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
-	get_auto_batch_nos,
-	get_reserved_serial_nos_for_sre,
+from erpnext.stock.doctype.packed_item.packed_item import (
+	get_component_stock_qty_per_unit,
+	get_ordered_qty_per_unit,
+	get_packed_items_of_order_rows,
+	get_product_bundle_items_by_name,
+	pop_order_packed_item,
 )
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
-from erpnext.stock.get_item_details import get_company_total_stock, get_conversion_factor
+from erpnext.stock.get_item_details import get_company_total_stock_of_items, get_conversion_factor
 from erpnext.stock.serial_batch_bundle import (
 	SerialBatchCreation,
 	get_batches_from_bundle,
 	get_serial_batch_list_from_item,
 )
+from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batch_nos
+from erpnext.stock.serial_batch_bundle.availability.reservations import get_reserved_serial_nos_for_sre
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+from erpnext.utilities.query import get_user_permission_conditions_qb
 from erpnext.utilities.transaction_base import TransactionBase
 
 from .mapper import (
@@ -93,7 +99,7 @@ class PickList(TransactionBase):
 				"join_field": "material_request_item",
 				"target_ref_field": "stock_qty",
 				"source_field": "picked_qty",
-				"validate_qty": False,
+				"validate_overflow": False,
 			}
 		]
 
@@ -105,13 +111,18 @@ class PickList(TransactionBase):
 		if self.has_reserved_stock():
 			self.set_onload("has_reserved_stock", True)
 
-		if self.docstatus.is_draft() and not hasattr(self, "_action"):
-			company = self.company
+		if self.docstatus.is_draft() and not hasattr(self, "_action") and self.get("locations"):
+			frappe.has_permission("Pick List", throw=True)
+			check_pick_list_company(self.company)
 
-			for item in self.get("locations"):
-				item.update(get_item_details(item.item_code, item.uom, item.warehouse, company))
+			# no conversion factor: validate sets it, from the ordered row when there is one
+			for item, details in zip(
+				self.locations, get_stock_details(self.locations, self.company), strict=True
+			):
+				item.update(details)
 
 	def validate(self):
+		self.lock_items()
 		self.set_stock_qty()
 		self.validate_uom_is_integer("uom", "qty", "Pick List Item")
 		self.validate_uom_is_integer("stock_uom", ["stock_qty", "picked_qty"], "Pick List Item")
@@ -128,18 +139,43 @@ class PickList(TransactionBase):
 		conversion_factors = get_uom_conversion_factors(
 			{row.item_code for row in self.locations if row.item_code}
 		)
+		ordered_conversion_factors = self.get_ordered_conversion_factors()
 		for row in self.locations:
 			if not row.item_code:
 				continue
 
 			stock_uom = frappe.get_cached_value("Item", row.item_code, "stock_uom")
+			row.stock_uom = stock_uom
 			row.uom = row.uom or stock_uom
+			ordered_row = not row.product_bundle_item and (row.sales_order_item or row.material_request_item)
 			if row.uom == stock_uom:
 				row.conversion_factor = 1
+			elif (ordered_row, row.item_code, row.uom) in ordered_conversion_factors:
+				row.conversion_factor = ordered_conversion_factors[(ordered_row, row.item_code, row.uom)]
 			elif (row.item_code, row.uom) in conversion_factors:
 				row.conversion_factor = conversion_factors[(row.item_code, row.uom)]
 
 			row.stock_qty = flt(flt(row.qty) * flt(row.conversion_factor), row.precision("stock_qty"))
+
+	def get_ordered_conversion_factors(self) -> dict:
+		"""Conversion factors of the Sales Order and Material Request rows, keyed by row name, item and UOM."""
+		conversion_factors = {}
+		for doctype, field in (
+			("Sales Order Item", "sales_order_item"),
+			("Material Request Item", "material_request_item"),
+		):
+			names = {row.get(field) for row in self.locations if row.get(field)}
+			if not names:
+				continue
+
+			for row in frappe.get_all(
+				doctype,
+				filters={"name": ("in", list(names))},
+				fields=["name", "item_code", "uom", "conversion_factor"],
+			):
+				conversion_factors[(row.name, row.item_code, row.uom)] = flt(row.conversion_factor)
+
+		return conversion_factors
 
 	def before_save(self):
 		self.update_status()
@@ -149,6 +185,13 @@ class PickList(TransactionBase):
 		if self.get("locations"):
 			self.validate_sales_order_percentage()
 			self.validate_warehouses()
+
+	def lock_items(self):
+		if frappe.db.db_type != "postgres":
+			return
+
+		for item_code in sorted({row.item_code for row in self.locations if row.item_code}):
+			frappe.db.transaction_advisory_lock(("pick-allocate", item_code))
 
 	def validate_stock_qty(self):
 		picked_qty = self.get_picked_qty_by_location()
@@ -175,14 +218,14 @@ class PickList(TransactionBase):
 		return flt(row.stock_qty)
 
 	def validate_batch_stock_qty(self, picked_qty):
-		from erpnext.stock.doctype.batch.batch import get_batch_qty
+		from erpnext.stock.serial_batch_bundle.availability.batches import get_batch_qty_for_stock
 
 		if not picked_qty:
 			return
 
 		held_qty = self.get_qty_held_by_other_picks(picked_qty)
 		for (item_code, warehouse, batch_no), (qty, row) in picked_qty.items():
-			batch_qty = flt(get_batch_qty(batch_no, warehouse, item_code)) - flt(
+			batch_qty = flt(get_batch_qty_for_stock(batch_no, warehouse, item_code=item_code)) - flt(
 				held_qty.get((item_code, warehouse, batch_no))
 			)
 			if qty > batch_qty:
@@ -331,6 +374,7 @@ class PickList(TransactionBase):
 	def before_submit(self):
 		self.validate_sales_order()
 		self.validate_picked_items()
+		self.validate_picked_serial_and_batch()
 		self.validate_pending_qty_in_work_order()
 
 	def validate_pending_qty_in_work_order(self):
@@ -343,7 +387,9 @@ class PickList(TransactionBase):
 
 		work_order = frappe.get_doc("Work Order", self.work_order, for_update=True)
 		live_requests = {}
-		request_pending = {}
+		request_pending = get_material_request_pending_qty(
+			{row.material_request_item for row in self.locations if row.material_request_item}
+		)
 		incoming = {}
 
 		for row in self.locations:
@@ -353,12 +399,6 @@ class PickList(TransactionBase):
 			if not (row.material_request_item and live_requests[row.material_request]):
 				incoming[row.item_code] = incoming.get(row.item_code, 0.0) + flt(row.picked_qty)
 				continue
-
-			if row.material_request_item not in request_pending:
-				stock_qty, ordered_qty = frappe.db.get_value(
-					"Material Request Item", row.material_request_item, ["stock_qty", "ordered_qty"]
-				)
-				request_pending[row.material_request_item] = flt(stock_qty) - flt(ordered_qty)
 
 			if flt(row.picked_qty - request_pending[row.material_request_item], 6) > 0:
 				frappe.throw(
@@ -377,18 +417,8 @@ class PickList(TransactionBase):
 		if self.purpose != "Delivery":
 			return
 
-		so_list = set(location.sales_order for location in self.locations if location.sales_order)
-
-		if so_list:
-			for so in so_list:
-				so_doc = frappe.get_doc("Sales Order", so)
-				for item in so_doc.items:
-					if item.stock_reserved_qty > 0:
-						frappe.throw(
-							_(
-								"Cannot create a pick list for Sales Order {0} because it has reserved stock. Please unreserve the stock in order to create a pick list."
-							).format(frappe.bold(so))
-						)
+		for so in {location.sales_order for location in self.locations if location.sales_order}:
+			validate_no_reserved_stock(so)
 
 	def validate_picked_items(self):
 		for item in self.locations:
@@ -404,12 +434,39 @@ class PickList(TransactionBase):
 				# if the user has not entered any picked qty, set it to stock_qty, before submit
 				item.picked_qty = item.stock_qty
 
+	def validate_picked_serial_and_batch(self):
+		bundle_qty = self.get_bundle_qty()
+		for row in self.locations:
+			selected_qty = bundle_qty.get(row.serial_and_batch_bundle) or len(get_serial_nos(row.serial_no))
+			precision = row.precision("picked_qty")
+			if selected_qty and flt(selected_qty, precision) != flt(row.picked_qty, precision):
+				frappe.throw(
+					_(
+						"Row #{0}: the selected serial / batch qty is {1} but the picked qty is {2}. Select only what was picked."
+					).format(row.idx, selected_qty, row.picked_qty),
+					title=_("Selected Qty Does Not Match Picked Qty"),
+				)
+
+	def get_bundle_qty(self):
+		bundles = [row.serial_and_batch_bundle for row in self.locations if row.serial_and_batch_bundle]
+		if not bundles:
+			return {}
+
+		return {
+			bundle.name: abs(bundle.total_qty)
+			for bundle in frappe.get_all(
+				"Serial and Batch Bundle",
+				filters={"name": ("in", bundles)},
+				fields=["name", "total_qty"],
+			)
+		}
+
 	def on_submit(self):
 		self.validate_serial_and_batch_bundle()
 		self.make_bundle_using_old_serial_batch_fields()
 		self.update_status()
-		self.update_bundle_picked_qty()
 		self.update_reference_qty()
+		self.update_bundle_picked_qty()
 		self.update_sales_order_picking_status()
 		self.update_picked_qty_in_work_order()
 		self.update_prevdoc_status()
@@ -461,13 +518,13 @@ class PickList(TransactionBase):
 						"voucher_type": self.doctype,
 						"voucher_no": self.name,
 						"voucher_detail_no": row.name,
-						"qty": row.stock_qty,
+						"qty": row.picked_qty,
 						"type_of_transaction": "Outward",
 						"company": self.company,
 						"serial_nos": SerialBatchIdentity("Serial No").resolve(
 							row.item_code, get_serial_nos(row.serial_no), ignore_permissions=True
 						),
-						"batches": frappe._dict({row.batch_no: row.stock_qty}) if row.batch_no else None,
+						"batches": frappe._dict({row.batch_no: row.picked_qty}) if row.batch_no else None,
 						"batch_no": row.batch_no,
 					}
 				).make_serial_and_batch_bundle()
@@ -491,8 +548,8 @@ class PickList(TransactionBase):
 
 		self.cancel_open_stock_reservation_entries()
 		self.update_status()
-		self.update_bundle_picked_qty()
 		self.update_reference_qty()
+		self.update_bundle_picked_qty()
 		self.update_sales_order_picking_status()
 		self.update_picked_qty_in_work_order()
 		self.delink_serial_and_batch_bundle()
@@ -582,7 +639,7 @@ class PickList(TransactionBase):
 		if total_transferred <= 0:
 			return None
 
-		if total_transferred >= total_picked:
+		if all(flt(row.transferred_qty) >= flt(row.picked_qty) for row in self.locations):
 			return "Completed"
 
 		return "Partially Transferred"
@@ -817,6 +874,7 @@ class PickList(TransactionBase):
 					location.batch_no,
 					location.serial_no,
 					location.sales_order_item or location.material_request_item,
+					location.product_bundle_item,
 				)
 
 				if key not in updated_locations:
@@ -885,7 +943,7 @@ class PickList(TransactionBase):
 				continue
 			item_code = item.item_code
 			reference = item.sales_order_item or item.material_request_item
-			key = (item_code, item.uom, item.warehouse, item.batch_no, reference)
+			key = (item_code, item.uom, item.warehouse, item.batch_no, reference, item.product_bundle_item)
 
 			item.idx = None
 			item.name = None
@@ -929,22 +987,22 @@ class PickList(TransactionBase):
 			item.idx = idx
 
 	def update_bundle_picked_qty(self):
+		"""Set each bundle's Picked Qty to the whole bundles that all Pick Lists picked of its stock components."""
 		product_bundles = self._get_product_bundles()
-		product_bundle_qty_map = self._get_product_bundle_qty_map(product_bundles.values())
+		product_bundle_qty_map = self._get_product_bundle_qty_map(product_bundles)
+		for so_row, packed_items in get_packed_items_of_order_rows(product_bundles).items():
+			picked_qty = defaultdict(float)
+			for row in packed_items:
+				picked_qty[row.item_code] += flt(row.picked_qty)
 
-		for so_row, value in product_bundles.items():
-			bundle_items = product_bundle_qty_map.get(value.product_bundle)
-			if not bundle_items:
-				continue
-			picked_qty = self._compute_picked_qty_for_bundle(so_row, bundle_items)
-			item_table = "Sales Order Item"
-			already_picked = frappe.db.get_value(item_table, so_row, "picked_qty", for_update=True)
-			frappe.db.set_value(
-				item_table,
-				so_row,
-				"picked_qty",
-				already_picked + (picked_qty * (1 if self.docstatus == 1 else -1)),
+			bundle_qty = min(
+				(
+					get_whole_bundle_count(picked_qty[item_code], qty_per_bundle)
+					for item_code, qty_per_bundle in product_bundle_qty_map[so_row].items()
+				),
+				default=0,
 			)
+			frappe.db.set_value("Sales Order Item", so_row, "picked_qty", bundle_qty)
 
 	def get_picked_items_details(self, items):
 		picked_items = frappe._dict()
@@ -1014,77 +1072,85 @@ class PickList(TransactionBase):
 					picked_items[row.item_code][key]["serial_no"].extend(serial_no)
 
 	def _get_pick_list_items(self, items):
+		pi = frappe.qb.DocType("Pick List")
 		pi_item = frappe.qb.DocType("Pick List Item")
-		query = get_open_pick_list_items_query(
-			[x.item_code for x in items], exclude_pick_list=self.name
-		).select(
-			pi_item.item_code,
-			pi_item.warehouse,
-			pi_item.batch_no,
-			pi_item.serial_and_batch_bundle,
-			pi_item.serial_no,
-			get_holding_qty_case(pi_item).as_("picked_qty"),
+		query = (
+			get_open_pick_list_items_query([x.item_code for x in items], exclude_pick_list=self.name)
+			.select(
+				pi_item.item_code,
+				pi_item.warehouse,
+				pi_item.batch_no,
+				pi_item.serial_and_batch_bundle,
+				pi_item.serial_no,
+				pi_item.sales_order_item,
+				pi_item.product_bundle_item,
+				get_holding_qty_case(pi_item).as_("picked_qty"),
+			)
+			.orderby(pi.creation)
+			.orderby(pi_item.idx)
 		)
 
-		query = query.for_update()
+		rows = cap_holds_to_pending_order_qty(query.for_update().run(as_dict=True), "picked_qty")
+		# a row holding nothing keeps its serial nos only when its hold was capped
+		return [row for row in rows if row.picked_qty or row.hold_capped]
 
-		return query.run(as_dict=True)
-
-	def _get_product_bundles(self) -> dict[str, frappe._dict]:
-		so_item_names = {item.sales_order_item for item in self.locations if item.product_bundle_item}
+	def _get_product_bundles(self) -> list[str]:
+		"""Sales Order rows of the bundles picked in this list, in location order."""
+		so_item_names = list(
+			dict.fromkeys(item.sales_order_item for item in self.locations if item.product_bundle_item)
+		)
 		if not so_item_names:
+			return []
+
+		existing = set(
+			frappe.get_all("Sales Order Item", filters={"name": ("in", so_item_names)}, pluck="name")
+		)
+		return [name for name in so_item_names if name in existing]
+
+	def _get_product_bundle_qty_map(self, so_rows) -> dict[str, dict[str, list[float]]]:
+		"""Stock component qty per bundle of each packed row, by Sales Order row and item, as a delivery packs it."""
+		bundles = get_packed_items_of_order_rows(so_rows)
+		if not bundles:
 			return {}
 
-		so_items = {
-			row.name: row
-			for row in frappe.get_all(
-				"Sales Order Item",
-				filters={"name": ("in", list(so_item_names))},
-				fields=["name", "item_code", "product_bundle"],
+		item_codes = {row.item_code for packed_items in bundles.values() for row in packed_items}
+		stock_items = set(
+			frappe.get_all(
+				"Item", filters={"name": ("in", list(item_codes)), "is_stock_item": 1}, pluck="name"
 			)
-		}
+		)
+		components = {}
+		qty_map = defaultdict(lambda: defaultdict(list))
+		for so_row, packed_items in bundles.items():
+			bundle, parent_item = packed_items[0].product_bundle, packed_items[0].parent_item
+			if bundle not in components:
+				components[bundle] = [
+					(component, get_component_stock_qty_per_unit(component, None))
+					for component in get_product_bundle_items_by_name(bundle)
+				]
 
-		product_bundles = {}
-		for item in self.locations:
-			so_item = so_items.get(item.sales_order_item) if item.product_bundle_item else None
-			if not so_item:
-				continue
-			# count picked bundles against the version recorded on the order row, not the
-			# item's current active version (which may have changed since the order)
-			product_bundles[item.sales_order_item] = frappe._dict(
-				{"product_bundle": so_item.product_bundle or get_active_product_bundle(so_item.item_code)}
-			)
-		return product_bundles
+			for component, qty_per_unit in components[bundle]:
+				packed_item = pop_order_packed_item(packed_items, parent_item, component.item_code)
+				if packed_item and component.item_code in stock_items:
+					qty_map[so_row][component.item_code].append(
+						get_ordered_qty_per_unit(qty_per_unit, packed_item)
+					)
 
-	def _get_product_bundle_qty_map(self, bundles) -> dict[str, dict[str, float]]:
-		product_bundle_qty_map = {}
-		for data in bundles:
-			bundle_name = data.product_bundle
-			if not bundle_name or bundle_name in product_bundle_qty_map:
-				continue
-			bundle = frappe.get_doc("Product Bundle", bundle_name)
-			# picked_qty is in the component's stock UOM, so convert the bundle qty too
-			product_bundle_qty_map[bundle_name] = {
-				item.item_code: flt(item.qty)
-				* flt(get_conversion_factor(item.item_code, item.uom).get("conversion_factor"))
-				for item in bundle.items
-			}
-		return product_bundle_qty_map
+		return qty_map
 
 	def _compute_picked_qty_for_bundle(self, bundle_row, bundle_items, pending_only=False) -> int:
-		"""Compute how many full bundles can be created from picked (or picked but undelivered) items."""
-		precision = frappe.get_precision("Stock Ledger Entry", "qty_after_transaction")
-		possible_bundles = {}
+		"""Whole bundles this Pick List's own rows picked (or left undelivered) of every stock component."""
+		picked_qty = defaultdict(float)
 		for item in self.locations:
-			if item.sales_order_item != bundle_row:
-				continue
+			if item.sales_order_item == bundle_row:
+				picked_qty[item.item_code] += flt(item.picked_qty) - (
+					flt(item.delivered_qty) if pending_only else 0
+				)
 
-			if qty_in_bundle := bundle_items.get(item.item_code):
-				qty = flt(item.picked_qty) - (flt(item.delivered_qty) if pending_only else 0)
-				possible_bundles.setdefault(item.product_bundle_item, 0)
-				possible_bundles[item.product_bundle_item] += qty / qty_in_bundle
-
-		return int(flt(min(possible_bundles.values()), precision or 6)) if possible_bundles else 0
+		return min(
+			(get_whole_bundle_count(picked_qty[item_code], qty) for item_code, qty in bundle_items.items()),
+			default=0,
+		)
 
 	def update_bundle_delivered_qty(self):
 		bundle_locations = defaultdict(list)
@@ -1096,23 +1162,23 @@ class PickList(TransactionBase):
 						location.item_code,
 						location.warehouse,
 						location.batch_no or "",
-						location.serial_no or "",
 					)
 				].append(location)
 
 		if not bundle_locations:
 			return
 
-		delivered_component_qty = self._get_delivered_bundle_component_qty(
-			{bundle_key[0] for bundle_key in bundle_locations}
+		delivered_qty_by_key, delivered_serial_nos = get_delivered_bundle_component_qty(
+			self.name, {bundle_key[0] for bundle_key in bundle_locations}
 		)
 		updates = {}
 		for bundle_key, locations in bundle_locations.items():
-			remaining_qty = max(delivered_component_qty.get(bundle_key, 0), 0)
+			qty_by_location = self._get_bundle_location_delivered_qty(
+				locations, delivered_qty_by_key.get(bundle_key, 0), delivered_serial_nos[bundle_key]
+			)
 			for location in locations:
 				precision = location.precision("delivered_qty")
-				delivered_qty = flt(min(flt(location.picked_qty), remaining_qty), precision)
-				remaining_qty -= delivered_qty
+				delivered_qty = flt(qty_by_location[location.name], precision)
 				if flt(location.delivered_qty, precision) == delivered_qty:
 					continue
 
@@ -1124,62 +1190,22 @@ class PickList(TransactionBase):
 
 		self._set_delivery_status_from_items()
 
-	def _get_delivered_bundle_component_qty(self, sales_order_items):
-		delivered_qty = defaultdict(float)
-		for parenttype in ("Delivery Note", "Sales Invoice"):
-			for row in self._get_delivered_packed_items(parenttype, sales_order_items):
-				key = (
-					row.so_detail,
-					row.item_code,
-					row.warehouse,
-					row.batch_no or "",
-					row.serial_no or "",
-				)
-				delivered_qty[key] += flt(row.delivered_qty)
-
-		return delivered_qty
-
-	def _get_delivered_packed_items(self, parenttype, sales_order_items):
-		packed_item = frappe.qb.DocType("Packed Item")
-		transaction_item = frappe.qb.DocType(f"{parenttype} Item")
-		query = (
-			frappe.qb.from_(transaction_item)
-			.inner_join(packed_item)
-			.on(
-				(packed_item.parent == transaction_item.parent)
-				& (packed_item.parent_detail_docname == transaction_item.name)
-				& (packed_item.parenttype == parenttype)
+	@staticmethod
+	def _get_bundle_location_delivered_qty(locations, delivered_qty, delivered_serial_nos):
+		"""Rows take their picked serial nos that were delivered, then the rest of the delivered qty by picked qty."""
+		qty_by_location = {
+			location.name: len(
+				{number.lower() for number in get_serial_nos(location.serial_no)} & delivered_serial_nos
 			)
-		)
-		conditions = (
-			(transaction_item.docstatus == 1)
-			& (transaction_item.against_pick_list == self.name)
-			& transaction_item.so_detail.isin(sales_order_items)
-		)
+			for location in locations
+		}
+		remaining_qty = max(delivered_qty - sum(qty_by_location.values()), 0)
+		for location in locations:
+			qty = min(flt(location.picked_qty) - qty_by_location[location.name], remaining_qty)
+			qty_by_location[location.name] += qty
+			remaining_qty -= qty
 
-		if parenttype == "Sales Invoice":
-			transaction = frappe.qb.DocType(parenttype)
-			query = query.inner_join(transaction).on(transaction.name == transaction_item.parent)
-			conditions &= transaction.update_stock == 1
-
-		return (
-			query.select(
-				transaction_item.so_detail,
-				packed_item.item_code,
-				packed_item.warehouse,
-				packed_item.batch_no,
-				packed_item.serial_no,
-				Sum(packed_item.qty).as_("delivered_qty"),
-			)
-			.where(conditions)
-			.groupby(
-				transaction_item.so_detail,
-				packed_item.item_code,
-				packed_item.warehouse,
-				packed_item.batch_no,
-				packed_item.serial_no,
-			)
-		).run(as_dict=True)
+		return qty_by_location
 
 	def _set_delivery_status_from_items(self):
 		per_delivered = self._calculate_target_parent_percentage(
@@ -1218,12 +1244,41 @@ class PickList(TransactionBase):
 		return False
 
 
+def validate_no_reserved_stock(sales_order: str) -> None:
+	"""Raise if the Sales Order has reserved stock, on its rows or on bundle components."""
+	from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
+		get_sre_reserved_qty_details_for_voucher,
+	)
+
+	if get_sre_reserved_qty_details_for_voucher("Sales Order", sales_order):
+		frappe.throw(
+			_(
+				"Cannot create a pick list for Sales Order {0} because it has reserved stock. Please unreserve the stock in order to create a pick list."
+			).format(frappe.bold(sales_order))
+		)
+
+
 def update_pick_list_status(pick_list):
 	if pick_list:
 		doc = frappe.get_doc("Pick List", pick_list)
 		doc.update_bundle_delivered_qty()
 		doc.run_method("update_status")
 		doc.update_picked_qty_in_work_order()
+
+
+def get_material_request_pending_qty(material_request_items):
+	"""Stock qty not yet ordered of each Material Request Item."""
+	if not material_request_items:
+		return {}
+
+	return {
+		row.name: flt(row.stock_qty) - flt(row.ordered_qty)
+		for row in frappe.get_all(
+			"Material Request Item",
+			filters={"name": ("in", list(material_request_items))},
+			fields=["name", "stock_qty", "ordered_qty"],
+		)
+	}
 
 
 def is_live_material_request(material_request):
@@ -1307,7 +1362,8 @@ def get_open_pick_list_items_query(item_codes, exclude_pick_list=None):
 			& (pi.status != "Completed")
 			& (pi.status != "Cancelled")
 			& (pi_item.docstatus != 2)
-			& ExistsCriterion(get_delivered_sales_order_item_query(pi_item)).negate()
+			& ExistsCriterion(get_settled_sales_order_item_query(pi_item)).negate()
+			& ExistsCriterion(get_settled_material_request_item_query(pi_item)).negate()
 		)
 	)
 
@@ -1317,24 +1373,46 @@ def get_open_pick_list_items_query(item_codes, exclude_pick_list=None):
 	return query
 
 
-def get_delivered_sales_order_item_query(pi_item):
+def get_settled_sales_order_item_query(pi_item):
+	"""Sales Order rows delivered in full or closed, whose pick list rows no longer hold stock."""
+	so = frappe.qb.DocType("Sales Order")
 	so_item = frappe.qb.DocType("Sales Order Item")
 	return (
 		frappe.qb.from_(so_item)
+		.inner_join(so)
+		.on(so.name == so_item.parent)
 		.select(so_item.name)
-		.where((so_item.name == pi_item.sales_order_item) & (so_item.delivered_qty >= so_item.qty))
+		.where(
+			(so_item.name == pi_item.sales_order_item)
+			& ((so_item.delivered_qty >= so_item.qty) | (so_item.closed == 1) | (so.status == "Closed"))
+		)
+	)
+
+
+def get_settled_material_request_item_query(pi_item):
+	"""Material Request rows fully transferred or of a stopped request, whose pick list rows no longer hold stock."""
+	mr = frappe.qb.DocType("Material Request")
+	mr_item = frappe.qb.DocType("Material Request Item")
+	precision = frappe.get_precision("Material Request Item", "ordered_qty")
+	return (
+		frappe.qb.from_(mr_item)
+		.inner_join(mr)
+		.on(mr.name == mr_item.parent)
+		.select(mr_item.name)
+		.where(
+			(mr_item.name == pi_item.material_request_item)
+			& (
+				(Round(mr_item.ordered_qty, precision) >= Round(mr_item.stock_qty, precision))
+				| (mr.status == "Stopped")
+			)
+		)
 	)
 
 
 def get_holding_qty_case(pi_item):
-	return (
-		Case()
-		.when(
-			(pi_item.picked_qty > 0) & (pi_item.docstatus == 1),
-			pi_item.picked_qty - pi_item.delivered_qty,
-		)
-		.else_(pi_item.stock_qty)
-	)
+	pending_qty = pi_item.picked_qty - pi_item.delivered_qty - pi_item.transferred_qty
+	is_picked = (pi_item.picked_qty > 0) & (pi_item.docstatus == 1)
+	return Case().when(is_picked & (pending_qty > 0), pending_qty).when(is_picked, 0).else_(pi_item.stock_qty)
 
 
 def get_pick_list_holders(item_codes, warehouses=None, exclude_pick_list=None):
@@ -1342,7 +1420,7 @@ def get_pick_list_holders(item_codes, warehouses=None, exclude_pick_list=None):
 	pi_item = frappe.qb.DocType("Pick List Item")
 	batch = frappe.qb.DocType("Batch")
 
-	query = (
+	rows = (
 		get_open_pick_list_items_query(item_codes, exclude_pick_list=exclude_pick_list)
 		.left_join(batch)
 		.on(batch.name == pi_item.batch_no)
@@ -1353,15 +1431,112 @@ def get_pick_list_holders(item_codes, warehouses=None, exclude_pick_list=None):
 			pi_item.warehouse,
 			pi_item.batch_no,
 			batch.batch_id,
-			Sum(get_holding_qty_case(pi_item)).as_("holding_qty"),
+			pi_item.serial_and_batch_bundle,
+			pi_item.sales_order_item,
+			pi_item.product_bundle_item,
+			get_holding_qty_case(pi_item).as_("holding_qty"),
 		)
-		.groupby(pi.name, pi.status, pi_item.item_code, pi_item.warehouse, pi_item.batch_no, batch.batch_id)
+		.orderby(pi.creation)
+		.orderby(pi_item.idx)
+	).run(as_dict=True)
+
+	# cap before filtering by warehouse, so every pick row of an order row counts against what it still needs
+	holders = {}
+	for row in cap_holds_to_pending_order_qty(rows, "holding_qty"):
+		if warehouses and row.warehouse not in warehouses:
+			continue
+
+		key = (row.pick_list, row.item_code, row.warehouse, row.batch_no)
+		if key not in holders:
+			holders[key] = frappe._dict(
+				pick_list=row.pick_list,
+				status=row.status,
+				item_code=row.item_code,
+				warehouse=row.warehouse,
+				batch_no=row.batch_no,
+				batch_id=row.batch_id,
+				holding_qty=0.0,
+			)
+		holders[key].holding_qty += flt(row.holding_qty)
+
+	return list(holders.values())
+
+
+def cap_holds_to_pending_order_qty(rows, qty_field):
+	"""Pick rows of a Sales Order row that hold more than it still needs, plus the over-picking
+	allowance, are cut to that, oldest pick first. Only order rows picked at one location are cut:
+	with more, which location lost the stock is not known."""
+	rows_by_order_item = get_rows_picked_at_one_location(rows)
+	precision = frappe.get_precision("Pick List Item", "stock_qty")
+	for order_item, qty_to_hold in get_qty_to_hold(rows_by_order_item, qty_field).items():
+		for row in rows_by_order_item[order_item]:
+			held_qty = flt(min(flt(row[qty_field]), qty_to_hold), precision)
+			row.hold_capped = held_qty < flt(row[qty_field])
+			row[qty_field] = held_qty
+			qty_to_hold -= held_qty
+
+	return rows
+
+
+def get_rows_picked_at_one_location(rows):
+	"""Pick rows by Sales Order row, for order rows picked at one warehouse, or one batch in it."""
+	rows_by_order_item = defaultdict(list)
+	for row in rows:
+		if row.sales_order_item and not row.product_bundle_item:
+			rows_by_order_item[row.sales_order_item].append(row)
+
+	# a bundle row of a batch item without a batch no can hold several batches
+	bundle_items = {row.item_code for row in rows if row.serial_and_batch_bundle and not row.batch_no}
+	batch_items = bundle_items and set(
+		frappe.get_all("Item", filters={"name": ("in", bundle_items), "has_batch_no": 1}, pluck="name")
 	)
 
-	if warehouses:
-		query = query.where(pi_item.warehouse.isin(warehouses))
+	return {
+		order_item: group
+		for order_item, group in rows_by_order_item.items()
+		if len({(row.warehouse, row.batch_no) for row in group}) == 1
+		and not any(
+			row.serial_and_batch_bundle and not row.batch_no and row.item_code in batch_items for row in group
+		)
+	}
 
-	return query.run(as_dict=True)
+
+def get_qty_to_hold(rows_by_order_item, qty_field):
+	"""Qty each Sales Order row still needs, for the rows whose pick rows hold more than that."""
+	if not rows_by_order_item:
+		return {}
+
+	order_qty = get_order_stock_qty(list(rows_by_order_item))
+	allowance = flt(frappe.db.get_single_value("Stock Settings", "over_picking_allowance")) / 100
+	precision = frappe.get_precision("Pick List Item", "stock_qty")
+	to_hold = {}
+	for order_item, group in rows_by_order_item.items():
+		if order_item not in order_qty:
+			continue
+
+		# same allowance validate_picked_qty grants: a share of the ordered qty on top of what is pending
+		ordered_qty, pending_qty = order_qty[order_item]
+		qty = flt(max(pending_qty + ordered_qty * allowance, 0), precision)
+		if flt(sum(flt(row[qty_field]) for row in group), precision) > qty:
+			to_hold[order_item] = qty
+
+	return to_hold
+
+
+def get_order_stock_qty(order_items):
+	"""Ordered and still pending stock qty of Sales Order rows."""
+	precision = frappe.get_precision("Sales Order Item", "stock_qty")
+	return {
+		row.name: (
+			flt(row.stock_qty),
+			flt(flt(row.stock_qty) - flt(row.delivered_qty) * flt(row.conversion_factor), precision),
+		)
+		for row in frappe.get_all(
+			"Sales Order Item",
+			filters={"name": ("in", order_items)},
+			fields=["name", "stock_qty", "delivered_qty", "conversion_factor"],
+		)
+	}
 
 
 def get_remaining_pick_list_reservations(pick_lists):
@@ -1508,6 +1683,24 @@ def get_availability_row(key, bin_qty_map, holders, reservations):
 	)
 
 
+def get_whole_bundle_count(qty: float, qty_per_bundle: list[float]) -> int:
+	"""Most whole bundles that fit in ``qty``, with each packed row's qty rounded the way a delivery packs it."""
+	precision = frappe.get_precision("Packed Item", "qty")
+	qty = flt(qty, precision)
+	bundles = int(qty / sum(qty_per_bundle))
+	while get_packed_bundle_qty(bundles + 1, qty_per_bundle, precision) <= qty:
+		bundles += 1
+
+	while bundles and get_packed_bundle_qty(bundles, qty_per_bundle, precision) > qty:
+		bundles -= 1
+
+	return bundles
+
+
+def get_packed_bundle_qty(bundles: int, qty_per_bundle: list[float], precision: int) -> float:
+	return sum(flt(bundles * qty_per_unit, precision) for qty_per_unit in qty_per_bundle)
+
+
 def get_items_with_location_and_quantity(item_doc, item_location_map, docstatus):
 	available_locations = item_location_map.get(item_doc.item_code)
 	locations = []
@@ -1559,7 +1752,7 @@ def get_items_with_location_and_quantity(item_doc, item_location_map, docstatus)
 			item_location.qty = qty_diff
 			if item_location.serial_nos:
 				# set remaining serial numbers
-				item_location.serial_nos = item_location.serial_nos[-int(qty_diff) :]
+				item_location.serial_nos = item_location.serial_nos[cint(stock_qty) :]
 			available_locations = [item_location, *available_locations]
 
 	# update available locations for the item
@@ -1715,10 +1908,12 @@ def filter_locations_by_picked_materials(locations, picked_item_details) -> list
 		if row.batch_no:
 			key = (row.warehouse, row.batch_no)
 
-		picked_qty = picked_item_details.get(key, {}).get("picked_qty", 0)
-		if not picked_qty:
+		if key not in picked_item_details:
 			filterd_locations.append(row)
 			continue
+
+		# a reduced hold of 0 still keeps its picked serial nos away from other picks
+		picked_qty = picked_item_details[key]["picked_qty"]
 		if picked_qty > row.qty:
 			picked_item_details[key]["picked_qty"] -= row.qty
 			row.qty = 0
@@ -1730,6 +1925,8 @@ def filter_locations_by_picked_materials(locations, picked_item_details) -> list
 				row.serial_nos = [
 					serial_no for serial_no in row.serial_nos if serial_no not in picked_serial_nos
 				]
+				# a partly moved pick list row can still list more serial nos than it holds
+				row.qty = min(row.qty, len(row.serial_nos))
 
 		if flt(row.qty, precision) > 0:
 			filterd_locations.append(row)
@@ -1753,28 +1950,36 @@ def get_available_item_locations_for_serial_and_batched_item(
 	)
 
 	if locations:
-		sn = frappe.qb.DocType("Serial No")
-		conditions = (sn.item_code == item_code) & (sn.company == company)
-
+		serial_nos = get_serial_nos_by_batch_and_warehouse(item_code, company, locations)
 		for location in locations:
-			location.qty = (
-				required_qty if location.qty > required_qty else location.qty
-			)  # if extra qty in batch
-
-			serial_nos = (
-				frappe.qb.from_(sn)
-				.select(sn.name)
-				.where(
-					(conditions) & (sn.batch_no == location.batch_no) & (sn.warehouse == location.warehouse)
-				)
-				.orderby(sn.creation)
-			).run(as_dict=True)
-
-			serial_nos = [sn.name for sn in serial_nos]
-			location.serial_nos = serial_nos
-			location.qty = len(serial_nos)
+			location.serial_nos = list(serial_nos.get((location.batch_no, location.warehouse), []))
+			location.qty = len(location.serial_nos)
 
 	return locations
+
+
+def get_serial_nos_by_batch_and_warehouse(item_code, company, locations):
+	"""Serial Nos of the item, oldest first, per (batch, warehouse) of `locations`."""
+	sn = frappe.qb.DocType("Serial No")
+	serial_nos = (
+		frappe.qb.from_(sn)
+		.select(sn.name, sn.batch_no, sn.warehouse)
+		.where(
+			(sn.item_code == item_code)
+			& (sn.company == company)
+			& sn.batch_no.isin(list({location.batch_no for location in locations}))
+			& sn.warehouse.isin(list({location.warehouse for location in locations}))
+		)
+		.orderby(sn.creation)
+	).run(as_dict=True)
+
+	serial_nos_by_location = {}
+	for serial_no in serial_nos:
+		serial_nos_by_location.setdefault((serial_no.batch_no, serial_no.warehouse), []).append(
+			serial_no.name
+		)
+
+	return serial_nos_by_location
 
 
 def get_available_item_locations_for_serialized_item(
@@ -1936,7 +2141,10 @@ def remove_serial_nos_reserved_for_others(item_code, locations, own_vouchers=Non
 
 def check_pick_list_company(company: str | None) -> None:
 	"""Keep a company-restricted caller inside their own companies; a no-op for everyone else."""
-	if not isinstance(company, str) or not company:
+	if company is not None and not isinstance(company, str):
+		frappe.throw(_("Company must be text"), frappe.ValidationError)
+
+	if not company:
 		return
 
 	from erpnext.stock.doctype.company_restriction.company_restriction import get_allowed_companies
@@ -1989,26 +2197,45 @@ def get_item_details(
 	frappe.has_permission("Pick List", throw=True)
 	check_pick_list_company(company)
 
-	details = frappe.db.get_value("Item", item_code, "stock_uom", as_dict=1)
-	details.uom = uom or details.stock_uom
+	details = get_stock_details([frappe._dict(item_code=item_code, uom=uom, warehouse=warehouse)], company)[0]
 	if uom:
 		details.update(get_conversion_factor(item_code, uom))
-
-	if warehouse:
-		details.actual_qty = flt(get_actual_qty(item_code, warehouse))
-
-	if company:
-		details.company_total_stock = get_company_total_stock(item_code, company)
 
 	return details
 
 
-def get_actual_qty(item_code, warehouse):
-	return frappe.db.get_value(
-		"Bin",
-		{"item_code": item_code, "warehouse": warehouse},
-		"actual_qty",
+def get_stock_details(rows, company=None):
+	"""Stock UOM, UOM, warehouse qty and company stock qty of each row's item."""
+	item_codes = list({row.item_code for row in rows})
+	stock_uoms = dict(
+		frappe.get_all(
+			"Item", filters={"name": ("in", item_codes)}, fields=["name", "stock_uom"], as_list=True
+		)
 	)
+
+	actual_qty = {}
+	if warehouses := list({row.warehouse for row in rows if row.warehouse}):
+		for item_code, warehouse, qty in frappe.get_all(
+			"Bin",
+			filters={"item_code": ("in", item_codes), "warehouse": ("in", warehouses)},
+			fields=["item_code", "warehouse", "actual_qty"],
+			as_list=True,
+		):
+			actual_qty[(item_code, warehouse)] = qty
+
+	company_stock = get_company_total_stock_of_items(item_codes, company) if company else {}
+
+	details = []
+	for row in rows:
+		stock_uom = stock_uoms.get(row.item_code)
+		row_details = frappe._dict(stock_uom=stock_uom, uom=row.uom or stock_uom)
+		if row.warehouse:
+			row_details.actual_qty = flt(actual_qty.get((row.item_code, row.warehouse)))
+		if company:
+			row_details.company_total_stock = company_stock.get(row.item_code)
+		details.append(row_details)
+
+	return details
 
 
 def get_rejected_warehouses():
@@ -2030,30 +2257,39 @@ def get_pick_list_query(doctype: Any, txt: str, searchfield: Any, start: int, pa
 	if not filters.get("company"):
 		frappe.throw(_("Please select a Company"))
 
+	check_pick_list_company(filters.get("company"))
+
 	PICK_LIST = frappe.qb.DocType("Pick List")
 	PICK_LIST_ITEM = frappe.qb.DocType("Pick List Item")
 	SALES_ORDER = frappe.qb.DocType("Sales Order")
 
+	# rows without a Sales Order belong to the Pick List's own customer
+	customer = Coalesce(SALES_ORDER.customer, PICK_LIST.customer)
 	query = (
 		frappe.qb.from_(PICK_LIST)
 		.join(PICK_LIST_ITEM)
 		.on(PICK_LIST.name == PICK_LIST_ITEM.parent)
-		.join(SALES_ORDER)
+		.left_join(SALES_ORDER)
 		.on(PICK_LIST_ITEM.sales_order == SALES_ORDER.name)
 		.select(
 			PICK_LIST.name,
-			SALES_ORDER.customer,
+			customer.as_("customer"),
 			Replace(GroupConcat(PICK_LIST_ITEM.sales_order).distinct(), ",", "<br>").as_("sales_order"),
 		)
 		.where(PICK_LIST.docstatus == 1)
+		.where(PICK_LIST.purpose == "Delivery")
 		.where(PICK_LIST.status.isin(["Open", "Partly Delivered"]))
 		.where(PICK_LIST.company == filters.get("company"))
-		.where(SALES_ORDER.customer == filters.get("customer"))
-		# customer is from the joined Sales Order, not Pick List's PK, so Postgres rejects it as a bare
-		# select under GROUP BY pick_list.name; it is pinned to one value by the filter above, so adding
+		.where(customer == filters.get("customer"))
+		# customer is not Pick List's PK, so Postgres rejects it as a bare select under
+		# GROUP BY pick_list.name; it is pinned to one value by the filter above, so adding
 		# it to the GROUP BY is valid on Postgres and identical on MariaDB.
-		.groupby(PICK_LIST.name, SALES_ORDER.customer)
+		.groupby(PICK_LIST.name, customer)
 	)
+
+	for permission_doctype, table in (("Pick List", PICK_LIST), ("Sales Order", SALES_ORDER)):
+		for condition in get_user_permission_conditions_qb(permission_doctype, table):
+			query = query.where(condition)
 
 	if filters.get("sales_order"):
 		query = query.where(PICK_LIST_ITEM.sales_order == filters.get("sales_order"))
@@ -2071,3 +2307,58 @@ def get_pick_list_query(doctype: Any, txt: str, searchfield: Any, start: int, pa
 		query = query.where(txt_condition)
 
 	return query.run(as_dict=True)
+
+
+def get_delivered_bundle_component_qty(pick_list, sales_order_items):
+	"""Return the delivered qty and the lower-cased delivered serial nos by bundle location key."""
+	delivered_qty, delivered_serial_nos = defaultdict(float), defaultdict(set)
+	for parenttype in ("Delivery Note", "Sales Invoice"):
+		for row in get_delivered_packed_items(pick_list, parenttype, sales_order_items):
+			key = (row.so_detail, row.item_code, row.warehouse, row.batch_no or "")
+			delivered_qty[key] += flt(row.delivered_qty)
+			delivered_serial_nos[key].update(number.lower() for number in get_serial_nos(row.serial_no))
+
+	return delivered_qty, delivered_serial_nos
+
+
+def get_delivered_packed_items(pick_list, parenttype, sales_order_items):
+	packed_item = frappe.qb.DocType("Packed Item")
+	transaction_item = frappe.qb.DocType(f"{parenttype} Item")
+	query = (
+		frappe.qb.from_(transaction_item)
+		.inner_join(packed_item)
+		.on(
+			(packed_item.parent == transaction_item.parent)
+			& (packed_item.parent_detail_docname == transaction_item.name)
+			& (packed_item.parenttype == parenttype)
+		)
+	)
+	conditions = (
+		(transaction_item.docstatus == 1)
+		& (transaction_item.against_pick_list == pick_list)
+		& transaction_item.so_detail.isin(sales_order_items)
+	)
+
+	if parenttype == "Sales Invoice":
+		transaction = frappe.qb.DocType(parenttype)
+		query = query.inner_join(transaction).on(transaction.name == transaction_item.parent)
+		conditions &= transaction.update_stock == 1
+
+	return (
+		query.select(
+			transaction_item.so_detail,
+			packed_item.item_code,
+			packed_item.warehouse,
+			packed_item.batch_no,
+			packed_item.serial_no,
+			Sum(packed_item.qty).as_("delivered_qty"),
+		)
+		.where(conditions)
+		.groupby(
+			transaction_item.so_detail,
+			packed_item.item_code,
+			packed_item.warehouse,
+			packed_item.batch_no,
+			packed_item.serial_no,
+		)
+	).run(as_dict=True)

@@ -212,6 +212,28 @@ class TestBankTransaction(ERPNextTestSuite):
 			vouchers=vouchers,
 		)
 
+	def test_over_allocated_voucher_error(self):
+		payment = pay_purchase_invoice(self.gl_account, "Mr G", 1200, "Over Allocation", "2018-11-01")
+		first_transaction, second_transaction = (
+			add_transaction(self.bank_account, f"Over allocation {idx}", "2018-11-01", withdrawal=1200)
+			for idx in (1, 2)
+		)
+		vouchers = json.dumps(
+			[{"payment_doctype": "Payment Entry", "payment_name": payment.name, "amount": 1200}]
+		)
+		reconcile_vouchers(first_transaction.name, vouchers)
+
+		# more allocated to the payment than its amount
+		frappe.db.set_value(
+			"Bank Transaction Payments", {"parent": first_transaction.name}, "allocated_amount", 1500
+		)
+
+		second_transaction.append(
+			"payment_entries",
+			{"payment_document": "Payment Entry", "payment_entry": payment.name, "allocated_amount": 0},
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "is over-allocated by", second_transaction.save)
+
 	# Raise an error if debitor transaction vs debitor payment
 	def test_clear_sales_invoice(self):
 		bank_transaction = add_transaction(

@@ -7,6 +7,8 @@ import frappe
 from frappe.utils import flt
 
 import erpnext
+from erpnext.accounts.default_accounts import INVENTORY, STOCK_ADJUSTMENT, set_default_account
+from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.coupon_code.test_coupon_code import test_create_test_data
 from erpnext.accounts.doctype.mode_of_payment.test_mode_of_payment import (
 	set_default_account_for_mode_of_payment,
@@ -18,10 +20,14 @@ from erpnext.accounts.doctype.pos_closing_entry.test_pos_closing_entry import in
 from erpnext.accounts.doctype.pos_invoice.pos_invoice import make_sales_return
 from erpnext.accounts.doctype.pos_invoice.test_pos_invoice import create_pos_invoice
 from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import create_opening_entry
+from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
 	get_serial_nos_from_bundle,
 )
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+from erpnext.tests.assertions import assert_raises_with_savepoint
+from erpnext.tests.permission_test_utils import make_fenced_user
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -48,9 +54,9 @@ def perpetual_inventory(company):
 		frappe.local.enable_perpetual_inventory[company] = previous
 
 
-def sell_over_the_counter(lines, discount_percentage=0):
+def sell_over_the_counter(lines, discount_percentage=0, customer="_Test Customer"):
 	item_code, qty, rate = lines[0]
-	sale = create_pos_invoice(item_code=item_code, qty=qty, rate=rate, do_not_save=True)
+	sale = create_pos_invoice(item_code=item_code, qty=qty, rate=rate, customer=customer, do_not_save=True)
 	for item_code, qty, rate in lines[1:]:
 		sale.append(
 			"items",
@@ -152,6 +158,150 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 		consolidated = frappe.get_doc("Sales Invoice", pos_inv3.consolidated_invoice)
 		self.assertEqual(consolidated.docstatus, 1)
 		self.assertTrue(any(payment.mode_of_payment == mode.name for payment in consolidated.payments))
+
+	def test_consolidation_preserves_stock_returned_before_resale(self):
+		for customer in ("_Test Customer", "_Test Customer 2"):
+			with (
+				self.subTest(customer=customer),
+				self.change_settings("Stock Settings", {"allow_negative_stock": 0}),
+				perpetual_inventory("_Test Company"),
+			):
+				with self.set_user("Administrator"):
+					company = frappe.get_doc("Company", "_Test Company")
+					company.enable_perpetual_inventory = 1
+					company.set_default_account(INVENTORY, "Stock In Hand - _TC")
+					company.set_default_account(STOCK_ADJUSTMENT, "Stock Adjustment - _TC")
+					company.save()
+					item = make_item("_Test POS Returned Stock", {"is_stock_item": 1})
+					stock_entry = make_stock_entry(
+						item_code=item.name,
+						qty=2,
+						rate=50,
+						to_warehouse="_Test Warehouse - _TC",
+						expense_account="Stock Adjustment - _TC",
+					)
+
+				first_sale = sell_over_the_counter([(item.name, 1, 100)], customer=customer)
+				second_sale = sell_over_the_counter([(item.name, 1, 100)])
+				credit_note = refund_over_the_counter(second_sale)
+				last_sale = sell_over_the_counter([(item.name, 1, 100)], customer=customer)
+
+				closing_entry = self.make_closing_entry()
+				for invoice in (first_sale, second_sale, credit_note, last_sale):
+					invoice.reload()
+					self.assertTrue(invoice.consolidated_invoice)
+				self.assertEqual(
+					first_sale.consolidated_invoice == second_sale.consolidated_invoice,
+					customer == second_sale.customer,
+				)
+				self.assertNotEqual(first_sale.consolidated_invoice, last_sale.consolidated_invoice)
+				consolidated_return = frappe.get_doc("Sales Invoice", credit_note.consolidated_invoice)
+				self.assertEqual(consolidated_return.return_against, second_sale.consolidated_invoice)
+				self.assertEqual(consolidated_return.posting_time, credit_note.posting_time)
+				self.assertEqual(
+					frappe.db.get_value(
+						"Bin",
+						{"item_code": item.name, "warehouse": "_Test Warehouse - _TC"},
+						"actual_qty",
+					),
+					0,
+				)
+				ledger = frappe.get_all(
+					"GL Entry",
+					filters={
+						"voucher_type": "Sales Invoice",
+						"voucher_no": [
+							"in",
+							[
+								doc.consolidated_invoice
+								for doc in (first_sale, second_sale, credit_note, last_sale)
+							],
+						],
+						"is_cancelled": 0,
+					},
+					fields=["account", "debit", "credit"],
+				)
+				self.assertEqual(sum(row.debit - row.credit for row in ledger), 0)
+				self.assertEqual(
+					sum(row.debit - row.credit for row in ledger if row.account == "Cash - _TC"), 200
+				)
+				self.assertEqual(
+					sum(
+						row.debit - row.credit
+						for row in ledger
+						if row.account == first_sale.items[0].expense_account
+					),
+					100,
+				)
+				closing_entry.cancel()
+				self.assertEqual(
+					frappe.db.get_value(
+						"Bin",
+						{"item_code": item.name, "warehouse": "_Test Warehouse - _TC"},
+						"actual_qty",
+					),
+					2,
+				)
+				for invoice in (credit_note, last_sale, second_sale, first_sale):
+					invoice.reload().cancel()
+				with self.set_user("Administrator"):
+					stock_entry.cancel()
+
+	def test_consolidation_without_sales_invoice_permissions(self):
+		role = "_Test POS Consolidation " + frappe.generate_hash(length=10)
+		frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert()
+		for doctype, ptypes in {
+			"POS Invoice": ("read", "create", "write", "submit"),
+			"POS Closing Entry": ("read", "create", "write", "submit", "cancel"),
+			"POS Opening Entry": ("read", "write", "submit"),
+			"POS Profile": ("read",),
+			"Sales Invoice": ("read",),
+		}.items():
+			frappe.permissions.add_permission(doctype, role)
+			for ptype in ptypes:
+				frappe.permissions.update_permission_property(doctype, role, 0, ptype, 1)
+		self.addCleanup(frappe.clear_cache)
+		user = make_fenced_user("pos-consolidation@example.com", [role, "Sales User"])
+
+		sale = sell_over_the_counter([("_Test Item", 1, 300)])
+		credit_note = refund_over_the_counter(sale)
+		for invoice in (sale, credit_note):
+			frappe.db.set_value("POS Invoice", invoice.name, "owner", user)
+		frappe.db.set_value("POS Opening Entry", self.opening_entry.name, "user", user)
+		self.opening_entry.user = user
+
+		with self.set_user(user):
+			self.assertTrue(frappe.has_permission("POS Invoice", "submit"))
+			self.assertFalse(frappe.has_permission("Sales Invoice", "submit"))
+
+			closing_entry = make_closing_entry_from_opening(self.opening_entry)
+			self.assertEqual(len(closing_entry.pos_invoices), 2)
+			closing_entry.insert()
+			closing_entry.submit()
+
+			for invoice in (sale, credit_note):
+				invoice.reload()
+				self.assertTrue(invoice.consolidated_invoice)
+				consolidated = frappe.get_doc("Sales Invoice", invoice.consolidated_invoice)
+				self.assertEqual(consolidated.docstatus, 1)
+				self.assertEqual(consolidated.is_return, invoice.is_return)
+
+			consolidated_invoices = [invoice.consolidated_invoice for invoice in (sale, credit_note)]
+			with self.set_user("Administrator"):
+				unrelated_invoice = create_sales_invoice()
+			frappe.db.set_value(
+				"POS Invoice", credit_note.name, "consolidated_invoice", unrelated_invoice.name
+			)
+			with assert_raises_with_savepoint(self, frappe.PermissionError):
+				closing_entry.reload().cancel()
+			self.assertEqual(frappe.db.get_value("Sales Invoice", unrelated_invoice.name, "docstatus"), 1)
+
+			frappe.db.set_value(
+				"POS Invoice", credit_note.name, "consolidated_invoice", consolidated_invoices[1]
+			)
+			closing_entry.reload().cancel()
+			for name in consolidated_invoices:
+				self.assertEqual(frappe.db.get_value("Sales Invoice", name, "docstatus"), 2)
 
 	def test_consolidation_for_customer_on_hold(self):
 		pos_inv = create_pos_invoice(rate=300, do_not_submit=1)
@@ -307,6 +457,28 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 		]
 
 		self.assertEqual(actual, expected_item_wise_tax_details)
+
+	def test_consolidated_invoice_keeps_pos_invoice_without_taxes(self):
+		self.pos_profile.taxes_and_charges = "_Test Sales Taxes and Charges Template - _TC"
+		self.pos_profile.save()
+
+		pos_inv = create_pos_invoice(qty=1, rate=100, do_not_save=True)
+		pos_inv.set("taxes", [])
+		pos_inv.taxes_and_charges = None
+		pos_inv.run_method("calculate_taxes_and_totals")
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 100})
+		pos_inv.paid_amount = pos_inv.base_paid_amount = 100
+		pos_inv.insert()
+		pos_inv.submit()
+
+		self.make_closing_entry()
+
+		pos_inv.load_from_db()
+		consolidated_invoice = frappe.get_doc("Sales Invoice", pos_inv.consolidated_invoice)
+
+		self.assertFalse(consolidated_invoice.get("taxes"))
+		self.assertEqual(consolidated_invoice.grand_total, 100)
+		self.assertEqual(consolidated_invoice.outstanding_amount, 0)
 
 	def test_consolidation_round_off_error_1(self):
 		"""
@@ -507,6 +679,95 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 		consolidated_invoice = frappe.get_doc("Sales Invoice", inv.consolidated_invoice)
 		self.assertEqual(consolidated_invoice.rounding_adjustment, 1)
 
+	def test_consolidation_keeps_change_adjustment(self):
+		account = create_account(
+			account_name="_Test Change Adjustment",
+			parent_account="Indirect Income - _TC",
+			company="_Test Company",
+		)
+		frappe.db.set_value("POS Profile", self.pos_profile.name, "change_adjustment_account", account)
+		make_stock_entry(to_warehouse="_Test Warehouse - _TC", item_code="_Test Item", rate=100, qty=10)
+
+		# 195 paid with 200, and the customer leaves the change
+		inv = create_pos_invoice(qty=1, rate=195, do_not_save=True)
+		inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 200})
+		inv.change_adjustment = 5
+		inv.insert()
+		self.assertEqual(inv.change_amount, 0)
+		inv.submit()
+
+		self.make_closing_entry()
+
+		inv.load_from_db()
+		consolidated_invoice = frappe.get_doc("Sales Invoice", inv.consolidated_invoice)
+		self.assertEqual(consolidated_invoice.change_amount, 0)
+		self.assertEqual(consolidated_invoice.change_adjustment, 5)
+		self.assertEqual(consolidated_invoice.outstanding_amount, 0)
+		self.assertEqual(
+			frappe.db.get_value(
+				"GL Entry",
+				{"voucher_no": consolidated_invoice.name, "account": account, "is_cancelled": 0},
+				"credit",
+			),
+			5,
+		)
+
+	def test_consolidation_splits_change_adjustment_accounts(self):
+		accounts = [
+			create_account(account_name=name, parent_account="Indirect Income - _TC", company="_Test Company")
+			for name in ("_Test Change Adjustment", "_Test Change Adjustment 2")
+		]
+		make_stock_entry(to_warehouse="_Test Warehouse - _TC", item_code="_Test Item", rate=100, qty=10)
+
+		invoices = []
+		for account, change_adjustment in zip(accounts, (5, 2), strict=True):
+			inv = create_pos_invoice(qty=1, rate=195, do_not_save=True)
+			inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 200})
+			inv.change_adjustment = change_adjustment
+			inv.change_adjustment_account = account
+			inv.insert()
+			inv.submit()
+			invoices.append(inv)
+
+		self.make_closing_entry()
+
+		# each account keeps its own adjustment instead of the last account taking both
+		for inv, account, change_adjustment in zip(invoices, accounts, (5, 2), strict=True):
+			inv.load_from_db()
+			consolidated_invoice = frappe.get_doc("Sales Invoice", inv.consolidated_invoice)
+			self.assertEqual(consolidated_invoice.change_adjustment_account, account)
+			self.assertEqual(consolidated_invoice.change_adjustment, change_adjustment)
+		self.assertNotEqual(invoices[0].consolidated_invoice, invoices[1].consolidated_invoice)
+
+	def test_merge_log_refuses_mixed_change_adjustment_accounts(self):
+		accounts = [
+			create_account(account_name=name, parent_account="Indirect Income - _TC", company="_Test Company")
+			for name in ("_Test Change Adjustment", "_Test Change Adjustment 2")
+		]
+		make_stock_entry(to_warehouse="_Test Warehouse - _TC", item_code="_Test Item", rate=100, qty=10)
+
+		invoices = []
+		for account, change_adjustment in zip(accounts, (5, 2), strict=True):
+			inv = create_pos_invoice(qty=1, rate=195, do_not_save=True)
+			inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 200})
+			inv.change_adjustment = change_adjustment
+			inv.change_adjustment_account = account
+			inv.insert()
+			inv.submit()
+			invoices.append(inv)
+
+		merge_log = frappe.get_doc(
+			{
+				"doctype": "POS Invoice Merge Log",
+				"company": "_Test Company",
+				"posting_date": frappe.utils.nowdate(),
+				"posting_time": frappe.utils.nowtime(),
+				"customer": invoices[0].customer,
+				"pos_invoices": [{"pos_invoice": inv.name} for inv in invoices],
+			}
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "different accounts", merge_log.insert)
+
 	def test_serial_no_case_1(self):
 		"""
 		Create a POS Invoice with serial no
@@ -696,9 +957,7 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 			)
 
 	def test_consolidating_standalone_return_without_stock_history(self):
-		from erpnext.stock.doctype.item.test_item import make_item
-
-		frappe.db.set_value("Company", "_Test Company", "default_inventory_account", "Stock In Hand - _TC")
+		set_default_account("_Test Company", INVENTORY, "Stock In Hand - _TC")
 		item_code = make_item("_Test Standalone POS Return Item", {"is_stock_item": 1}).name
 		pos_return = create_pos_invoice(item_code=item_code, qty=-1, rate=100, is_return=1, do_not_save=1)
 		pos_return.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": -100})
@@ -883,6 +1142,46 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 				pluck="debit",
 			),
 			[20],
+		)
+
+	def test_write_off_flag_of_last_pos_invoice_does_not_write_off_other_sales(self):
+		self.pos_profile.allow_partial_payment = 1
+		self.pos_profile.save()
+
+		part_paid_sale = create_pos_invoice(rate=100, do_not_submit=1)
+		part_paid_sale.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 50})
+		part_paid_sale.save().submit()
+		self.assertEqual(part_paid_sale.outstanding_amount, 50)
+
+		written_off_sale = create_pos_invoice(rate=100, do_not_submit=1)
+		# the POS form sets the write-off from the flag
+		written_off_sale.write_off_outstanding_amount_automatically = 1
+		written_off_sale.write_off_amount = 0.5
+		written_off_sale.append(
+			"payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 99.5}
+		)
+		written_off_sale.save().submit()
+		self.assertEqual(written_off_sale.outstanding_amount, 0)
+
+		self.make_closing_entry()
+
+		consolidated_invoice = frappe.get_doc(
+			"Sales Invoice", frappe.db.get_value("POS Invoice", part_paid_sale.name, "consolidated_invoice")
+		)
+		self.assertEqual(consolidated_invoice.write_off_outstanding_amount_automatically, 0)
+		self.assertEqual(consolidated_invoice.write_off_amount, 0.5)
+		self.assertEqual(consolidated_invoice.outstanding_amount, 50)
+		self.assertEqual(
+			frappe.get_all(
+				"GL Entry",
+				filters={
+					"voucher_no": consolidated_invoice.name,
+					"account": "_Test Write Off - _TC",
+					"is_cancelled": 0,
+				},
+				pluck="debit",
+			),
+			[0.5],
 		)
 
 	def test_customer_group_merge_refuses_invoice_of_customer_outside_group(self):

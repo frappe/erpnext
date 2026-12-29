@@ -50,24 +50,30 @@ class StraightLineMethod(Document):
 			return self.depreciable_value / pending_periods
 
 		asset_shift_factors_map = self.get_asset_shift_factors_map()
-
-		if self.schedules_before_clearing:
-			shift = (
-				self.schedules_before_clearing[row_idx].shift
-				if len(self.schedules_before_clearing) > row_idx
-				else None
-			)
-
-		shift_factor = asset_shift_factors_map.get(shift, 0)
+		rows = self.schedules_before_clearing
+		# a draft takes only the shifts from its old rows, its rows follow the current dates
+		row_count = cint(self.final_number_of_depreciations) if self.asset_doc.docstatus == 0 else len(rows)
 		shift_factors_sum = sum(
-			[
-				flt(asset_shift_factors_map.get(d.shift))
-				for d in self.schedules_before_clearing
-				if not d.journal_entry
-			]
+			flt(asset_shift_factors_map.get(self.get_row_shift(idx))) * self.get_period_share(idx)
+			for idx in range(row_count)
+			if idx >= len(rows) or not rows[idx].journal_entry
 		)
 
+		shift_factor = flt(asset_shift_factors_map.get(self.get_row_shift(row_idx)))
 		return (self.depreciable_value / shift_factors_sum) * shift_factor
+
+	def get_period_share(self, row_idx):
+		# the pro-rata first and last rows together cover one period
+		if not self.has_pro_rata:
+			return 1
+
+		if row_idx == 0 and not self.opening_accumulated_depreciation:
+			return self.first_period_share
+
+		if row_idx == cint(self.final_number_of_depreciations) - 1:
+			return 1 - self.first_period_share
+
+		return 1
 
 	def get_asset_shift_factors_map(self):
 		return dict(frappe.db.get_all("Asset Shift Factor", ["shift_name", "shift_factor"], as_list=True))
@@ -87,16 +93,16 @@ class WDVMethod(Document):
 
 	def get_wdv_depr_amount(self):
 		if self.is_fiscal_year_changed():
-			yearly_amount = (
-				flt(self.pending_depreciation_amount) * flt(self.fb_row.rate_of_depreciation) / 100
-			)
-
+			yearly_amount = self.get_yearly_wdv_depr_amount()
 			depreciation_amount = (yearly_amount * self.fb_row.frequency_of_depreciation) / 12
 			self.prev_depreciation_amount = depreciation_amount
 
 			return depreciation_amount
 		else:
 			return self.prev_depreciation_amount
+
+	def get_yearly_wdv_depr_amount(self):
+		return flt(self.yearly_opening_wdv) * flt(self.fb_row.rate_of_depreciation) / 100
 
 	def is_fiscal_year_changed(self):
 		fy_start_date, fy_end_date = self.get_fiscal_year(self.schedule_date)
@@ -112,9 +118,7 @@ class WDVMethod(Document):
 
 	def get_daily_wdv_depr_amount(self):
 		if self.is_fiscal_year_changed():
-			self.yearly_wdv_depr_amount = (
-				self.pending_depreciation_amount * self.fb_row.rate_of_depreciation / 100
-			)
+			self.yearly_wdv_depr_amount = self.get_yearly_wdv_depr_amount()
 
 		total_days_in_current_depr_year = self.get_total_days_in_current_depr_year()
 		return self.yearly_wdv_depr_amount / total_days_in_current_depr_year

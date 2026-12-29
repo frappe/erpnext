@@ -1,7 +1,6 @@
 import json
 
 import frappe
-import requests
 
 FORUM_REQUEST_TIMEOUT = 10
 
@@ -31,6 +30,8 @@ def get_context(context):
 
 
 def get_forum_posts(s):
+	import requests
+
 	try:
 		response = requests.get(s.forum_url + "/" + s.get_latest_query, timeout=FORUM_REQUEST_TIMEOUT)
 		response.raise_for_status()

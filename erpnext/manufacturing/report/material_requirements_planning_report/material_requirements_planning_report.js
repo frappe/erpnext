@@ -61,6 +61,7 @@ frappe.query_reports["Material Requirements Planning Report"] = {
 				if (mps) {
 					frappe.call({
 						method: "erpnext.manufacturing.doctype.master_production_schedule.master_production_schedule.get_mps_details",
+						type: "GET",
 						args: {
 							mps: mps,
 						},

@@ -33,7 +33,7 @@ class BOMCreatorItem(Document):
 		item_name: DF.Data | None
 		model_file: DF.Attach | None
 		node_id: DF.Int
-		operation: DF.Link | None
+		operation_id: DF.Int
 		parent: DF.Data
 		parent_node_id: DF.Int
 		parentfield: DF.Data
@@ -41,6 +41,7 @@ class BOMCreatorItem(Document):
 		part_name: DF.Data | None
 		part_number: DF.Data | None
 		placements: DF.JSON | None
+		process_loss_percentage: DF.Percent
 		qty: DF.Float
 		rate: DF.Currency
 		source: DF.Literal["CAD File", "Manual"]

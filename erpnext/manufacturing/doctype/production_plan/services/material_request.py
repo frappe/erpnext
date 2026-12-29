@@ -25,8 +25,8 @@ from erpnext.manufacturing.doctype.production_plan.services.bom_explosion import
 	get_subitems,
 )
 from erpnext.manufacturing.doctype.production_plan.services.planning_queries import (
+	_get_bin_details,
 	aggregate_bin_details,
-	get_bin_details,
 	get_item_data,
 	get_plan_process_loss_percentage,
 	get_qty_before_process_loss,
@@ -35,11 +35,16 @@ from erpnext.manufacturing.doctype.production_plan.services.planning_queries imp
 	get_warehouse_list,
 	set_default_warehouses,
 )
+from erpnext.manufacturing.doctype.production_plan.services.sub_assembly import (
+	reset_shared_temporary_names,
+)
 from erpnext.manufacturing.doctype.production_plan.services.sub_assembly_queries import (
 	get_raw_materials_of_sub_assembly_items,
 	get_sub_assembly_items,
 )
+from erpnext.manufacturing.scheduling.plan_adapter import get_supplier_lead_times
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
+from erpnext.stock.doctype.item.item import get_item_defaults
 from erpnext.stock.get_item_details import get_conversion_factor
 
 
@@ -186,8 +191,9 @@ def get_items_for_material_requests(
 	ignore_ordered_qty = _effective_ignore_ordered_qty(doc, po_items)
 	so_item_details = _collect_item_details(doc, po_items)
 	is_transfer = bool((ignore_ordered_qty or get_parent_warehouse_data) and warehouses)
+	transfer_warehouses = set(warehouses) if is_transfer else set()
 
-	mr_items = _build_mr_items(doc, so_item_details, ignore_ordered_qty, is_transfer)
+	mr_items = _build_mr_items(doc, so_item_details, ignore_ordered_qty, transfer_warehouses)
 	mr_items = _apply_other_locations(doc, mr_items, warehouses, is_transfer)
 	_set_default_suppliers(mr_items, doc.get("company"))
 	if doc.get("consider_minimum_order_qty"):
@@ -328,28 +334,39 @@ def _collect_item_details(doc, po_items):
 	so_item_details = frappe._dict()
 	qty_precision = frappe.get_precision("Material Request Plan Item", "quantity")
 
-	requested_sub_assemblies = {}
-	for row in doc.get("sub_assembly_items") or []:
-		row = frappe._dict(row)
-		if row.type_of_manufacturing == "Material Request":
-			requested_sub_assemblies.setdefault(row.production_plan_item, set()).add(
-				(row.production_item, row.bom_no)
-			)
-
+	requested_sub_assemblies, planned_sub_assemblies = _get_sub_assemblies_by_plan_row(doc)
 	all_requested = set().union(*requested_sub_assemblies.values())
+	all_planned = {key: value for rows in planned_sub_assemblies.values() for key, value in rows.items()}
+	combined = doc.get("combine_sub_items")
+	reset_shared_temporary_names(po_items)
 	for data in po_items:
 		if not data.get("include_exploded_items") and doc.get("sub_assembly_items"):
 			data["include_exploded_items"] = 1
+		row_name = data.get("name") or data.get("temporary_name")
 		data["requested_sub_assemblies"] = (
-			all_requested
-			if doc.get("combine_sub_items")
-			else requested_sub_assemblies.get(data.get("name"), set())
+			all_requested if combined else requested_sub_assemblies.get(row_name, set())
 		)
+		data["planned_sub_assemblies"] = all_planned if combined else planned_sub_assemblies.get(row_name, {})
 		item_details = _item_details_for_row(
 			doc, data, company, sub_assembly_items, existing_sub_assembly_items
 		)
-		_accumulate_so_items(so_item_details, data.get("sales_order"), item_details, qty_precision)
+		# a consolidated plan requests the raw materials of all its orders together
+		sales_order = "" if doc.get("combine_items") else data.get("sales_order")
+		_accumulate_so_items(so_item_details, sales_order, item_details, qty_precision)
 	return so_item_details
+
+
+def _get_sub_assemblies_by_plan_row(doc):
+	"""(item, BOM) of each plan row's sub-assemblies: the ones to request, and the type of the others."""
+	requested, planned = defaultdict(set), defaultdict(dict)
+	for row in doc.get("sub_assembly_items") or []:
+		row = frappe._dict(row)
+		key = (row.production_item, row.bom_no)
+		if row.type_of_manufacturing == "Material Request":
+			requested[row.production_plan_item].add(key)
+		else:
+			planned[row.production_plan_item][key] = row.type_of_manufacturing
+	return requested, planned
 
 
 def _item_details_for_row(doc, data, company, sub_assembly_items, existing_sub_assembly_items):
@@ -440,7 +457,7 @@ def _explode_bom_items(
 
 
 def _plain_item_details(doc, data, planned_qty):
-	item_master = frappe.get_doc("Item", data["item_code"]).as_dict()
+	item_master = get_item_defaults(data["item_code"], doc.get("company"))
 	purchase_uom = item_master.purchase_uom or item_master.stock_uom
 	conversion_factor = (
 		get_uom_conversion_factor(item_master.name, purchase_uom) if item_master.purchase_uom else 1.0
@@ -477,7 +494,7 @@ def _accumulate_so_items(so_item_details, sales_order, item_details, qty_precisi
 			so_item_details[sales_order][key] = details
 
 
-def _build_mr_items(doc, so_item_details, ignore_ordered_qty, is_transfer):
+def _build_mr_items(doc, so_item_details, ignore_ordered_qty, transfer_warehouses):
 	mr_items = []
 	consumed_qty = defaultdict(float)
 	# raw_material_group_warehouse (optional, group) only widens the availability
@@ -500,7 +517,7 @@ def _build_mr_items(doc, so_item_details, ignore_ordered_qty, is_transfer):
 				scope_warehouse or fallback,
 				target_warehouse or fallback,
 				consumed_qty,
-				is_transfer,
+				transfer_warehouses,
 			)
 			if row:
 				mr_items.append(row)
@@ -517,19 +534,28 @@ def _mr_item_for_details(
 	warehouse,
 	target_warehouse,
 	consumed_qty,
-	is_transfer,
+	transfer_warehouses,
 ):
-	"""When transferring, size the shortage on For Warehouse alone so group stock is not counted twice."""
-	# get_bin_details scopes to the warehouse's descendants, returning one row per
+	"""When transferring, leave the stock to be transferred out of the shortage, so it is not counted twice."""
+	# _get_bin_details scopes to the warehouse's descendants, returning one row per
 	# child warehouse; sum them so a group warehouse reflects combined child stock.
-	bins = get_bin_details(details, doc.company, warehouse)
+	bins = _get_bin_details(details, doc.company, warehouse)
 	bin_dict = aggregate_bin_details(bins)
 	if details.qty <= 0:
 		return None
 	shortage_warehouse, shortage_bin = warehouse, bin_dict
-	if is_transfer and warehouse != target_warehouse:
+	if transfer_warehouses and warehouse != target_warehouse:
 		shortage_warehouse = target_warehouse
 		shortage_bin = aggregate_bin_details(row for row in bins if row.warehouse == target_warehouse)
+	elif transfer_warehouses and not warehouse:
+		# no warehouse: availability spans all warehouses, the selected ones included, so leave
+		# those out, but keep the item group's default warehouse, which receives the material
+		receiving_warehouse = get_item_group_defaults(details.item_code, company).get("default_warehouse")
+		shortage_bin = aggregate_bin_details(
+			row
+			for row in bins
+			if row.warehouse == receiving_warehouse or row.warehouse not in transfer_warehouses
+		)
 	return get_material_request_items(
 		doc,
 		details,
@@ -542,6 +568,7 @@ def _mr_item_for_details(
 		bin_dict,
 		consumed_qty,
 		shortage_bin,
+		bool(transfer_warehouses),
 	)
 
 
@@ -572,9 +599,10 @@ def _get_transfer_locations(mr_items, warehouses, company):
 			0, flt(item.get("quantity")) * flt(item.get("conversion_factor"))
 		)
 
+	# keep all locations, so a skipped receiving warehouse does not crowd out the others
 	return {
 		item_code: get_available_item_locations(
-			item_code, warehouses, required_qty, company, ignore_validation=True
+			item_code, warehouses, required_qty, company, ignore_validation=True, keep_all_locations=True
 		)
 		if required_qty > 0
 		else []
@@ -604,16 +632,12 @@ def _set_default_suppliers(mr_items, company):
 
 
 def _get_default_lead_time_suppliers(items):
-	table = frappe.qb.DocType("Item Lead Time Supplier")
-	rows = (
-		frappe.qb.from_(table)
-		.select(table.parent, table.supplier)
-		.where(
-			table.parent.isin(list(items)) & (table.parenttype == "Item Lead Time") & (table.is_default == 1)
-		)
-		.run(as_dict=True)
-	)
-	return {row.parent: row.supplier for row in rows}
+	return {
+		item_code: row.supplier
+		for item_code, rows in get_supplier_lead_times(items).items()
+		for row in rows.values()
+		if row.is_default
+	}
 
 
 def _get_item_default_suppliers(items, company):
@@ -660,6 +684,7 @@ def get_material_request_items(
 	bin_dict,
 	consumed_qty,
 	shortage_bin,
+	is_transfer=False,
 ):
 	required_qty = _required_qty_for_mr(
 		row, ignore_existing_ordered_qty, warehouse, shortage_bin, consumed_qty, include_safety_stock
@@ -676,6 +701,7 @@ def get_material_request_items(
 		conversion_factor,
 		item_group_defaults,
 		min_order_qty,
+		is_transfer,
 	)
 
 
@@ -763,6 +789,22 @@ def _set_stock_quantity(row, stock_qty):
 	if frappe.get_cached_value("UOM", row.get("uom"), "must_be_whole_number"):
 		quantity = ceil(quantity)
 	row["quantity"] = quantity
+	_keep_stock_qty_whole(row, stock_qty)
+
+
+def _keep_stock_qty_whole(row, stock_qty):
+	"""Request ``stock_qty`` in the stock UOM when the row's qty is a fraction of a whole number stock UOM."""
+	stock_uom = row.get("stock_uom")
+	if not frappe.get_cached_value("UOM", stock_uom, "must_be_whole_number"):
+		return
+
+	row_stock_qty = flt(_stock_quantity(row), frappe.get_precision("Material Request Item", "stock_qty"))
+	if row_stock_qty.is_integer():
+		return
+
+	row.update(
+		{"uom": stock_uom, "conversion_factor": 1.0, "quantity": _round_up_whole_uom(stock_qty, stock_uom)}
+	)
 
 
 def _adjust_required_qty_for_uom(row, required_qty):
@@ -796,7 +838,7 @@ def _quantity_in_purchase_uom(required_qty, conversion_factor, min_order_qty=0):
 
 def _round_up_whole_uom(quantity, uom):
 	if uom and frappe.get_cached_value("UOM", uom, "must_be_whole_number"):
-		return ceil(quantity)
+		return ceil(flt(quantity, frappe.get_precision("Material Request Plan Item", "quantity")))
 	return quantity
 
 
@@ -825,6 +867,7 @@ def _material_request_item_row(
 	conversion_factor,
 	item_group_defaults,
 	min_order_qty=0,
+	is_transfer=False,
 ):
 	warehouse = (
 		warehouse
@@ -833,12 +876,16 @@ def _material_request_item_row(
 		or item_group_defaults.get("default_warehouse")
 	)
 	uom = _mr_purchase_uom(row) or row.get("stock_uom")
-	return {
+	if is_transfer:  # whole stock UOM; what is left to purchase rounds later
+		quantity = _round_up_whole_uom(required_qty, row.get("stock_uom")) / conversion_factor
+	else:
+		quantity = _round_up_whole_uom(
+			_quantity_in_purchase_uom(required_qty, conversion_factor, min_order_qty), uom
+		)
+	item = {
 		"item_code": row.item_code,
 		"item_name": row.item_name,
-		"quantity": _round_up_whole_uom(
-			_quantity_in_purchase_uom(required_qty, conversion_factor, min_order_qty), uom
-		),
+		"quantity": quantity,
 		"conversion_factor": conversion_factor,
 		"required_bom_qty": row.get("qty"),
 		"stock_uom": row.get("stock_uom"),
@@ -848,6 +895,7 @@ def _material_request_item_row(
 		"projected_qty": bin_dict.get("projected_qty", 0),
 		"ordered_qty": bin_dict.get("ordered_qty", 0),
 		"reserved_qty_for_production": bin_dict.get("reserved_qty_for_production", 0),
+		"planned_qty": bin_dict.get("planned_qty", 0),
 		"min_order_qty": row["min_order_qty"],
 		"material_request_type": row.get("default_material_request_type"),
 		"sales_order": sales_order,
@@ -856,6 +904,9 @@ def _material_request_item_row(
 		"main_item_code": row.get("main_bom_item"),
 		"from_bom": row.get("main_bom"),
 	}
+	if not is_transfer:
+		_keep_stock_qty_whole(item, required_qty)
+	return item
 
 
 def get_materials_from_other_locations(
@@ -869,8 +920,23 @@ def get_materials_from_other_locations(
 		# Convert qty to stock UOM
 		required_qty = required_qty * item.get("conversion_factor")
 
+	first_row = len(new_mr_items)
 	required_qty = _transfer_from_locations(item, locations, new_mr_items, required_qty)
 	_add_remaining_purchase_request(item, new_mr_items, required_qty, consider_minimum_order_qty)
+	_split_required_bom_qty(item, new_mr_items[first_row:])
+
+
+def _split_required_bom_qty(item, rows):
+	"""Share the item's BOM qty across the rows it is split into, so it is reserved once."""
+	if not rows:
+		return
+
+	precision = frappe.get_precision("Material Request Plan Item", "required_bom_qty")
+	remaining_qty = flt(item.get("required_bom_qty"))
+	for row in rows[:-1]:
+		row["required_bom_qty"] = flt(min(flt(row.get("quantity")), remaining_qty), precision)
+		remaining_qty -= row["required_bom_qty"]
+	rows[-1]["required_bom_qty"] = flt(remaining_qty, precision)
 
 
 def _transfer_from_locations(item, locations, new_mr_items, required_qty):
@@ -879,6 +945,10 @@ def _transfer_from_locations(item, locations, new_mr_items, required_qty):
 	for d in locations:
 		if flt(required_qty, precision) <= 0:
 			return required_qty
+
+		# stock is not transferred from the receiving warehouse to itself
+		if d.get("warehouse") == item.get("warehouse"):
+			continue
 
 		quantity = flt(min(required_qty, d.get("qty")), precision)
 		if quantity <= 0:
@@ -916,6 +986,7 @@ def _add_remaining_purchase_request(item, new_mr_items, required_qty, consider_m
 	min_order_qty = flt(item.get("min_order_qty")) if consider_minimum_order_qty else 0
 	quantity = _quantity_in_purchase_uom(required_qty, item.get("conversion_factor"), min_order_qty)
 	item["quantity"] = _round_up_whole_uom(quantity, item.get("uom"))
+	_keep_stock_qty_whole(item, required_qty)
 	new_mr_items.append(item)
 
 
@@ -949,19 +1020,29 @@ def _raw_materials_header():
 		"Reserved Qty for Production",
 		"Safety Stock",
 		"Required Qty",
+		"UOM",
 	]
 
 
 def _build_download_rows(doc, items, item_list):
+	precision = frappe.get_precision("Material Request Plan Item", "quantity")
 	duplicate_item_wh_list = frappe._dict()
 	for d in items:
 		key = (d.get("item_code"), d.get("warehouse"))
 		if key in duplicate_item_wh_list:
-			duplicate_item_wh_list[key][12] += d.get("quantity")
+			# transfer rows are in stock UOM and purchase rows in purchase UOM, so add in the row's UOM
+			merged = duplicate_item_wh_list[key]
+			merged.quantity += _stock_quantity(d) / merged.conversion_factor
+			merged.row[12] = flt(merged.quantity, precision)
+			merged.row[5] = flt(flt(merged.row[5]) + flt(d.get("required_bom_qty")), precision)
 			continue
 
 		rm_data = _raw_material_row(d)
-		duplicate_item_wh_list[key] = rm_data
+		duplicate_item_wh_list[key] = frappe._dict(
+			row=rm_data,
+			conversion_factor=flt(d.get("conversion_factor")) or 1,
+			quantity=flt(d.get("quantity")),
+		)
 		item_list.append(rm_data)
 
 		if not doc.get("for_warehouse"):
@@ -983,12 +1064,13 @@ def _raw_material_row(d):
 		d.get("reserved_qty_for_production"),
 		d.get("safety_stock"),
 		d.get("quantity"),
+		d.get("uom"),
 	]
 
 
 def _append_other_warehouse_bins(item_list, d, doc):
 	row = {"item_code": d.get("item_code")}
-	for bin_dict in get_bin_details(row, doc.company, all_warehouse=True):
+	for bin_dict in _get_bin_details(row, doc.company, all_warehouse=True):
 		if d.get("warehouse") == bin_dict.get("warehouse"):
 			continue
 
@@ -997,11 +1079,13 @@ def _append_other_warehouse_bins(item_list, d, doc):
 				"",
 				"",
 				"",
+				"",
 				bin_dict.get("warehouse"),
 				"",
 				bin_dict.get("projected_qty", 0),
 				bin_dict.get("actual_qty", 0),
 				bin_dict.get("ordered_qty", 0),
+				bin_dict.get("planned_qty", 0),
 				bin_dict.get("reserved_qty_for_production", 0),
 			]
 		)

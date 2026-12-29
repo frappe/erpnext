@@ -4,11 +4,13 @@
 
 import frappe
 from frappe import _, throw
-from frappe.utils import add_to_date, cint, cstr, pretty_date
+from frappe.utils import add_to_date, cint, cstr, get_link_to_form, pretty_date
 from frappe.utils.nestedset import NestedSet, get_ancestors_of, get_descendants_of
 
 import erpnext
 from erpnext.deprecation_dumpster import deprecation_warning
+
+INCOMPLETE_CLOSING_STATUSES = ("In Progress", "Failed")
 
 
 class RootNotEditable(frappe.ValidationError):
@@ -206,12 +208,32 @@ class Account(NestedSet):
 		if not doc_before_save or doc_before_save.report_type == self.report_type:
 			return
 
-		if has_ledger_entries_in_subtree(doc_before_save.lft, doc_before_save.rgt):
+		closing_voucher = get_blocking_period_closing_voucher(
+			self.company, doc_before_save.lft, doc_before_save.rgt
+		)
+		if not closing_voucher:
+			return
+
+		closing_voucher_link = get_link_to_form("Period Closing Voucher", closing_voucher.name)
+		if closing_voucher.gle_processing_status in INCOMPLETE_CLOSING_STATUSES:
 			throw(
 				_(
-					"Cannot change Report Type of {0} from {1} to {2} because the account or its child accounts have ledger entries."
-				).format(frappe.bold(self.name), _(doc_before_save.report_type), _(self.report_type))
+					"Cannot change Report Type of {0} while the GL Entry Processing Status of Period Closing Voucher {1} is {2}. Try again after it is Completed."
+				).format(
+					frappe.bold(self.name), closing_voucher_link, _(closing_voucher.gle_processing_status)
+				)
 			)
+
+		throw(
+			_(
+				"Cannot change Report Type of {0} from {1} to {2} because Period Closing Voucher {3} has closed a period with ledger entries of the account or its child accounts. Cancel {3} and the Period Closing Vouchers after it, starting with the latest, and try again."
+			).format(
+				frappe.bold(self.name),
+				_(doc_before_save.report_type),
+				_(self.report_type),
+				closing_voucher_link,
+			)
+		)
 
 	def validate_receivable_payable_account_type(self):
 		doc_before_save = self.get_doc_before_save()
@@ -348,7 +370,7 @@ class Account(NestedSet):
 				throw(
 					msg.format(
 						frappe.bold(self.name),
-						frappe.bold(default_account_fields.get(d)),
+						frappe.bold(_(default_account_fields.get(d))),
 						frappe.bold(self.company),
 					)
 				)
@@ -538,15 +560,33 @@ def get_parent_account(doctype: str, txt: str, searchfield: str, start: int, pag
 	)
 
 
-def has_ledger_entries_in_subtree(lft: int, rgt: int) -> bool:
+def get_blocking_period_closing_voucher(company: str, lft: int, rgt: int) -> frappe._dict | None:
+	closing_vouchers = frappe.get_all(
+		"Period Closing Voucher",
+		filters={"company": company, "docstatus": 1},
+		fields=["name", "gle_processing_status"],
+		order_by="period_end_date asc",
+	)
+	for closing_voucher in closing_vouchers:
+		if closing_voucher.gle_processing_status in INCOMPLETE_CLOSING_STATUSES or has_closing_balance(
+			closing_voucher.name, lft, rgt
+		):
+			return closing_voucher
+
+
+def has_closing_balance(closing_voucher: str, lft: int, rgt: int) -> bool:
 	account = frappe.qb.DocType("Account")
-	gl_entry = frappe.qb.DocType("GL Entry")
+	closing_balance = frappe.qb.DocType("Account Closing Balance")
 	return bool(
-		frappe.qb.from_(gl_entry)
+		frappe.qb.from_(closing_balance)
 		.inner_join(account)
-		.on(gl_entry.account == account.name)
-		.select(gl_entry.name)
-		.where((account.lft >= lft) & (account.rgt <= rgt) & (gl_entry.is_cancelled == 0))
+		.on(closing_balance.account == account.name)
+		.select(closing_balance.name)
+		.where(
+			(closing_balance.period_closing_voucher == closing_voucher)
+			& (account.lft >= lft)
+			& (account.rgt <= rgt)
+		)
 		.limit(1)
 		.run()
 	)
@@ -681,7 +721,9 @@ def merge_account(old: str, new: str):
 	validate_balance_after_merge(old_account, new_account)
 
 	if old_account.is_group and old in get_ancestors_of("Account", new):
-		new_account.db_set("parent_account", frappe.get_cached_value("Account", old, "parent_account"))
+		moved_account = frappe.get_doc("Account", new)
+		moved_account.parent_account = frappe.get_cached_value("Account", old, "parent_account")
+		moved_account.save()
 
 	frappe.rename_doc("Account", old, new, merge=1, force=1)
 
@@ -799,6 +841,10 @@ def _ensure_idle_system():
 
 
 def get_company_default_account_fields():
+	"""Return {fieldname: label} of the Company default accounts that block disabling an Account.
+
+	This is a subset of the registry. A new entry blocks more accounts, so it changes behavior.
+	"""
 	return {
 		"default_bank_account": "Default Bank Account",
 		"default_cash_account": "Default Cash Account",

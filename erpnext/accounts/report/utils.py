@@ -3,15 +3,16 @@ from frappe import _
 from frappe.query_builder import Case
 from frappe.query_builder.custom import ConstantColumn
 from frappe.query_builder.functions import Sum
-from frappe.utils import flt, formatdate, get_datetime_str, get_link_to_form, get_table_name
+from frappe.utils import flt, formatdate, get_datetime, get_datetime_str, get_link_to_form, get_table_name
 from frappe.utils.data import DateTimeLikeObject
 from frappe.utils.nestedset import get_descendants_of
 from pypika import Order
 
 from erpnext import get_company_currency, get_default_company
+from erpnext.accounts.default_accounts import EXCHANGE_GAIN_LOSS, get_default_account
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_accounting_dimensions,
-	get_dimension_with_children,
+	get_dimension_filter_condition,
 )
 from erpnext.accounts.doctype.fiscal_year.fiscal_year import get_from_and_to_date
 from erpnext.accounts.party import get_party_account
@@ -29,7 +30,17 @@ def validate_mandatory_date_range(filters, from_field="from_date", to_field="to_
 			_("{0} and {1} are mandatory").format(frappe.bold(_("From Date")), frappe.bold(_("To Date")))
 		)
 
-	if from_date > to_date:
+	validate_date_range(filters, from_field, to_field)
+
+
+def validate_date_range(filters, from_field="from_date", to_field="to_date"):
+	if not filters:
+		return
+
+	from_date = filters.get(from_field)
+	to_date = filters.get(to_field)
+
+	if from_date and to_date and get_datetime(from_date) > get_datetime(to_date):
 		frappe.throw(_("From Date must be before To Date"))
 
 
@@ -142,7 +153,7 @@ def convert_to_presentation_currency(
 
 	if filters and isinstance(filters.get("account"), list):
 		account_filter = filters.get("account")
-		gain_loss_account = frappe.db.get_value("Company", filters.company, "exchange_gain_loss_account")
+		gain_loss_account = get_default_account(filters.company, EXCHANGE_GAIN_LOSS)
 
 		exchange_gain_or_loss = len(account_filter) == 1 and account_filter[0] == gain_loss_account
 
@@ -411,32 +422,32 @@ def apply_common_conditions(filters, query, doctype, child_doctype=None, payment
 	if payments:
 		if doctype == "Journal Entry" and filters.get("cost_center"):
 			query = query.where(
-				child_doc.cost_center.isin(get_with_descendants("Cost Center", filters.cost_center))
+				get_dimension_filter_condition(child_doc.cost_center, filters.cost_center, "Cost Center")
 			)
 		elif filters.get("cost_center"):
 			query = query.where(
-				parent_doc.cost_center.isin(get_with_descendants("Cost Center", filters.cost_center))
+				get_dimension_filter_condition(parent_doc.cost_center, filters.cost_center, "Cost Center")
 			)
 	else:
 		if filters.get("cost_center"):
 			query = query.where(
-				child_doc.cost_center.isin(get_with_descendants("Cost Center", filters.cost_center))
+				get_dimension_filter_condition(child_doc.cost_center, filters.cost_center, "Cost Center")
 			)
 			join_required = True
 		if filters.get("warehouse"):
 			query = query.where(
-				child_doc.warehouse.isin(get_with_descendants("Warehouse", filters.warehouse))
+				get_dimension_filter_condition(child_doc.warehouse, filters.warehouse, "Warehouse")
 			)
 			join_required = True
 		if filters.get("item_group"):
 			query = query.where(
-				child_doc.item_group.isin(get_with_descendants("Item Group", filters.item_group))
+				get_dimension_filter_condition(child_doc.item_group, filters.item_group, "Item Group")
 			)
 			join_required = True
 
 	if not payments:
 		if filters.get("brand"):
-			query = query.where(child_doc.brand == filters.brand)
+			query = query.where(get_dimension_filter_condition(child_doc.brand, filters.brand, "Brand"))
 			join_required = True
 
 	if join_required:
@@ -509,12 +520,12 @@ def filter_invoices_based_on_dimensions(filters, query, parent_doc):
 	if accounting_dimensions:
 		for dimension in accounting_dimensions:
 			if filters.get(dimension.fieldname):
-				if frappe.get_cached_value("DocType", dimension.document_type, "is_tree"):
-					filters[dimension.fieldname] = get_dimension_with_children(
-						dimension.document_type, filters.get(dimension.fieldname)
-					)
 				fieldname = dimension.fieldname
-				query = query.where(parent_doc[fieldname].isin(filters[fieldname]))
+				query = query.where(
+					get_dimension_filter_condition(
+						parent_doc[fieldname], filters[fieldname], dimension.document_type
+					)
+				)
 	return query
 
 

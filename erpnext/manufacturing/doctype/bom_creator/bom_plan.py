@@ -5,6 +5,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
+from erpnext.manufacturing.doctype.bom_creator.secondary_items import SecondaryItems
+
 BOM_FIELDS = ("company", "rm_cost_as_per", "project", "currency", "conversion_rate", "buying_price_list")
 
 
@@ -120,6 +122,12 @@ class BOMPlan:
 			)
 
 		return bom_item
+
+	def add_secondary_items(self, bom, node_id: int, quantity: float):
+		secondary_items = SecondaryItems(self.design)
+		bom.process_loss_percentage = secondary_items.get_process_loss_percentage(node_id)
+		for row in secondary_items.get_bom_rows(node_id, quantity):
+			bom.append("secondary_items", row)
 
 	def submit_bom(self, bom) -> str:
 		bom.flags.ignore_permissions = True

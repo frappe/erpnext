@@ -9,15 +9,34 @@ from frappe.query_builder.custom import ConstantColumn
 from frappe.utils import getdate
 from pypika import Order
 
+import erpnext
+from erpnext.accounts.report.utils import validate_date_range
+
 
 def execute(filters=None):
+	validate_date_range(filters)
+
 	if not filters:
 		filters = {}
+
+	if filters.get("account"):
+		erpnext.require_permission("Account", filters.get("account"))
+		validate_account(filters.get("account"))
 
 	columns = get_columns()
 	data = get_entries(filters)
 
 	return columns, data
+
+
+def validate_account(account):
+	"""Allow only the accounts the Desk picker offers: Bank or Cash, not a group."""
+	account_type, is_group = frappe.get_cached_value("Account", account, ["account_type", "is_group"])
+	if account_type not in ("Bank", "Cash") or is_group:
+		frappe.throw(
+			_("{0} must be a Bank or Cash account that is not a group").format(frappe.bold(account)),
+			title=_("Invalid Filters"),
+		)
 
 
 def get_columns():

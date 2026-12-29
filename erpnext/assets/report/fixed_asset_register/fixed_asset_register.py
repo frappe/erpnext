@@ -9,13 +9,14 @@ from frappe import _
 from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import add_months, cstr, flt, formatdate, getdate, nowdate, today
 
+from erpnext.accounts.default_accounts import DEPRECIATION_EXPENSE, get_default_account
 from erpnext.accounts.report.financial_statements import (
 	get_cost_centers_with_children,
 	get_fiscal_year_data,
 	get_period_list,
 	validate_fiscal_year,
 )
-from erpnext.accounts.report.utils import get_filter_values
+from erpnext.accounts.report.utils import get_filter_values, validate_date_range
 from erpnext.accounts.utils import get_fiscal_year
 
 
@@ -160,6 +161,7 @@ def get_conditions(filters):
 		conditions["company"] = filters.company
 
 	if filters.filter_based_on == "Date Range":
+		validate_date_range(filters)
 		if not filters.from_date and not filters.to_date:
 			filters.from_date = add_months(nowdate(), -12)
 			filters.to_date = nowdate()
@@ -230,12 +232,15 @@ def prepare_chart_data(data, filters):
 		)
 
 	for d in data:
-		if d.get(date_field):
-			date = d.get(date_field)
-			belongs_to_month = formatdate(date, "MMM YYYY")
+		if not d.get(date_field):
+			continue
 
-			labels_values_map[belongs_to_month].asset_value += d.get("asset_value")
-			labels_values_map[belongs_to_month].depreciated_amount += d.get("depreciated_amount")
+		# A fiscal year can start mid-month, so match the period by date, not by month name
+		date = getdate(d.get(date_field))
+		period = next((p for p in period_list if p.from_date <= date <= p.to_date), None)
+		if period:
+			labels_values_map[period.label].asset_value += d.get("asset_value")
+			labels_values_map[period.label].depreciated_amount += d.get("depreciated_amount")
 
 	return {
 		"data": {
@@ -323,6 +328,7 @@ def get_asset_depreciation_amount_map(filters, finance_book):
 	gle = frappe.qb.DocType("GL Entry")
 	aca = frappe.qb.DocType("Asset Category Account")
 	company = frappe.qb.DocType("Company")
+	company_depreciation_expense_account = get_default_account(filters.company, DEPRECIATION_EXPENSE)
 
 	query = (
 		frappe.qb.from_(gle)
@@ -333,7 +339,7 @@ def get_asset_depreciation_amount_map(filters, finance_book):
 		.join(company)
 		.on(company.name == asset.company)
 		.select(asset.name.as_("asset"), Sum(gle.debit - gle.credit).as_("depreciation_amount"))
-		.where(gle.account == IfNull(aca.depreciation_expense_account, company.depreciation_expense_account))
+		.where(gle.account == IfNull(aca.depreciation_expense_account, company_depreciation_expense_account))
 		.where(gle.is_cancelled == 0)
 		.where(gle.is_opening == "No")
 		.where(company.name == filters.company)
@@ -493,7 +499,7 @@ def get_columns(filters):
 	if filters.get("group_by") in ["Asset Category", "Location"]:
 		return [
 			{
-				"label": _("{}").format(filters.get("group_by")),
+				"label": _(filters.get("group_by")),
 				"fieldtype": "Link",
 				"fieldname": frappe.scrub(filters.get("group_by")),
 				"options": filters.get("group_by"),

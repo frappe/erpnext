@@ -17,6 +17,7 @@ frappe.ui.form.on("Supplier Scorecard", {
 	load_criteria: function (frm) {
 		frappe.call({
 			method: "erpnext.buying.doctype.supplier_scorecard_criteria.supplier_scorecard_criteria.get_criteria_list",
+			type: "GET",
 			callback: function (r) {
 				frm.set_value("criteria", []);
 				for (var i = 0; i < r.message.length; i++) {
@@ -36,6 +37,7 @@ frappe.ui.form.on("Supplier Scorecard Scoring Standing", {
 		if (d.standing_name) {
 			return frm.call({
 				method: "erpnext.buying.doctype.supplier_scorecard_standing.supplier_scorecard_standing.get_scoring_standing",
+				type: "GET",
 				child: d,
 				args: {
 					standing_name: d.standing_name,
@@ -49,19 +51,9 @@ frappe.ui.form.on("Supplier Scorecard Scoring Criteria", {
 	criteria_name: function (frm, cdt, cdn) {
 		var d = frappe.get_doc(cdt, cdn);
 		if (d.criteria_name) {
-			return frm.call({
-				method: "frappe.client.get",
-				args: {
-					fieldname: "weight",
-					doctype: "Supplier Scorecard Criteria",
-					filters: { name: d.criteria_name },
-				},
-				callback: function (r) {
-					if (r.message) {
-						d.weight = r.message.weight;
-						frm.refresh_field("criteria", "weight");
-					}
-				},
+			return frappe.db.get_doc("Supplier Scorecard Criteria", d.criteria_name).then((criteria) => {
+				d.weight = criteria.weight;
+				frm.refresh_field("criteria", "weight");
 			});
 		}
 	},
@@ -70,6 +62,7 @@ frappe.ui.form.on("Supplier Scorecard Scoring Criteria", {
 var loadAllStandings = function (frm) {
 	frappe.call({
 		method: "erpnext.buying.doctype.supplier_scorecard_standing.supplier_scorecard_standing.get_standings_list",
+		type: "GET",
 		callback: function (r) {
 			for (var j = 0; j < frm.doc.standings.length; j++) {
 				if (!Object.prototype.hasOwnProperty.call(frm.doc.standings[j], "standing_name")) {

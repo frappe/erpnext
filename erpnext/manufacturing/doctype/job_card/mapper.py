@@ -5,6 +5,8 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
+from frappe.query_builder import Case
+from frappe.query_builder.functions import Sum
 from frappe.utils import flt
 
 from erpnext.manufacturing.doctype.bom.bom import get_backflush_based_on
@@ -18,7 +20,12 @@ def make_subcontracting_po(source_name: str, target_doc: str | dict | Document |
 	def set_missing_values(source, target):
 		_item_details = get_subcontracting_boms_for_finished_goods(source.finished_good)
 
-		pending_qty = source.for_quantity - source.manufactured_qty
+		pending_qty = flt(
+			source.for_quantity - source.manufactured_qty - get_qty_to_receive(source.name),
+			frappe.get_precision("Purchase Order Item", "fg_item_qty"),
+		)
+		if pending_qty <= 0:
+			frappe.throw(_("Purchase Orders already cover the full qty of Job Card {0}").format(source.name))
 		service_item_qty = flt(_item_details.service_item_qty) or 1.0
 		fg_item_qty = flt(_item_details.finished_good_qty) or 1.0
 
@@ -45,13 +52,50 @@ def make_subcontracting_po(source_name: str, target_doc: str | dict | Document |
 		"Job Card",
 		source_name,
 		{
-			"Job Card": {"doctype": "Purchase Order", "field_no_map": ["naming_series"]},
+			"Job Card": {"doctype": "Purchase Order"},
 		},
 		target_doc,
 		set_missing_values,
 	)
 
 	return doclist
+
+
+def get_qty_to_receive(job_card):
+	"""Finished good qty still to be received on the open purchase orders of the job card."""
+	po = frappe.qb.DocType("Purchase Order")
+	po_item = frappe.qb.DocType("Purchase Order Item")
+	rows = (
+		frappe.qb.from_(po_item)
+		.inner_join(po)
+		.on(po.name == po_item.parent)
+		.select(po_item.name, po_item.fg_item_qty)
+		.where(
+			(po_item.job_card == job_card)
+			& (po.docstatus < 2)
+			& (po.status != "Closed")
+			& (po_item.closed == 0)
+		)
+	).run(as_dict=True)
+	if not rows:
+		return 0
+
+	sco = frappe.qb.DocType("Subcontracting Order")
+	sco_item = frappe.qb.DocType("Subcontracting Order Item")
+	# a closed subcontracting order delivers no more than it has received
+	settled = dict(
+		frappe.qb.from_(sco_item)
+		.inner_join(sco)
+		.on(sco.name == sco_item.parent)
+		.select(
+			sco_item.purchase_order_item,
+			Sum(Case().when(sco.status == "Closed", sco_item.qty).else_(sco_item.received_qty)),
+		)
+		.where((sco_item.purchase_order_item.isin([d.name for d in rows])) & (sco.docstatus == 1))
+		.groupby(sco_item.purchase_order_item)
+		.run()
+	)
+	return sum(max(flt(d.fg_item_qty) - flt(settled.get(d.name)), 0) for d in rows)
 
 
 @frappe.whitelist()
@@ -174,6 +218,7 @@ def make_stock_entry(source_name: str, target_doc: str | dict | Document | None 
 			"Job Card": {
 				"doctype": "Stock Entry",
 				"field_map": {"name": "job_card", "for_quantity": "fg_completed_qty"},
+				"field_no_map": ["naming_series", "posting_date"],
 			},
 			"Job Card Item": {
 				"doctype": "Stock Entry Detail",
@@ -192,6 +237,35 @@ def make_stock_entry(source_name: str, target_doc: str | dict | Document | None 
 	)
 
 	return doclist
+
+
+@frappe.whitelist()
+def make_stock_return_entry(job_card: str):
+	from erpnext.stock.doctype.stock_entry.services.manufacturing import ManufactureStockEntry
+
+	frappe.has_permission("Stock Entry", "create", throw=True)
+	job_card_doc = frappe.get_doc("Job Card", job_card, check_permission="read")
+
+	stock_entry = frappe.new_doc("Stock Entry")
+	stock_entry.from_bom = 1
+	stock_entry.is_return = 1
+	stock_entry.work_order = job_card_doc.work_order
+	stock_entry.job_card = job_card_doc.name
+	stock_entry.company = job_card_doc.company
+	stock_entry.purpose = "Material Transfer for Manufacture"
+	stock_entry.bom_no = job_card_doc.semi_fg_bom or job_card_doc.bom_no
+	stock_entry.fg_completed_qty = job_card_doc.transferred_qty
+	stock_entry.set_stock_entry_type()
+
+	ste_cls = ManufactureStockEntry(stock_entry)
+	ste_cls.add_raw_materials_based_on_transfer()
+	ste_cls.return_available_materials_in_source_wh()
+
+	job_card_items = {row.item_code: row.name for row in job_card_doc.items}
+	for row in stock_entry.items:
+		row.job_card_item = job_card_items.get(row.original_item or row.item_code)
+
+	return stock_entry
 
 
 @frappe.whitelist()

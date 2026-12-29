@@ -28,6 +28,7 @@ from erpnext.accounts.report.financial_statements import (
 	filter_out_zero_value_rows,
 	get_fiscal_year_data,
 	sort_accounts,
+	validate_dates,
 )
 from erpnext.accounts.report.profit_and_loss_statement.profit_and_loss_statement import (
 	get_chart_data as get_pl_chart_data,
@@ -48,6 +49,9 @@ def execute(filters=None):
 
 	if not filters.get("company"):
 		return columns, data, message, chart
+
+	if filters.get("filter_based_on") == "Date Range":
+		validate_dates(filters.get("period_start_date"), filters.get("period_end_date"))
 
 	fiscal_year = get_fiscal_year_data(filters.get("from_fiscal_year"), filters.get("to_fiscal_year"))
 	company_list, companies = get_companies(filters)
@@ -456,14 +460,19 @@ def get_data(
 	gl_entries_by_account = {}
 	for root in frappe.get_all(
 		"Account",
-		filters={"root_type": root_type, "parent_account": ["is", "not set"]},
-		fields=["lft", "rgt"],
+		filters={
+			"root_type": root_type,
+			"parent_account": ["is", "not set"],
+			"company": ["in", list(companies)],
+		},
+		fields=["lft", "rgt", "company"],
 	):
 		set_gl_entries_by_account(
 			start_date,
 			end_date,
 			root.lft,
 			root.rgt,
+			root.company,
 			filters,
 			gl_entries_by_account,
 			accounts_by_name,
@@ -848,6 +857,7 @@ def set_gl_entries_by_account(
 	to_date,
 	root_lft,
 	root_rgt,
+	company,
 	filters,
 	gl_entries_by_account,
 	accounts_by_name,
@@ -857,80 +867,73 @@ def set_gl_entries_by_account(
 ):
 	"""Returns a dict like { "account": [gl entries], ... }"""
 
-	company_lft, company_rgt = frappe.get_cached_value("Company", filters.get("company"), ["lft", "rgt"])
-
-	companies = frappe.get_all(
-		"Company",
-		filters={"lft": [">=", company_lft], "rgt": ["<=", company_rgt]},
-		fields=["name", "default_currency"],
-	)
+	d = frappe._dict(name=company, default_currency=erpnext.get_company_currency(company))
 
 	currency_info = frappe._dict(
 		{"report_date": to_date, "presentation_currency": filters.get("presentation_currency")}
 	)
 
-	for d in companies:
-		gle = frappe.qb.DocType("GL Entry")
-		account = frappe.qb.DocType("Account")
-		query = (
-			frappe.qb.from_(gle)
-			.inner_join(account)
-			.on(account.name == gle.account)
-			.select(
-				gle.posting_date,
-				gle.account,
-				gle.debit,
-				gle.credit,
-				gle.is_opening,
-				gle.company,
-				gle.fiscal_year,
-				gle.debit_in_account_currency,
-				gle.credit_in_account_currency,
-				gle.account_currency,
-				gle.debit_in_reporting_currency,
-				gle.credit_in_reporting_currency,
-				account.account_name,
-				account.account_number,
-				account.root_type,
-				account.report_type,
-				account.account_type,
-			)
-			.where(
-				(gle.company == d.name)
-				& (gle.is_cancelled == 0)
-				& (gle.posting_date <= to_date)
-				& (account.lft >= root_lft)
-				& (account.rgt <= root_rgt)
-			)
-			.orderby(gle.account, gle.posting_date)
+	gle = frappe.qb.DocType("GL Entry")
+	account = frappe.qb.DocType("Account")
+	query = (
+		frappe.qb.from_(gle)
+		.inner_join(account)
+		.on(account.name == gle.account)
+		.select(
+			gle.posting_date,
+			gle.account,
+			gle.debit,
+			gle.credit,
+			gle.is_opening,
+			gle.company,
+			gle.fiscal_year,
+			gle.debit_in_account_currency,
+			gle.credit_in_account_currency,
+			gle.account_currency,
+			gle.debit_in_reporting_currency,
+			gle.credit_in_reporting_currency,
+			account.account_name,
+			account.account_number,
+			account.root_type,
+			account.report_type,
+			account.account_type,
 		)
+		.where(
+			(gle.company == d.name)
+			& (gle.is_cancelled == 0)
+			& (gle.posting_date <= to_date)
+			& (account.lft >= root_lft)
+			& (account.rgt <= root_rgt)
+		)
+		.orderby(gle.account, gle.posting_date)
+	)
 
-		if root_type:
-			query = query.where(account.root_type == root_type)
-		additional_conditions = get_additional_conditions(from_date, ignore_closing_entries, filters, d)
-		if additional_conditions:
-			query = query.where(Criterion.all(additional_conditions))
-		gl_entries = query.run(as_dict=True)
-		for entry in gl_entries:
-			entry.currency = d.default_currency
+	if root_type:
+		query = query.where(account.root_type == root_type)
+	additional_conditions = get_additional_conditions(from_date, ignore_closing_entries, filters, d)
+	if additional_conditions:
+		query = query.where(Criterion.all(additional_conditions))
+	gl_entries = query.run(as_dict=True)
+	for entry in gl_entries:
+		entry.currency = d.default_currency
 
-		if (
-			filters
-			and filters.get("presentation_currency")
-			and filters.get("presentation_currency") != d.default_currency
-		):
-			currency_info["company"] = d.name
-			currency_info["company_currency"] = d.default_currency
-			convert_closing_rate_entries(gl_entries, currency_info)
+	if (
+		filters
+		and filters.get("presentation_currency")
+		and filters.get("presentation_currency") != d.default_currency
+	):
+		currency_info["company"] = d.name
+		currency_info["company_currency"] = d.default_currency
+		convert_closing_rate_entries(gl_entries, currency_info)
 
-		for entry in gl_entries:
-			if entry.account_number:
-				account_name = entry.account_number + " - " + entry.account_name
-			else:
-				account_name = entry.account_name
+	for entry in gl_entries:
+		if entry.account_number:
+			account_name = entry.account_number + " - " + entry.account_name
+		else:
+			account_name = entry.account_name
 
-			validate_entries(account_name, entry, accounts_by_name, accounts)
-			gl_entries_by_account.setdefault(account_name, []).append(entry)
+		validate_entries(account_name, entry, accounts_by_name, accounts)
+		gl_entries_by_account.setdefault(account_name, []).append(entry)
 
 	return gl_entries_by_account
 

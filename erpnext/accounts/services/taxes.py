@@ -10,12 +10,12 @@ from frappe import _, throw
 from frappe.utils import cint, flt, parse_json
 
 import erpnext
-from erpnext import require_permission
+from erpnext import _refuse, require_permission
 from erpnext.stock.get_item_details import (
 	NOT_APPLICABLE_TAX,
+	_get_item_tax_map,
 	_get_item_tax_template,
 	_get_item_tax_template_from_item_group,
-	get_item_tax_map,
 )
 
 
@@ -124,6 +124,7 @@ class TaxService:
 		doc = self.doc
 		for d in doc.get("taxes"):
 			if d.account_head:
+				validate_account_is_not_party_account(d.idx, d.account_head, _("Taxes and Charges"))
 				tax_account_company = frappe.get_cached_value("Account", d.account_head, "company")
 				if tax_account_company != doc.company:
 					frappe.throw(
@@ -205,6 +206,10 @@ def validate_tax_master(master_doctype: str, master_name: str | None = None) -> 
 
 @frappe.whitelist()
 def get_tax_rate(account_head: str) -> dict:
+	ptype = "select" if frappe.only_has_select_perm("Account") else "read"
+	if not frappe.has_permission("Account", ptype, account_head):
+		_refuse()
+
 	return frappe.get_cached_value("Account", account_head, ["tax_rate", "account_name"], as_dict=True)
 
 
@@ -231,12 +236,16 @@ def _get_default_taxes_and_charges(
 		if tax_template_company == company:
 			return
 
-	default_tax = frappe.db.get_value(master_doctype, {"is_default": 1, "company": company})
+	default_tax = get_default_tax_template(master_doctype, company)
 
 	return {
 		"taxes_and_charges": default_tax,
 		"taxes": _get_taxes_and_charges(master_doctype, default_tax),
 	}
+
+
+def get_default_tax_template(master_doctype: str, company: str) -> str | None:
+	return frappe.db.get_value(master_doctype, {"is_default": 1, "company": company})
 
 
 @frappe.whitelist()
@@ -327,6 +336,17 @@ def validate_account_head(idx: int, account: str, company: str, context: str | N
 		)
 
 
+def validate_account_is_not_party_account(idx: int, account: str, context: str | None = None) -> None:
+	account_type = frappe.get_cached_value("Account", account, "account_type")
+	if account_type in ("Receivable", "Payable"):
+		frappe.throw(
+			_(
+				"Row {0}: {1} is a {2} account and cannot be used as {3} Account. Please select a different account."
+			).format(idx, frappe.bold(account), _(account_type), context or ""),
+			title=_("{0} Account Not Allowed").format(_(account_type)),
+		)
+
+
 def validate_cost_center(tax, doc) -> None:
 	if not tax.cost_center:
 		return
@@ -364,7 +384,7 @@ def validate_inclusive_tax(tax, doc) -> None:
 		elif tax.charge_type == "On Previous Row Total" and not all(
 			[cint(t.included_in_print_rate) for t in doc.get("taxes")[: cint(tax.row_id)]]
 		):
-			_on_previous_row_error("1 - %d" % (tax.row_id,))
+			_on_previous_row_error("1 - %d" % cint(tax.row_id))
 		elif tax.get("category") == "Valuation":
 			frappe.throw(_("Valuation type charges can not be marked as Inclusive"))
 
@@ -433,7 +453,7 @@ def set_child_tax_template_and_map(item, child_item, parent_doc) -> None:
 		item_tax_template = _get_item_tax_template_from_item_group(ctx, item.item_group)
 
 	child_item.item_tax_template = item_tax_template
-	child_item.item_tax_rate = get_item_tax_map(
+	child_item.item_tax_rate = _get_item_tax_map(
 		doc=parent_doc,
 		tax_template=child_item.item_tax_template,
 		as_json=True,

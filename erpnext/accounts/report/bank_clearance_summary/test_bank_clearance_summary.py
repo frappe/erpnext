@@ -3,6 +3,7 @@
 
 import frappe
 
+from erpnext.accounts.doctype.bank_clearance.test_bank_clearance import make_user_restricted_to_company
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
 from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
@@ -52,6 +53,25 @@ class TestBankClearanceSummary(ERPNextTestSuite):
 		self.assertIsNotNone(row)
 		self.assertEqual(frappe.utils.getdate(row[4]), frappe.utils.getdate("2026-06-05"))
 		self.assertEqual(row[6], 5000)
+
+	def test_report_needs_access_to_the_account(self):
+		make_journal_entry(BANK_ACCOUNT, "Sales - _TC", 5000, submit=True, posting_date="2026-06-01")
+		user = make_user_restricted_to_company("_Test Company 1")
+
+		frappe.set_user(user)
+		try:
+			self.assertRaises(frappe.PermissionError, self.run_report)
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_report_rejects_an_account_the_picker_does_not_offer(self):
+		for account in ("Debtors - _TC", "Bank Accounts - _TC"):
+			with self.subTest(account=account):
+				self.assertRaises(frappe.ValidationError, self.run_report, account=account)
+
+	def test_report_accepts_a_cash_account(self):
+		je = make_journal_entry("Cash - _TC", "Sales - _TC", 1000, submit=True, posting_date="2026-06-01")
+		self.assertIsNotNone(self.find_row(self.run_report(account="Cash - _TC"), je.name))
 
 	def test_date_filter_excludes_out_of_range_entries(self):
 		je = make_journal_entry(BANK_ACCOUNT, "Sales - _TC", 3000, submit=True, posting_date="2026-06-10")

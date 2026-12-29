@@ -1,10 +1,21 @@
+from unittest.mock import patch
+
 import frappe
 from frappe import qb
 from frappe.utils import add_days, flt, getdate, today
 
+from erpnext.accounts.default_accounts import (
+	EXCHANGE_GAIN_LOSS,
+	PAYMENT_DISCOUNT,
+	UNREALIZED_EXCHANGE_GAIN_LOSS,
+	set_default_account,
+)
+from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
+	BLANK_ACCOUNTING_DIMENSION,
+)
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
-from erpnext.accounts.report.accounts_receivable.accounts_receivable import execute
+from erpnext.accounts.report.accounts_receivable.accounts_receivable import ReceivablePayableReport, execute
 from erpnext.accounts.test.accounts_mixin import AccountsTestMixin
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
@@ -12,6 +23,48 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
+	def test_blank_and_multiple_payment_terms_filters(self):
+		invoice = self.create_sales_invoice()
+		filters = frappe._dict(
+			company=invoice.company,
+			party=[self.customer],
+			report_date=today(),
+			range="30, 60, 90, 120",
+			ageing_based_on="Posting Date",
+		)
+		for party_terms in (None, "", "_Test Payment Term Template", "_Test Other Payment Terms"):
+			frappe.db.set_value("Customer", self.customer, "payment_terms", party_terms)
+			for invoice_terms in (None, "", "_Test Payment Term Template", "_Test Other Payment Terms"):
+				frappe.db.set_value(invoice.doctype, invoice.name, "payment_terms_template", invoice_terms)
+				for selected, matching_terms in (
+					([], (None, "", "_Test Payment Term Template", "_Test Other Payment Terms")),
+					([BLANK_ACCOUNTING_DIMENSION], (None, "")),
+					(["_Test Payment Term Template"], ("_Test Payment Term Template",)),
+					(
+						["_Test Payment Term Template", "_Test Other Payment Terms"],
+						("_Test Payment Term Template", "_Test Other Payment Terms"),
+					),
+					(
+						[BLANK_ACCOUNTING_DIMENSION, "_Test Payment Term Template"],
+						(None, "", "_Test Payment Term Template"),
+					),
+					("_Test Payment Term Template", ("_Test Payment Term Template",)),
+					(
+						frappe.as_json([BLANK_ACCOUNTING_DIMENSION, "_Test Payment Term Template"]),
+						(None, "", "_Test Payment Term Template"),
+					),
+				):
+					with self.subTest(
+						party_terms=party_terms, invoice_terms=invoice_terms, selected=selected
+					):
+						filters.payment_terms_template = selected
+						rows = execute(filters)[1]
+						vouchers = {row.get("voucher_no") for row in rows}
+						self.assertEqual(
+							invoice.name in vouchers,
+							party_terms in matching_terms or invoice_terms in matching_terms,
+						)
+
 	def setUp(self):
 		self.company = "_Test Company"
 		self.company_abbr = "_TC"
@@ -80,6 +133,33 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 		)
 
 		return credit_note
+
+	def test_blank_customer_group_filter(self):
+		invoice = self.create_sales_invoice()
+		group = frappe.db.get_value("Customer", self.customer, "customer_group")
+		parent_group = frappe.db.get_value("Customer Group", group, "parent_customer_group")
+		filters = frappe._dict(
+			company=self.company,
+			party=[self.customer],
+			report_date=today(),
+			range="30, 60, 90, 120",
+		)
+		for party_group in (None, "", group):
+			frappe.db.set_value("Customer", self.customer, "customer_group", party_group)
+			for groups, expected in (
+				([BLANK_ACCOUNTING_DIMENSION], int(not party_group)),
+				([parent_group], int(bool(party_group))),
+				([BLANK_ACCOUNTING_DIMENSION, parent_group], 1),
+			):
+				with self.subTest(party_group=party_group, groups=groups):
+					filters.customer_group = groups
+					rows = execute(filters)[1]
+					self.assertEqual(len(rows), expected)
+					if rows:
+						self.assertEqual(rows[0].outstanding, invoice.grand_total)
+
+		filters.customer_group = [BLANK_ACCOUNTING_DIMENSION, "_Test Missing Customer Group"]
+		self.assertRaises(frappe.ValidationError, execute, filters)
 
 	def test_pos_receivable(self):
 		filters = {
@@ -468,7 +548,9 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 
 		# Using Exchange Gain/Loss account for unrealized as well.
 		company_doc = frappe.get_doc("Company", self.company)
-		company_doc.unrealized_exchange_gain_loss_account = company_doc.exchange_gain_loss_account
+		company_doc.set_default_account(
+			UNREALIZED_EXCHANGE_GAIN_LOSS, company_doc.get_default_account(EXCHANGE_GAIN_LOSS)
+		)
 		company_doc.save()
 
 		si = self.create_sales_invoice(no_payment_schedule=True, do_not_submit=True)
@@ -862,30 +944,64 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 		self.assertEqual(sum(row.outstanding for row in without_option), 100.0)
 		self.assertEqual(sum(row.outstanding for row in with_option), 100.0)
 
-	def test_draft_future_payments_are_ignored(self):
-		si = self.create_sales_invoice(no_payment_schedule=True)
-		for days, amount, submit in ((5, 40, True), (6, 30, False)):
-			pe = get_payment_entry(si.doctype, si.name, party_amount=amount, bank_account=self.cash)
-			pe.posting_date = add_days(today(), days)
-			pe.insert()
-			if submit:
-				pe.submit()
+	def make_payment_entry(self, invoice, amount, days=0, submit=False):
+		pe = get_payment_entry(invoice.doctype, invoice.name, party_amount=amount, bank_account=self.cash)
+		pe.posting_date = add_days(today(), days)
+		pe.reference_no = f"CHQ-{amount}"
+		pe.reference_date = pe.posting_date
+		pe.insert()
+		if submit:
+			pe.submit()
+		return pe
 
+	def get_future_payment_row(self, invoice, **filters):
 		filters = {
 			"company": self.company,
 			"report_date": today(),
 			"range": "30, 60, 90, 120",
 			"show_future_payments": True,
+			**filters,
 		}
-		row = next(row for row in execute(filters)[1] if row.voucher_no == si.name)
-		self.assertEqual([row.future_amount, row.remaining_balance], [40.0, 60.0])
+		return next(row for row in execute(filters)[1] if row.voucher_no == invoice.name)
 
-	def test_future_payments_spread_over_payment_terms(self):
+	def test_draft_payments_are_shown_in_separate_column(self):
+		si = self.create_sales_invoice(no_payment_schedule=True)
+		self.make_payment_entry(si, 40, days=5, submit=True)
+		self.make_payment_entry(si, 30, days=6)
+		self.make_payment_entry(si, 20)
+
+		row = self.get_future_payment_row(si)
+		self.assertEqual(
+			[row.paid, row.outstanding, row.future_amount, row.draft_payment_amount, row.remaining_balance],
+			[0.0, 100.0, 40.0, 50.0, 10.0],
+		)
+		self.assertEqual(row.future_ref, f"CHQ-40/{add_days(today(), 5)}")
+		self.assertEqual(row.draft_payment_ref, f"CHQ-20/{today()}, CHQ-30/{add_days(today(), 6)}")
+
+	def test_submitted_draft_payment_moves_to_paid_amount(self):
+		si = self.create_sales_invoice(no_payment_schedule=True)
+		pe = self.make_payment_entry(si, 30)
+		pe.submit()
+
+		row = self.get_future_payment_row(si)
+		self.assertEqual(
+			[row.paid, row.outstanding, row.remaining_balance, row.draft_payment_amount],
+			[30.0, 70.0, 70.0, 0.0],
+		)
+		self.assertIsNone(row.draft_payment_ref)
+
+	def test_draft_payments_are_limited_to_remaining_balance(self):
+		si = self.create_sales_invoice(no_payment_schedule=True)
+		self.make_payment_entry(si, 70, days=5, submit=True)
+		self.make_payment_entry(si, 30)
+		self.make_payment_entry(si, 30)
+
+		row = self.get_future_payment_row(si)
+		self.assertEqual([row.draft_payment_amount, row.remaining_balance], [30.0, 0.0])
+
+	def test_draft_payments_are_split_across_payment_terms(self):
 		si = self.create_sales_invoice()
-		for days, amount in ((5, 20), (6, 15)):
-			pe = get_payment_entry(si.doctype, si.name, party_amount=amount, bank_account=self.cash)
-			pe.posting_date = add_days(today(), days)
-			pe.save().submit()
+		self.make_payment_entry(si, 50)
 
 		filters = {
 			"company": self.company,
@@ -896,8 +1012,75 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 		}
 		rows = [row for row in execute(filters)[1] if row.voucher_no == si.name]
 		self.assertEqual(
-			[(row.future_amount, row.remaining_balance) for row in rows], [(30, 0), (5, 45), (0, 20)]
+			[[row.outstanding, row.draft_payment_amount, row.remaining_balance] for row in rows],
+			[[30.0, 30.0, 0.0], [50.0, 20.0, 30.0], [20.0, 0.0, 20.0]],
 		)
+
+	def test_partial_refunds_keep_the_rest_of_the_credit(self):
+		for submit, expected in ((False, [0.0, -30.0, -70.0]), (True, [-30.0, 0.0, -70.0])):
+			with self.subTest(submit=submit):
+				credit_note = self.create_sales_invoice(no_payment_schedule=True, do_not_submit=True)
+				credit_note.is_return = 1
+				credit_note.items[0].qty = -1
+				credit_note.calculate_taxes_and_totals()
+				credit_note.submit()
+
+				refund = get_payment_entry(credit_note.doctype, credit_note.name, bank_account=self.cash)
+				refund.posting_date = add_days(today(), 5)
+				refund.paid_amount = refund.received_amount = 30
+				refund.references[0].allocated_amount = -30
+				refund.insert()
+				if submit:
+					refund.submit()
+
+				row = self.get_future_payment_row(credit_note)
+				self.assertEqual(
+					[row.future_amount, row.draft_payment_amount, row.remaining_balance], expected
+				)
+
+	def test_draft_payments_need_the_future_payments_filter(self):
+		si = self.create_sales_invoice(no_payment_schedule=True)
+		self.make_payment_entry(si, 30)
+
+		columns, data = execute(
+			{"company": self.company, "report_date": today(), "range": "30, 60, 90, 120"}
+		)[:2]
+		row = next(row for row in data if row.voucher_no == si.name)
+		self.assertNotIn("draft_payment_amount", row)
+		self.assertNotIn("draft_payment_amount", [column["fieldname"] for column in columns])
+
+	def test_draft_journal_entry_is_shown_in_separate_column(self):
+		si = self.create_sales_invoice(no_payment_schedule=True)
+		je = frappe.get_doc(
+			{
+				"doctype": "Journal Entry",
+				"voucher_type": "Journal Entry",
+				"company": self.company,
+				"posting_date": today(),
+				"cheque_no": "CHQ-JE",
+				"cheque_date": today(),
+				"accounts": [
+					{
+						"account": self.debit_to,
+						"party_type": "Customer",
+						"party": self.customer,
+						"reference_type": "Sales Invoice",
+						"reference_name": si.name,
+						"credit_in_account_currency": 45,
+						"credit": 45,
+					},
+					{"account": self.cash, "debit_in_account_currency": 45, "debit": 45},
+				],
+			}
+		)
+		je.insert()
+
+		row = self.get_future_payment_row(si)
+		self.assertEqual(
+			[row.outstanding, row.future_amount, row.draft_payment_amount, row.remaining_balance],
+			[100.0, 0.0, 45.0, 55.0],
+		)
+		self.assertEqual(row.draft_payment_ref, f"CHQ-JE/{today()}")
 
 	def test_future_payments_from_journal_entry(self):
 		# A single future-dated Journal Entry paying two different invoices must surface as one
@@ -953,6 +1136,49 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 		self.assertEqual(len(rows_b), 1)
 		self.assertEqual(rows_a[0].future_amount, 50.0)
 		self.assertEqual(rows_b[0].future_amount, 50.0)
+
+	def test_blank_sales_person_filter(self):
+		frappe.db.delete("Sales Team", {"parent": self.customer, "parenttype": "Customer"})
+		invoice = self.create_sales_invoice()
+		frappe.db.delete("Sales Team", {"parent": invoice.name, "parenttype": "Sales Invoice"})
+		report = ReceivablePayableReport(
+			frappe._dict(company=self.company, report_date=today(), range="30, 60, 90, 120")
+		)
+		report.account_type = "Receivable"
+		for sales_person in (None, "_Test Sales Person"):
+			if sales_person:
+				frappe.get_doc(
+					{
+						"doctype": "Sales Team",
+						"parent": invoice.name,
+						"parenttype": "Sales Invoice",
+						"parentfield": "sales_team",
+						"sales_person": sales_person,
+						"allocated_percentage": 100,
+					}
+				).db_insert()
+			for selected, expected in (
+				([BLANK_ACCOUNTING_DIMENSION], not sales_person),
+				(["_Test Sales Person"], bool(sales_person)),
+				([BLANK_ACCOUNTING_DIMENSION, "_Test Sales Person"], True),
+			):
+				with self.subTest(sales_person=sales_person, selected=selected):
+					report.filters.sales_person = selected
+					report.get_sales_invoices_or_customers_based_on_sales_person()
+					self.assertEqual(
+						invoice.name in report.sales_person_records.get("Sales Invoice", set()), expected
+					)
+					rows = execute(report.filters.copy())[1]
+					self.assertEqual({row.voucher_no for row in rows}, {invoice.name} if expected else set())
+					self.assertEqual(
+						sum(row.outstanding for row in rows), invoice.grand_total if expected else 0
+					)
+
+		frappe.db.delete("Sales Team", {"parent": invoice.name, "parenttype": "Sales Invoice"})
+		report.filters.sales_person = [BLANK_ACCOUNTING_DIMENSION]
+		with patch.object(report, "get_permitted_sales_persons", return_value=["_Test Sales Person"]):
+			report.get_sales_invoices_or_customers_based_on_sales_person()
+		self.assertNotIn(invoice.name, report.sales_person_records.get("Sales Invoice", set()))
 
 	def test_sales_person(self):
 		sales_person = frappe.get_doc("Sales Person", "_Test Sales Person")
@@ -1028,6 +1254,34 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 		for row in report:
 			# Assert that the customer group of each row is in the list of customer groups
 			self.assertIn(row.customer_group, cus_groups_list)
+
+	def test_blank_territory_filter(self):
+		self.create_sales_invoice()
+		territory = frappe.db.get_value("Customer", self.customer, "territory")
+		parent_territory = frappe.db.get_value("Territory", territory, "parent_territory")
+		filters = frappe._dict(
+			company=self.company,
+			party=[self.customer],
+			report_date=today(),
+			range="30, 60, 90, 120",
+		)
+
+		for customer_territory in (None, "", territory):
+			frappe.db.set_value("Customer", self.customer, "territory", customer_territory)
+			for territories, expected in (
+				([BLANK_ACCOUNTING_DIMENSION], int(not customer_territory)),
+				([parent_territory], int(bool(customer_territory))),
+				([BLANK_ACCOUNTING_DIMENSION, parent_territory], 1),
+			):
+				with self.subTest(customer_territory=customer_territory, territories=territories):
+					filters.territory = territories
+					rows = execute(filters)[1]
+					self.assertEqual(len(rows), expected)
+					if rows:
+						self.assertEqual(rows[0].outstanding, 100)
+
+		filters.territory = [BLANK_ACCOUNTING_DIMENSION, "_Test Territory Mars"]
+		self.assertRaises(frappe.ValidationError, execute, filters)
 
 	def test_territory_filter(self):
 		self.create_sales_invoice()
@@ -1484,7 +1738,7 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 				"discount": 10,
 			}
 		).insert()
-		frappe.db.set_value("Company", self.company, "default_discount_account", "Write Off - _TC")
+		set_default_account(self.company, PAYMENT_DISCOUNT, "Write Off - _TC")
 		si = self.create_backdated_invoice_with_terms(
 			dict(
 				payment_term=term.name,
@@ -1671,6 +1925,19 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 		self.assertEqual(len(report[1]), 2)
 		self.assertEqual([si.name, payment_term1.payment_term_name], [row.voucher_no, row.payment_term])
 
+		group = frappe.db.get_value("Customer", self.customer, "customer_group")
+		for group_value in (None, "", group):
+			frappe.db.set_value("Customer", self.customer, "customer_group", group_value)
+			frappe.db.set_value("Sales Invoice", si.name, "customer_group", group_value)
+			for groups, expected in (
+				([BLANK_ACCOUNTING_DIMENSION], 2 if not group_value else 0),
+				([BLANK_ACCOUNTING_DIMENSION, group], 2),
+			):
+				with self.subTest(group_value=group_value, groups=groups):
+					filters["customer_group"] = groups
+					rows = execute(filters)[1]
+					self.assertEqual(len(rows), expected)
+
 	def test_project_filter(self):
 		project = frappe.get_doc(
 			{"doctype": "Project", "project_name": "_Test AR Project", "company": self.company}
@@ -1809,3 +2076,17 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 		rows_b = rows_for(partner_b)
 		self.assertIn(partner_b_si.name, rows_b)
 		self.assertNotIn(partner_a_si.name, rows_b)
+
+		for blank_value in (None, ""):
+			frappe.db.set_value("Sales Invoice", no_partner_si.name, "sales_partner", blank_value)
+			for partners, expected in (
+				([BLANK_ACCOUNTING_DIMENSION], {no_partner_si.name}),
+				([partner_a, partner_b], {partner_a_si.name, partner_b_si.name}),
+				([BLANK_ACCOUNTING_DIMENSION, partner_a], {no_partner_si.name, partner_a_si.name}),
+			):
+				with self.subTest(blank_value=blank_value, partners=partners):
+					rows = rows_for(partners)
+					self.assertEqual(set(rows), expected)
+					if partner_a_si.name in rows:
+						self.assertEqual(rows[partner_a_si.name].credit_note, 100)
+						self.assertEqual(rows[partner_a_si.name].outstanding, 100)
