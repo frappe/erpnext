@@ -16,7 +16,10 @@ from erpnext.accounts.default_accounts import (
 from erpnext.accounts.general_ledger import process_gl_map
 from erpnext.accounts.utils import get_account_currency
 from erpnext.stock import get_warehouse_account
-from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_returned_invoice_amounts
+from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+	get_rejected_stock_amount,
+	get_returned_invoice_amounts,
+)
 from erpnext.stock.services.base_stock_gl_composer import BaseStockGLComposer
 
 
@@ -131,17 +134,10 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 				outgoing_amount = returned_invoice_amounts[item.name]
 				credit_amount = outgoing_amount
 
-			if (
-				item.get("rejected_qty")
-				and item.item_code in stock_items
-				and not doc.is_internal_transfer()
-				and frappe.db.get_single_value("Buying Settings", "set_valuation_rate_for_rejected_materials")
-			):
-				outgoing_amount += flt(stock_value_differences.get((item.name, item.rejected_warehouse)))
-				if not flt(item.qty):
-					# Valuation charges are in the rejected stock value; the tax accounts are credited for them.
-					outgoing_amount -= flt(item.item_tax_amount)
-				credit_amount = outgoing_amount
+			if item.item_code in stock_items and not doc.is_internal_transfer():
+				if rejected_amount := get_rejected_stock_amount(item, stock_value_differences):
+					outgoing_amount += rejected_amount
+					credit_amount = outgoing_amount
 
 			if credit_amount:
 				if not account:

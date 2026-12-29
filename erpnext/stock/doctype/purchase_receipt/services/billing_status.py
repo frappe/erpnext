@@ -7,8 +7,6 @@ Purchase Invoice imports the module-level allocation helpers from here —
 Purchase Receipt owns the shared buying billing logic.
 """
 
-from math import isclose
-
 import frappe
 from frappe import _
 from frappe.query_builder import Case
@@ -743,6 +741,21 @@ def get_debited_amount(return_row, amount: float, debit_notes) -> float:
 	return amount * (1 - debited_qty / returned_qty) + debit_notes.amount * debited_qty / debit_notes.qty
 
 
+def get_rejected_stock_amount(item, stock_value_differences: dict) -> float:
+	"""Value of the rejected stock of a row that its ledger entry adds to the row's amount."""
+	if not item.rejected_qty or not frappe.db.get_single_value(
+		"Buying Settings", "set_valuation_rate_for_rejected_materials"
+	):
+		return 0.0
+
+	amount = flt(stock_value_differences.get((item.name, item.rejected_warehouse)))
+	if not flt(item.qty):
+		# Valuation charges are in the rejected stock value; the tax accounts are credited for them.
+		amount -= flt(item.item_tax_amount)
+
+	return amount
+
+
 def get_returned_amounts_without_debit_notes(pr_doc) -> dict:
 	"""Full amount of the return rows that an invoice or a debit note of their own gives another rate."""
 	if not pr_doc.is_return or pr_doc.is_internal_transfer():
@@ -756,8 +769,8 @@ def get_returned_amounts_without_debit_notes(pr_doc) -> dict:
 	return own_amounts | get_returned_amounts_at_invoice_rate(pr_doc)
 
 
-def get_debit_notes_of_returns(return_rows: list[str]) -> dict:
-	"""Unrounded stock qty and amount on the debit notes of each return row, both negative."""
+def get_debit_notes_of_returns(return_rows: list[str], with_note: str = "", without_note: str = "") -> dict:
+	"""Unrounded stock qty and amount on the submitted debit notes of each return row, both negative."""
 	if not return_rows:
 		return {}
 
@@ -769,7 +782,11 @@ def get_debit_notes_of_returns(return_rows: list[str]) -> dict:
 			fn.Sum(invoice_item.qty * invoice_item.conversion_factor).as_("qty"),
 			fn.Sum(invoice_item.base_net_amount).as_("amount"),
 		)
-		.where(invoice_item.pr_detail.isin(return_rows) & (invoice_item.docstatus == 1))
+		.where(
+			invoice_item.pr_detail.isin(return_rows)
+			& ((invoice_item.docstatus == 1) | (invoice_item.parent == with_note))
+			& (invoice_item.parent != without_note)
+		)
 		.groupby(invoice_item.pr_detail)
 		.run(as_dict=True)
 	)
@@ -989,26 +1006,31 @@ def repost_debited_returns(debit_note) -> None:
 
 
 def is_return_amount_changed(pr_doc, debit_note) -> bool:
-	"""Whether the submission or cancellation of a debit note changes the amount of a return row.
-	Compared without rounding, as the ledger entry adds other amounts before it is rounded."""
+	"""Whether the submission or cancellation of a debit note changes the posted amount of a return row."""
+	from erpnext.stock.doctype.purchase_receipt.purchase_receipt import get_stock_value_differences
+
 	amounts = get_returned_amounts_without_debit_notes(pr_doc)
-	debit_notes = get_debit_notes_of_returns(list(amounts))
-	note_rows = {row.pr_detail: row for row in debit_note.items}
-	sign = 1 if debit_note.docstatus == 1 else -1
+	debit_notes_by_state = (
+		get_debit_notes_of_returns(list(amounts), without_note=debit_note.name),
+		get_debit_notes_of_returns(list(amounts), with_note=debit_note.name),
+	)
+	stock_value_differences = get_stock_value_differences(pr_doc.name)
 	for item in pr_doc.items:
-		note_row = note_rows.get(item.name)
-		if not note_row or item.name not in amounts:
+		if item.name not in amounts:
 			continue
 
-		current = debit_notes.get(item.name) or frappe._dict(qty=0.0, amount=0.0)
-		previous = frappe._dict(
-			qty=current.qty - sign * note_row.qty * note_row.conversion_factor,
-			amount=current.amount - sign * note_row.base_net_amount,
+		rejected_amount = get_rejected_stock_amount(item, stock_value_differences)
+		# rounded once, with the amounts that the ledger entry adds
+		amount_without_note, amount_with_note = (
+			flt(
+				get_debited_amount(item, amounts[item.name], debit_notes.get(item.name))
+				- flt(item.amount_difference_with_purchase_invoice)
+				+ rejected_amount,
+				item.precision("base_net_amount"),
+			)
+			for debit_notes in debit_notes_by_state
 		)
-		current_amount = get_debited_amount(item, amounts[item.name], current)
-		previous_amount = get_debited_amount(item, amounts[item.name], previous)
-		# the tolerance covers only float residue
-		if not isclose(current_amount, previous_amount, rel_tol=1e-13):
+		if amount_without_note != amount_with_note:
 			return True
 
 	return False
