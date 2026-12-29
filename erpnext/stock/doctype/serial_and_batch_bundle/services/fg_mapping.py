@@ -54,7 +54,7 @@ def keep_batch_fg_mapping(doc, batch_no, rows, replaced):
 
 	if sorted(get_part_qty(row) for row in rows) != sorted(get_part_qty(row) for row in replaced):
 		# a rebuild gives the batch one entry: split it as before when its qty did not change
-		if len(rows) == 1 and get_total_qty(rows) == get_total_qty(replaced):
+		if len(rows) == 1 and get_part_qty(rows[0]) == get_total_qty(replaced):
 			split_batch_row(doc, rows[0], replaced)
 			return
 
@@ -74,7 +74,7 @@ def keep_batch_fg_mapping(doc, batch_no, rows, replaced):
 def merge_batch_rows(doc, rows):
 	"""Keep one unmapped entry for the batch, as its parts no longer match the finished goods."""
 	first, *rest = rows
-	first.qty = get_total_qty(rows)
+	first.qty = flt(sum(abs(flt(row.qty)) for row in rows), first.precision("qty"))
 	for row in rest:
 		doc.remove(row)
 
@@ -88,15 +88,15 @@ def split_batch_row(doc, first, replaced):
 			# parts follow the entry they were split from: entries are valued in order
 			row = doc.append("entries", first.as_dict(no_default_fields=True))
 			doc.entries.insert(position + idx, doc.entries.pop())
-		row.qty = part.qty
+		row.qty = get_part_qty(part)
 		copy_fg_mapping(row, part)
 
 	for idx, row in enumerate(doc.entries, 1):
 		row.idx = idx
 
 
-def get_total_qty(rows):
-	return flt(sum(abs(flt(row.qty)) for row in rows), rows[0].precision("qty"))
+def get_total_qty(parts):
+	return flt(sum(get_part_qty(part) for part in parts), parts[0].precision("qty"))
 
 
 def get_part_qty(row):
