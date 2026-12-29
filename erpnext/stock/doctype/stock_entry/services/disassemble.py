@@ -12,7 +12,11 @@ from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import get_combine_datetime
 
-from .disassembly_components import allocate_components, get_remaining_components
+from .disassembly_components import (
+	allocate_components,
+	get_fg_targets_made,
+	get_remaining_components,
+)
 from .manufacturing import (
 	get_bom_items,
 	get_production_item_details,
@@ -635,7 +639,8 @@ class DisassembleStockEntry(BaseStockEntry):
 				serial_nos, batches = self._apply_bundle_to_disassembly_row(
 					row, source_row, bundle_data, used
 				)
-				for target, qty in get_fg_targets(serial_nos, batches).items():
+				targets = get_fg_targets(serial_nos, batches) or {None: row.transfer_qty}
+				for target, qty in targets.items():
 					sources[(self.doc.source_stock_entry, target)] += qty
 
 		components = get_remaining_components(self.doc, sources)
@@ -1185,37 +1190,6 @@ def get_fg_targets(serial_nos, batches) -> dict:
 	if serial_nos:
 		return {("fg_serial_no", serial_no): 1 for serial_no in serial_nos}
 	return {("fg_batch_no", batch_no): qty for batch_no, qty in batches.items()}
-
-
-def get_fg_targets_made(entries) -> dict:
-	"""Finished good serial nos, or batch nos when they have none, that each Manufacture entry made."""
-	if not entries:
-		return {}
-
-	sed = frappe.qb.DocType("Stock Entry Detail")
-	sabb = frappe.qb.DocType("Serial and Batch Bundle")
-	sabe = frappe.qb.DocType("Serial and Batch Entry")
-	rows = (
-		frappe.qb.from_(sed)
-		.inner_join(sabb)
-		.on(sed.serial_and_batch_bundle == sabb.name)
-		.inner_join(sabe)
-		.on(sabb.name == sabe.parent)
-		.select(sed.parent, sabe.serial_no, sabe.batch_no)
-		.where(
-			sed.parent.isin(list(entries))
-			& (sed.is_finished_item == 1)
-			& (IfNull(sed.t_warehouse, "") != "")
-			& (sabb.docstatus == 1)
-		)
-	).run(as_dict=True)
-
-	made = defaultdict(set)
-	for row in rows:
-		target = ("fg_serial_no", row.serial_no) if row.serial_no else ("fg_batch_no", row.batch_no)
-		made[row.parent].add(target)
-
-	return made
 
 
 def map_parts_to_finished_goods(bundle_name, batch_parts, serial_parts):
