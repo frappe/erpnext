@@ -226,7 +226,11 @@ class ReportData:
 			.on((sabb.voucher_type == "Stock Entry") & (stock_entry.name == sabb.voucher_no))
 			.left_join(receipt)
 			.on((sabb.voucher_type == "Subcontracting Receipt") & (receipt.name == sabb.voucher_no))
-			.select(sabe[value_field].as_("value"), sabb.voucher_type, sabb.voucher_no)
+			.select(
+				sabe[value_field].as_("value"),
+				sabb.voucher_type.as_("reference_doctype"),
+				sabb.voucher_no.as_("reference_name"),
+			)
 			.where(
 				(sabb.type_of_transaction == "Inward")
 				& (sabb.is_cancelled == 0)
@@ -241,10 +245,13 @@ class ReportData:
 		if condition := get_allowed_companies_condition(sabb.company, "Serial and Batch Bundle"):
 			query = query.where(condition)
 
+		rows = query.run(as_dict=True)
+		hidden_references = self.get_other_company_references(rows)
 		production_entries = defaultdict(list)
-		for row in query.run(as_dict=True):
-			if (row.voucher_type, row.voucher_no) not in production_entries[row.value]:
-				production_entries[row.value].append((row.voucher_type, row.voucher_no))
+		for row in rows:
+			entry = (row.reference_doctype, row.reference_name)
+			if entry not in hidden_references and entry not in production_entries[row.value]:
+				production_entries[row.value].append(entry)
 
 		return production_entries
 
