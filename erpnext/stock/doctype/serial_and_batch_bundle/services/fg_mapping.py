@@ -96,7 +96,7 @@ def split_batch_row(doc, first, replaced):
 
 
 def get_total_qty(rows):
-	return flt(sum(get_part_qty(row) for row in rows), rows[0].precision("qty"))
+	return flt(sum(abs(flt(row.qty)) for row in rows), rows[0].precision("qty"))
 
 
 def get_part_qty(row):
