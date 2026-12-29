@@ -549,12 +549,12 @@ class ReportData:
 		)
 
 	def get_reconciled_qty(self, value, rows):
-		"""Qty of the serial / batch no each Stock Reconciliation in rows put back, by voucher, warehouse and serial no."""
+		"""Net qty change of the serial / batch no by each Stock Reconciliation in rows, by voucher, warehouse and serial no."""
 		if not any(row.reference_doctype == "Stock Reconciliation" for row in rows):
 			return {}
 
 		reconciled_qty = defaultdict(float)
-		for row in self.get_sabb_entries(value, "Inward"):
+		for row in [*rows, *self.get_sabb_entries(value, "Inward")]:
 			if row.reference_doctype == "Stock Reconciliation":
 				reconciled_qty[(row.reference_name, row.warehouse, row.serial_no)] += flt(row.qty)
 
@@ -562,11 +562,10 @@ class ReportData:
 
 	def add_written_off_entry(self, row, batch_details, reconciled_qty):
 		"""A Stock Reconciliation takes out the whole serial / batch and puts back its new qty: show what it wrote off."""
-		precision = frappe.get_precision("Serial and Batch Entry", "qty")
-		reconciled = reconciled_qty.get((row.reference_name, row.warehouse, row.serial_no), 0)
-		written_off_qty = flt(-flt(row.qty) - reconciled, precision)
-		if written_off_qty > 0:
-			self.add_direct_outward_entry(frappe._dict(row, qty=-written_off_qty), batch_details)
+		net_qty = reconciled_qty.pop((row.reference_name, row.warehouse, row.serial_no), 0)
+		net_qty = flt(net_qty, frappe.get_precision("Serial and Batch Entry", "qty"))
+		if net_qty < 0:
+			self.add_direct_outward_entry(frappe._dict(row, qty=net_qty), batch_details)
 
 	def add_direct_outward_entry(self, row, batch_details):
 		key = (row.item_code, row.reference_name, row.warehouse, row.serial_no, row.batch_no)
