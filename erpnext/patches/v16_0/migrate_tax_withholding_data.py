@@ -40,6 +40,7 @@ def execute():
 	# Migrate data from each document type
 	# Purchase Invoice migration also handles Payment Entry TDS (allocated and unallocated)
 	PurchaseInvoiceMigrator(tds_accounts, tax_rate_map, column_cache, party_tax_id_cache).migrate()
+	backfill_under_withheld_purchase_invoices()
 	migrate_sales_invoices(tds_accounts, tax_rate_map, column_cache, party_tax_id_cache)
 	migrate_journal_entries(tds_accounts, tax_rate_map, column_cache, party_tax_id_cache)
 
@@ -892,6 +893,106 @@ class PurchaseInvoiceMigrator:
 			self.all_entries[key] = []
 
 		self.all_entries[key].extend(entries)
+
+
+def backfill_under_withheld_purchase_invoices():
+	if not (
+		frappe.db.has_column("Purchase Invoice", "tax_withholding_category")
+		and frappe.db.has_column("Purchase Invoice", "base_tax_withholding_net_total")
+	):
+		return
+
+	invoices = get_purchase_invoices_without_withholding_entries()
+	if not invoices:
+		return
+
+	tax_rate_map = get_tax_rate_map()
+	column_cache = get_column_cache()
+	party_tax_id_cache = {}
+	nil_rate_certificates = get_nil_rate_certificates()
+
+	all_entries = {}
+	for invoice in invoices:
+		if has_nil_rate_certificate(invoice, nil_rate_certificates):
+			continue
+
+		tax_rate, tax_on_excess = get_tax_rate_for_date(
+			tax_rate_map, invoice.tax_withholding_category, invoice.posting_date
+		)
+		taxable_amount = abs(flt(invoice.base_tax_withholding_net_total))
+
+		all_entries[("Purchase Invoice", invoice.name)] = [
+			{
+				"company": invoice.company,
+				"party_type": "Supplier",
+				"party": invoice.supplier,
+				"tax_id": get_party_tax_id("Supplier", invoice.supplier, column_cache, party_tax_id_cache),
+				"tax_withholding_category": invoice.tax_withholding_category,
+				"tax_rate": tax_rate,
+				"taxable_amount": -taxable_amount if invoice.is_return else taxable_amount,
+				"withholding_amount": 0,
+				"taxable_doctype": "Purchase Invoice",
+				"taxable_name": invoice.name,
+				"taxable_date": invoice.posting_date,
+				"under_withheld_reason": "Threshold Exemption" if tax_on_excess else "",
+				"currency": invoice.currency,
+				"conversion_rate": invoice.conversion_rate or 1,
+			}
+		]
+
+	bulk_insert_entries(all_entries)
+
+
+def get_purchase_invoices_without_withholding_entries():
+	pi = frappe.qb.DocType("Purchase Invoice")
+	twe = frappe.qb.DocType("Tax Withholding Entry")
+
+	recorded_invoices = (
+		frappe.qb.from_(twe)
+		.select(twe.taxable_name)
+		.where(twe.taxable_doctype == "Purchase Invoice")
+		.where(IfNull(twe.taxable_name, "") != "")
+		.where(twe.docstatus == 1)
+	)
+
+	return (
+		frappe.qb.from_(pi)
+		.select(
+			pi.name,
+			pi.supplier,
+			pi.company,
+			pi.posting_date,
+			pi.base_tax_withholding_net_total,
+			pi.tax_withholding_category,
+			pi.is_return,
+			pi.currency,
+			pi.conversion_rate,
+		)
+		.where(pi.docstatus == 1)
+		.where(pi.apply_tds == 1)
+		.where(IfNull(pi.tax_withholding_category, "") != "")
+		.where(IfNull(pi.is_opening, "No") != "Yes")
+		.where(pi.base_tax_withholding_net_total != 0)
+		.where(pi.name.notin(recorded_invoices))
+		.run(as_dict=True)
+	)
+
+
+def get_nil_rate_certificates():
+	return frappe.get_all(
+		"Lower Deduction Certificate",
+		filters={"rate": 0},
+		fields=["supplier", "company", "valid_from", "valid_upto"],
+	)
+
+
+def has_nil_rate_certificate(invoice, certificates):
+	return any(
+		certificate.supplier == invoice.supplier
+		and certificate.company == invoice.company
+		and certificate.valid_from <= invoice.posting_date <= certificate.valid_upto
+		for certificate in certificates
+	)
 
 
 # =============================================================================
