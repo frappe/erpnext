@@ -2584,6 +2584,33 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 				next_pr = make_purchase_receipt(scr.name)
 				self.assertEqual([t.tax_amount for t in next_pr.taxes], next_charges)
 
+	def test_next_purchase_receipt_keeps_charges_after_rows_are_moved_by_hand(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.mapper import make_purchase_receipt
+
+		# rows of 30 and 300, with a tax of 10% on the first; the first receipt takes only the 300
+		for removes_first_order in (False, True):
+			with self.subTest(removes_first_order=removes_first_order):
+				scr = self.make_receipt_with_taxed_freight(["Main - _TC", "Main - _TC"], freight_rows=2)
+				scr.submit()
+
+				pr = make_purchase_receipt(scr.name)
+				for item in pr.items:
+					item.update({"qty": 5, "received_qty": 5})
+				first_charge, second_charge, tax = pr.taxes
+				if removes_first_order:
+					pr.items = [pr.items[1]]
+					pr.taxes = [second_charge]
+				else:
+					first_charge.tax_amount = 0
+					tax.row_id = 2
+					pr.taxes = [second_charge, first_charge, tax]
+				for idx, row in enumerate(pr.taxes, 1):
+					row.idx = idx
+				pr.submit()
+
+				next_pr = make_purchase_receipt(scr.name)
+				self.assertEqual([t.tax_amount for t in next_pr.taxes], [30, 0, 3])
+
 	def test_receipt_refuses_orders_whose_taxed_freight_cannot_merge(self):
 		scr = self.make_receipt_with_taxed_freight(["Main - _TC", "_Test Cost Center - _TC"])
 
