@@ -700,7 +700,9 @@ def _get_unallocated_repair_cost(
 def validate_debit_note_against_repair_cost(debit_note) -> None:
 	precision = frappe.get_precision("Asset Repair Purchase Invoice", "repair_cost")
 	for account in {d.expense_account for d in debit_note.items if d.expense_account}:
-		allocated_amount = get_allocated_repair_cost(debit_note.return_against, account)
+		allocated_amount = get_allocated_repair_cost(
+			debit_note.return_against, account, capitalized_only=True
+		)
 		if not allocated_amount:
 			continue
 
@@ -727,7 +729,10 @@ def validate_debit_note_against_repair_cost(debit_note) -> None:
 
 
 def get_allocated_repair_cost(
-	purchase_invoice: str, expense_account: str, exclude_asset_repair: str | None = None
+	purchase_invoice: str,
+	expense_account: str,
+	exclude_asset_repair: str | None = None,
+	capitalized_only: bool = False,
 ) -> float:
 	"""Get the total repair cost already allocated from submitted Asset Repairs."""
 	asset_repair_pi = DocType("Asset Repair Purchase Invoice")
@@ -744,6 +749,14 @@ def get_allocated_repair_cost(
 
 	if exclude_asset_repair:
 		query = query.where(asset_repair_pi.parent != exclude_asset_repair)
+
+	if capitalized_only:
+		asset_repair = DocType("Asset Repair")
+		query = (
+			query.join(asset_repair)
+			.on(asset_repair.name == asset_repair_pi.parent)
+			.where(asset_repair.capitalize_repair_cost == 1)
+		)
 
 	result = query.run(as_dict=True)
 
