@@ -646,9 +646,10 @@ class ReportData:
 		is_estimated = any(
 			len({row.serial_no or row.batch_no for row in rows}) > 1 for rows in (parts, goods)
 		)
+		part_qty = sum(abs(flt(part.qty)) for part in parts)
+		share = flt(sabb_data.qty) / part_qty if part_qty else 1
 		for good in goods:
-			good.fg_completed_qty = sum(abs(flt(part.qty)) for part in parts)
-			good.qty = get_material_qty(good, sabb_data.qty)
+			good.qty = abs(flt(good.quantity or good.row_qty)) * share
 			good.is_estimated = is_estimated
 
 		return goods
