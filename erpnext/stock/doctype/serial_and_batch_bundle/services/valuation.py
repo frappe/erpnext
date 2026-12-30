@@ -182,6 +182,8 @@ class BundleValuation:
 				available_qty = flt(sn_obj.available_qty.get(d.batch_no), precision)
 				if self.doc.docstatus == 1:
 					available_qty += flt(d.qty, precision)
+					# the parts of a split batch take from the same stock
+					sn_obj.available_qty[d.batch_no] = available_qty
 
 				if not allow_negative_stock:
 					BundleBatchStock(self.doc).validate_negative_batch(d.batch_no, available_qty)
