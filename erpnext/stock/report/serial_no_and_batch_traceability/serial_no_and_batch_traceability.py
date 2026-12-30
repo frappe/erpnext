@@ -1826,13 +1826,14 @@ def merge_split_parts(materials):
 
 
 def get_shared_goods(goods):
-	"""Goods of an item that came in more than one serial / batch no."""
+	"""Goods of an item that came in more than one serial / batch no. The finished good and a secondary item
+	of the same item code don't share: every material went into both."""
 	values = defaultdict(set)
 	for good in goods:
 		if good.serial_no or good.batch_no:
-			values[good.item_code].add(good.serial_no or good.batch_no)
+			values[(good.item_code, good.main_row)].add(good.serial_no or good.batch_no)
 
-	return [good for good in goods if len(values[good.item_code]) > 1]
+	return [good for good in goods if len(values[(good.item_code, good.main_row)]) > 1]
 
 
 def count_values(rows):
