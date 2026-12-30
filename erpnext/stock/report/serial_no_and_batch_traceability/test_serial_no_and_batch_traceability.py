@@ -2181,6 +2181,15 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	def test_backward_trace_of_a_secondary_item_shows_materials_mapped_to_the_finished_good(self):
+		raw, fg, scrap = self.make_rm_item(), self.make_batch_item("TRSR"), self.make_batch_item("TRSS")
+		self.receive(raw, qty=2)
+		batch = self.make_entry_with_scrap(self.make_work_order(fg, [(raw, 1)], qty=2), scrap)
+		self.assertEqual(
+			self.get_material_shares(item_code=scrap, batches=[batch]), [(1, 1, False), (1, 1, False)]
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
 	def test_backward_trace_of_a_batch_with_its_scrap_shows_one_unit_of_each_mapped_serial_no(self):
 		raw, fg = self.make_rm_item(), self.make_batch_item("TRSM")
 		self.receive(raw, qty=2)
