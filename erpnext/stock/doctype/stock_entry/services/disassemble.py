@@ -1088,6 +1088,7 @@ def get_manufacture_sources(item_code, serial_nos, batches, data, posted_on) -> 
 		if row.purpose == "Manufacture" and row.item_code == item_code and not row.s_warehouse
 	]
 	made = list(get_rows_once(made))
+	posted = {row.name: row.posted_on for row in made}
 	sources = defaultdict(float)
 	if serial_nos:
 		for row in made:
@@ -1095,16 +1096,18 @@ def get_manufacture_sources(item_code, serial_nos, batches, data, posted_on) -> 
 	else:
 		for batch_no, qty in batches.items():
 			made_qty = get_made_batch_qty(item_code, batch_no, data)
-			made_before = {
-				row.name: made_qty[row.name]
-				for row in made
-				if row.name in made_qty and row.posted_on <= posted_on
-			}
 			# entries posted after a backdated disassembly only cover what the earlier ones cannot
-			shared_by = made_before or made_qty
-			total = sum(shared_by.values())
-			for entry, entry_qty in shared_by.items():
-				sources[entry] += qty * entry_qty / total
+			for is_later in (False, True):
+				shared_by = {
+					entry: entry_qty
+					for entry, entry_qty in made_qty.items()
+					if (posted[entry] > posted_on) == is_later
+				}
+				if total := sum(shared_by.values()):
+					covered = min(qty, total)
+					qty -= covered
+					for entry, entry_qty in shared_by.items():
+						sources[entry] += covered * entry_qty / total
 
 	return {entry: qty for entry, qty in sources.items() if qty}
 
