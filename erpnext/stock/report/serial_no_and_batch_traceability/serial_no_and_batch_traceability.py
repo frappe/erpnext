@@ -1990,11 +1990,9 @@ def get_material_qty(material, fg_qty, mapped_fg_qty=0):
 		return abs(flt(material.quantity)) * (flt(fg_qty) or 1)
 
 	if material.fg_batch_no:
-		return abs(flt(material.quantity)) * (
-			flt(fg_qty) / mapped_fg_qty if fg_qty and mapped_fg_qty else 1.0
-		)
-
-	ratio = flt(fg_qty) / (flt(material.fg_completed_qty) or flt(fg_qty)) if fg_qty else 1.0
+		ratio = flt(fg_qty) / mapped_fg_qty if fg_qty and mapped_fg_qty else 1.0
+	else:
+		ratio = flt(fg_qty) / (flt(material.fg_completed_qty) or flt(fg_qty)) if fg_qty else 1.0
 
 	if material.serial_no:
 		# never more than the one unit
