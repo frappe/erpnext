@@ -1853,7 +1853,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 
 		rows = self.get_traced_rows(raw, raw_batch, "Forward")
 		self.assertEqual(
-			[(row["batch_no"], row["qty"]) for row in rows if row["indent"] == 0], [(fg_batch.name, 10)]
+			[(row["batch_no"], row["qty"]) for row in rows], [(fg_batch.name, 10), (raw_batch, -10)]
 		)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
