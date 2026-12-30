@@ -1091,8 +1091,12 @@ def get_manufacture_sources(item_code, serial_nos, batches, data, posted_on) -> 
 	posted = {row.name: row.posted_on for row in made}
 	sources = defaultdict(float)
 	if serial_nos:
+		taken_apart = set(serial_nos)
+		made_by = {serial_no: row.name for row in made for serial_no in row.serial_nos or []}
 		for row in made:
-			sources[row.name] += len(set(serial_nos) & set(row.serial_nos or []))
+			for serial_no in row.serial_nos or []:
+				if serial_no in taken_apart and made_by[serial_no] == row.name:
+					sources[row.name] += 1
 	else:
 		for batch_no, qty in batches.items():
 			made_qty = get_made_batch_qty(item_code, batch_no, data)
