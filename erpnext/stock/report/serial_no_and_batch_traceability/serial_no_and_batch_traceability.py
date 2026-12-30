@@ -148,6 +148,10 @@ class ReportData:
 
 		if self.filters.get("traceability_direction") in ["Backward", "Both"]:
 			data = self.split_by_production_entries(self.get_serial_no_batches(), self.value_field)
+			if self.value_field == "serial_no":
+				# one unit: the trace of its latest source holds the earlier ones
+				data = {row.serial_no: row for row in data}.values()
+
 			source_data = self.prepare_source_data(data)
 
 			# Prepare source data with raw materials
