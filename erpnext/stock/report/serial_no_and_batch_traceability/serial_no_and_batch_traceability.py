@@ -603,11 +603,10 @@ class ReportData:
 		precision = frappe.get_precision("Serial and Batch Entry", "qty")
 		# which receipt row a part of the batch came from is not recorded
 		is_part = len(rows) > 1 and flt(sabb_data.qty, precision) != flt(made_qty, precision)
-		supplied_rows = [
+		materials = [
 			frappe._dict(row) for row in self.get_voucher_materials(sabb_data) if row.receipt_row in rows
 		]
-		materials = {}
-		for material in supplied_rows:
+		for material in materials:
 			row = rows[material.receipt_row]
 			# traced by batch, a material mapped to a serial no of the batch went into the batch
 			if material.fg_serial_no and not sabb_data.serial_no and material.fg_serial_no in row.serial_nos:
@@ -616,28 +615,13 @@ class ReportData:
 			if row.is_secondary and not is_mapped_to(material, sabb_data):
 				material.fg_serial_no = material.fg_batch_no = None
 
-			# parts of a batch split between finished goods, which a secondary item takes together
-			key = (
-				material.name,
-				material.serial_no,
-				material.batch_no,
-				material.fg_serial_no,
-				material.fg_batch_no,
-			)
-			if key in materials:
-				materials[key].quantity = flt(materials[key].quantity) + flt(material.quantity)
-			else:
-				materials[key] = material
-
-		for material in materials.values():
-			row = rows[material.receipt_row]
 			material.fg_completed_qty = row.received_qty
 			material.qty = get_material_qty(
 				material, flt(sabb_data.qty) * row.made_qty / made_qty, row.made_qty
 			)
 			material.is_estimated = is_part or (row.makes_other_goods and not is_mapped(material))
 
-		return list(materials.values())
+		return materials
 
 	def get_receipt_rows(self, sabb_data):
 		"""Received qty of the serial / batch per receipt row, keyed by the row whose supplied items made it."""
