@@ -134,7 +134,7 @@ class ReportData:
 		self.receipt_goods = defaultdict(list)
 		self.disassembled_parts = {}
 		self.forward_trace_path = set()
-		self.backward_trace_path = set()
+		self.backward_trace_path = {}
 
 	def validate_filters(self):
 		if not self.filters.item_code and not self.filters.batches and not self.filters.serial_nos:
@@ -354,7 +354,9 @@ class ReportData:
 		if "raw_materials" not in sabb_data:
 			sabb_data.raw_materials = frappe._dict({})
 
-		self.backward_trace_path.add(sabb_data.reference_name)
+		self.backward_trace_path[sabb_data.reference_name] = (
+			("serial_no", sabb_data.serial_no) if sabb_data.serial_no else ("batch_no", sabb_data.batch_no)
+		)
 		try:
 			materials = [
 				material
@@ -364,7 +366,7 @@ class ReportData:
 			for material in merge_split_parts(materials):
 				self.add_backward_material(sabb_data, material)
 		finally:
-			self.backward_trace_path.discard(sabb_data.reference_name)
+			self.backward_trace_path.pop(sabb_data.reference_name)
 
 		return sabb_data
 
@@ -420,6 +422,10 @@ class ReportData:
 			self.component_sources[key] = self.load_component_sources(value, value_field)
 
 		made, original = self.component_sources[key]
+		if value_field == "batch_no" and key in self.backward_trace_path.values():
+			# the trace above already shows every Disassemble that gave the batch back
+			made = [source for source in made if source.purpose != "Disassemble"]
+
 		sources = (
 			add_original_sources(
 				self.get_earlier_sources(made, before), self.get_earlier_sources(original, before)
@@ -924,9 +930,9 @@ class ReportData:
 		)
 
 	def set_forward_data(self, value, sabb_data, value_field=None, after=None):
-		# a Disassemble gives back a part that went out before, so the part is followed again after it
-		recovery = after.reference_name if after and after.reference_name in self.disassembled_parts else None
-		path_key = (value_field, value, recovery)
+		# a Disassemble gives back a part that went out before, so the part is followed once more after it
+		is_given_back = bool(after) and after.reference_name in self.disassembled_parts
+		path_key = (value_field, value, is_given_back)
 		if path_key in self.forward_trace_path:
 			return
 
