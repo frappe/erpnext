@@ -447,11 +447,16 @@ class ReportData:
 			or [source for source in original if source.reference_name not in self.backward_trace_path]
 		)
 		if maker := get_source_entry(sources, before.source_stock_entry):
-			# the goods of that entry, which another Disassemble may have given back since
+			# the goods of that entry; a serial no is the same unit when a Disassemble gave it back since
 			sources = [
 				source
 				for source in sources
-				if source is maker or (source.purpose == "Disassemble" and is_posted_before(maker, source))
+				if source is maker
+				or (
+					value_field == "serial_no"
+					and source.purpose == "Disassemble"
+					and is_posted_before(maker, source)
+				)
 			]
 
 		if value_field == "serial_no":
