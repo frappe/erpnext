@@ -2768,12 +2768,27 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			[(depth, entry.name, 1) for depth, entry in enumerate(reversed(entries))],
 		)
 
+		serial_no = frappe.db.get_value(
+			"Serial and Batch Entry", {"voucher_no": entries[-1].name, "item_code": part}, "serial_no"
+		)
+		rows = self.run_report(item_code=part, serial_nos=[serial_no], traceability_direction="Backward")
+		self.assertEqual(
+			[(row["indent"], row["reference_name"]) for row in rows],
+			[(depth, entry.name) for depth, entry in enumerate(reversed(entries[:-1]))],
+		)
+
 	def test_backward_trace_of_a_reused_batch_in_a_serialized_finished_good_shows_its_receipt(self):
 		part, finished_good = self.make_batch_item("TRBP"), self.make_serial_item("TRBF")
 		entries = self.make_reused_part(part, finished_good, cycles=1)
-		receipt, _production, disassembly, _last_production = entries
+		receipt, production, disassembly, last_production = entries
 
 		self.assertEqual(
-			[row for row in self.trace_last_finished_serial_no(finished_good, entries) if row[0] == 1],
-			[(1, receipt.name, 0.83), (1, disassembly.name, 0.17)],
+			self.trace_last_finished_serial_no(finished_good, entries),
+			[
+				(0, last_production.name, 1),
+				(1, receipt.name, 0.83),
+				(1, disassembly.name, 0.17),
+				(2, production.name, 0.17),
+				(3, receipt.name, 0.17),
+			],
 		)
