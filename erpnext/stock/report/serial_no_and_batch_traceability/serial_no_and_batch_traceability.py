@@ -728,9 +728,11 @@ class ReportData:
 				material.fg_serial_no = material.fg_batch_no = None
 
 			material.fg_completed_qty = row.received_qty
-			material.qty = get_material_qty(
-				material, flt(sabb_data.qty) * row.made_qty / made_qty, row.made_qty
-			)
+			fg_qty = flt(sabb_data.qty) * row.made_qty / made_qty
+			if row.is_secondary and material.serial_no:
+				# it came from every serial no
+				fg_qty = None
+			material.qty = get_material_qty(material, fg_qty, row.made_qty)
 			material.is_estimated = is_part or (row.makes_other_goods and not is_mapped(material))
 
 		return materials
