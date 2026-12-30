@@ -802,7 +802,7 @@ class ReportData:
 
 		self.forward_trace_path.add(path_key)
 		try:
-			rows = self.get_sabb_entries(value, value_field=value_field, after=after)
+			rows = self.get_visible_rows(self.get_sabb_entries(value, value_field=value_field, after=after))
 			stock_entries = self.get_stock_entries(rows)
 			self.load_receipts(rows)
 			untargeted_rows = self.get_untargeted_transfer_rows(rows, stock_entries)
@@ -1016,18 +1016,13 @@ class ReportData:
 
 	def load_receipts(self, rows):
 		"""Load supplied bundles and their outputs once per receipt."""
-		receipt_rows = [
-			row
-			for row in rows
-			if row.reference_doctype == "Subcontracting Receipt"
-			and row.reference_name not in self.loaded_receipts
-		]
-		receipts = {row.reference_name for row in receipt_rows}
-		self.loaded_receipts.update(receipts)
-		# a receipt of a company the user cannot see shows no finished goods
-		receipts -= {name for _doctype, name in self.get_other_company_references(receipt_rows)}
+		receipts = {
+			row.reference_name for row in rows if row.reference_doctype == "Subcontracting Receipt"
+		} - self.loaded_receipts
 		if not receipts:
 			return
+
+		self.loaded_receipts.update(receipts)
 
 		for supplied in frappe.get_all(
 			"Subcontracting Receipt Supplied Item",
