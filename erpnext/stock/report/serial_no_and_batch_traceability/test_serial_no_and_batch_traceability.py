@@ -1628,7 +1628,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			forward = self.get_traced_rows(raw, raw_batch, "Forward")
 
 		self.assertNotIn(raw_batch, [row["batch_no"] for row in backward])
-		self.assertNotIn(middle_batch, [row["batch_no"] for row in forward])
+		self.assertNotIn(receipt.name, [row["reference_name"] for row in forward])
 
 	def test_backward_trace_skips_a_later_receipt_of_a_company_the_user_cannot_see(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
@@ -1740,11 +1740,48 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			[row["reference_name"] for row in rows if row["reference_doctype"] == "Delivery Note"], [later]
 		)
 
-	def deliver_batch(self, item, batch):
+	def test_forward_trace_skips_a_delivery_made_before_the_repack(self):
+		raw, finished_good = self.make_batch_item("TRQR"), self.make_batch_item("TRQF")
+		raw_batches = [
+			self.get_batch(make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=5, rate=100), 0)
+			for _idx in range(2)
+		]
+		first = self.make_batch_repack((raw, raw_batches[0], 5), (finished_good, None, 5), 5)
+		fg_batch = self.get_batch(first, 1)
+		self.deliver_batch(finished_good, fg_batch, "Finished Goods - _TC")
+		self.make_batch_repack((raw, raw_batches[1], 5), (finished_good, fg_batch, 5), 5)
+		later = self.deliver_batch(finished_good, fg_batch, "Finished Goods - _TC")
+
+		rows = self.get_traced_rows(raw, raw_batches[1], "Forward")
+		self.assertEqual(
+			[row["reference_name"] for row in rows if row["reference_doctype"] == "Delivery Note"], [later]
+		)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_backward_trace_skips_a_receipt_made_after_the_batch_was_consumed(self):
+		raw = self.make_batch_item("TRWR")
+		middle = self.make_subcontracted_batch_item("TRWM", raw)
+		finished_good = self.make_batch_item("TRWF")
+		first = self.make_receipt(middle, raw)
+		_raw_batch, middle_batch = self.submit_receipt(first)
+		consumer = self.make_batch_repack(
+			(middle, middle_batch, 4), (finished_good, None, 4), 4, source="_Test Warehouse - _TC"
+		)
+		second = self.make_receipt(middle, raw)
+		second.items[0].update({"use_serial_batch_fields": 1, "batch_no": middle_batch})
+		second.submit()
+
+		rows = self.get_traced_rows(finished_good, self.get_batch(consumer, 1), "Backward")
+		self.assertEqual(
+			[(row["reference_name"], row["qty"]) for row in rows if row["item_code"] == middle],
+			[(first.name, 4)],
+		)
+
+	def deliver_batch(self, item, batch, warehouse="_Test Warehouse - _TC"):
 		return create_delivery_note(
 			item_code=item,
 			qty=2,
-			warehouse="_Test Warehouse - _TC",
+			warehouse=warehouse,
 			batch_no=batch,
 			use_serial_batch_fields=1,
 		).name
