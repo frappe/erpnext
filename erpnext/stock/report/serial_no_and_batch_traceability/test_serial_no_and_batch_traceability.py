@@ -2705,15 +2705,15 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		rows = self.get_traced_rows(scrap, self.get_item_batch(disassembly, scrap), "Forward")
 		self.assertEqual([(row["indent"], row["reference_name"]) for row in rows], [(0, disassembly.name)])
 
-	def make_reused_part(self, part, finished_good, cycles):
+	def make_reused_part(self, part, finished_good, cycles, **posting):
 		"""Take the finished good apart after each Manufacture entry but the last, which uses the part again."""
 		receipt = make_stock_entry(item_code=part, to_warehouse="Stores - _TC", qty=5, rate=100)
 		work_order = self.make_work_order(finished_good, [(part, 1)], qty=cycles + 1)
 		entries = [receipt]
 		for _ in range(cycles):
-			entries.append(self.make_work_order_entry(work_order, "Manufacture", 1))
-			entries.append(self.make_work_order_entry(work_order, "Disassemble", 1))
-		return [*entries, self.make_work_order_entry(work_order, "Manufacture", 1)]
+			entries.append(self.make_work_order_entry(work_order, "Manufacture", 1, **posting))
+			entries.append(self.make_work_order_entry(work_order, "Disassemble", 1, **posting))
+		return [*entries, self.make_work_order_entry(work_order, "Manufacture", 1, **posting)]
 
 	def test_trace_of_a_part_disassembled_many_times_does_not_repeat_itself(self):
 		raw, finished_good = self.make_batch_item("TRCR"), self.make_batch_item("TRCF")
@@ -2758,7 +2758,10 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 
 	def test_backward_trace_of_a_reused_serial_no_follows_its_last_disassemble(self):
 		part, finished_good = self.make_serial_item("TRSP"), self.make_serial_item("TRSF")
-		entries = self.make_reused_part(part, finished_good, cycles=2)
+		# entries of the same time are told apart by the order they were submitted in
+		entries = self.make_reused_part(
+			part, finished_good, cycles=2, posting_date=add_days(today(), 1), posting_time="10:00:00"
+		)
 
 		self.assertEqual(
 			self.trace_last_finished_serial_no(finished_good, entries),
