@@ -1235,7 +1235,6 @@ class ReportData:
 				)
 				batch_details[key] = fg_item
 				if serial_no or batch_no:
-					fg_item.ledger_creation = get_ledger_creation(fg_item.serial_and_batch_bundle).run()[0][0]
 					self.set_forward_data(
 						serial_no or batch_no,
 						fg_item.raw_materials,
@@ -1252,6 +1251,7 @@ class ReportData:
 		if detail_name:
 			filters["name"] = detail_name
 
+		stock_entry_detail = frappe.qb.DocType("Stock Entry Detail")
 		return frappe.db.get_value(
 			"Stock Entry Detail",
 			filters,
@@ -1264,6 +1264,7 @@ class ReportData:
 				"parenttype as reference_doctype",
 				"parent as reference_name",
 				"t_warehouse as warehouse",
+				get_ledger_creation(stock_entry_detail.serial_and_batch_bundle).as_("ledger_creation"),
 			],
 			as_dict=True,
 		)
