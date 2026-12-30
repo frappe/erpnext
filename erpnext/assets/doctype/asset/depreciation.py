@@ -127,12 +127,17 @@ def get_depreciable_asset_depr_schedules_data(date):
 		.where(a.calculate_depreciation == 1)
 		.where(a.docstatus == 1)
 		.where(ads.docstatus == 1)
-		# an asset under maintenance keeps depreciating, and the status follows only the default
-		# finance book, so a fully depreciated asset can still have other books left to post
-		.where(a.status.isin(["Submitted", "Partially Depreciated", "Fully Depreciated", "In Maintenance"]))
-		# a manual Depreciation Entry can finish a book without linking its schedule rows
+		# the status follows only the default finance book, so a fully depreciated asset can
+		# still have other books left to post
 		.where(
-			(a.status != "Fully Depreciated")
+			a.status.isin(
+				["Submitted", "Partially Depreciated", "Fully Depreciated", "In Maintenance", "Out of Order"]
+			)
+		)
+		# a manual Depreciation Entry can finish a book without linking its schedule rows,
+		# and Out of Order hides a Fully Depreciated status
+		.where(
+			a.status.notin(["Fully Depreciated", "Out of Order"])
 			| (afb.value_after_depreciation > afb.expected_value_after_useful_life)
 		)
 		.where(ds.journal_entry.isnull())
