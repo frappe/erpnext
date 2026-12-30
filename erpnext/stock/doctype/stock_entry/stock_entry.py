@@ -825,6 +825,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		# finished good serial / batch nos exist only after the stock ledger is posted
 		set_fg_mapping_on_submit(self)
 		self.make_stock_reserve_for_wip_and_fg()
+		self.restore_work_order_reservation()
 		self.reserve_stock_for_subcontracting()
 
 		self.update_subcontract_order_supplied_items()
@@ -3899,6 +3900,10 @@ class StockEntry(StockController, SubcontractingInwardController):
 				return
 
 			pro_doc.set_reserved_qty_for_wip_and_fg(self)
+
+	def restore_work_order_reservation(self):
+		if self.is_stock_reserve_for_work_order():
+			frappe.get_doc("Work Order", self.work_order).restore_reservations_made_by_transfer()
 
 	def skips_finished_good_reservation(self, pro_doc) -> bool:
 		return self.purpose == "Manufacture" and not (
