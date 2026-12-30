@@ -2773,8 +2773,11 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 		rows = self.run_report(item_code=part, serial_nos=[serial_no], traceability_direction="Backward")
 		self.assertEqual(
-			[(row["indent"], row["reference_name"]) for row in rows],
-			[(depth, entry.name) for depth, entry in enumerate(reversed(entries[:-1]))],
+			[(row["indent"], row["reference_name"]) for row in rows if row.get("item_code")],
+			[
+				(0, entries[0].name),
+				*((depth, entry.name) for depth, entry in enumerate(reversed(entries[:-1]))),
+			],
 		)
 
 	def test_backward_trace_of_a_reused_batch_in_a_serialized_finished_good_shows_its_receipt(self):
@@ -2790,5 +2793,38 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 				(1, disassembly.name, 0.17),
 				(2, production.name, 0.17),
 				(3, receipt.name, 0.17),
+			],
+		)
+
+	def test_backward_trace_of_a_disassembled_part_follows_its_manufacture_entry(self):
+		raw, finished_good = self.make_batch_item("TRSM"), self.make_batch_item("TRSN")
+		raw_batches = [
+			self.get_batch(make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=2, rate=100), 0)
+			for _ in range(2)
+		]
+		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=4)
+		fg_batch = frappe.get_doc({"doctype": "Batch", "item": finished_good, "batch_id": "TRSN-1"}).insert()
+		productions = []
+		for raw_batch in raw_batches:
+			entry = frappe.get_doc(make_work_order_entry(work_order.name, "Manufacture", 2))
+			for row in entry.items:
+				row.update(
+					{
+						"use_serial_batch_fields": 1,
+						"batch_no": fg_batch.name if row.is_finished_item else raw_batch,
+					}
+				)
+			productions.append(entry.insert().submit())
+
+		disassembly = frappe.get_doc(
+			make_work_order_entry(work_order.name, "Disassemble", 1, source_stock_entry=productions[0].name)
+		)
+		disassembly.insert().submit()
+
+		self.assertEqual(
+			[row for row in self.get_trace(raw, raw_batches[0], "Backward") if row[0]],
+			[
+				(1, fg_batch.name, productions[0].name, 1),
+				(2, raw_batches[0], frappe.db.get_value("Batch", raw_batches[0], "reference_name"), 1),
 			],
 		)
