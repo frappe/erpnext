@@ -752,12 +752,11 @@ def split_bundle_entries(bundle_name, parts_by_entry):
 		entries.append(entry)
 		sign = -1 if flt(entry.qty) < 0 else 1
 		for idx, ((fg_field, fg_value), qty) in enumerate(parts_by_entry.get(entry.name, ())):
-			part = entry if idx == 0 else bundle.append("entries", {"batch_no": entry.batch_no})
+			part = entry if idx == 0 else bundle.append("entries", entry.as_dict(no_default_fields=True))
 			if idx:
 				entries.append(part)
 			part.update(
 				{
-					"warehouse": entry.warehouse,
 					"qty": sign * qty,
 					"fg_serial_no": fg_value if fg_field == "fg_serial_no" else None,
 					"fg_batch_no": fg_value if fg_field == "fg_batch_no" else None,
