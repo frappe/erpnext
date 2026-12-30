@@ -147,6 +147,7 @@ class ReportData:
 		self.mapped_fg_entries = {}
 		self.consumed_materials = {}
 		self.work_order_consumption = {}
+		self.work_order_materials = {}
 		self.component_sources = {}
 		self.inward_entries = {}
 		self.voucher_materials = {}
@@ -871,7 +872,7 @@ class ReportData:
 			row.run = (
 				starts[row.entry_datetime],
 				operations.get(row.job_card),
-				row.original_item or row.item_code,
+				get_required_item(row),
 			)
 			covered[row.run][row.reference_name] = flt(row.fg_completed_qty)
 
@@ -1102,7 +1103,9 @@ class ReportData:
 
 		batch_details.update(new_goods)
 		# which finished good got which of several consumed serial / batch nos is not recorded
-		is_estimated = len(keys) > 1 and count_values(self.get_consumed_entries(row, ste)) > 1
+		is_estimated = (
+			len(keys) > 1 and count_values(self.get_consumed_entries(row, ste.work_order, goods)) > 1
+		)
 		for key in keys:
 			if is_estimated:
 				batch_details[key].is_estimated = 1
@@ -1114,18 +1117,38 @@ class ReportData:
 					value, good.raw_materials, "serial_no" if good.serial_no else "batch_no", after=good
 				)
 
-	def get_consumed_entries(self, row, ste):
-		"""Entries of the row's item that went into the same finished goods and are mapped to none of them."""
-		materials = (
-			self.get_work_order_consumption(ste.work_order)
-			if ste.purpose == CONSUMPTION
-			else self.get_voucher_materials(row)
-		)
+	def get_consumed_entries(self, row, work_order, goods):
+		"""Entries of the row's material that may have gone into the goods, by a consumption entry or by the
+		Manufacture entries that made them."""
+		materials = self.get_work_order_materials(work_order)
+		required_items = {
+			get_required_item(material) for material in materials if material.name == row.voucher_detail_no
+		}
+		manufactures = {good.reference_name for good in goods}
+		values = {good.serial_no or good.batch_no for good in goods}
+		last_made_on = max(good.posting_datetime for good in goods)
+
 		return [
 			material
 			for material in materials
-			if material.item_code == row.item_code and not is_mapped(material)
+			if get_required_item(material) in required_items
+			and (
+				material.entry_datetime <= last_made_on
+				if material.purpose == CONSUMPTION
+				else material.reference_name in manufactures
+			)
+			and (not is_mapped(material) or (material.fg_serial_no or material.fg_batch_no) in values)
 		]
+
+	def get_work_order_materials(self, work_order):
+		if work_order not in self.work_order_materials:
+			stock_entry = frappe.qb.DocType("Stock Entry")
+			self.work_order_materials[work_order] = self.get_material_rows(
+				stock_entry.purpose.isin(["Manufacture", CONSUMPTION])
+				& (stock_entry.work_order == work_order)
+			)
+
+		return self.work_order_materials[work_order]
 
 	def get_work_order_finished_goods(self, work_order):
 		if work_order not in self.finished_goods:
@@ -1815,6 +1838,11 @@ def get_shared_goods(goods):
 def count_values(rows):
 	"""Number of different serial / batch nos in rows."""
 	return len({row.serial_no or row.batch_no for row in rows if row.serial_no or row.batch_no})
+
+
+def get_required_item(material):
+	"""Item of the BOM the material is, or stands in for as an alternative."""
+	return material.original_item or material.item_code
 
 
 def is_mapped(material):
