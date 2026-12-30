@@ -14,8 +14,10 @@ from erpnext.erpnext_integrations.doctype.plaid_settings.plaid_settings import (
 	add_institution,
 	enqueue_synchronization,
 	get_link_token_for_update,
+	get_plaid_accounts_to_link,
 	get_plaid_configuration,
 	get_transactions,
+	link_bank_accounts,
 	new_bank_transaction,
 	sync_transactions,
 )
@@ -210,19 +212,80 @@ class TestPlaidSettings(ERPNextTestSuite):
 
 		self.assertEqual([call.args for call in connector.call_args_list], [(token,), (token,)])
 
+	def test_each_account_is_linked_to_its_own_company(self):
+		response = make_link_response("Plaid Company Test Bank", ["plaid-company-a", "plaid-company-b"])
+		accounts = [
+			{"id": "plaid-company-a", "company": "_Test Company"},
+			{"id": "plaid-company-b", "company": "_Test Company 1"},
+		]
+
+		with patch(f"{PLAID_SETTINGS}.PlaidConnector") as connector:
+			connector.return_value.get_access_token.return_value = "access-new"
+			bank_accounts = link_bank_accounts("public-token", response, accounts)
+
+		companies = [frappe.db.get_value("Bank Account", name, "company") for name in bank_accounts]
+		self.assertEqual(companies, ["_Test Company", "_Test Company 1"])
+
+	def test_relinking_updates_the_existing_bank_account_of_another_company(self):
+		existing = link_test_bank_account("plaid-old-id", mask="4321", company="_Test Company 1")
+		response = make_link_response("Citi", ["plaid-new-id"], mask="4321")
+
+		data = get_plaid_accounts_to_link(response)
+		self.assertEqual(data["accounts"][0]["bank_account"], existing)
+		self.assertEqual(data["accounts"][0]["company"], "_Test Company 1")
+		self.assertIn(existing, data["linked_bank_accounts"])
+
+		with patch(f"{PLAID_SETTINGS}.PlaidConnector") as connector:
+			connector.return_value.get_access_token.return_value = "access-new"
+			bank_accounts = link_bank_accounts("public-token", response, data["accounts"])
+
+		self.assertEqual(bank_accounts, [existing])
+		self.assertEqual(frappe.db.get_value("Bank Account", existing, "integration_id"), "plaid-new-id")
+		self.assertEqual(frappe.db.count("Bank Account", {"mask": "4321"}), 1)
+
+	def test_failed_link_keeps_the_previous_connection(self):
+		bank = frappe.get_doc({"doctype": "Bank", "bank_name": "Plaid Keep Test Bank"})
+		bank.plaid_access_token = "access-old"
+		bank.insert()
+		frappe.db.set_value(
+			"Account", {"company": "_Test Company 1", "account_type": "Bank", "is_group": 1}, "disabled", 1
+		)
+		response = make_link_response("Plaid Keep Test Bank", ["plaid-keep-id"])
+
+		with patch(f"{PLAID_SETTINGS}.PlaidConnector") as connector:
+			with self.assertRaises(frappe.ValidationError):
+				link_bank_accounts(
+					"public-token", response, [{"id": "plaid-keep-id", "company": "_Test Company 1"}]
+				)
+
+		connector.return_value.get_access_token.assert_not_called()
+		self.assertEqual(bank.get_password("plaid_access_token"), "access-old")
+
 
 PLAID_SETTINGS = "erpnext.erpnext_integrations.doctype.plaid_settings.plaid_settings"
 
 
-def link_test_bank_account(account_id: str) -> str:
-	"""Link a Plaid account of the Citi bank to _Test Company and return its Bank Account."""
+def link_test_bank_account(account_id: str, mask: str = "", company: str = "_Test Company") -> str:
 	if not frappe.db.exists("Bank", "Citi"):
 		frappe.get_doc({"doctype": "Bank", "bank_name": "Citi"}).insert()
 
-	account = {"id": account_id, "name": f"Plaid {account_id}", "type": "depository", "subtype": "checking"}
-	response = {"accounts": [account], "institution": {"institution_id": "ins_6", "name": "Citi"}}
+	response = make_link_response("Citi", [account_id], mask)
 	bank = json.dumps(frappe.get_doc("Bank", "Citi").as_dict(), default=json_handler)
-	return add_bank_accounts(response, bank, "_Test Company")[0]
+	return add_bank_accounts(response, bank, company)[0]
+
+
+def make_link_response(bank_name: str, account_ids: list, mask: str = "") -> dict:
+	accounts = [
+		{
+			"id": account_id,
+			"name": f"Plaid {account_id}",
+			"mask": mask,
+			"type": "depository",
+			"subtype": "checking",
+		}
+		for account_id in account_ids
+	]
+	return {"accounts": accounts, "institution": {"institution_id": "ins_6", "name": bank_name}}
 
 
 def make_plaid_transaction(account_id: str, transaction_id: str, currency: str) -> dict:

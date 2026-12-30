@@ -56,45 +56,132 @@ def get_plaid_configuration():
 
 
 @frappe.whitelist(methods=["POST"])
-def add_institution(token: str, response: str | dict):
+def get_plaid_accounts_to_link(response: str | dict):
 	frappe.has_permission("Plaid Settings", throw=True)
 
 	response = frappe.parse_json(response)
+	bank_name = response["institution"]["name"]
+	bank_accounts = frappe.get_all(
+		"Bank Account",
+		filters={"bank": bank_name, "is_company_account": 1, "disabled": 0},
+		fields=["name", "company", "mask", "integration_id"],
+	)
+	companies = frappe.get_all("Company", pluck="name", limit=2)
+	default_company = companies[0] if len(companies) == 1 else None
 
-	plaid = PlaidConnector()
-	access_token = plaid.get_access_token(token)
-	bank = None
+	return {
+		"accounts": [
+			{
+				"id": account["id"],
+				"name": account["name"],
+				"mask": account.get("mask"),
+				"company": default_company,
+			}
+			| get_matching_bank_account(account, bank_accounts)
+			for account in response["accounts"]
+		],
+		"is_linked": bool(
+			get_decrypted_password("Bank", bank_name, "plaid_access_token", raise_exception=False)
+		),
+		"linked_bank_accounts": [row.name for row in bank_accounts if row.integration_id],
+	}
 
-	if not frappe.db.exists("Bank", response["institution"]["name"]):
-		try:
-			bank = frappe.get_doc(
-				{
-					"doctype": "Bank",
-					"bank_name": response["institution"]["name"],
-					"plaid_access_token": access_token,
-				}
-			)
-			bank.insert()
-		except Exception:
-			frappe.db.rollback()
-			frappe.log_error("Plaid Link Error")
-	else:
-		bank = frappe.get_doc("Bank", response["institution"]["name"])
-		bank.plaid_access_token = access_token
-		bank.save()
 
-	return bank
+def get_matching_bank_account(account: dict, bank_accounts: list) -> dict:
+	matches = [row for row in bank_accounts if row.integration_id == account["id"]]
+	if not matches and account.get("mask"):
+		matches = [row for row in bank_accounts if row.mask == account["mask"]]
+	if len(matches) != 1:
+		return {}
+	return {"bank_account": matches[0].name, "company": matches[0].company}
 
 
 @frappe.whitelist(methods=["POST"])
-def add_bank_accounts(response: str | dict, bank: str | dict, company: str):
+def link_bank_accounts(token: str, response: str | dict, accounts: str | list):
 	frappe.has_permission("Plaid Settings", throw=True)
 
 	response = frappe.parse_json(response)
-	bank = frappe.parse_json(bank)
-	result = []
+	targets = get_link_targets(response["accounts"], frappe.parse_json(accounts))
+	bank = add_institution(token, response)
+	result = [
+		link_plaid_account(account, bank.name, response["institution"]["name"], **targets[account["id"]])
+		for account in response["accounts"]
+	]
+	return [name for name in result if name]
 
-	parent_gl_account = frappe.db.get_all(
+
+def get_link_targets(plaid_accounts: list, selections: list) -> dict:
+	selections = {row.get("id"): row for row in selections}
+	targets = {}
+	for account in plaid_accounts:
+		selection = selections.get(account["id"]) or {}
+		bank_account = selection.get("bank_account")
+		company = selection.get("company")
+		if bank_account:
+			company = frappe.db.get_value(
+				"Bank Account", {"name": bank_account, "is_company_account": 1}, "company"
+			)
+		if not company:
+			frappe.throw(
+				_("Please select a Company or an existing company Bank Account for {0}").format(
+					frappe.bold(account["name"])
+				)
+			)
+		targets[account["id"]] = {"company": company, "bank_account": bank_account}
+
+	selected = [target["bank_account"] for target in targets.values() if target["bank_account"]]
+	if len(selected) != len(set(selected)):
+		frappe.throw(_("Each existing Bank Account can be selected for only one account"))
+
+	for company in {target["company"] for target in targets.values() if not target["bank_account"]}:
+		get_parent_bank_account(company)
+	return targets
+
+
+def add_institution(token: str, response: dict):
+	access_token = PlaidConnector().get_access_token(token)
+	bank_name = response["institution"]["name"]
+
+	if frappe.db.exists("Bank", bank_name):
+		bank = frappe.get_doc("Bank", bank_name)
+	else:
+		bank = frappe.new_doc("Bank")
+		bank.bank_name = bank_name
+
+	bank.plaid_access_token = access_token
+	bank.save()
+	return bank
+
+
+def add_bank_accounts(response: str | dict, bank: str | dict, company: str):
+	response = frappe.parse_json(response)
+	bank = frappe.parse_json(bank)
+	result = [
+		link_plaid_account(account, bank["bank_name"], response["institution"]["name"], company)
+		for account in response["accounts"]
+	]
+	return [name for name in result if name]
+
+
+def link_plaid_account(
+	account: dict, bank_name: str, institution_name: str, company: str, bank_account: str | None = None
+) -> str | None:
+	if not frappe.db.get_value("Bank Account Type", account["type"]):
+		add_account_type(account["type"])
+
+	if not frappe.db.get_value("Bank Account Subtype", account["subtype"]):
+		add_account_subtype(account["subtype"])
+
+	bank_account_name = "{} - {}".format(account["name"], bank_name)
+	bank_account = bank_account or get_existing_bank_account(account["id"], bank_account_name, company)
+	if bank_account:
+		return update_bank_account(bank_account, account, bank_name)
+
+	return create_bank_account(account, bank_name, institution_name, company)
+
+
+def get_parent_bank_account(company: str) -> str:
+	parent_gl_account = frappe.db.get_value(
 		"Account", {"company": company, "account_type": "Bank", "is_group": 1, "disabled": 0}
 	)
 	if not parent_gl_account:
@@ -103,100 +190,82 @@ def add_bank_accounts(response: str | dict, bank: str | dict, company: str):
 				"Please setup and enable a group account with the Account Type - {0} for the company {1}"
 			).format(frappe.bold(_("Bank")), company)
 		)
+	return parent_gl_account
 
-	for account in response["accounts"]:
-		acc_type = frappe.db.get_value("Bank Account Type", account["type"])
-		if not acc_type:
-			add_account_type(account["type"])
 
-		acc_subtype = frappe.db.get_value("Bank Account Subtype", account["subtype"])
-		if not acc_subtype:
-			add_account_subtype(account["subtype"])
+def create_bank_account(account: dict, bank_name: str, institution_name: str, company: str) -> str | None:
+	parent_gl_account = get_parent_bank_account(company)
+	bank_account_name = "{} - {}".format(account["name"], bank_name)
+	try:
+		frappe.db.savepoint("plaid_bank_account")
+		gl_account = frappe.get_doc(
+			{
+				"doctype": "Account",
+				"account_name": account["name"] + " - " + institution_name,
+				"parent_account": parent_gl_account,
+				"account_type": "Bank",
+				"company": company,
+			}
+		)
+		gl_account.insert(ignore_if_duplicate=True)
 
-		bank_account_name = "{} - {}".format(account["name"], bank["bank_name"])
-		existing_bank_account = get_existing_bank_account(account["id"], bank_account_name, company)
+		new_account = frappe.get_doc(
+			{
+				"doctype": "Bank Account",
+				"bank": bank_name,
+				"account": gl_account.name,
+				"account_name": account["name"],
+				"account_type": account.get("type", ""),
+				"account_subtype": account.get("subtype", ""),
+				"mask": account.get("mask", ""),
+				"integration_id": account["id"],
+				"is_company_account": 1,
+				"company": company,
+			}
+		)
+		new_account.insert(set_name=append_number_if_name_exists("Bank Account", bank_account_name))
+		return new_account.name
+	except frappe.UniqueValidationError:
+		frappe.db.rollback(save_point="plaid_bank_account")
+		frappe.msgprint(
+			_("Bank account {0} already exists and could not be created again").format(account["name"])
+		)
+	except Exception:
+		frappe.db.rollback(save_point="plaid_bank_account")
+		frappe.log_error("Plaid Link Error")
+		frappe.throw(
+			_("There was an error creating Bank Account while linking with Plaid."),
+			title=_("Plaid Link Failed"),
+		)
 
-		if not existing_bank_account:
-			try:
-				# savepoint so a failed insert doesn't poison the transaction on postgres
-				frappe.db.savepoint("plaid_bank_account")
-				gl_account = frappe.get_doc(
-					{
-						"doctype": "Account",
-						"account_name": account["name"] + " - " + response["institution"]["name"],
-						"parent_account": parent_gl_account[0].name,
-						"account_type": "Bank",
-						"company": company,
-					}
-				)
-				gl_account.insert(ignore_if_duplicate=True)
 
-				new_account = frappe.get_doc(
-					{
-						"doctype": "Bank Account",
-						"bank": bank["bank_name"],
-						"account": gl_account.name,
-						"account_name": account["name"],
-						"account_type": account.get("type", ""),
-						"account_subtype": account.get("subtype", ""),
-						"mask": account.get("mask", ""),
-						"integration_id": account["id"],
-						"is_company_account": 1,
-						"company": company,
-					}
-				)
-				new_account.insert(set_name=append_number_if_name_exists("Bank Account", bank_account_name))
-
-				result.append(new_account.name)
-			except frappe.UniqueValidationError:
-				frappe.db.rollback(save_point="plaid_bank_account")  # preserve transaction in postgres
-				frappe.msgprint(
-					_("Bank account {0} already exists and could not be created again").format(
-						account["name"]
-					)
-				)
-			except Exception:
-				frappe.db.rollback(save_point="plaid_bank_account")  # preserve transaction in postgres
-				frappe.log_error("Plaid Link Error")
-				frappe.throw(
-					_("There was an error creating Bank Account while linking with Plaid."),
-					title=_("Plaid Link Failed"),
-				)
-
-		else:
-			frappe.db.savepoint("plaid_update_account")
-			try:
-				existing_account = frappe.get_doc("Bank Account", existing_bank_account)
-				existing_account.update(
-					{
-						"bank": bank["bank_name"],
-						"account_name": account["name"],
-						"account_type": account.get("type", ""),
-						"account_subtype": account.get("subtype", ""),
-						"mask": account.get("mask", ""),
-						"integration_id": account["id"],
-					}
-				)
-				existing_account.save()
-				result.append(existing_bank_account)
-			except Exception:
-				frappe.db.rollback(save_point="plaid_update_account")
-				frappe.log_error("Plaid Link Error")
-				frappe.throw(
-					_("There was an error updating Bank Account {0} while linking with Plaid.").format(
-						existing_bank_account
-					),
-					title=_("Plaid Link Failed"),
-				)
-
-	return result
+def update_bank_account(bank_account: str, account: dict, bank_name: str) -> str:
+	frappe.db.savepoint("plaid_update_account")
+	try:
+		existing_account = frappe.get_doc("Bank Account", bank_account)
+		existing_account.update(
+			{
+				"bank": bank_name,
+				"account_name": account["name"],
+				"account_type": account.get("type", ""),
+				"account_subtype": account.get("subtype", ""),
+				"mask": account.get("mask", ""),
+				"integration_id": account["id"],
+			}
+		)
+		existing_account.save()
+		return bank_account
+	except Exception:
+		frappe.db.rollback(save_point="plaid_update_account")
+		frappe.log_error("Plaid Link Error")
+		frappe.throw(
+			_("There was an error updating Bank Account {0} while linking with Plaid.").format(bank_account),
+			title=_("Plaid Link Failed"),
+		)
 
 
 def get_existing_bank_account(integration_id: str, bank_account_name: str, company: str) -> str | None:
-	"""Return the company's Bank Account already linked to this Plaid account, or one with the same name."""
-	return frappe.db.get_value(
-		"Bank Account", {"integration_id": integration_id, "company": company}
-	) or frappe.db.get_value(
+	return frappe.db.get_value("Bank Account", {"integration_id": integration_id}) or frappe.db.get_value(
 		"Bank Account", {"name": bank_account_name, "is_company_account": 1, "company": company}
 	)
 
