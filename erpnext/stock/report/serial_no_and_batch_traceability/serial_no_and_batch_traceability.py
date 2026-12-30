@@ -633,12 +633,16 @@ class ReportData:
 			return self.get_disassembled_goods(sabb_data, [row for row in materials if row.is_finished_item])
 
 		materials += [frappe._dict(row) for row in self.get_consumed_materials(sabb_data)]
-		if materials and not self.is_finished_good(sabb_data):
+		if not materials:
+			return []
+
+		finished_qty = self.get_finished_qty(sabb_data)
+		if finished_qty is None:
 			return self.get_secondary_item_materials(sabb_data, materials)
 
 		value_field = "serial_no" if sabb_data.serial_no else "batch_no"
 		for material in materials:
-			material.qty = get_material_qty(material, sabb_data.qty, self.get_mapped_fg_batch_qty(material))
+			material.qty = get_material_qty(material, finished_qty, self.get_mapped_fg_batch_qty(material))
 			is_shared = value_field in material.shared_fields and not is_mapped(material)
 			material.is_estimated = is_shared or material.is_left_over
 
@@ -678,9 +682,22 @@ class ReportData:
 
 		return self.secondary_item_qty[key]
 
-	def is_finished_good(self, good):
-		"""Whether the good is one of the finished goods, not a secondary item, of its entry."""
-		return any(output.is_finished_item for output in self.get_traced_outputs(good))
+	def get_finished_qty(self, good):
+		"""Qty of the finished units in the good, None for a secondary item. A batch can hold both, and a part of
+		it has a share of each."""
+		outputs = self.get_traced_outputs(good)
+		finished_qty = sum(flt(output.qty) for output in outputs if output.is_finished_item)
+		if not finished_qty:
+			return None
+
+		made_qty = sum(flt(output.qty) for output in outputs)
+		if finished_qty < made_qty:
+			# units lost in the process also used materials, and can come back as scrap
+			process_loss_qty = frappe.db.get_value("Stock Entry", good.reference_name, "process_loss_qty")
+			finished_qty = min(finished_qty + flt(process_loss_qty), made_qty)
+
+		# the batch can hold units of another source too
+		return min(flt(good.qty), made_qty) * finished_qty / made_qty
 
 	def get_traced_outputs(self, good):
 		"""Outputs of the good's entry with its serial no or batch no."""
