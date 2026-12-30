@@ -1475,6 +1475,24 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			[(serial_no, receipt.name)],
 		)
 
+	def test_backward_trace_of_a_batch_reaches_the_entry_that_made_a_moved_serial_no(self):
+		raw, subassembly = make_item(properties={"is_stock_item": 1}).name, self.make_rm_item()
+		finished_good = self.make_batch_item("TRSU")
+		make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=1, rate=100)
+		work_order = self.make_work_order(subassembly, [(raw, 1)], qty=1)
+		manufacture = self.make_work_order_entry(work_order, "Manufacture", 1)
+		make_stock_entry(
+			item_code=subassembly,
+			from_warehouse=manufacture.items[-1].t_warehouse,
+			to_warehouse="Stores - _TC",
+			qty=1,
+		)
+		work_order = self.make_work_order(finished_good, [(subassembly, 1)], qty=1)
+		fg_batch = self.get_fg_batch(self.make_work_order_entry(work_order, "Manufacture", 1))
+
+		rows = self.get_traced_rows(finished_good, fg_batch, "Backward")
+		self.assertEqual([row["reference_name"] for row in rows if row["indent"] == 1], [manufacture.name])
+
 	def test_backward_trace_counts_consumption_of_every_skipped_operation(self):
 		raw, paint, finished_good = (self.make_batch_item(prefix) for prefix in ("TRSA", "TRSB", "TRSC"))
 		raw_batch = self.get_batch(
