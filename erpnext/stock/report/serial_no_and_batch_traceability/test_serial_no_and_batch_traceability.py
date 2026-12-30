@@ -1725,6 +1725,31 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		self.assertEqual([(row["reference_name"], row["indent"]) for row in rows], [(receipt_return.name, 0)])
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_forward_trace_skips_a_delivery_made_before_the_receipt(self):
+		raw = self.make_batch_item("TRER")
+		finished_good = self.make_subcontracted_batch_item("TREF", raw)
+		_first_raw_batch, fg_batch = self.submit_receipt(self.make_receipt(finished_good, raw))
+		self.deliver_batch(finished_good, fg_batch)
+		second = self.make_receipt(finished_good, raw)
+		second.items[0].update({"use_serial_batch_fields": 1, "batch_no": fg_batch})
+		raw_batch, _fg_batch = self.submit_receipt(second)
+		later = self.deliver_batch(finished_good, fg_batch)
+
+		rows = self.get_traced_rows(raw, raw_batch, "Forward")
+		self.assertEqual(
+			[row["reference_name"] for row in rows if row["reference_doctype"] == "Delivery Note"], [later]
+		)
+
+	def deliver_batch(self, item, batch):
+		return create_delivery_note(
+			item_code=item,
+			qty=2,
+			warehouse="_Test Warehouse - _TC",
+			batch_no=batch,
+			use_serial_batch_fields=1,
+		).name
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
 	def test_trace_counts_the_rejected_part_of_a_batch(self):
 		raw = self.make_batch_item("TRJR")
 		finished_good = self.make_subcontracted_batch_item("TRJF", raw)
