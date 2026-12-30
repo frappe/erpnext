@@ -3000,3 +3000,28 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		self.assertEqual(
 			self.get_forward_estimates(raw, raw_batches[0]), sorted((batch, False) for batch in fg_batches)
 		)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_secondary_rows_of_the_same_item_are_not_estimated(self):
+		raw, secondary_item = self.make_batch_item("TRSI"), self.make_batch_item("TRSJ")
+		raw_batches = self.receive_batches(raw, 5, warehouse="_Test Warehouse - _TC")
+		item = self.make_subcontracted_batch_item("TRSK", raw)
+		bom = make_bom(item=item, raw_materials=[raw], do_not_save=True)
+		for secondary_item_type in ("Scrap", "By-Product"):
+			bom.append(
+				"secondary_items",
+				{
+					"item_code": secondary_item,
+					"secondary_item_type": secondary_item_type,
+					"qty": 1,
+					"stock_qty": 1,
+					"valuation_type": "Valuation Rate",
+				},
+			)
+		bom.insert().submit()
+		frappe.db.set_value("Item", item, "default_bom", bom.name)
+		self.make_receipt(item, raw, raw_batches=dict.fromkeys(raw_batches, 5)).submit()
+
+		# every supplied batch went into the finished good and into each secondary row
+		estimates = self.get_forward_estimates(raw, raw_batches[0])
+		self.assertEqual([is_estimated for _, is_estimated in estimates], [False] * 3)
