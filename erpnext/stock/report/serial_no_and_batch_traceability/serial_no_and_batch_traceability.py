@@ -1228,11 +1228,9 @@ class ReportData:
 
 	def is_taken_apart(self, row):
 		"""Whether the outward row is a finished good its Disassemble entry took apart."""
-		return bool(
-			frappe.db.exists(
-				"Stock Entry Detail",
-				{"parent": row.reference_name, "item_code": row.item_code, "is_finished_item": 1},
-			)
+		return any(
+			material.is_finished_item and material.item_code == row.item_code
+			for material in self.get_voucher_materials(row)
 		)
 
 	def get_disassembled_parts(self, stock_entry):
