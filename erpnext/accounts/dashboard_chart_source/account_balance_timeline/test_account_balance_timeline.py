@@ -5,7 +5,11 @@ from unittest.mock import patch
 
 import frappe
 
-from erpnext.accounts.dashboard_chart_source.account_balance_timeline.account_balance_timeline import get
+from erpnext.accounts.dashboard_chart_source.account_balance_timeline.account_balance_timeline import (
+	get,
+	get_gl_entries,
+)
+from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -32,3 +36,15 @@ class TestAccountBalanceTimeline(ERPNextTestSuite):
 		self.assertGreaterEqual(len(self.get_points("Last Quarter", "Weekly")), 13)
 		# the intervals that already plotted the timespan are unchanged
 		self.assertEqual(len(self.get_points("Last Quarter", "Monthly")), 4)
+
+	def test_entry_on_last_day_of_period_is_included(self):
+		make_journal_entry(
+			"_Test Bank - _TC",
+			"_Test Account Cost for Goods Sold - _TC",
+			100,
+			posting_date="2026-01-31",
+			submit=True,
+		)
+
+		entries = get_gl_entries("_Test Bank - _TC", "2026-01-31")
+		self.assertIn("2026-01-31", [str(d.posting_date) for d in entries])
