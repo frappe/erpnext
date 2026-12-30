@@ -1617,15 +1617,12 @@ class ReportData:
 		self.mapped_fg_entries[(stock_entry, item_code)] = mapped_entries
 		return mapped_entries
 
-	def get_bundle_entries(self, serial_and_batch_bundle):
-		return frappe.get_all(
+	def get_serial_batch_no(self, serial_and_batch_bundle):
+		sabb_details = frappe.get_all(
 			"Serial and Batch Entry",
 			filters={"parent": serial_and_batch_bundle},
 			fields=["batch_no", "serial_no"],
 		)
-
-	def get_serial_batch_no(self, serial_and_batch_bundle):
-		sabb_details = self.get_bundle_entries(serial_and_batch_bundle)
 
 		# a bundle with several serial / batch nos can't be pinned to one of them
 		serial_nos = {row.serial_no for row in sabb_details}
