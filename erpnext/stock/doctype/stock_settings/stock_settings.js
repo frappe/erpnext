@@ -164,18 +164,32 @@ function confirm_tracking_settings(frm) {
 	const enabled = get_changed_tracking_settings(frm).filter((field) => cint(frm.doc[field]));
 	if (!enabled.length) return;
 
-	const labels = enabled.map((field) => __(frm.get_docfield(field).label).bold());
+	const names = {
+		enable_serial_no: __("Serial No"),
+		enable_batch: __("Batch"),
+		enable_rack_and_bin: __("Rack and Bin"),
+	};
+	const tracking = frappe.utils.comma_and(enabled.map((field) => names[field]));
+	const message = [
+		__("After you save, the system prepares your stock data for {0} in the background.", [
+			tracking.bold(),
+		]),
+		__(
+			"If you have a lot of stock data, this can take several minutes, and stock transactions can be slow or wait until it is complete. We recommend that you do this outside working hours."
+		),
+	].join("<br><br>");
+
 	return new Promise((resolve) => {
-		frappe.confirm(
-			__(
-				"You are about to turn on: {0}. Missing database indexes will be added in a background job, which can take several minutes on a large site. Do you want to continue?",
-				[frappe.utils.comma_and(labels)]
-			),
+		const dialog = frappe.confirm(
+			message,
 			resolve,
 			() => {
 				frappe.validated = false;
 				resolve();
-			}
+			},
+			__("Turn On"),
+			__("Cancel")
 		);
+		dialog.set_title(__("Turn on {0}?", [tracking]));
 	});
 }
