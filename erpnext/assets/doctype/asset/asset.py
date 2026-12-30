@@ -44,6 +44,19 @@ from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_sched
 from erpnext.controllers.accounts_controller import AccountsController
 from erpnext.controllers.buying_controller import get_linked_asset_qty, get_purchase_row_balance
 
+SPLIT_ASSET_AMOUNT_FIELDS = (
+	"net_purchase_amount",
+	"additional_asset_cost",
+	"opening_accumulated_depreciation",
+	"value_after_depreciation",
+	"value_adjustment_amount",
+)
+SPLIT_FINANCE_BOOK_AMOUNT_FIELDS = (
+	"value_after_depreciation",
+	"expected_value_after_useful_life",
+	"value_adjustment_amount",
+)
+
 
 class Asset(AccountsController):
 	# begin: auto-generated types
@@ -1732,7 +1745,7 @@ def process_asset_split(existing_asset, split_qty, splitted_asset=None, is_new_a
 	asset_doc = new_asset if is_new_asset else existing_asset
 	asset_doc.flags.is_split_asset = True
 
-	set_split_asset_values(asset_doc, scaling_factor, split_qty, existing_asset, is_new_asset)
+	set_split_asset_values(asset_doc, scaling_factor, split_qty, existing_asset, splitted_asset, is_new_asset)
 	log_asset_activity(existing_asset, asset_doc, splitted_asset, is_new_asset)
 
 	# Update finance books and depreciation schedules
@@ -1740,27 +1753,52 @@ def process_asset_split(existing_asset, split_qty, splitted_asset=None, is_new_a
 	return new_asset
 
 
-def set_split_asset_values(asset_doc, scaling_factor, split_qty, existing_asset, is_new_asset):
-	asset_doc.net_purchase_amount = existing_asset.net_purchase_amount * scaling_factor
+def set_split_asset_values(
+	asset_doc, scaling_factor, split_qty, existing_asset, splitted_asset, is_new_asset
+):
+	split_amounts(asset_doc, SPLIT_ASSET_AMOUNT_FIELDS, scaling_factor, splitted_asset)
 	asset_doc.purchase_amount = asset_doc.net_purchase_amount
-	asset_doc.additional_asset_cost = existing_asset.additional_asset_cost * scaling_factor
-	asset_doc.total_asset_cost = asset_doc.net_purchase_amount + asset_doc.additional_asset_cost
-	asset_doc.opening_accumulated_depreciation = (
-		existing_asset.opening_accumulated_depreciation * scaling_factor
+	asset_doc.total_asset_cost = flt(
+		asset_doc.net_purchase_amount + asset_doc.additional_asset_cost,
+		asset_doc.precision("total_asset_cost"),
 	)
-	asset_doc.value_after_depreciation = existing_asset.value_after_depreciation * scaling_factor
-	asset_doc.value_adjustment_amount = flt(existing_asset.value_adjustment_amount) * scaling_factor
 	asset_doc.asset_quantity = split_qty
 	asset_doc.split_from = existing_asset.name if is_new_asset else None
 
-	for row in asset_doc.get("finance_books"):
-		row.value_after_depreciation = row.value_after_depreciation * scaling_factor
-		row.expected_value_after_useful_life = row.expected_value_after_useful_life * scaling_factor
-		row.value_adjustment_amount = flt(row.value_adjustment_amount) * scaling_factor
+	for idx, row in enumerate(asset_doc.get("finance_books")):
+		split_row = None if is_new_asset else splitted_asset.finance_books[idx]
+		split_amounts(row, SPLIT_FINANCE_BOOK_AMOUNT_FIELDS, scaling_factor, split_row)
 
-	if not is_new_asset:
+	if is_new_asset:
+		set_split_values_after_depreciation(asset_doc, existing_asset, scaling_factor)
+	else:
 		asset_doc.flags.ignore_validate_update_after_submit = True
 		asset_doc.save()
+
+
+def split_amounts(doc, fieldnames, scaling_factor, split_doc=None):
+	for fieldname in fieldnames:
+		amount = flt(doc.get(fieldname))
+		# the remaining part takes what the split part did not, so both add up to the original
+		amount = amount - flt(split_doc.get(fieldname)) if split_doc else amount * scaling_factor
+		doc.set(fieldname, flt(amount, doc.precision(fieldname)))
+
+
+def set_split_values_after_depreciation(asset_doc, existing_asset, scaling_factor):
+	# scale what was depreciated, not what is left, so the value matches the scaled schedule rows
+	docs = [(asset_doc, existing_asset, existing_asset.default_finance_book)]
+	for row, existing_row in zip(asset_doc.finance_books, existing_asset.finance_books, strict=True):
+		docs.append((row, existing_row, existing_row.finance_book))
+
+	for doc, existing_doc, finance_book in docs:
+		precision = doc.precision("value_after_depreciation")
+		gross_value = get_gross_asset_value(asset_doc, finance_book)
+		depreciated = get_gross_asset_value(existing_asset, finance_book) - flt(
+			existing_doc.value_after_depreciation
+		)
+		doc.value_after_depreciation = flt(
+			gross_value - flt(depreciated * scaling_factor, precision), precision
+		)
 
 
 def log_asset_activity(existing_asset, asset_doc, splitted_asset, is_new_asset):
@@ -1815,7 +1853,15 @@ def reschedule_depr_for_updated_asset(existing_asset, new_asset, fb_row, scaling
 		current_depr_schedule_doc, existing_asset, new_asset, is_new_asset, fb_row
 	)
 
-	update_depreciation_terms(new_depr_schedule_doc, scaling_factor)
+	if is_new_asset:
+		accumulated_amounts = get_split_accumulated_amounts(
+			new_depr_schedule_doc, existing_asset, new_asset, fb_row, scaling_factor
+		)
+	else:
+		split_schedule_doc = get_asset_depr_schedule_doc(new_asset.name, "Active", fb_row.finance_book)
+		accumulated_amounts = get_remaining_accumulated_amounts(new_depr_schedule_doc, split_schedule_doc)
+
+	update_depreciation_terms(new_depr_schedule_doc, accumulated_amounts)
 	add_depr_schedule_notes(new_depr_schedule_doc, existing_asset, new_asset, is_new_asset)
 	new_depr_schedule_doc.flags.is_rescheduled = True
 
@@ -1835,18 +1881,48 @@ def create_new_depr_schedule(current_depr_schedule_doc, existing_asset, new_asse
 	return new_depr_schedule_doc
 
 
-def update_depreciation_terms(new_depr_schedule_doc, scaling_factor):
-	"""Update depreciation terms with scaled amounts."""
-	accumulated_depreciation = flt(new_depr_schedule_doc.opening_accumulated_depreciation)
-	for term in new_depr_schedule_doc.get("depreciation_schedule"):
-		depreciation_amount = flt(
-			term.depreciation_amount * scaling_factor, term.precision("depreciation_amount")
+def get_split_accumulated_amounts(depr_schedule_doc, existing_asset, new_asset, fb_row, scaling_factor):
+	# scale accumulated amounts, not rows, so per-row rounding does not pile up
+	terms = depr_schedule_doc.get("depreciation_schedule")
+	accumulated_amounts = [term.accumulated_depreciation_amount * scaling_factor for term in terms]
+	if not terms or terms[-1].journal_entry:
+		return accumulated_amounts
+
+	# the part's cost and salvage are rounded on their own, so its unbooked last row takes the difference
+	existing_row = existing_asset.finance_books[fb_row.idx - 1]
+	depreciable_value = get_depreciable_value(existing_asset, existing_row)
+	split_depreciable_value = get_depreciable_value(new_asset, fb_row)
+	accumulated_amounts[-1] += split_depreciable_value - depreciable_value * scaling_factor
+	return accumulated_amounts
+
+
+def get_depreciable_value(asset_doc, fb_row):
+	return get_gross_asset_value(asset_doc, fb_row.finance_book) - flt(
+		fb_row.expected_value_after_useful_life
+	)
+
+
+def get_remaining_accumulated_amounts(depr_schedule_doc, split_schedule_doc):
+	# the remaining part keeps what the split part did not take, matching the split JEs
+	return [
+		term.accumulated_depreciation_amount - split_term.accumulated_depreciation_amount
+		for term, split_term in zip(
+			depr_schedule_doc.get("depreciation_schedule"),
+			split_schedule_doc.get("depreciation_schedule"),
+			strict=True,
 		)
-		term.depreciation_amount = depreciation_amount
-		accumulated_depreciation = flt(
-			accumulated_depreciation + depreciation_amount, term.precision("depreciation_amount")
-		)
-		term.accumulated_depreciation_amount = accumulated_depreciation
+	]
+
+
+def update_depreciation_terms(depr_schedule_doc, accumulated_amounts):
+	previous_accumulated = flt(depr_schedule_doc.opening_accumulated_depreciation)
+	for term, accumulated in zip(
+		depr_schedule_doc.get("depreciation_schedule"), accumulated_amounts, strict=True
+	):
+		precision = term.precision("depreciation_amount")
+		term.accumulated_depreciation_amount = flt(accumulated, precision)
+		term.depreciation_amount = flt(term.accumulated_depreciation_amount - previous_accumulated, precision)
+		previous_accumulated = term.accumulated_depreciation_amount
 
 
 def add_depr_schedule_notes(new_depr_schedule_doc, existing_asset, new_asset, is_new_asset):
