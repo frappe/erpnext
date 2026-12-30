@@ -687,6 +687,14 @@ class DisassembleStockEntry(BaseStockEntry):
 			self._get_source_batches(source_row, source_bundle, row, used_batch_qty),
 			self._get_source_serial_nos(source_row, source_bundle, used.serial_nos),
 		)
+		if source_bundle and not (serial_nos or batches):
+			frappe.throw(
+				_("Row #{0}: no serial / batch nos of {1} in {2} are left to take apart").format(
+					row.idx,
+					frappe.bold(row.item_code),
+					get_link_to_form("Stock Entry", self.doc.source_stock_entry),
+				)
+			)
 		self._set_serial_batch_bundle_for_disassembly_row(row, serial_nos, batches)
 
 		# rows of the same item and warehouse share the source bundle
