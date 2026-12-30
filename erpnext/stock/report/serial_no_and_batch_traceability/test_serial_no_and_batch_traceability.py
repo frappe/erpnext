@@ -1463,6 +1463,19 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_material_shared_with_goods_still_to_be_made_is_estimated(self):
+		consumption, manufacture = "Material Consumption for Manufacture", "Manufacture"
+		for purposes, is_estimated in (
+			((consumption, consumption, manufacture), True),
+			((consumption, manufacture), False),
+		):
+			finished_good, _, fg_batches = self.make_consumption_sequence("TRLO", purposes)
+			rows = self.get_traced_rows(finished_good, fg_batches[0], "Backward")
+			self.assertEqual(
+				{bool(row["is_estimated"]) for row in rows if row["indent"] == 1}, {is_estimated}
+			)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_consumption_run_is_shared_alike_by_the_finished_goods_made_after_it(self):
 		consumption = "Material Consumption for Manufacture"
 		finished_good, (first, second, third), fg_batches = self.make_consumption_sequence(
