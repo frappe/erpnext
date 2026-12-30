@@ -17,7 +17,6 @@ from erpnext.stock.doctype.company_restriction.company_restriction import (
 )
 from erpnext.stock.doctype.stock_entry.services.serial_batch import get_fg_values
 from erpnext.stock.report.utils import prepare_serial_batch_report
-from erpnext.stock.utils import get_combine_datetime
 
 
 def execute(filters: dict | None = None):
@@ -845,20 +844,29 @@ class ReportData:
 		return query.run(as_dict=True)
 
 	def get_consumed_materials(self, sabb_data):
-		"""Materials of the work order's consumption entries that went into the finished good."""
-		key = (sabb_data.reference_name, sabb_data.item_code)
+		"""Materials of the work order's consumption entries that went into the finished good or secondary item."""
+		key = get_reference(sabb_data)
 		if key not in self.consumed_materials:
-			work_order = self.get_work_order_of_finished_good(sabb_data)
-			self.consumed_materials[key] = work_order and [
-				material
-				for material in self.get_work_order_consumption(work_order.name)
-				if material.entry_datetime <= work_order.made_on
-			]
+			self.consumed_materials[key] = self.get_consumption_before(*key)
 
 		return [
 			frappe._dict(material, qty=get_material_qty(material, get_shared_fg_qty(material, sabb_data)))
-			for material in self.consumed_materials[key] or []
+			for material in self.consumed_materials[key]
 		]
+
+	def get_consumption_before(self, doctype, entry_name):
+		"""Consumption for the work order's finished good up to the Manufacture entry that made it."""
+		work_order = doctype == "Stock Entry" and frappe.db.get_value(
+			"Stock Entry", {"name": entry_name, "purpose": "Manufacture"}, "work_order"
+		)
+		materials = self.get_work_order_consumption(work_order) if work_order else []
+		if not materials:
+			return []
+
+		goods = self.get_work_order_finished_goods(work_order)
+		made_on = next((good.posting_datetime for good in goods if good.reference_name == entry_name), None)
+		# an entry that made a semi-finished good used none of it
+		return [material for material in materials if made_on and material.entry_datetime <= made_on]
 
 	def get_work_order_consumption(self, work_order):
 		if work_order not in self.work_order_consumption:
@@ -926,26 +934,6 @@ class ReportData:
 				as_list=True,
 			)
 		)
-
-	def get_work_order_of_finished_good(self, sabb_data):
-		if sabb_data.reference_doctype != "Stock Entry":
-			return
-
-		manufacture = frappe.db.get_value(
-			"Stock Entry",
-			{"name": sabb_data.reference_name, "purpose": "Manufacture"},
-			["work_order", "posting_date", "posting_time"],
-			as_dict=True,
-		)
-		if not manufacture or not manufacture.work_order:
-			return
-
-		work_order = frappe.db.get_value(
-			"Work Order", manufacture.work_order, ["name", "production_item"], as_dict=True
-		)
-		if work_order.production_item == sabb_data.item_code:
-			work_order.made_on = get_combine_datetime(manufacture.posting_date, manufacture.posting_time)
-			return work_order
 
 	def get_material_rows(self, condition):
 		stock_entry = frappe.qb.DocType("Stock Entry")
