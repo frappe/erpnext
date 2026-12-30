@@ -1252,8 +1252,22 @@ class ReportData:
 
 	def is_made_by_another_entry(self, good, disassembly):
 		"""Whether the traced good was made by another entry than the one the Disassemble was made against."""
-		if not good or not disassembly.source_stock_entry or good.reference_name in self.disassembled_parts:
+		if not good or not disassembly.source_stock_entry:
 			return False
+
+		if good.reference_name in self.disassembled_parts:
+			# a Disassemble can only have given back goods that were made before it
+			maker = frappe.db.get_value(
+				"Stock Ledger Entry",
+				{
+					"voucher_type": "Stock Entry",
+					"voucher_no": disassembly.source_stock_entry,
+					"is_cancelled": 0,
+				},
+				["posting_datetime", "creation as ledger_creation"],
+				as_dict=True,
+			)
+			return not is_posted_before(maker, good)
 
 		return good.reference_name != disassembly.source_stock_entry
 
