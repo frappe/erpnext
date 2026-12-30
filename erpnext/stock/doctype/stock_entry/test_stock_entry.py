@@ -5534,12 +5534,14 @@ class TestStockEntry(ERPNextTestSuite):
 		one_fg_batch=False,
 		fg_warehouses=None,
 		secondary_item=None,
+		rm_box_qty=None,
 	):
 		"""Work order whose Manufacture entries each consume their own batch of the raw material.
 
 		one_fg_batch: every Manufacture entry makes the finished good in the first one's batch
 		fg_warehouses: the warehouse each Manufacture entry makes the finished good in
 		secondary_item: scrap made with the finished good
+		rm_box_qty: the raw material is consumed in boxes of this qty
 		"""
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
@@ -5552,6 +5554,7 @@ class TestStockEntry(ERPNextTestSuite):
 				"has_batch_no": 1,
 				"create_new_batch": 1,
 				"batch_number_series": "DFRM-.#####",
+				"uoms": [{"uom": "Box", "conversion_factor": rm_box_qty}] if rm_box_qty else [],
 			}
 		).name
 		fg_item = make_item(properties={"is_stock_item": 1, **fg_properties}).name
@@ -5573,6 +5576,8 @@ class TestStockEntry(ERPNextTestSuite):
 			rm_row = next(row for row in manufacture.items if row.item_code == rm_item)
 			rm_row.use_serial_batch_fields = 1
 			rm_row.batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+			if rm_box_qty:
+				rm_row.update({"uom": "Box", "conversion_factor": rm_box_qty, "qty": qty / rm_box_qty})
 			if fg_warehouses:
 				next(
 					row for row in manufacture.items if row.item_code == fg_item
@@ -5654,6 +5659,27 @@ class TestStockEntry(ERPNextTestSuite):
 			frappe.get_doc(
 				make_wo_stock_entry(wo.name, "Disassemble", 2, source_stock_entry=entries[0].name)
 			).insert().submit()
+
+	def test_disassembly_gives_back_the_stock_qty_of_a_component_consumed_in_another_uom(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+
+		wo, rm_item, fg_item, entries = self.make_disassembly_work_order(
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DFUM-.#####"}, rm_box_qty=2
+		)
+		disassembly = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 2)).insert()
+		later_fg_batch = self.get_row_bundle(entries[1], fg_item, get_batch_from_bundle)
+		self.pick_in_draft(disassembly, fg_item, batches=frappe._dict({later_fg_batch: 2}))
+		disassembly.submit()
+
+		rm_row = next(row for row in disassembly.items if row.item_code == rm_item)
+		self.assertEqual(
+			frappe.get_all(
+				"Serial and Batch Entry",
+				filters={"parent": rm_row.serial_and_batch_bundle},
+				fields=["batch_no", "qty"],
+			),
+			[{"batch_no": self.get_row_bundle(entries[1], rm_item, get_batch_from_bundle), "qty": 2}],
+		)
 
 	def test_source_reversal_takes_the_secondary_items_of_its_own_entry(self):
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
