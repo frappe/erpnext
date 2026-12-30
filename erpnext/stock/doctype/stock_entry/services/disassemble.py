@@ -752,7 +752,8 @@ class DisassembleStockEntry(BaseStockEntry):
 
 		picked_serial_nos, picked_batches = picked
 		if not picked_serial_nos and frappe.get_cached_value("Item", row.item_code, "has_serial_no"):
-			serial_nos_in_batches = get_serial_nos_in_batches(serial_nos, picked_batches, row.s_warehouse)
+			posted_on = get_combine_datetime(self.doc.posting_date, self.doc.posting_time)
+			serial_nos_in_batches = get_serial_nos_in_batches(serial_nos, picked_batches, row, posted_on)
 			picked = serial_nos_in_batches, picked_batches
 
 		self.validate_picked_serial_batch(row, picked, batch_details, serial_nos)
@@ -1072,18 +1073,38 @@ def get_finished_goods_left(item_code, data) -> frappe._dict:
 		elif row.purpose == "Disassemble" and row.s_warehouse:
 			_deduct_consumed_material_qty(left, row)
 
+	sort_serial_nos_by_number({item_code: left})
 	return left
 
 
-def get_serial_nos_in_batches(serial_nos, batches, warehouse) -> list:
-	"""Serial nos in the warehouse, in order, for the qty picked of each batch."""
+def get_serial_nos_in_batches(serial_nos, batches, row, posted_on) -> list:
+	"""Serial nos in the row's warehouse, now and when posted, in order, for the qty picked of each batch."""
+	from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_serial_nos_based_on_posting_date
+
 	if not serial_nos:
+		return []
+
+	in_stock = get_serial_nos_based_on_posting_date(
+		frappe._dict(
+			item_code=row.item_code,
+			warehouse=row.s_warehouse,
+			posting_datetime=posted_on,
+			serial_nos=serial_nos,
+			check_serial_nos=True,
+		),
+		ignore_serial_nos=[],
+	)
+	if not in_stock:
 		return []
 
 	batch_of_serial_no = dict(
 		frappe.get_all(
 			"Serial No",
-			filters={"name": ("in", serial_nos), "batch_no": ("in", list(batches)), "warehouse": warehouse},
+			filters={
+				"name": ("in", in_stock),
+				"batch_no": ("in", list(batches)),
+				"warehouse": row.s_warehouse,
+			},
 			fields=["name", "batch_no"],
 			as_list=True,
 		)
