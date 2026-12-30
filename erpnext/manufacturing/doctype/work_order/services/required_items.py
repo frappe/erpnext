@@ -205,13 +205,12 @@ class RequiredItemsService:
 		transferred_by_row = distribute_transfers_over_rows(
 			self.doc.required_items, self._material_transfer_qty_by_item_warehouse_and_operation()
 		)
+		reservation = WorkOrderStockReservation(self.doc)
 		for row in self.doc.required_items:
 			transferred_qty = transferred_by_row[row.name]
 			row.db_set("transferred_qty", transferred_qty, update_modified=False)
 			if self.doc.reserve_stock:
-				WorkOrderStockReservation(self.doc).update_qty_in_stock_reservation(
-					row, transferred_qty, row_wise_serial_batch
-				)
+				reservation.update_qty_in_stock_reservation(row, transferred_qty, row_wise_serial_batch)
 
 		self.recompute_material_transferred_for_manufacturing(transferred_items)
 
@@ -498,6 +497,7 @@ class RequiredItemsService:
 			if self.doc.reserve_stock
 			else {}
 		)
+		reservation = WorkOrderStockReservation(self.doc)
 		for item in self.doc.required_items:
 			consumed_qty = consumed_by_row[item.name] + flt(item.returned_qty)
 			item.db_set("consumed_qty", flt(consumed_qty), update_modified=False)
@@ -506,7 +506,7 @@ class RequiredItemsService:
 				continue
 
 			warehouse = wip_warehouse or item.source_warehouse
-			WorkOrderStockReservation(self.doc).update_consumed_qty_in_stock_reservation(
+			reservation.update_consumed_qty_in_stock_reservation(
 				item, flt(reserved_consumption.get(item.name)) + flt(item.returned_qty), warehouse
 			)
 
