@@ -199,6 +199,10 @@ class PurchaseOrder(BuyingController):
 
 	def onload(self):
 		self.set_onload("can_update_items", self.can_update_items())
+		self.set_onload(
+			"can_edit_stock_qty",
+			frappe.get_single_value("Stock Settings", "allow_to_edit_stock_uom_qty_for_purchase"),
+		)
 		self.set_onload("has_pending_receivable_qty", self.has_pending_receivable_qty())
 
 	def before_validate(self):

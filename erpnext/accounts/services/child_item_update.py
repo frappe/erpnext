@@ -51,6 +51,12 @@ class ChildItemUpdater:
 	def _rows_with_kept_reservation(self) -> set[str]:
 		return get_rows_with_kept_reservation(self.parent)
 
+	@cached_property
+	def _can_edit_stock_qty(self) -> bool:
+		return self.parent_doctype == "Purchase Order" and bool(
+			frappe.get_single_value("Stock Settings", "allow_to_edit_stock_uom_qty_for_purchase")
+		)
+
 	def update(self, trans_items: str | list) -> None:
 		"""Process item additions, edits, and deletions from trans_items JSON."""
 		from erpnext.buying.doctype.supplier_quotation.mapper import (
@@ -504,12 +510,25 @@ class ChildItemUpdater:
 		if not fulfilled_qty_field or not flt(child_item.get(fulfilled_qty_field)):
 			return
 
+		if not uom_changed and self._can_edit_stock_qty:
+			self._validate_qty_covers_received_qty(child_item, new_data)
+			return
+
 		frappe.throw(
 			_(
 				"Row #{0}: Cannot change the UOM or conversion factor of Item {1} after part of it was received or delivered."
 			).format(new_data.get("idx") or child_item.idx, frappe.bold(child_item.item_code)),
 			title=_("Invalid UOM"),
 		)
+
+	def _validate_qty_covers_received_qty(self, child_item, new_data: dict) -> None:
+		precision = child_item.precision("qty")
+		if flt(new_data.get("qty"), precision) < flt(child_item.received_qty, precision):
+			frappe.throw(
+				_("Row #{0}:").format(new_data.get("idx") or child_item.idx)
+				+ _("Cannot set quantity less than received quantity."),
+				title=_("Invalid Qty"),
+			)
 
 	def _validate_quantity_and_rate(self, child_item, new_data: dict, rate_unchanged: bool | None) -> None:
 		if not flt(new_data.get("qty")) and not self.allow_zero_qty:
