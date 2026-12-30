@@ -552,7 +552,7 @@ def set_voucher_fg_mapping(voucher_type: str, voucher_no: str, mapping: str | di
 
 		entries_by_fg_target[fg_target].append(entry_name)
 
-	validate_split_batches(doc, entries_by_fg_target, draft_only=not is_submitted, skip=splits)
+	validate_split_batches(raw_materials.values(), entries_by_fg_target, skip=splits)
 
 	sabe = frappe.qb.DocType("Serial and Batch Entry")
 	for (fg_field, fg_value), entry_names in entries_by_fg_target.items():
@@ -689,14 +689,14 @@ def get_fg_shares(fg_targets, count):
 	return {target: ceil(flt(count * qty / total_qty, 9)) for target, qty in fg_targets.items()}
 
 
-def validate_split_batches(doc, entries_by_fg_target, draft_only, skip=()):
+def validate_split_batches(raw_materials, entries_by_fg_target, skip=()):
 	"""Each part of a batch split between finished goods must go into a different finished good.
 
 	Entries in skip are split again, and the bundle checks their parts when it is saved.
 	"""
 	new_targets = {name: target for target, names in entries_by_fg_target.items() for name in names}
 	seen = set()
-	for row in get_voucher_raw_materials(doc, draft_only=draft_only):
+	for row in raw_materials:
 		if row.serial_no or not row.batch_no or row.name in skip:
 			continue
 
