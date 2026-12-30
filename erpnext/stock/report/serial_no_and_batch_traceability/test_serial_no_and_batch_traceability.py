@@ -2172,7 +2172,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		rows = self.get_traced_rows(item, batch, "Backward")
 		self.assertEqual([(row["indent"], row["qty"]) for row in rows], [(0, 2), (1, 10)])
 
-	def make_entry_with_scrap(self, work_order, scrap_item, batch_no=None, scrap_qty=1):
+	def make_entry_with_scrap(self, work_order, scrap_item, batch_no=None, scrap_qty=1, finished_qty=2):
 		entry = frappe.get_doc(make_work_order_entry(work_order.name, "Manufacture", 2))
 		entry.append(
 			"items",
@@ -2186,6 +2186,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 				"secondary_item_type": "Scrap",
 			},
 		)
+		entry.items[-2].qty = finished_qty
 		if batch_no:
 			for row in [row for row in entry.items if row.t_warehouse and row.item_code == scrap_item]:
 				row.update(
@@ -2224,6 +2225,27 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		self.assertEqual(
 			self.get_material_shares(item_code=fg, batches=[batch]), [(1, 1, False), (1, 1, False)]
 		)
+
+	def test_backward_trace_shares_a_batch_with_its_scrap_by_all_its_units(self):
+		raw, middle, fg = (self.make_batch_item(prefix) for prefix in ("TRXR", "TRXM", "TRXF"))
+		self.receive(raw, qty=6)
+		batch = frappe.get_doc({"doctype": "Batch", "item": middle, "batch_id": "TRXM-SCRAP"}).insert().name
+		self.make_entry_with_scrap(self.make_work_order(middle, [(raw, 3)], qty=2), middle, batch)
+		self.assertEqual(self.get_material_shares(item_code=middle, batches=[batch]), [(1, 6, False)])
+
+		# one of the 3 units, 2 finished and 1 scrap
+		repack = self.make_batch_repack((middle, batch, 1), (fg, None, 1), 1)
+		self.assertEqual(
+			self.get_material_shares(item_code=fg, batches=[self.get_batch(repack, 1)]),
+			[(1, 1, False), (2, 2, False)],
+		)
+
+	def test_backward_trace_of_a_batch_with_the_scrap_of_its_process_loss_shows_all_materials(self):
+		raw, fg = self.make_batch_item("TRPR"), self.make_batch_item("TRPF")
+		self.receive(raw, qty=6)
+		batch = frappe.get_doc({"doctype": "Batch", "item": fg, "batch_id": "TRPF-SCRAP"}).insert().name
+		self.make_entry_with_scrap(self.make_work_order(fg, [(raw, 3)], qty=2), fg, batch, finished_qty=1)
+		self.assertEqual(self.get_material_shares(item_code=fg, batches=[batch]), [(1, 6, False)])
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_backward_trace_of_a_scrapped_finished_good_shows_whole_consumed_serial_nos(self):
