@@ -156,7 +156,11 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 			const get_group_goods = (group) =>
 				fg_rows
 					.filter((row) => (row.group || null) === (group || null))
-					.map((row) => ({ label: get_label(row.fg_field, row.value), qty: row.qty }));
+					.map(({ fg_field, value, qty, pending_qty }) => ({
+						label: get_label(fg_field, value),
+						qty,
+						pending_qty: pending_qty || 0,
+					}));
 
 			// raw materials mapped before submit are not in the dialog, but count towards the shares
 			const mapped_rows = mapping.raw_materials
@@ -167,7 +171,7 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 			[...mapped_rows, ...grid.df.data].forEach((row) => {
 				const group_goods = get_group_goods(row.group);
 				// a single finished good serial / batch takes every raw material
-				if (group_goods.length === 1) {
+				if (group_goods.length === 1 && !group_goods[0].pending_qty) {
 					row.fg_value = group_goods[0].label;
 				} else if (row.serial_no) {
 					(rows_by_item[`${row.group || ""}:${row.item_code}`] ||= []).push(row);
@@ -175,10 +179,15 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 			});
 
 			// share the serial nos not mapped yet by the qty of each finished good, in order, like
-			// get_fg_shares does on submit
+			// get_fg_shares does on submit; the share of a pending qty stays unmapped until then
 			Object.values(rows_by_item).forEach((rows) => {
 				const group_goods = get_group_goods(rows[0].group);
-				const total_qty = group_goods.reduce((total, good) => total + good.qty, 0);
+				if (!group_goods.length) return;
+
+				const total_qty = group_goods.reduce(
+					(total, good) => total + good.qty,
+					group_goods[0].pending_qty
+				);
 				const counts = {};
 				rows.forEach((row) => (counts[row.fg_value] = (counts[row.fg_value] || 0) + 1));
 

@@ -2,6 +2,7 @@ from collections import defaultdict
 
 import frappe
 from frappe.query_builder.functions import Coalesce
+from frappe.utils import flt
 
 from erpnext.stock.doctype.stock_entry.services.serial_batch import (
 	get_own_bundle_condition,
@@ -15,7 +16,15 @@ def get_receipt_fg_values(receipt):
 		"Subcontracting Receipt Item",
 		# only a secondary item refers to its finished good row
 		filters={"parent": receipt, "reference_name": ("is", "not set")},
-		fields=["name", "item_code", "serial_and_batch_bundle", "rejected_serial_and_batch_bundle"],
+		fields=[
+			"name",
+			"item_code",
+			"qty",
+			"rejected_qty",
+			"conversion_factor",
+			"serial_and_batch_bundle",
+			"rejected_serial_and_batch_bundle",
+		],
 		order_by="idx",
 	)
 	rows = [
@@ -31,13 +40,34 @@ def get_receipt_fg_values(receipt):
 	for entry in get_bundle_entries([bundle for _item, bundle in rows], receipt):
 		entries[entry.bundle].append(entry)
 
-	return group_fg_values(
+	fg_values = group_fg_values(
 		[
 			frappe._dict(entry, detail_name=item.name, group=item.name, item_code=item.item_code)
 			for item, bundle in rows
 			for entry in entries[bundle]
 		]
 	)
+	set_pending_qty(fg_values, items)
+	return fg_values
+
+
+def set_pending_qty(fg_values, items):
+	"""Qty of each row that only gets its serial / batch nos on submit, so Auto Assign can leave its share."""
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	goods_by_row = defaultdict(list)
+	for good in fg_values:
+		goods_by_row[good.group].append(good)
+
+	for item in items:
+		goods = goods_by_row[item.name]
+		stock_qty = (flt(item.qty) + flt(item.rejected_qty)) * flt(item.conversion_factor)
+		pending_qty = max(flt(stock_qty - sum(good.qty for good in goods), precision), 0)
+		# rejected units without a bundle go into the accepted batch on submit
+		if item.serial_and_batch_bundle and len(goods) == 1 and goods[0].fg_field == "fg_batch_no":
+			pending_qty = 0
+
+		for good in goods:
+			good.pending_qty = pending_qty
 
 
 def get_bundle_entries(bundles, receipt):
