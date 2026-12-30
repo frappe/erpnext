@@ -147,8 +147,8 @@ class ReportData:
 		self.mapped_fg_entries = {}
 		self.consumed_materials = {}
 		self.work_order_consumption = {}
-		self.work_order_materials = {}
-		self.shared_manufactures = {}
+		self.work_order_inputs = {}
+		self.required_items = {}
 		self.component_sources = {}
 		self.inward_entries = {}
 		self.voucher_materials = {}
@@ -1118,50 +1118,46 @@ class ReportData:
 
 	def get_shared_manufactures(self, row, work_order, goods):
 		"""Manufacture entries that several serial / batch nos of the row's material may have gone into."""
-		if row.voucher_detail_no not in self.shared_manufactures:
-			self.shared_manufactures[row.voucher_detail_no] = self.load_shared_manufactures(
-				row, work_order, goods
-			)
-
-		return self.shared_manufactures[row.voucher_detail_no]
-
-	def load_shared_manufactures(self, row, work_order, goods):
-		materials = self.get_work_order_materials(work_order)
-		required_items = {
-			get_required_item(material) for material in materials if material.name == row.voucher_detail_no
-		}
-		values = {good.serial_no or good.batch_no for good in goods}
-
-		inputs = {(good.posting_datetime, True, good.reference_name): set() for good in goods}
-		for material in materials:
-			if get_required_item(material) in required_items and (
-				not is_mapped(material) or (material.fg_serial_no or material.fg_batch_no) in values
-			):
-				voucher = (material.entry_datetime, material.purpose != CONSUMPTION, material.reference_name)
-				inputs.setdefault(voucher, set()).add(
-					(material.item_code, material.serial_no, material.batch_no)
-				)
+		inputs = self.get_work_order_inputs(work_order)
+		vouchers = {(good.posting_datetime, True, good.reference_name): () for good in goods}
+		vouchers.update(inputs[self.required_items[row.voucher_detail_no]])
+		targets = {None, *(good.serial_no or good.batch_no for good in goods)}
 
 		# a consumption entry consumes for every Manufacture posted at or after it
 		consumed, shared = set(), set()
-		for voucher in sorted(inputs):
+		for voucher in sorted(vouchers):
 			_, is_manufacture, name = voucher
+			used = consumed
+			if len(consumed) < 2:
+				used = consumed | {value for value, target in vouchers[voucher] if target in targets}
+
 			if not is_manufacture:
-				consumed |= inputs[voucher]
-			elif len(consumed) > 1 or len(consumed | inputs[voucher]) > 1:
+				consumed = used
+			elif len(used) > 1:
 				shared.add(name)
 
 		return shared
 
-	def get_work_order_materials(self, work_order):
-		if work_order not in self.work_order_materials:
+	def get_work_order_inputs(self, work_order):
+		"""Materials of the consumption and Manufacture entries of a work order, each with the finished good it
+		is mapped to: {required item: {(posting datetime, is Manufacture, voucher): materials}}"""
+		if work_order not in self.work_order_inputs:
 			stock_entry = frappe.qb.DocType("Stock Entry")
-			self.work_order_materials[work_order] = self.get_material_rows(
+			materials = self.get_material_rows(
 				stock_entry.purpose.isin(["Manufacture", CONSUMPTION])
 				& (stock_entry.work_order == work_order)
 			)
+			inputs = defaultdict(lambda: defaultdict(set))
+			for material in materials:
+				required_item = self.required_items[material.name] = get_required_item(material)
+				voucher = (material.entry_datetime, material.purpose != CONSUMPTION, material.reference_name)
+				value = (material.item_code, material.serial_no, material.batch_no)
+				target = material.fg_serial_no or material.fg_batch_no or None
+				inputs[required_item][voucher].add((value, target))
 
-		return self.work_order_materials[work_order]
+			self.work_order_inputs[work_order] = inputs
+
+		return self.work_order_inputs[work_order]
 
 	def get_work_order_finished_goods(self, work_order):
 		if work_order not in self.finished_goods:
