@@ -21,8 +21,10 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 	const is_taken = (label) => label in targets || fg_rows.some((row) => row.label === label);
 	const targets = {};
 	const labels = {};
-	fg_rows.forEach((row) => {
-		const shared = fg_rows.some((other) => other !== row && other.label === row.label);
+	// a batch received in several rows of a subcontracting receipt is one choice
+	const goods = [...new Map(fg_rows.map((row) => [`${row.fg_field}:${row.value}`, row])).values()];
+	goods.forEach((row) => {
+		const shared = goods.some((other) => other !== row && other.label === row.label);
 		let label = row.label;
 		if (shared || label in targets) {
 			// a suffixed label must not match another label or another finished good's physical number
