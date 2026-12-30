@@ -1475,6 +1475,39 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 				{bool(row["is_estimated"]) for row in rows if row["indent"] == 1}, {is_estimated}
 			)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	def test_only_materials_shared_with_goods_outside_the_trace_are_estimated(self):
+		raw = self.make_batch_item("TRGR")
+		untracked = make_item(properties={"is_stock_item": 1}).name
+		finished_good = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRGF-.#####",
+				"has_serial_no": 1,
+				"serial_no_series": "TRGS-.#####",
+			}
+		).name
+		self.receive(raw, 6)
+
+		for other_goods, batch_is_estimated in (([], False), ([(untracked, 1, None)], True)):
+			repack = self.make_repack([(raw, 3, None)], [(finished_good, 2, None), *other_goods])
+			repack.reload()
+			unit = frappe.get_all(
+				"Serial and Batch Entry",
+				{"parent": repack.items[1].serial_and_batch_bundle},
+				["serial_no", "batch_no"],
+			)[0]
+			for filters, is_estimated in (
+				({"batches": [unit.batch_no]}, batch_is_estimated),
+				({"serial_nos": [unit.serial_no]}, True),
+			):
+				rows = self.run_report(traceability_direction="Backward", **filters)
+				self.assertEqual(
+					[bool(row["is_estimated"]) for row in rows if row.get("indent") == 1], [is_estimated]
+				)
+
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_consumption_run_is_shared_alike_by_the_finished_goods_made_after_it(self):
 		consumption = "Material Consumption for Manufacture"
