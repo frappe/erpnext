@@ -551,6 +551,27 @@ class TestPaymentEntry(ERPNextTestSuite):
 						self.assertEqual(payment.reload().unallocated_amount, expected_unallocated)
 						payment.cancel()
 
+	def test_payment_ledger_amount_rounding(self):
+		invoice = create_sales_invoice(
+			customer="_Test Customer USD",
+			debit_to="_Test Receivable USD - _TC",
+			currency="USD",
+			conversion_rate=3.3,
+			qty=1,
+			rate=33.33,
+		)
+		payment = get_payment_entry("Sales Invoice", invoice.name, bank_account="_Test Cash - _TC")
+		payment.source_exchange_rate = 3.7
+		payment.paid_amount, payment.received_amount = 100, 370
+		payment.references[0].allocated_amount = 33.33
+		payment.submit()
+
+		filters = {"voucher_no": payment.name, "account": "_Test Receivable USD - _TC"}
+		self.assertEqual(
+			sorted(frappe.get_all("Payment Ledger Entry", filters=filters, pluck="amount")),
+			sorted(-credit for credit in frappe.get_all("GL Entry", filters=filters, pluck="credit")),
+		)
+
 	@ERPNextTestSuite.change_settings(
 		"System Settings",
 		{"currency_precision": "", "number_format": "#,###.##", "use_number_format_from_currency": 1},
@@ -778,6 +799,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount"), 0)
 
 	def test_payment_schedule_records_only_applied_discounts(self):
+		from erpnext.accounts.doctype.payment_request.test_payment_request import get_company_bank_account
+
 		create_payment_terms_template_with_discount()
 		create_payment_term("Remaining Balance")
 		set_default_account("_Test Company", PAYMENT_DISCOUNT, "Write Off - _TC")
@@ -869,7 +892,12 @@ class TestPaymentEntry(ERPNextTestSuite):
 		invoice.payment_terms_template = "Test Discount Template"
 		invoice.submit()
 		request = make_payment_request(
-			dt=invoice.doctype, dn=invoice.name, submit_doc=True, return_doc=True, mute_email=True
+			dt=invoice.doctype,
+			dn=invoice.name,
+			bank_account=get_company_bank_account(),
+			submit_doc=True,
+			return_doc=True,
+			mute_email=True,
 		)
 		payment = get_payment_entry(invoice.doctype, invoice.name, bank_account="_Test Cash - _TC")
 		payment.references[0].allocated_amount = 1
@@ -2102,6 +2130,59 @@ class TestPaymentEntry(ERPNextTestSuite):
 					for row in journals:
 						self.assertEqual(frappe.db.get_value("Journal Entry", row.parent, "docstatus"), 2)
 
+	def test_journal_reference_outstanding_by_account(self):
+		employee = make_employee("test_je_outstanding_by_account@example.com", company="_Test Company")
+		advance_account = create_account(
+			account_name="Advance to Employee",
+			account_type="Receivable",
+			parent_account="Accounts Receivable - _TC",
+			company="_Test Company",
+		)
+		payable_account = "Creditors - _TC"
+		journal = frappe.get_doc(
+			{
+				"doctype": "Journal Entry",
+				"company": "_Test Company",
+				"posting_date": nowdate(),
+				"accounts": [
+					{
+						"account": advance_account,
+						"party_type": "Employee",
+						"party": employee,
+						"debit_in_account_currency": 20000,
+						"cost_center": "_Test Cost Center - _TC",
+					},
+					{
+						"account": "Cost of Goods Sold - _TC",
+						"debit_in_account_currency": 10000,
+						"cost_center": "_Test Cost Center - _TC",
+					},
+					{
+						"account": "Cost of Goods Sold - _TC",
+						"debit_in_account_currency": 15000,
+						"cost_center": "_Test Cost Center - _TC",
+					},
+					{
+						"account": payable_account,
+						"party_type": "Employee",
+						"party": employee,
+						"credit_in_account_currency": 45000,
+						"cost_center": "_Test Cost Center - _TC",
+					},
+				],
+			}
+		).submit()
+
+		details = get_reference_details(
+			"Journal Entry", journal.name, "INR", "Employee", employee, payable_account
+		)
+		self.assertEqual(details.outstanding_amount, 45000)
+		self.assertEqual(details.total_amount, 45000)
+
+		unfiltered = get_reference_details("Journal Entry", journal.name, "INR", "Employee", employee)
+		self.assertEqual(unfiltered.outstanding_amount, 65000)
+		self.assertEqual(unfiltered.total_amount, 65000)
+
 	def test_journal_reference_rate_requires_read_permission(self):
 		journal = make_journal_entry("_Test Receivable USD - _TC", "Sales - _TC", 8000, save=False)
 		journal.accounts[0].update(
@@ -2767,9 +2848,16 @@ class TestPaymentEntry(ERPNextTestSuite):
 				self.assertEqual(invoice.reload().outstanding_amount, 83335)
 
 	def test_total_allocation_across_reference_rows(self):
+		from erpnext.accounts.doctype.payment_request.test_payment_request import get_company_bank_account
+
 		invoice = create_sales_invoice(qty=1, rate=100)
 		payment_request = make_payment_request(
-			dt=invoice.doctype, dn=invoice.name, submit_doc=True, return_doc=True, mute_email=True
+			dt=invoice.doctype,
+			dn=invoice.name,
+			bank_account=get_company_bank_account(),
+			submit_doc=True,
+			return_doc=True,
+			mute_email=True,
 		)
 		payment = get_payment_entry(invoice.doctype, invoice.name)
 		self.assertEqual(payment.references[0].payment_request, payment_request.name)

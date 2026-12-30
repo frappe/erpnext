@@ -93,10 +93,11 @@ def make_packing_list(doc, order_packed_items=None):
 
 	reset = reset_packing_list(doc)
 
+	bundles = get_bundle_versions_of_rows(doc.get("items"))
 	for item_row in doc.get("items"):
 		# Pack from the version chosen on the row (default: the item's active version)
 		# and record it so the document keeps a reference to the exact version used.
-		bundle_name = get_bundle_version_for_row(item_row, doc)
+		bundle_name = get_bundle_version_for_row(item_row, doc, bundles)
 		if item_row.meta.has_field("product_bundle"):
 			item_row.product_bundle = bundle_name
 		if item_row.meta.has_field("is_product_bundle"):
@@ -297,7 +298,7 @@ def get_product_bundle_items_by_name(bundle_name):
 	).run(as_dict=True)
 
 
-def get_bundle_version_for_row(item_row, doc=None):
+def get_bundle_version_for_row(item_row, doc=None, bundles=None):
 	"""Product Bundle version to pack ``item_row`` from.
 
 	Honours a version explicitly chosen on the row (validated to be a submitted
@@ -306,13 +307,19 @@ def get_bundle_version_for_row(item_row, doc=None):
 	one, but a disabled choice blocks the transaction instead of silently switching
 	versions behind the user's back. A return reuses the exact version of the document
 	it reverses, so a since-disabled version must not block it.
+
+	``bundles``: from get_bundle_versions_of_rows, to skip the per row queries.
 	"""
 	from erpnext.selling.doctype.product_bundle.product_bundle import get_active_product_bundle
 
 	chosen = item_row.get("product_bundle")
 	if chosen:
-		bundle = frappe.db.get_value(
-			"Product Bundle", chosen, ["new_item_code", "docstatus", "disabled"], as_dict=True
+		bundle = (
+			bundles.chosen.get(chosen)
+			if bundles
+			else frappe.db.get_value(
+				"Product Bundle", chosen, ["new_item_code", "docstatus", "disabled"], as_dict=True
+			)
 		)
 		if bundle and bundle.new_item_code == item_row.item_code and bundle.docstatus == 1:
 			if bundle.disabled and not (doc and doc.get("is_return")):
@@ -324,7 +331,45 @@ def get_bundle_version_for_row(item_row, doc=None):
 				)
 			return chosen
 
+	if bundles:
+		return bundles.active.get(item_row.item_code)
+
 	return get_active_product_bundle(item_row.item_code)
+
+
+def get_bundle_versions_of_rows(rows):
+	"""Chosen and active Product Bundles of ``rows``, for get_bundle_version_for_row."""
+	chosen = {row.product_bundle for row in rows if row.get("product_bundle")}
+	item_codes = {row.item_code for row in rows if row.item_code}
+
+	chosen_bundles = {}
+	if chosen:
+		chosen_bundles = {
+			bundle.name: bundle
+			for bundle in frappe.get_all(
+				"Product Bundle",
+				filters={"name": ("in", list(chosen))},
+				fields=["name", "new_item_code", "docstatus", "disabled"],
+			)
+		}
+
+	active_bundles = {}
+	if item_codes:
+		active_bundles = dict(
+			frappe.get_all(
+				"Product Bundle",
+				filters={
+					"new_item_code": ("in", list(item_codes)),
+					"is_active": 1,
+					"docstatus": 1,
+					"disabled": 0,
+				},
+				fields=["new_item_code", "name"],
+				as_list=True,
+			)
+		)
+
+	return frappe._dict(chosen=chosen_bundles, active=active_bundles)
 
 
 def add_packed_item_row(
@@ -810,6 +855,8 @@ def update_packed_item_price_data(pi_row, item_data, doc):
 			"price_list": doc.get("selling_price_list"),
 			"currency": doc.get("currency"),
 			"conversion_rate": doc.get("conversion_rate"),
+			"price_list_currency": doc.get("price_list_currency"),
+			"plc_conversion_rate": doc.get("plc_conversion_rate"),
 		}
 	)
 	if not ctx.transaction_date:
@@ -908,3 +955,29 @@ def get_items_from_product_bundle(row: str | dict):
 		items.append(get_item_details(row))
 
 	return items
+
+
+def get_delivered_qty_of_packed_items(packed_items: list[str]) -> dict[str, float]:
+	"""Delivered qty per Sales Order Packed Item: its share of the bundle row's delivered qty."""
+	packed_item = frappe.qb.DocType("Packed Item")
+	so_item = frappe.qb.DocType("Sales Order Item")
+	rows = (
+		frappe.qb.from_(packed_item)
+		.join(so_item)
+		.on(so_item.name == packed_item.parent_detail_docname)
+		.select(
+			packed_item.name,
+			packed_item.qty,
+			so_item.stock_qty,
+			so_item.delivered_qty,
+			so_item.conversion_factor,
+		)
+		.where(packed_item.name.isin(packed_items))
+	).run(as_dict=True)
+	return {
+		row.name: flt(row.delivered_qty)
+		* flt(row.conversion_factor)
+		* flt(row.qty)
+		/ (flt(row.stock_qty) or 1)
+		for row in rows
+	}

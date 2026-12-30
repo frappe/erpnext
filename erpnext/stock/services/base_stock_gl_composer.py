@@ -190,6 +190,10 @@ class BaseStockGLComposer(BaseGLComposer):
 		precision = self.get_debit_field_precision()
 
 		for item_row in voucher_details:
+			# opening stock was not bought in this period, so it adds no expense to stock
+			if (item_row.get("is_opening") or self.doc.get("is_opening")) == "Yes":
+				continue
+
 			sle_list = sle_map.get(item_row.name)
 			if not sle_list:
 				continue

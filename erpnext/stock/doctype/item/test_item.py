@@ -425,6 +425,25 @@ class TestItem(ERPNextTestSuite):
 		ctx = frappe._dict(item_code=item.name, tax_category="", company="_Test Company")
 		self.assertEqual(get_item_tax_template(ctx), "_Test Account Excise Duty @ 12 - _TC")
 
+	def test_item_default_expense_pair_account_in_company_currency(self):
+		from erpnext.accounts.doctype.account.test_account import create_account
+
+		account = create_account(
+			account_name="_Test Expenses Added To Stock USD",
+			company="_Test Company",
+			parent_account="Indirect Expenses - _TC",
+			account_currency="USD",
+		)
+		item_defaults = [{"company": "_Test Company", "expenses_added_to_stock_account": account}]
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"must be in the company currency",
+			make_item,
+			"_Test Item Expense Pair Currency",
+			{"item_defaults": item_defaults},
+		)
+
 	def test_item_defaults(self):
 		frappe.delete_doc_if_exists("Item", "Test Item With Defaults", force=1)
 		make_item(
@@ -1021,6 +1040,69 @@ class TestItem(ERPNextTestSuite):
 
 		item = make_item(properties={"is_stock_item": 0})
 		make_purchase_invoice(item_code=item.name, qty=4, rate=250)
+
+		item.reload()
+		item.is_stock_item = 1
+		self.assertRaises(frappe.ValidationError, item.save)
+
+	def test_maintain_stock_can_be_turned_off_after_a_sales_invoice_without_stock_update(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		item = make_item(properties={"is_stock_item": 1})
+		create_sales_invoice(item_code=item.name, qty=2, rate=150)
+
+		item.reload()
+		item.is_stock_item = 0
+		item.save()
+		self.assertEqual(frappe.db.get_value("Item", item.name, "is_stock_item"), 0)
+
+	def test_maintain_stock_cannot_be_turned_off_after_a_sales_invoice_with_stock_update(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		item = make_item(properties={"is_stock_item": 1, "allow_negative_stock": 1, "valuation_rate": 100})
+		create_sales_invoice(item_code=item.name, qty=2, rate=150, update_stock=1)
+
+		item.reload()
+		item.is_stock_item = 0
+		self.assertRaises(frappe.ValidationError, item.save)
+
+	def test_maintain_stock_cannot_be_turned_off_after_a_purchase_invoice(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+
+		item = make_item(properties={"is_stock_item": 1})
+		make_purchase_invoice(item_code=item.name, qty=4, rate=250)
+
+		item.reload()
+		item.is_stock_item = 0
+		self.assertRaises(frappe.ValidationError, item.save)
+
+	def test_maintain_stock_can_be_turned_off_after_a_closed_sales_order(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		item = make_item(properties={"is_stock_item": 1})
+		sales_order = make_sales_order(item_code=item.name, qty=5)
+		sales_order.update_status("Closed")
+
+		item.reload()
+		item.is_stock_item = 0
+		item.save()
+		self.assertEqual(frappe.db.get_value("Item", item.name, "is_stock_item"), 0)
+
+	def test_maintain_stock_cannot_be_turned_off_while_a_sales_order_reserves_it(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		item = make_item(properties={"is_stock_item": 1})
+		make_sales_order(item_code=item.name, qty=5)
+
+		item.reload()
+		item.is_stock_item = 0
+		self.assertRaisesRegex(frappe.ValidationError, "Reserved Qty: 5", item.save)
+
+	def test_maintain_stock_cannot_be_turned_on_after_a_sales_order(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		item = make_item(properties={"is_stock_item": 0})
+		make_sales_order(item_code=item.name, qty=5)
 
 		item.reload()
 		item.is_stock_item = 1

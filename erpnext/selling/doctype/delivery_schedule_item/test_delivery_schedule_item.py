@@ -54,6 +54,32 @@ class TestDeliveryScheduleItem(IntegrationTestCase):
 		self.assertEqual(sorted(self._scheduled_qty(so, kept.name)), [4])
 		self.assertEqual(self._scheduled_qty(so, removed.name), [])
 
+	def test_update_items_keeps_undated_schedule_first(self):
+		so = make_sales_order(qty=10, do_not_submit=True)
+		row = so.items[0]
+		DeliveryScheduleService(so).create_delivery_schedule(
+			row, [{"delivery_date": add_days(today(), 1), "qty": 5}, {"delivery_date": None, "qty": 5}]
+		)
+		so.submit()
+
+		trans_items = [
+			{
+				"docname": row.name,
+				"item_code": row.item_code,
+				"qty": 4,
+				"rate": row.rate,
+				"uom": row.uom,
+				"conversion_factor": row.conversion_factor,
+				"delivery_date": str(row.delivery_date),
+			},
+		]
+		update_child_qty_rate("Sales Order", json.dumps(trans_items), so.name)
+
+		schedules = frappe.get_all(
+			"Delivery Schedule Item", filters={"sales_order_item": row.name}, fields=["delivery_date", "qty"]
+		)
+		self.assertEqual([(d.delivery_date, d.qty) for d in schedules], [(None, 4)])
+
 	def test_draft_sales_order_with_schedule_can_be_deleted(self):
 		so = make_sales_order(qty=10, do_not_submit=True)
 		row = so.items[0]

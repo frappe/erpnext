@@ -9,17 +9,6 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestWebsiteListForContact(ERPNextTestSuite):
-	def test_get_list_context_currency_symbols(self):
-		# get_list_context builds the enabled-currency symbol map via frappe.get_all (converted from
-		# raw SQL). Exercises that query and asserts a known enabled currency is present.
-		from erpnext.controllers.website_list_for_contact import get_list_context
-
-		context = get_list_context()
-
-		symbols = json.loads(context["currency_symbols"])
-		self.assertIsInstance(symbols, dict)
-		self.assertIn("USD", symbols)
-
 	def test_rfq_transaction_list_returns_supplier_rfq(self):
 		# rfq_transaction_list filters RFQs by the supplier (parties[0]) and uses SELECT DISTINCT with
 		# ORDER BY creation -- both must be valid on Postgres, and the supplier filter must compare to the
@@ -64,8 +53,7 @@ class TestWebsiteListForContact(ERPNextTestSuite):
 			self.assertTrue(has_website_permission(invoice, "read", user))
 
 	def test_portal_list_returns_only_row_fields(self):
-		from frappe.www.list import get_list_data
-		from frappe.www.portal import get as get_portal_list
+		from frappe.website.doctype.web_form.web_form import get_list_data
 
 		from erpnext.selling.doctype.quotation.test_quotation import make_quotation
 		from erpnext.tests.permission_test_utils import as_user, make_fenced_user
@@ -78,14 +66,12 @@ class TestWebsiteListForContact(ERPNextTestSuite):
 
 		with as_user(user):
 			rows = json.loads(frappe.as_json(get_list_data(doctype="Quotation")))
-			rendered = get_portal_list(doctype="Quotation")
 
 		row = next(row for row in rows if row["name"] == quotation.name)
 		self.assertFalse(row.get("items"))
 		self.assertFalse(row.get("payment_schedule"))
 		self.assertNotIn("party_name", row)
 		self.assertEqual(row["grand_total"], quotation.grand_total)
-		self.assertTrue(any(quotation.name in html for html in rendered["result"]))
 
 	def make_drop_ship_purchase_order(self):
 		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
@@ -117,7 +103,7 @@ class TestWebsiteListForContact(ERPNextTestSuite):
 			self.assertFalse(frappe.has_website_permission(purchase_order))
 
 	def test_customer_portal_list_leaves_out_drop_ship_purchase_order(self):
-		from frappe.www.list import get_list_data
+		from frappe.website.doctype.web_form.web_form import get_list_data
 
 		from erpnext.tests.permission_test_utils import as_user
 
@@ -132,7 +118,7 @@ class TestWebsiteListForContact(ERPNextTestSuite):
 		self.assertNotIn(purchase_order.name, [row.name for row in rows])
 
 	def test_supplier_portal_user_still_sees_drop_ship_purchase_order(self):
-		from frappe.www.list import get_list_data
+		from frappe.website.doctype.web_form.web_form import get_list_data
 
 		from erpnext.tests.permission_test_utils import as_user
 
@@ -148,7 +134,7 @@ class TestWebsiteListForContact(ERPNextTestSuite):
 		self.assertIn(purchase_order.name, [row.name for row in rows])
 
 	def test_web_form_list_returns_list_columns(self):
-		from frappe.www.list import get_list_data
+		from frappe.website.doctype.web_form.web_form import get_list_data
 
 		from erpnext.selling.doctype.quotation.test_quotation import make_quotation
 		from erpnext.tests.permission_test_utils import as_user, make_fenced_user

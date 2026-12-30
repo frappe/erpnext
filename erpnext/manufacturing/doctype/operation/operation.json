@@ -49,7 +49,7 @@
    "label": "Description"
   },
   {
-   "description": "Shown to operators on the Shop Floor. Supports rich text and embedded images for step-by-step guidance.",
+   "description": "Supports rich text and embedded images for step-by-step guidance.",
    "fieldname": "work_instruction",
    "fieldtype": "Text Editor",
    "label": "Work Instructions"
@@ -117,7 +117,7 @@
  "icon": "cog",
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2025-08-04 16:14:57.659318",
+ "modified": "2026-12-22 07:01:21.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "Operation",

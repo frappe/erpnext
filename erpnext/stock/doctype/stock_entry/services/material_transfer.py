@@ -406,6 +406,47 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 				title=_("Excess Return"),
 			)
 
+		self.validate_returned_fg_qty_within_components(transferred_qty)
+
+	def validate_returned_fg_qty_within_components(self, transferred_qty):
+		"""A Job Card return's Finished Good Quantity cannot be more than its returned components cover."""
+		returned_qty_by_job_card_item = self.get_returned_qty_by_job_card_item()
+		if not returned_qty_by_job_card_item:
+			return
+
+		precision = self.doc.precision("fg_completed_qty")
+		covered_qty = flt(
+			max(
+				flt(transferred_qty) * returned_qty / item_transferred_qty
+				for returned_qty, item_transferred_qty in returned_qty_by_job_card_item.values()
+			),
+			precision,
+		)
+		if flt(self.doc.fg_completed_qty, precision) > covered_qty:
+			frappe.throw(
+				_(
+					"Finished Good Quantity {0} is more than the {1} that the returned components cover. Set it to {1} or less."
+				).format(flt(self.doc.fg_completed_qty), covered_qty),
+				title=_("Excess Return"),
+			)
+
+	def get_returned_qty_by_job_card_item(self) -> dict:
+		"""Returned stock qty and transferred qty per Job Card Item of the return."""
+		item_transferred_qty = dict(
+			frappe.get_all(
+				"Job Card Item",
+				filters={"parent": self.doc.job_card, "parenttype": "Job Card"},
+				fields=["name", "transferred_qty"],
+				as_list=True,
+			)
+		)
+		returned_qty = defaultdict(float)
+		for row in self.doc.items:
+			if flt(item_transferred_qty.get(row.job_card_item)):
+				returned_qty[row.job_card_item] += flt(row.qty) * flt(row.conversion_factor or 1)
+
+		return {name: (qty, flt(item_transferred_qty[name])) for name, qty in returned_qty.items()}
+
 	def get_returnable_qty(self, scope_to_job_card=True) -> dict:
 		from .manufacturing import ManufactureStockEntry
 
@@ -460,7 +501,7 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 		for r in wo.required_items:
 			pending_by_item[r.item_code] = (
 				pending_by_item.get(r.item_code, 0.0)
-				+ get_allowed_transfer_qty(r.required_qty)
+				+ get_allowed_transfer_qty(r.required_qty, wo, r.stock_uom)
 				- flt(r.transferred_qty)
 			)
 
@@ -542,11 +583,11 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 			self.doc.fg_completed_qty
 		)
 		limit_pct = extra_materials_pct or overproduction_pct
-		transfer_limit_qty = max_qty + (max_qty * limit_pct / 100)
+		transfer_limit_qty = self.wo_doc.target_qty + (max_qty * limit_pct / 100)
 		return transfer_limit_qty >= to_transfer_qty
 
 	def _calculate_item_transfer_qty(self, item_details, allow_overproduction, max_qty):
-		pending_to_issue = flt(item_details.required_qty) - flt(item_details.transferred_qty)
+		pending_to_issue = flt(item_details.target_required_qty) - flt(item_details.transferred_qty)
 		desire_to_transfer = flt(self.doc.fg_completed_qty) * flt(item_details.required_qty) / max_qty
 		can_transfer = (
 			desire_to_transfer <= pending_to_issue
@@ -595,7 +636,9 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 			return
 		if consider_job_card and not self._is_row_of_job_card_operation(d):
 			return
-		transfer_pending = get_allowed_transfer_qty(d.required_qty) > flt(d.transferred_qty)
+		transfer_pending = get_allowed_transfer_qty(d.required_qty, work_order, d.stock_uom) > flt(
+			d.transferred_qty
+		)
 		can_transfer = transfer_pending or self.backflush_based_on == "Material Transferred for Manufacture"
 		if not can_transfer or not d.include_item_in_manufacturing:
 			return
@@ -603,13 +646,16 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 
 	def _build_required_item_row(self, item_dict, d, consider_job_card, wip_warehouse, work_order):
 		key = (d.item_code, d.source_warehouse)
+		target_required_qty = work_order.get_required_qty_for_target(d.required_qty, d.stock_uom)
 		if existing_row := item_dict.get(key):
 			existing_row["required_qty"] = flt(existing_row["required_qty"]) + flt(d.required_qty)
+			existing_row["target_required_qty"] += target_required_qty
 			existing_row["transferred_qty"] = flt(existing_row["transferred_qty"]) + flt(d.transferred_qty)
 			return
 
 		item_row = d.as_dict()
 		item_row["idx"] = len(item_dict) + 1
+		item_row["target_required_qty"] = target_required_qty
 		if consider_job_card:
 			item_row["job_card_item"] = self._get_job_card_item(d.item_code)
 		if d.source_warehouse and not frappe.db.get_value("Warehouse", d.source_warehouse, "is_group"):
@@ -671,36 +717,54 @@ class MaterialRequestStockEntry(BaseMaterialTransferStockEntry):
 		self.validate_warehouse()
 		self.validate_same_source_target_warehouse()
 
-	def get_material_request(self, item_row):
+	def get_outgoing_rows(self):
+		"""Return outgoing Stock Entry Detail rows linked by `ste_detail`, keyed by name."""
+		ste_details = [row.ste_detail for row in self.doc.items if row.ste_detail]
+		if not self.doc.outgoing_stock_entry or not ste_details:
+			return {}
+
+		rows = frappe.get_all(
+			"Stock Entry Detail",
+			filters={"name": ("in", ste_details)},
+			fields=["name", "material_request", "material_request_item"],
+		)
+		return {row.name: row for row in rows}
+
+	def get_material_request(self, item_row, outgoing_rows):
 		material_request = item_row.material_request or None
 		material_request_item = item_row.material_request_item or None
 
-		if self.doc.outgoing_stock_entry:
-			parent_se = frappe.get_value(
-				"Stock Entry Detail",
-				item_row.ste_detail,
-				["material_request", "material_request_item"],
-				as_dict=True,
-			)
-			if parent_se:
-				material_request = parent_se.material_request
-				material_request_item = parent_se.material_request_item
+		if parent_se := outgoing_rows.get(item_row.ste_detail):
+			material_request = parent_se.material_request
+			material_request_item = parent_se.material_request_item
 
 		return material_request, material_request_item
 
+	def get_material_request_items(self, links):
+		links = [(mr, item) for mr, item in links if mr and item]
+		if not links:
+			return {}
+
+		rows = frappe.get_all(
+			"Material Request Item",
+			filters={
+				"name": ("in", [item for _, item in links]),
+				"parent": ("in", [mr for mr, _ in links]),
+			},
+			fields=["name", "parent", "item_code"],
+		)
+		return {(row.parent, row.name): row for row in rows}
+
 	def validate_material_request(self):
-		for row in self.doc.items:
-			material_request, material_request_item = self.get_material_request(row)
+		outgoing_rows = self.get_outgoing_rows()
+		links = [self.get_material_request(row, outgoing_rows) for row in self.doc.items]
+		mreq_items = self.get_material_request_items(links)
+
+		for row, (material_request, material_request_item) in zip(self.doc.items, links, strict=True):
 			if not material_request:
 				continue
 
-			mreq_item = frappe.db.get_value(
-				"Material Request Item",
-				{"name": material_request_item, "parent": material_request},
-				["item_code", "warehouse", "idx"],
-				as_dict=True,
-			)
-
+			mreq_item = mreq_items.get((material_request, material_request_item))
 			if mreq_item.item_code != row.item_code:
 				frappe.throw(
 					_("Item for row {0} does not match Material Request").format(row.idx),
@@ -730,10 +794,11 @@ class MaterialRequestStockEntry(BaseMaterialTransferStockEntry):
 			if self.doc.outgoing_stock_entry
 			else None
 		)
+		outgoing_rows = self.get_outgoing_rows() if parent_se else {}
 		for item in self.doc.items:
 			mr = item.get("material_request")
-			if mr not in material_requests and self.doc.outgoing_stock_entry and parent_se:
-				mr = frappe.get_value("Stock Entry Detail", item.ste_detail, "material_request")
+			if mr not in material_requests and parent_se:
+				mr = (outgoing_rows.get(item.ste_detail) or {}).get("material_request")
 			if mr and mr not in material_requests:
 				self._update_mr_transfer_status(mr, status, material_requests)
 

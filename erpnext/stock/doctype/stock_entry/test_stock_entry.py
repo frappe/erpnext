@@ -28,6 +28,7 @@ from erpnext.stock.doctype.material_request.test_material_request import (
 	get_in_transit_warehouse,
 	make_material_request,
 )
+from erpnext.stock.doctype.serial_and_batch_bundle.api import add_serial_batch_ledgers
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
 	get_batch_from_bundle,
 	get_serial_nos_from_bundle,
@@ -171,6 +172,21 @@ class TestStockEntry(ERPNextTestSuite):
 
 				with self.assertRaisesRegex(frappe.ValidationError, message):
 					stock_entry.validate()
+
+	def test_group_warehouse_error_names_warehouse_and_item(self):
+		se = make_stock_entry(
+			item_code="_Test Item",
+			target="_Test Warehouse Group - _TC",
+			qty=1,
+			basic_rate=100,
+			do_not_submit=True,
+		)
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"_Test Warehouse Group - _TC.* of item .*_Test Item.* is a group warehouse",
+			se.submit,
+		)
 
 	def test_stock_entry_qty(self):
 		item_code = "_Test Item 2"
@@ -931,6 +947,76 @@ class TestStockEntry(ERPNextTestSuite):
 
 		self.assertEqual(self.get_batch_rates(bundle), [110, 210])
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"do_not_use_batchwise_valuation": 0})
+	def test_leftover_draft_bundle_does_not_value_transfer(self):
+		transfer, draft, batch_no = self.make_draft_transfer_with_bundle()
+		make_stock_entry(
+			item_code=transfer.items[0].item_code,
+			target=transfer.items[0].s_warehouse,
+			qty=10,
+			rate=200,
+			batch_no=batch_no,
+			use_serial_batch_fields=1,
+		)
+		transfer.reload()
+		transfer.items[0].update(
+			{"serial_and_batch_bundle": None, "use_serial_batch_fields": 1, "batch_no": batch_no}
+		)
+		transfer.save()
+		transfer.submit()
+
+		self.assertEqual(frappe.db.get_value("Serial and Batch Bundle", draft, "docstatus"), 0)
+		inward = self.get_inward_transfer_leg(transfer)
+		self.assertEqual(self.get_batch_rates(inward.serial_and_batch_bundle), [150])
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"do_not_use_batchwise_valuation": 0})
+	def test_leftover_draft_bundle_does_not_value_receipt(self):
+		entry, draft, batch_no = self.make_draft_transfer_with_bundle()
+		entry.stock_entry_type = entry.purpose = "Material Receipt"
+		entry.items[0].update(
+			{
+				"s_warehouse": None,
+				"serial_and_batch_bundle": None,
+				"use_serial_batch_fields": 1,
+				"batch_no": batch_no,
+				"basic_rate": 200,
+				"set_basic_rate_manually": 1,
+			}
+		)
+		entry.save()
+		entry.submit()
+
+		self.assertEqual(frappe.db.get_value("Serial and Batch Bundle", draft, "docstatus"), 0)
+		inward = self.get_inward_transfer_leg(entry)
+		self.assertEqual(inward.stock_value_difference, 1000)
+		self.assertEqual(self.get_batch_rates(inward.serial_and_batch_bundle), [200])
+
+	def make_draft_transfer_with_bundle(self):
+		source, target = "_Test Warehouse - _TC", "_Test Warehouse 1 - _TC"
+		item_code = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "LDB-.#####",
+			}
+		).name
+		receipt = make_stock_entry(item_code=item_code, target=source, qty=10, rate=100)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+
+		transfer = make_stock_entry(
+			item_code=item_code, source=source, target=target, qty=5, do_not_save=True
+		)
+		transfer.items[0].use_serial_batch_fields = 0
+		transfer.insert()
+		draft = add_serial_batch_ledgers(
+			[{"batch_no": batch_no, "qty": 5}], transfer.items[0].as_dict(), transfer.as_dict(), source
+		)
+		transfer.items[0].serial_and_batch_bundle = draft.name
+		transfer.save()
+		self.assertEqual(self.get_batch_rates(draft.name), [100])
+		return transfer, draft.name, batch_no
+
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings",
 		{"auto_create_serial_and_batch_bundle_for_outward": 1, "do_not_use_batchwise_valuation": 0},
@@ -1089,7 +1175,7 @@ class TestStockEntry(ERPNextTestSuite):
 		return frappe.db.get_value(
 			"Stock Ledger Entry",
 			{"voucher_no": transfer.name, "actual_qty": (">", 0), "is_cancelled": 0},
-			["incoming_rate", "serial_and_batch_bundle"],
+			["incoming_rate", "stock_value_difference", "serial_and_batch_bundle"],
 			as_dict=True,
 		)
 
@@ -1398,6 +1484,17 @@ class TestStockEntry(ERPNextTestSuite):
 		repack.insert()
 
 		self.assertRaises(frappe.ValidationError, repack.submit)
+
+	def test_additional_cost_without_expense_account_names_row_on_submit(self):
+		receipt = make_stock_entry(
+			item_code="_Test Item", target="Stores - TCP1", qty=5, basic_rate=100, do_not_save=True
+		)
+		receipt.append("additional_costs", {"description": "Freight", "amount": 10})
+		receipt.insert()
+
+		self.assertRaisesRegex(
+			frappe.ValidationError, "Row 1 of Additional Costs: enter an Expense Account", receipt.submit
+		)
 
 	def test_repack_with_additional_costs(self):
 		company = frappe.db.get_value("Warehouse", "Stores - TCP1", "company")
@@ -2044,6 +2141,9 @@ class TestStockEntry(ERPNextTestSuite):
 				"skip_transfer": 1,
 			}
 		)
+		# no operations, so manufacture needs no job cards
+		work_order.get_items_and_operations_from_bom()
+		work_order.operations = []
 		work_order.insert()
 		work_order.submit()
 
@@ -2137,8 +2237,8 @@ class TestStockEntry(ERPNextTestSuite):
 						"item_code": by_product,
 						"secondary_item_type": "By-Product",
 						"qty": 1,
-						"cost_allocation_per": 10,
-						"valuation_type": "% of Component Cost",
+						"cost": 90,
+						"valuation_type": "Manual",
 					},
 				)
 				bom_doc.save()
@@ -2166,8 +2266,7 @@ class TestStockEntry(ERPNextTestSuite):
 				rm_cost = sum(d.basic_amount for d in entry.items if d.s_warehouse)
 				self.assertEqual(rm_cost, 1000)
 
-				# valuation rate row is valued at its valuation rate and deducted from the
-				# basis; the percentage rows and the finished good split the remainder
+				# the valuation rate and manual rows take their own cost; the finished good takes the rest
 				scrap_row = next(d for d in entry.items if d.valuation_type == "Valuation Rate")
 				self.assertEqual(scrap_row.basic_rate, 50)
 				self.assertEqual(scrap_row.basic_amount, 100)
@@ -2664,6 +2763,104 @@ class TestStockEntry(ERPNextTestSuite):
 
 		self.assertEqual(entry.items[2].basic_rate, 50)
 		self.assertEqual(entry.items[1].basic_rate, 1400)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"do_not_use_batchwise_valuation": 0})
+	def test_repost_values_secondary_row_from_its_batch_before_the_entry(self):
+		fg_item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1, "create_new_batch": 0}).name
+		batch_no = (
+			frappe.get_doc({"doctype": "Batch", "batch_id": frappe.generate_hash(length=10), "item": fg_item})
+			.insert()
+			.name
+		)
+		batch_row = {
+			"batch_no": batch_no,
+			"use_serial_batch_fields": 1,
+			"t_warehouse": "_Test Warehouse 1 - _TC",
+		}
+		make_stock_entry(
+			item_code=fg_item,
+			target="_Test Warehouse 1 - _TC",
+			qty=10,
+			basic_rate=50,
+			batch_no=batch_no,
+			use_serial_batch_fields=1,
+			posting_date=add_days(today(), -10),
+		)
+		entry, rm_item = self.make_manufacture_with_secondary_row(
+			stock_entry_row(fg_item, 1, is_finished_item=1, **batch_row),
+			stock_entry_row(fg_item, 10, secondary_item_type="Scrap", **batch_row),
+		)
+		self.assert_output_values(entry, [500, 500])
+
+		self.make_backdated_raw_material_receipt(rm_item)
+
+		self.assert_output_values(entry, [1000, 500])
+
+	def test_repost_takes_manual_secondary_row_value_from_the_entry(self):
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		scrap_item = make_item(properties={"is_stock_item": 1}).name
+		entry, rm_item = self.make_manufacture_with_secondary_row(
+			stock_entry_row(fg_item, 1, t_warehouse="_Test Warehouse 1 - _TC", is_finished_item=1),
+			stock_entry_row(
+				scrap_item,
+				2,
+				t_warehouse="_Test Warehouse 1 - _TC",
+				secondary_item_type="Scrap",
+				valuation_type="Manual",
+				basic_rate=50,
+			),
+		)
+		self.assert_output_values(entry, [900, 100])
+		frappe.db.set_value("Stock Entry Detail", entry.items[2].name, "basic_rate", 80)
+
+		self.make_backdated_raw_material_receipt(rm_item)
+
+		self.assert_output_values(entry, [1340, 160])
+
+	def make_manufacture_with_secondary_row(self, finished_good_row, secondary_row):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_method": "Moving Average"}).name
+		make_stock_entry(
+			item_code=rm_item,
+			target="_Test Warehouse - _TC",
+			qty=10,
+			basic_rate=100,
+			posting_date=add_days(today(), -10),
+		)
+
+		entry = frappe.new_doc("Stock Entry")
+		entry.company = "_Test Company"
+		entry.purpose = "Manufacture"
+		entry.set_stock_entry_type()
+		entry.set_posting_time = 1
+		entry.posting_date = add_days(today(), -5)
+		entry.posting_time = "10:00:00"
+		entry.fg_completed_qty = 1
+		entry.append("items", stock_entry_row(rm_item, 10, s_warehouse="_Test Warehouse - _TC"))
+		entry.append("items", finished_good_row)
+		entry.append("items", secondary_row)
+		entry.insert()
+		entry.submit()
+		return entry, rm_item
+
+	def make_backdated_raw_material_receipt(self, rm_item):
+		make_stock_entry(
+			item_code=rm_item,
+			target="_Test Warehouse - _TC",
+			qty=10,
+			basic_rate=200,
+			posting_date=add_days(today(), -8),
+		)
+
+	def assert_output_values(self, entry, values):
+		entry.load_from_db()
+		self.assertEqual(entry.total_incoming_value, entry.total_outgoing_value)
+		for row, value in zip(entry.items[1:], values, strict=True):
+			sle_value = frappe.db.get_value(
+				"Stock Ledger Entry",
+				{"voucher_detail_no": row.name, "is_cancelled": 0},
+				"stock_value_difference",
+			)
+			self.assertEqual((row.amount, sle_value), (value, value))
 
 	def test_manufacture_splits_cost_over_finished_good_rows(self):
 		from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost_sl_entries
@@ -3347,6 +3544,23 @@ class TestStockEntry(ERPNextTestSuite):
 		)
 		self.assertEqual(se.get("items")[0].allow_zero_valuation_rate, 1)
 		self.assertEqual(se.get("items")[0].amount, 0)
+
+	def test_mapped_customer_provided_item_without_rate(self):
+		item_code = "_Test Customer Provided Item Without Rate"
+		create_item(item_code, is_customer_provided_item=1, customer="_Test Customer", is_purchase_item=0)
+		se = make_stock_entry(
+			item_code=item_code,
+			purpose="Material Transfer",
+			qty=1,
+			source="Stores - TCP1",
+			target="Finished Goods - TCP1",
+			do_not_save=True,
+		)
+
+		se.set_missing_values()
+
+		self.assertFalse(se.items[0].allow_zero_valuation_rate)
+		self.assertEqual(se.items[0].basic_rate, 0)
 
 	def test_zero_incoming_rate(self):
 		"""Make sure incoming rate of 0 is allowed while consuming.
@@ -4098,7 +4312,10 @@ class TestStockEntry(ERPNextTestSuite):
 		item_doc.save()
 
 		batch = make_new_batch(
-			batch_id=frappe.generate_hash("", 5), item_code=item_doc.name, expiry_date=add_days(today(), -1)
+			batch_id=frappe.generate_hash("", 5),
+			item_code=item_doc.name,
+			manufacturing_date=add_days(today(), -2),
+			expiry_date=add_days(today(), -1),
 		)
 
 		se = make_stock_entry(
@@ -6895,6 +7112,7 @@ class TestStockEntryCoverage(ERPNextTestSuite):
 		batch = make_new_batch(
 			batch_id=frappe.generate_hash("", 5),
 			item_code=item.name,
+			manufacturing_date=add_days(today(), -2),
 			expiry_date=add_days(today(), -1),
 		)
 
@@ -7282,6 +7500,52 @@ class TestStockEntryCoverage(ERPNextTestSuite):
 		self.assertEqual(se.process_loss_qty, 10)
 		self.assertEqual(se.process_loss_percentage, 5)
 		self.assertEqual(self.get_finished_good_row(se).qty, 190)
+
+	def test_get_items_sets_default_warehouse_on_finished_good(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+
+		company = "_Test Company"
+		group_warehouse, item_warehouse = "_Test Warehouse - _TC", "_Test Warehouse 1 - _TC"
+		item_group = frappe.get_doc(
+			{
+				"doctype": "Item Group",
+				"item_group_name": "Default Warehouse FG Group",
+				"parent_item_group": "All Item Groups",
+				"item_group_defaults": [{"company": company, "default_warehouse": group_warehouse}],
+			}
+		).insert()
+		fg_item = make_item(
+			"Default Warehouse FG",
+			properties={"is_stock_item": 1, "item_group": item_group.name},
+		)
+		rm_item = make_item("Default Warehouse RM", properties={"is_stock_item": 1}).name
+		bom = make_bom(item=fg_item.name, quantity=1, raw_materials=[rm_item])
+		fg_item.reload()  # the BOM sets itself as the item's default
+
+		for item_default, expected_warehouse in (
+			(None, group_warehouse),
+			(item_warehouse, item_warehouse),
+		):
+			fg_item.set("item_defaults", [{"company": company, "default_warehouse": item_default}])
+			fg_item.save()
+			for purpose in ("Manufacture", "Repack"):
+				se = make_stock_entry(
+					item_code=fg_item.name, qty=1, purpose=purpose, company=company, do_not_save=True
+				)
+				se.update({"from_bom": 1, "bom_no": bom.name, "fg_completed_qty": 1})
+				se.get_items()
+				self.assertEqual(self.get_finished_good_row(se).t_warehouse, expected_warehouse, purpose)
+
+	def test_get_items_receives_finished_good_in_work_order_warehouse(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+
+		work_order = make_wo_order_test_record(qty=1, skip_transfer=1)
+		se = frappe.get_doc(make_wo_stock_entry(work_order.name, "Manufacture", 1))
+		se.to_warehouse = None
+		se.get_items()
+
+		self.assertEqual(self.get_finished_good_row(se).t_warehouse, work_order.fg_warehouse)
 
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings",

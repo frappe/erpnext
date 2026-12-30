@@ -349,11 +349,19 @@ class TestIssue(TestSetUp):
 		frappe.flags.current_time = get_datetime("2019-03-04 13:00")
 		on_hold.status = "Replied"
 		on_hold.save()
+		# last edited by a support user; the job failing the agreement is not an edit
+		frappe.db.set_value(
+			"Issue", unanswered.name, "modified_by", "test@example.com", update_modified=False
+		)
+		last_edit = frappe.db.get_value("Issue", unanswered.name, ["modified", "modified_by"])
 
 		# Tue 2019-03-05 is a holiday
 		frappe.flags.current_time = get_datetime("2019-03-06 12:00")
 		fail_overdue_agreements()
 		self.assertEqual(frappe.db.get_value("Issue", unanswered.name, "agreement_status"), "Failed")
+		self.assertEqual(
+			frappe.db.get_value("Issue", unanswered.name, ["modified", "modified_by"]), last_edit
+		)
 		self.assertEqual(frappe.db.get_value("Issue", on_hold.name, "agreement_status"), "Resolution Due")
 
 		# the 5 hours left run from the resume, and the agreement fails on save once they pass

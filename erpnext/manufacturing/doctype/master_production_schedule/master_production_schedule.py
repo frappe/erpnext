@@ -361,6 +361,7 @@ class MasterProductionSchedule(Document):
 				& (so_item.closed == 0)
 			)
 			.orderby(doctype.sales_order_item)
+			.orderby(doctype.delivery_date.isnotnull())  # undated rows first on every database
 			.orderby(doctype.delivery_date)
 		)
 

@@ -1,7 +1,7 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 import frappe
-from frappe import _, scrub, throw
+from frappe import _, throw
 from frappe.model.naming import set_name_by_naming_series
 from frappe.permissions import (
 	add_user_permission,
@@ -24,6 +24,13 @@ from frappe.utils.nestedset import NestedSet
 
 import erpnext
 from erpnext.utilities.transaction_base import delete_events
+
+# Preferred Contact Email option → the field its email is taken from
+PREFERRED_EMAIL_FIELDS = {
+	"Company Email": "company_email",
+	"Personal Email": "personal_email",
+	"User Email": "user_id",
+}
 
 
 class EmployeeUserDisabledError(frappe.ValidationError):
@@ -105,7 +112,7 @@ class Employee(NestedSet):
 		person_to_be_contacted: DF.Data | None
 		personal_email: DF.Data | None
 		place_of_issue: DF.Data | None
-		prefered_contact_email: DF.Literal["", "Company Email", "Personal Email", "User ID"]
+		prefered_contact_email: DF.Literal["", "Company Email", "Personal Email", "User Email"]
 		prefered_email: DF.Data | None
 		reason_for_leaving: DF.SmallText | None
 		relation: DF.Data | None
@@ -375,7 +382,7 @@ class Employee(NestedSet):
 			validate_email_address(self.personal_email, True)
 
 	def set_preferred_email(self):
-		preferred_email_field = frappe.scrub(self.prefered_contact_email)
+		preferred_email_field = PREFERRED_EMAIL_FIELDS.get(self.prefered_contact_email)
 		self.prefered_email = self.get(preferred_email_field) if preferred_email_field else None
 		if preferred_email_field == "user_id" and self.prefered_email:
 			self.prefered_email = get_email_address(self.prefered_email)
@@ -501,8 +508,9 @@ class Employee(NestedSet):
 			remove_employee_role(self.user_id)
 
 	def validate_preferred_email(self):
-		if self.prefered_contact_email and not self.get(scrub(self.prefered_contact_email)):
-			frappe.msgprint(_("Please enter {0}").format(self.prefered_contact_email))
+		preferred_email_field = PREFERRED_EMAIL_FIELDS.get(self.prefered_contact_email)
+		if preferred_email_field and not self.get(preferred_email_field):
+			frappe.msgprint(_("Please enter {0}").format(_(self.meta.get_label(preferred_email_field))))
 
 	def reset_employee_emails_cache(self):
 		prev_doc = self.get_doc_before_save() or {}
@@ -527,6 +535,20 @@ def remove_employee_role(user_id):
 	user = frappe.get_doc("User", user_id)
 	validate_employee_role(user)
 	user.save(ignore_permissions=True)
+
+
+def update_preferred_email(doc, method=None):
+	# called via User hook
+	if not doc.has_value_changed("email"):
+		return
+
+	frappe.db.set_value(
+		"Employee",
+		{"user_id": doc.name, "prefered_contact_email": "User Email"},
+		"prefered_email",
+		doc.email,
+		update_modified=False,
+	)
 
 
 def validate_employee_role(doc, method=None, ignore_emp_check=False):
@@ -766,16 +788,13 @@ def create_user(employee: str, email: str | None = None, create_user_permission:
 def get_all_employee_emails(company):
 	"""Returns list of employee emails either based on user_id or company_email"""
 	employee_list = frappe.get_all(
-		"Employee", fields=["name", "employee_name"], filters={"status": "Active", "company": company}
+		"Employee",
+		fields=["user_id", "company_email", "personal_email"],
+		filters={"status": "Active", "company": company},
 	)
 	employee_emails = []
 	for employee in employee_list:
-		if not employee:
-			continue
-		user, company_email, personal_email = frappe.db.get_value(
-			"Employee", employee, ["user_id", "company_email", "personal_email"]
-		)
-		email = get_linked_user_email(user) or company_email or personal_email
+		email = get_linked_user_email(employee.user_id) or employee.company_email or employee.personal_email
 		if email:
 			employee_emails.append(email)
 	return employee_emails
@@ -819,9 +838,19 @@ def get_children(
 
 	employees = frappe.get_list(doctype, fields=fields, filters=filters, order_by="name")
 
+	if not employees:
+		return employees
+
+	managers = set(
+		frappe.get_all(
+			doctype,
+			filters=[["reports_to", "in", [employee.value for employee in employees]]],
+			pluck="reports_to",
+			distinct=True,
+		)
+	)
 	for employee in employees:
-		is_expandable = frappe.get_all(doctype, filters=[["reports_to", "=", employee.get("value")]])
-		employee.expandable = 1 if is_expandable else 0
+		employee.expandable = 1 if employee.value in managers else 0
 
 	return employees
 

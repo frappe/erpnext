@@ -84,7 +84,8 @@ class TestJobCard(ERPNextTestSuite):
 				basic_rate=100,
 			)
 
-	def test_quality_inspection_mandatory_check(self):
+	def make_cutting_job_card_with_inspection(self):
+		"""Cutting Job Card of a semi-finished goods Work Order whose operation needs inspection."""
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
 
 		raw = create_item("Fabric-Raw")
@@ -157,6 +158,10 @@ class TestJobCard(ERPNextTestSuite):
 		work_order.submit()
 		job_card = frappe.get_all("Job Card", filters={"work_order": work_order.name, "operation": "Cutting"})
 		job_card_doc = frappe.get_doc("Job Card", job_card[0].name)
+		return job_card_doc
+
+	def test_quality_inspection_mandatory_check(self):
+		job_card_doc = self.make_cutting_job_card_with_inspection()
 		job_card_doc.append(
 			"time_logs",
 			{
@@ -167,6 +172,46 @@ class TestJobCard(ERPNextTestSuite):
 			},
 		)
 		self.assertRaises(frappe.ValidationError, job_card_doc.submit)
+
+	def test_semi_finished_good_quality_inspection(self):
+		job_card = self.make_cutting_job_card_with_inspection()
+
+		def make_inspection(item_code):
+			return frappe.get_doc(
+				{
+					"doctype": "Quality Inspection",
+					"inspection_type": "In Process",
+					"reference_type": "Job Card",
+					"reference_name": job_card.name,
+					"item_code": item_code,
+					"sample_size": 1,
+					"inspected_by": "Administrator",
+					"status": "Accepted",
+				}
+			).submit()
+
+		production_item_inspection = make_inspection(job_card.production_item)
+		self.assertFalse(frappe.db.get_value("Job Card", job_card.name, "quality_inspection"))
+		job_card.quality_inspection = production_item_inspection.name
+		self.assertRaises(frappe.ValidationError, job_card.validate_inspection)
+
+		inspection = make_inspection(job_card.finished_good)
+		self.assertEqual(
+			frappe.db.get_value("Job Card", job_card.name, "quality_inspection"), inspection.name
+		)
+
+		job_card.reload()
+		job_card.append(
+			"time_logs",
+			{
+				"from_time": "2024-01-01 08:00:00",
+				"to_time": "2024-01-01 09:00:00",
+				"time_in_mins": 60,
+				"completed_qty": 1,
+			},
+		)
+		job_card.submit()
+		self.assertEqual(job_card.docstatus, 1)
 
 	def test_set_operation_id(self):
 		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=2, do_not_submit=1)
@@ -296,22 +341,6 @@ class TestJobCard(ERPNextTestSuite):
 		job_card.set("time_logs", [])
 		job_card.save()
 		self.assertEqual((job_card.actual_start_date, job_card.actual_end_date), (None, None))
-
-	def test_shop_floor_save_and_continue_holds_only_unfinished_job(self):
-		from erpnext.manufacturing.page.shop_floor.shop_floor import save_and_continue
-
-		job_card = self.get_first_job_card(self.work_order.name)
-		job_card.append("time_logs", {"from_time": "2024-03-01 08:00:00"})
-		job_card.save()
-
-		save_and_continue(job_card.name, 1, 2, 1, 0, "2024-03-01 09:00:00")
-		job_card.reload()
-		self.assertEqual((job_card.is_paused, job_card.status), (1, "On Hold"))
-
-		job_card.resume_job(start_time="2024-03-01 10:00:00")
-		save_and_continue(job_card.name, 1, 1, 0, 0, "2024-03-01 11:00:00")
-		job_card.reload()
-		self.assertEqual((job_card.is_paused, job_card.status), (0, "Work In Progress"))
 
 	def test_work_order_job_card_timers(self):
 		job_card = frappe.get_last_doc("Job Card", {"work_order": self.work_order.name})
@@ -555,6 +584,32 @@ class TestJobCard(ERPNextTestSuite):
 
 		jc2.save()
 		self.assertTrue(jc2.name)
+
+	def test_time_log_that_crosses_a_log_of_another_job_card_is_an_overlap(self):
+		workstation = make_workstation(workstation_name=random_string(5)).name
+		jc1 = frappe.get_last_doc("Job Card", {"work_order": self.work_order.name})
+		jc1.workstation = workstation
+		jc1.append("time_logs", {"from_time": "2021-02-01 10:00:00", "to_time": "2021-02-01 12:00:00"})
+		jc1.save()
+
+		wo2 = make_wo_order_test_record(item="_Test FG Item 2", qty=2)
+
+		def log_on_second_card(from_time, to_time):
+			jc2 = frappe.get_last_doc("Job Card", {"work_order": wo2.name})
+			jc2.workstation = workstation
+			jc2.append("time_logs", {"from_time": from_time, "to_time": to_time})
+			jc2.save()
+
+		for from_time, to_time in [
+			("2021-02-01 09:00:00", "2021-02-01 11:00:00"),
+			("2021-02-01 11:00:00", "2021-02-01 13:00:00"),
+			("2021-02-01 09:00:00", "2021-02-01 13:00:00"),
+			("2021-02-01 10:30:00", "2021-02-01 11:30:00"),
+			("2021-02-01 10:00:00", "2021-02-01 12:00:00"),
+		]:
+			self.assertRaises(OverlapError, log_on_second_card, from_time, to_time)
+
+		log_on_second_card("2021-02-01 12:00:00", "2021-02-01 13:00:00")
 
 	def test_workstation_status_after_material_transfer_and_start(self):
 		self.transfer_material_against = "Job Card"
@@ -875,6 +930,34 @@ class TestJobCard(ERPNextTestSuite):
 		job_card.reload()
 		returned_item = job_card.get("items", {"item_code": return_entry.items[0].item_code})[0]
 		self.assertEqual(returned_item.transferred_qty, 1)
+
+	def test_return_components_finished_good_qty_within_returned_components(self):
+		self.transfer_material_against = "Job Card"
+		self.source_warehouse = "Stores - _TC"
+		self.generate_required_stock(self.work_order)
+
+		job_card = frappe.get_last_doc("Job Card", {"work_order": self.work_order.name})
+		make_stock_entry_from_jc(job_card.name).submit()
+
+		def make_partial_return():
+			return_entry = make_stock_return_entry(job_card.name)
+			return_entry.items = return_entry.items[:1]
+			return_entry.items[0].qty -= 1
+			return return_entry
+
+		return_entry = make_partial_return()
+		self.assertRaisesRegex(frappe.ValidationError, "returned components cover", return_entry.insert)
+
+		return_entry = make_partial_return()
+		returned_qty = return_entry.items[0].qty
+		return_entry.fg_completed_qty = flt(
+			2 * returned_qty / (returned_qty + 1), return_entry.precision("fg_completed_qty")
+		)
+		return_entry.insert()
+		return_entry.submit()
+
+		job_card.reload()
+		self.assertAlmostEqual(job_card.transferred_qty, 2 - return_entry.fg_completed_qty, places=6)
 
 	def test_cancel_transfer_after_components_returned(self):
 		self.transfer_material_against = "Job Card"
@@ -2150,6 +2233,64 @@ class TestJobCard(ERPNextTestSuite):
 
 		self.assertEqual(job_card.stock_uom, frappe.db.get_value("Item", item_code, "stock_uom"))
 
+	def test_completion_with_end_time_and_no_open_time_log(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=5)
+
+		job_card = self.get_first_job_card(work_order.name)
+		job_card.append("time_logs", {"from_time": "2024-03-01 08:00:00", "to_time": "2024-03-01 09:00:00"})
+		job_card.save()
+
+		job_card.complete_job_card(
+			qty=job_card.for_quantity,
+			for_quantity=job_card.for_quantity,
+			pending_qty=0,
+			process_loss_qty=0,
+			end_time="2024-03-01 10:00:00",
+		)
+
+		job_card.reload()
+		self.assertEqual(flt(job_card.total_completed_qty), flt(job_card.for_quantity))
+		self.assertEqual(flt(job_card.time_logs[-1].completed_qty), flt(job_card.for_quantity))
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"enforce_time_logs": 0})
+	def test_completion_with_end_time_and_time_log_without_times(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=5)
+
+		job_card = self.get_first_job_card(work_order.name)
+		job_card.append("time_logs", {})
+		job_card.save()
+
+		job_card.complete_job_card(
+			qty=job_card.for_quantity,
+			for_quantity=job_card.for_quantity,
+			pending_qty=0,
+			process_loss_qty=0,
+			end_time="2024-03-01 10:00:00",
+		)
+
+		job_card.reload()
+		self.assertEqual(flt(job_card.total_completed_qty), flt(job_card.for_quantity))
+
+	def test_second_completion_with_end_time_keeps_earlier_cycle_qty(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=5)
+
+		job_card = self.get_first_job_card(work_order.name)
+		job_card.start_timer(start_time="2032-05-04 08:00:00")
+		job_card.reload()
+		job_card.complete_job_card(
+			qty=2, for_quantity=5, pending_qty=3, process_loss_qty=0, end_time="2032-05-04 09:00:00"
+		)
+		job_card.reload()
+
+		# no time log is open for the second cycle
+		job_card.complete_job_card(
+			qty=3, for_quantity=3, pending_qty=0, process_loss_qty=0, end_time="2032-05-04 10:00:00"
+		)
+		job_card.reload()
+
+		self.assertEqual(flt(job_card.total_completed_qty), 5)
+		self.assertEqual(flt(job_card.process_loss_qty), 0)
+
 	def test_completion_qty_reduces_for_quantity_without_process_loss(self):
 		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=5)
 
@@ -2192,54 +2333,6 @@ class TestJobCard(ERPNextTestSuite):
 		job_card.submit()
 		self.assertEqual(job_card.docstatus, 1)
 
-	def test_shop_floor_keeps_work_order_open_for_pending_job_card_qty(self):
-		from erpnext.manufacturing.page.shop_floor.shop_floor import get_work_orders
-
-		def get_status_groups():
-			return [
-				group
-				for group in ("open", "completed")
-				if get_work_orders(group, search=work_order.name)["work_orders"]
-			]
-
-		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=5)
-		job_card = self.get_first_job_card(work_order.name)
-		job_card.pending_qty = 3
-		job_card.append(
-			"time_logs",
-			{
-				"from_time": "2024-03-01 08:00:00",
-				"to_time": "2024-03-01 09:00:00",
-				"completed_qty": 2,
-			},
-		)
-		job_card.submit()
-		self.assertEqual(get_status_groups(), ["open"])
-
-		make_job_card(
-			work_order.name,
-			[
-				{
-					"name": work_order.operations[0].name,
-					"operation": job_card.operation,
-					"qty": 3,
-					"pending_qty": 3,
-				}
-			],
-		)
-		follow_up = frappe.get_last_doc("Job Card", {"work_order": work_order.name, "docstatus": 0})
-		follow_up.process_loss_qty = 1
-		follow_up.append(
-			"time_logs",
-			{
-				"from_time": "2024-03-01 10:00:00",
-				"to_time": "2024-03-01 11:00:00",
-				"completed_qty": 2,
-			},
-		)
-		follow_up.submit()
-		self.assertEqual(get_status_groups(), ["completed"])
-
 	def test_completion_overwrites_existing_completed_qty_with_zero(self):
 		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=5)
 
@@ -2261,6 +2354,197 @@ class TestJobCard(ERPNextTestSuite):
 
 		job_card.submit()
 		self.assertEqual(job_card.docstatus, 1)
+
+	def complete_overproduction_job_card(self, work_order, completed_qty, pending_qty=0, process_loss_qty=0):
+		job_card = self.get_first_job_card(work_order.name)
+		job_card.append("time_logs", {"from_time": "2024-03-01 08:00:00"})
+		job_card.save()
+		job_card.complete_job_card(
+			qty=completed_qty,
+			for_quantity=job_card.for_quantity,
+			pending_qty=pending_qty,
+			process_loss_qty=process_loss_qty,
+			end_time="2024-03-01 09:00:00",
+		)
+		job_card.reload()
+		return job_card
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 30}
+	)
+	def test_completion_within_overproduction_keeps_qty_to_manufacture(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+		job_card = self.complete_overproduction_job_card(work_order, 9.1)
+		job_card.submit()
+
+		self.assertEqual(flt(job_card.for_quantity), 7)
+		self.assertEqual(flt(job_card.total_completed_qty), 9.1)
+		self.assertEqual(flt(job_card.process_loss_qty), 0)
+		operation = frappe.get_doc("Work Order Operation", job_card.operation_id)
+		self.assertEqual(flt(operation.completed_qty), 9.1)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 30}
+	)
+	def test_completion_past_overproduction_is_blocked(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "can be up to <strong>9.1"):
+			self.complete_overproduction_job_card(work_order, 9.2)
+
+		job_card = self.get_first_job_card(work_order.name)
+		job_card.append(
+			"time_logs",
+			{"from_time": "2024-03-01 08:00:00", "to_time": "2024-03-01 09:00:00", "completed_qty": 9.2},
+		)
+		job_card.save()
+		with self.assertRaisesRegex(frappe.ValidationError, "must add up to the Qty to Manufacture"):
+			job_card.submit()
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 30}
+	)
+	def test_overproduction_is_blocked_with_pending_qty(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "must add up to the Qty to Manufacture"):
+			self.complete_overproduction_job_card(work_order, 8, pending_qty=1)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 30}
+	)
+	def test_overproduction_is_blocked_with_process_loss(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+
+		for completed_qty, process_loss_qty in ((8, 1), (6, 2)):
+			with self.assertRaisesRegex(frappe.ValidationError, "no Process Loss Qty"):
+				self.complete_overproduction_job_card(
+					work_order, completed_qty, process_loss_qty=process_loss_qty
+				)
+
+		job_card = self.get_first_job_card(work_order.name)
+		self.assertEqual(flt(job_card.total_completed_qty), 0)
+		self.assertEqual(flt(job_card.process_loss_qty), 0)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 0}
+	)
+	def test_completion_past_qty_to_manufacture_is_blocked_without_overproduction(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "must add up to the Qty to Manufacture"):
+			self.complete_overproduction_job_card(work_order, 8)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 30}
+	)
+	def test_overproduction_over_two_completion_cycles(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+		job_card = self.complete_overproduction_job_card(work_order, 4, pending_qty=3)
+
+		job_card.complete_job_card(
+			qty=5.1, for_quantity=3, pending_qty=0, process_loss_qty=0, end_time="2024-03-01 10:00:00"
+		)
+		job_card.reload()
+		job_card.submit()
+
+		self.assertEqual(flt(job_card.for_quantity), 7)
+		self.assertEqual(flt(job_card.total_completed_qty), 9.1)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 30}
+	)
+	def test_overproduction_is_blocked_for_semi_finished_goods_job_card(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+		work_order.db_set("track_semi_finished_goods", 1)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "must add up to the Qty to Manufacture"):
+			self.complete_overproduction_job_card(work_order, 8)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 30}
+	)
+	def test_overproduction_of_operation_is_capped_across_job_cards(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=7)
+		first_job_card = self.complete_overproduction_job_card(work_order, 9.1)
+		first_job_card.submit()
+
+		operation = next(row for row in work_order.operations if row.name == first_job_card.operation_id)
+		make_job_card(
+			work_order.name,
+			[{"name": operation.name, "operation": operation.operation, "qty": 2.1, "pending_qty": 2.1}],
+		)
+		job_card = frappe.get_last_doc(
+			"Job Card", {"operation_id": first_job_card.operation_id, "docstatus": 0}
+		)
+		job_card.append(
+			"time_logs",
+			{"from_time": "2024-03-02 08:00:00", "to_time": "2024-03-02 09:00:00", "completed_qty": 2.1},
+		)
+		job_card.save()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "Completed Qty cannot be greater"):
+			job_card.submit()
+
+	def submit_operation_job_cards(self, work_order, completed_qtys):
+		job_cards = frappe.get_all(
+			"Job Card", filters={"work_order": work_order.name}, order_by="sequence_id", pluck="name"
+		)
+		for index, completed_qty in enumerate(completed_qtys):
+			job_card = frappe.get_doc("Job Card", job_cards[index])
+			job_card.append(
+				"time_logs",
+				{
+					"from_time": add_to_date("2024-03-01 08:00:00", hours=index),
+					"to_time": add_to_date("2024-03-01 08:00:00", hours=index, minutes=30),
+					"completed_qty": completed_qty,
+				},
+			)
+			job_card.save()
+			job_card.submit()
+
+	def make_overproduction_manufacture_entry(self, work_order, qty):
+		for item in frappe.get_all(
+			"Work Order Item", {"parent": work_order.name}, ["item_code", "source_warehouse"]
+		):
+			make_stock_entry(item_code=item.item_code, target=item.source_warehouse, qty=qty, basic_rate=100)
+
+		return frappe.get_doc(make_stock_entry_for_work_order(work_order.name, "Manufacture", qty))
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 50}
+	)
+	def test_overproduction_flows_through_all_operations(self):
+		work_order = self.make_two_operation_work_order(qty=10)
+		self.submit_operation_job_cards(work_order, [15, 15])
+
+		work_order.reload()
+		self.assertEqual([flt(row.completed_qty) for row in work_order.operations], [15, 15])
+		self.assertEqual({row.status for row in work_order.operations}, {"Completed"})
+
+		self.make_overproduction_manufacture_entry(work_order, 15).submit()
+		work_order.reload()
+		self.assertEqual(flt(work_order.produced_qty), 15)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 50}
+	)
+	def test_later_operation_cannot_overproduce_past_earlier_operation(self):
+		work_order = self.make_two_operation_work_order(qty=10)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "cannot be greater than the completed quantity"):
+			self.submit_operation_job_cards(work_order, [10, 15])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 50}
+	)
+	def test_earlier_operation_overproduction_with_later_operation_at_qty(self):
+		work_order = self.make_two_operation_work_order(qty=10)
+		self.submit_operation_job_cards(work_order, [15, 10])
+
+		work_order.reload()
+		self.assertEqual([flt(row.completed_qty) for row in work_order.operations], [15, 10])
+		self.make_overproduction_manufacture_entry(work_order, 10).submit()
 
 	def test_completion_qty_keeps_for_quantity_across_cycles(self):
 		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=5)
@@ -3861,6 +4145,14 @@ class TestJobCard(ERPNextTestSuite):
 		sco.submit()
 		frappe.get_doc(make_rm_stock_entry(sco.name)).submit()
 		get_mapped_subcontracting_receipt(sco.name, items=[{"name": sco.items[0].name, "qty": 6}]).submit()
+		self.assertEqual(
+			frappe.db.get_value(
+				"Work Order Operation",
+				{"parent": work_order.name, "operation": sterilization["operation"]},
+				["completed_qty", "status"],
+			),
+			(6, "Work in Progress"),
+		)
 
 		packaging_job_card = self.get_semi_fg_job_card(work_order, packaging["operation"])
 		packaging_job_card.for_quantity = 6
@@ -3879,6 +4171,101 @@ class TestJobCard(ERPNextTestSuite):
 			"completed_qty",
 		)
 		self.assertEqual(completed_qty, 6)
+
+	def test_only_the_final_stage_makes_the_secondary_items_of_the_work_order_bom(self):
+		work_order, skins = self.make_stages_without_their_own_bom("Rows")
+
+		job_cards = frappe.get_all(
+			"Job Card", filters={"work_order": work_order.name}, pluck="name", order_by="sequence_id"
+		)
+		secondary_items = [
+			[(row.item_code, row.stock_qty) for row in frappe.get_doc("Job Card", name).secondary_items]
+			for name in job_cards
+		]
+		self.assertEqual(secondary_items, [[], [(skins, 1)]])
+
+	def test_final_stage_without_its_own_bom_splits_the_cost_with_its_secondary_items(self):
+		work_order, skins = self.make_stages_without_their_own_bom("Cost")
+
+		for hour, operation in ((8, "Pulping"), (9, "Cooking")):
+			job_card = self.get_semi_fg_job_card(work_order, f"_Test Stage Scrap Cost {operation}")
+			job_card.append(
+				"time_logs",
+				{
+					"from_time": f"2024-03-01 {hour:02}:00:00",
+					"to_time": f"2024-03-01 {hour:02}:59:00",
+					"completed_qty": 10,
+				},
+			)
+			job_card.submit()
+			entry = frappe.get_doc(job_card.make_stock_entry_for_semi_fg_item())
+			entry.submit()
+
+		amounts = {row.item_code: row.basic_amount for row in entry.items if row.t_warehouse}
+		consumed = sum(row.basic_amount for row in entry.items if row.s_warehouse)
+		self.assertEqual(amounts[skins], flt(consumed * 0.1, 2))
+		self.assertEqual(amounts[work_order.production_item] + amounts[skins], consumed)
+
+	def make_stages_without_their_own_bom(self, prefix):
+		"""Two stages without a BOM of their own, as BOM Creator makes for a process design; the
+		BOM has a Scrap row at 10% of the component cost."""
+		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		prefix = f"_Test Stage Scrap {prefix}"
+		raw_material, pulp, sauce, skins = (
+			make_item(f"{prefix} {name}", {"is_stock_item": 1}).name
+			for name in ("Tomato", "Pulp", "Sauce", "Skins")
+		)
+		bom = frappe.new_doc(
+			"BOM",
+			company="_Test Company",
+			item=sauce,
+			quantity=1,
+			with_operations=1,
+			track_semi_finished_goods=1,
+		)
+		for sequence_id, operation, finished_good in ((1, "Pulping", pulp), (2, "Cooking", sauce)):
+			row = {
+				"operation": f"{prefix} {operation}",
+				"workstation": "_Test Workstation A",
+				"finished_good": finished_good,
+				"finished_good_qty": 1,
+				"is_final_finished_good": sequence_id == 2,
+				"sequence_id": sequence_id,
+				"time_in_mins": 60,
+				"source_warehouse": "Stores - _TC",
+				"fg_warehouse": "Stores - _TC",
+				"skip_material_transfer": 1,
+			}
+			make_workstation(row)
+			make_operation(row)
+			bom.append("operations", row)
+		bom.append("items", {"item_code": raw_material, "qty": 1, "operation_row_id": 1})
+		bom.append("items", {"item_code": pulp, "qty": 1, "operation_row_id": 2})
+		bom.append(
+			"secondary_items",
+			{
+				"item_code": skins,
+				"qty": 0.1,
+				"secondary_item_type": "Scrap",
+				"valuation_type": "% of Component Cost",
+				"cost_allocation_per": 10,
+			},
+		)
+		bom.insert()
+		bom.submit()
+
+		make_stock_entry(item_code=raw_material, target="Stores - _TC", qty=10, basic_rate=100)
+		work_order = make_wo_order_test_record(
+			item=sauce,
+			qty=10,
+			bom_no=bom.name,
+			source_warehouse="Stores - _TC",
+			fg_warehouse="Stores - _TC",
+			skip_transfer=1,
+		)
+		return work_order, skins
 
 	def make_semi_fg_work_order(self, prefix, qty=5):
 		"""Two-operation semi FG work order: Op A makes the SFG from RM 1, final Op B
@@ -4343,6 +4730,58 @@ class TestJobCard(ERPNextTestSuite):
 		)
 		item_code = bom.secondary_items[0].item_code
 		self.assertEqual([row.qty for row in stock_entry.items if row.item_code == item_code], [3])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"backflush_raw_materials_based_on": "BOM"})
+	def test_job_card_secondary_items_kept_when_items_are_fetched_again(self):
+		bom, stock_entry = make_manufacture_entry_with_job_card_secondary_item(
+			{"secondary_item_type": "Scrap"}
+		)
+		stock_entry.fg_completed_qty = 5
+		stock_entry.get_items()
+		secondary_item = bom.secondary_items[0]
+		self.assertEqual(
+			[
+				(row.qty, row.stock_uom)
+				for row in stock_entry.items
+				if row.item_code == secondary_item.item_code
+			],
+			# 3 * 5 / 10, rounded up for the whole-number UOM
+			[(2, secondary_item.stock_uom)],
+		)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{"backflush_raw_materials_based_on": "BOM", "overproduction_percentage_for_work_order": 100},
+	)
+	def test_overproduction_past_job_card_qty_gets_no_job_card_secondary_items(self):
+		bom, stock_entry = make_manufacture_entry_with_job_card_secondary_item(
+			{"secondary_item_type": "Scrap"}
+		)
+		stock_entry.submit()
+		overproduction = frappe.get_doc(
+			make_stock_entry_for_work_order(stock_entry.work_order, "Manufacture", 1)
+		)
+		item_code = bom.secondary_items[0].item_code
+		self.assertFalse([row for row in overproduction.items if row.item_code == item_code])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{"backflush_raw_materials_based_on": "BOM", "overproduction_percentage_for_work_order": 100},
+	)
+	def test_overproduction_gets_only_the_job_card_secondary_items_left(self):
+		bom, stock_entry = make_manufacture_entry_with_job_card_secondary_item(
+			{"secondary_item_type": "Scrap"}
+		)
+		stock_entry.fg_completed_qty = 5
+		stock_entry.get_items()
+		stock_entry.submit()
+		# 5 left on the Job Card, 5 past it
+		overproduction = frappe.get_doc(
+			make_stock_entry_for_work_order(stock_entry.work_order, "Manufacture", 10)
+		)
+		item_code = bom.secondary_items[0].item_code
+		# the Job Card recorded 3 and the first entry booked 2
+		self.assertEqual([row.qty for row in overproduction.items if row.item_code == item_code], [1])
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"backflush_raw_materials_based_on": "BOM"})
 	def test_job_card_scrap_goes_to_work_order_scrap_warehouse(self):
@@ -5357,6 +5796,43 @@ class TestJobCard(ERPNextTestSuite):
 			)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_sub_operation_completion_with_end_time_needs_open_time_log(self):
+		workstation = make_jc_review_workstation()
+		cutting = make_jc_review_operation(workstation)
+		welding = make_jc_review_operation(workstation)
+		operation = make_jc_review_operation(
+			workstation, sub_operations=[{"operation": cutting}, {"operation": welding}]
+		)
+		wo = make_jc_review_work_order(
+			make_jc_review_item(),
+			[{"item_code": make_jc_review_item(), "qty": 1}],
+			[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
+		)
+
+		job_card = frappe.get_doc("Job Card", get_jc_review_job_cards(wo.name)[0].name)
+		job_card.start_timer(start_time="2031-03-03 08:00:00")
+		job_card.complete_job_card(
+			end_time="2031-03-03 08:30:00", sub_operation=cutting, for_quantity=10, qty=10
+		)
+		job_card.reload()
+
+		self.assertRaises(
+			frappe.ValidationError,
+			job_card.complete_job_card,
+			end_time="2031-03-03 09:30:00",
+			sub_operation=welding,
+			for_quantity=10,
+			qty=10,
+		)
+		self.assertRaises(
+			frappe.ValidationError,
+			job_card.complete_job_card,
+			end_time="2031-03-03 09:30:00",
+			for_quantity=10,
+			qty=10,
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_loss_of_lagging_sub_operation_does_not_grow_job_card_qty(self):
 		workstation = make_jc_review_workstation()
 		cutting = make_jc_review_operation(workstation)
@@ -5872,6 +6348,104 @@ class TestJobCard(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_timer_actions_without_a_time_use_now(self):
+		workstation = make_jc_review_workstation()
+		operation = make_jc_review_operation(workstation)
+		wo = make_jc_review_work_order(
+			make_jc_review_item(),
+			[{"item_code": make_jc_review_item(), "qty": 1}],
+			[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
+			skip_transfer=1,
+		)
+		job_card = get_jc_review_job_cards(wo.name)[0]
+		job_card.start_timer()
+		job_card.reload()
+		self.assertEqual([bool(log.to_time) for log in job_card.time_logs], [False])
+
+		job_card.pause_job()
+		job_card.reload()
+		self.assertEqual([bool(log.to_time) for log in job_card.time_logs], [True])
+		self.assertRaises(frappe.ValidationError, job_card.start_timer)
+
+		job_card.resume_job()
+		job_card.reload()
+		self.assertEqual([bool(log.to_time) for log in job_card.time_logs], [True, False])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_job_card_inserted_without_items_gets_them(self):
+		workstation = make_jc_review_workstation()
+		operation = make_jc_review_operation(workstation)
+		raw_material = make_jc_review_item()
+		wo = make_jc_review_work_order(
+			make_jc_review_item(),
+			[{"item_code": raw_material, "qty": 1, "operation": operation}],
+			[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
+			transfer_material_against="Job Card",
+		)
+		job_card = reinsert_jc_review_job_card_without_items(get_jc_review_job_cards(wo.name)[0])
+
+		job_card.reload()
+		self.assertEqual(
+			[(row.item_code, row.stock_uom, row.item_group) for row in job_card.items],
+			[(raw_material, "Nos", "Products")],
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_job_card_inserted_for_a_repeated_operation_gets_only_its_row_materials(self):
+		workstation = make_jc_review_workstation()
+		operation = make_jc_review_operation(workstation)
+		first_material, second_material = make_jc_review_item(), make_jc_review_item()
+		operation_row = {"operation": operation, "workstation": workstation, "time_in_mins": 60}
+		wo = make_jc_review_work_order(
+			make_jc_review_item(),
+			[
+				{"item_code": first_material, "qty": 1, "operation": operation, "operation_row_id": 1},
+				{"item_code": second_material, "qty": 1, "operation": operation, "operation_row_id": 2},
+			],
+			[operation_row, dict(operation_row)],
+			transfer_material_against="Job Card",
+		)
+
+		job_card = reinsert_jc_review_job_card_without_items(get_jc_review_job_cards(wo.name)[1])
+
+		self.assertEqual(job_card.operation_row_id, 2)
+		self.assertEqual([row.item_code for row in job_card.items], [second_material])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_job_card_moved_to_another_operation_gets_its_materials(self):
+		workstation = make_jc_review_workstation()
+		first_operation = make_jc_review_operation(workstation)
+		second_operation = make_jc_review_operation(workstation)
+		first_material, second_material = make_jc_review_item(), make_jc_review_item()
+		wo = make_jc_review_work_order(
+			make_jc_review_item(),
+			[
+				{"item_code": first_material, "qty": 1, "operation": first_operation, "operation_row_id": 1},
+				{
+					"item_code": second_material,
+					"qty": 1,
+					"operation": second_operation,
+					"operation_row_id": 2,
+				},
+			],
+			[
+				{"operation": first_operation, "workstation": workstation, "time_in_mins": 60},
+				{"operation": second_operation, "workstation": workstation, "time_in_mins": 60},
+			],
+			transfer_material_against="Job Card",
+		)
+		first_card, second_card = get_jc_review_job_cards(wo.name)
+		frappe.delete_doc("Job Card", second_card.name)
+
+		first_card.operation = second_operation
+		first_card.operation_id = second_card.operation_id
+		first_card.for_quantity = 5
+		first_card.save()
+
+		self.assertEqual(first_card.operation_row_id, 2)
+		self.assertEqual([row.item_code for row in first_card.items], [second_material])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_pending_qty_cannot_exceed_what_is_left(self):
 		workstation = make_jc_review_workstation()
 		operation = make_jc_review_operation(workstation)
@@ -5892,6 +6466,9 @@ class TestJobCard(ERPNextTestSuite):
 		job_card.pending_qty = 1
 		job_card.save()
 		self.assertEqual(job_card.process_loss_qty, 1)
+
+		job_card.pending_qty = -1
+		self.assertRaises(frappe.NonNegativeError, job_card.save)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_job_card_with_materials_partly_transferred_cannot_be_submitted(self):
@@ -5919,6 +6496,75 @@ class TestJobCard(ERPNextTestSuite):
 		job_card.reload()
 		job_card.append("time_logs", jc_review_log("2031-03-07 08:00:00", 60, 10))
 		self.assertRaisesRegex(frappe.ValidationError, "Move the raw materials", job_card.submit)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_job_card_with_lowered_required_qty_can_be_submitted_after_its_transfer(self):
+		workstation = make_jc_review_workstation()
+		operation = make_jc_review_operation(workstation)
+		raw_material = make_jc_review_item()
+		make_stock_entry(item_code=raw_material, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+
+		wo = make_jc_review_work_order(
+			make_jc_review_item(),
+			[{"item_code": raw_material, "qty": 3, "operation": operation}],
+			[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
+			qty=1,
+			transfer_material_against="Job Card",
+		)
+		job_card = get_jc_review_job_cards(wo.name)[0]
+		job_card.items[0].required_qty = 2
+		job_card.save()
+		frappe.get_doc(make_stock_entry_from_jc(job_card.name)).submit()
+
+		job_card.reload()
+		job_card.append("time_logs", jc_review_log("2031-03-07 08:00:00", 60, 1))
+		job_card.submit()
+
+		self.assertEqual(job_card.docstatus, 1)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_job_card_lowered_by_previous_loss_can_be_submitted_after_its_transfer(self):
+		workstation = make_jc_review_workstation()
+		first_operation = make_jc_review_operation(workstation)
+		second_operation = make_jc_review_operation(workstation)
+		raw_material = make_jc_review_item()
+		make_stock_entry(item_code=raw_material, target="_Test Warehouse - _TC", qty=30, basic_rate=100)
+
+		wo = make_jc_review_work_order(
+			make_jc_review_item(),
+			[{"item_code": raw_material, "qty": 3, "operation": second_operation}],
+			[
+				{
+					"operation": first_operation,
+					"workstation": workstation,
+					"time_in_mins": 60,
+					"sequence_id": 1,
+				},
+				{
+					"operation": second_operation,
+					"workstation": workstation,
+					"time_in_mins": 60,
+					"sequence_id": 2,
+				},
+			],
+			transfer_material_against="Job Card",
+		)
+		first, second = get_jc_review_job_cards(wo.name)
+		first.append("time_logs", jc_review_log("2031-03-07 08:00:00", 60, 8))
+		first.save()
+		first.submit()
+
+		transfer = frappe.get_doc(make_stock_entry_from_jc(second.name))
+		transfer.fg_completed_qty = 8
+		transfer.items[0].qty = 24
+		transfer.submit()
+
+		second.reload()
+		second.append("time_logs", jc_review_log("2031-03-07 10:00:00", 60, 8))
+		second.save()
+		second.submit()
+
+		self.assertEqual((second.docstatus, second.for_quantity), (1, 8))
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_job_card_with_fractional_material_can_be_submitted_after_full_transfer(self):
@@ -6388,10 +7034,6 @@ class TestJobCard(ERPNextTestSuite):
 		from frappe.permissions import add_user_permission
 
 		from erpnext.manufacturing.doctype.job_card.job_card import get_job_details, get_operation_details
-		from erpnext.manufacturing.page.shop_floor.shop_floor import (
-			get_data,
-			get_quality_inspection_checklist,
-		)
 
 		workstation = make_jc_review_workstation()
 		operation = make_jc_review_operation(workstation)
@@ -6410,16 +7052,36 @@ class TestJobCard(ERPNextTestSuite):
 		with self.set_user(user.name):
 			self.assertEqual(get_job_details(None, None, {"work_order": restricted.name}), [])
 			self.assertRaises(frappe.PermissionError, get_operation_details, restricted.name, operation)
-			self.assertEqual(get_data(work_order=restricted.name)["job_cards"], [])
-			self.assertRaises(frappe.PermissionError, get_quality_inspection_checklist, restricted_card.name)
-			self.assertEqual(len(get_data(work_order=allowed.name)["job_cards"]), 1)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
-	def test_shop_floor_inspection_only_for_permitted_draft_job_cards(self):
+	def test_calendar_is_set_filter_on_a_date_field(self):
+		from erpnext.manufacturing.doctype.job_card.job_card import get_job_details
+
+		workstation = make_jc_review_workstation()
+		operation = make_jc_review_operation(workstation)
+		rows = [{"item_code": make_jc_review_item(), "qty": 1}]
+		operations = [{"operation": operation, "workstation": workstation, "time_in_mins": 60}]
+		work_order = make_jc_review_work_order(make_jc_review_item(), rows, operations, skip_transfer=1)
+		card = get_jc_review_job_cards(work_order.name)[0]
+		card.append("time_logs", jc_review_log("2031-03-10 08:00:00", 60, 0))
+		card.save()
+		card.db_set("expected_start_date", None)
+
+		def calendar_cards(operator):
+			filters = [["work_order", "=", work_order.name], ["expected_start_date", "is", operator]]
+			return [event["name"] for event in get_job_details(None, None, frappe.as_json(filters))]
+
+		self.assertEqual(calendar_cards("not set"), [card.name])
+		self.assertEqual(calendar_cards("set"), [])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_plant_run_inspection_only_for_permitted_draft_job_cards(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
 		from frappe.permissions import add_user_permission
 
-		from erpnext.manufacturing.page.shop_floor.shop_floor import submit_quality_inspection
+		from erpnext.manufacturing.doctype.work_order.services.plant_run.inspection import (
+			submit_quality_inspection,
+		)
 
 		workstation = make_jc_review_workstation()
 		operation = make_jc_review_operation(workstation)
@@ -7225,6 +7887,23 @@ def get_jc_review_job_cards(work_order):
 			"Job Card", filters={"work_order": work_order}, order_by="sequence_id, creation", pluck="name"
 		)
 	]
+
+
+def reinsert_jc_review_job_card_without_items(job_card):
+	"""Delete a mapped card and insert it again with only the fields an API caller sends."""
+	frappe.delete_doc("Job Card", job_card.name)
+	fields = (
+		"work_order",
+		"operation",
+		"operation_id",
+		"workstation",
+		"for_quantity",
+		"company",
+		"wip_warehouse",
+	)
+	return frappe.get_doc(
+		{"doctype": "Job Card", **{field: job_card.get(field) for field in fields}}
+	).insert()
 
 
 def make_jc_review_job_cards(workstation, count):

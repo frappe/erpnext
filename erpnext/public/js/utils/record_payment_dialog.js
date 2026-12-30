@@ -50,7 +50,8 @@ erpnext.accounts.RecordPaymentDialog = class RecordPaymentDialog {
 		const names = invoices.map((invoice) => invoice.name);
 		const payment_entry = await frappe.xcall(
 			"erpnext.accounts.doctype.payment_entry.record_payment.get_payment_entry_for",
-			{ dt: doctype, names }
+			{ dt: doctype, names },
+			"QUERY"
 		);
 		if (!RecordPaymentDialog.supports(payment_entry)) {
 			const [doc] = frappe.model.sync(payment_entry);
@@ -429,11 +430,15 @@ erpnext.accounts.RecordPaymentDialog = class RecordPaymentDialog {
 		const posting_date = this.dialog.get_value("posting_date");
 		if (!this.is_multi_currency || !posting_date || posting_date === this.posting_date) return;
 		this.posting_date = posting_date;
-		const rate = await frappe.xcall("erpnext.setup.utils.get_exchange_rate", {
-			from_currency: this.party_currency,
-			to_currency: this.bank_currency,
-			transaction_date: posting_date,
-		});
+		const rate = await frappe.xcall(
+			"erpnext.setup.utils.get_exchange_rate",
+			{
+				from_currency: this.party_currency,
+				to_currency: this.bank_currency,
+				transaction_date: posting_date,
+			},
+			"GET"
+		);
 		if (!rate || this.dialog.get_value("posting_date") !== posting_date) return;
 		this.exchange_rate = rate;
 		this.dialog.set_df_property("bank_amount", "description", this.get_exchange_rate_hint());
@@ -463,7 +468,8 @@ erpnext.accounts.RecordPaymentDialog = class RecordPaymentDialog {
 		this.mode_of_payment = mode_of_payment;
 		const bank = await frappe.xcall(
 			"erpnext.accounts.doctype.sales_invoice.sales_invoice.get_bank_cash_account",
-			{ mode_of_payment, company: this.payment_entry.company }
+			{ mode_of_payment, company: this.payment_entry.company },
+			"GET"
 		);
 		if (bank?.account) {
 			this.dialog.set_value("account", bank.account);
@@ -525,7 +531,8 @@ erpnext.accounts.RecordPaymentDialog = class RecordPaymentDialog {
 		if (this.is_refund || !RecordPaymentDialog.is_invoice(this.doctype)) return;
 		const credit = await frappe.xcall(
 			"erpnext.accounts.doctype.payment_entry.record_payment.get_unapplied_credit",
-			{ dt: this.doctype, dn: this.names[0] }
+			{ dt: this.doctype, dn: this.names[0] },
+			"GET"
 		);
 		if (!credit) return;
 

@@ -85,6 +85,15 @@ class TestOpeningInvoiceCreationTool(ERPNextTestSuite):
 		}
 		self.check_expected_values(invoices, expected_value, "Purchase")
 
+	def test_supplier_invoice_no_is_set_on_purchase_invoice(self):
+		invoices = self.make_invoices(
+			invoice_type="Purchase",
+			company="_Test Opening Invoice Company",
+			invoices=[{"party": "_Test Supplier", "supplier_invoice_no": "SUP-INV-001"}],
+		)
+
+		self.assertEqual(frappe.db.get_value("Purchase Invoice", invoices[0], "bill_no"), "SUP-INV-001")
+
 	def test_opening_sales_invoice_creation_with_missing_debit_account(self):
 		party_1, party_2 = make_customer("Customer A"), make_customer("Customer B")
 
@@ -484,6 +493,7 @@ def get_opening_invoice_creation_dict(**args):
 				"temporary_opening_account": row.get("temporary_opening_account")
 				or get_temporary_opening_account(company),
 				"invoice_number": row.get("invoice_number"),
+				"supplier_invoice_no": row.get("supplier_invoice_no"),
 				"project": row.get("project"),
 				"cost_center": row.get("cost_center"),
 			}

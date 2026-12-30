@@ -10,6 +10,7 @@ from frappe import _
 from frappe.query_builder.functions import IfNull, Max
 from frappe.utils import flt
 
+from erpnext.stock.doctype.packed_item.packed_item import get_component_conversion_factor
 from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
 from erpnext.stock.report.stock_ledger.stock_ledger import get_item_group_condition
 
@@ -29,6 +30,10 @@ def execute(filters=None):
 		required_items = pb_details[parent_item]
 		warehouse_company_map = {}
 		for child_item in required_items:
+			# in stock UOM; round off float noise (0.1 * 12 is 1.2000000000000002)
+			child_item.stock_qty = flt(
+				flt(child_item.qty) * get_component_conversion_factor(child_item, child_item.stock_uom), 9
+			)
 			child_item_balance = stock_balance.get(child_item.item_code, frappe._dict())
 			for warehouse, sle in child_item_balance.items():
 				if flt(sle.qty_after_transaction) > 0:
@@ -61,9 +66,9 @@ def execute(filters=None):
 					"brand": child_item_detail.brand,
 					"description": child_item_detail.description,
 					"warehouse": warehouse,
-					"uom": child_item_detail.uom,
+					"uom": child_item_detail.stock_uom,
 					"actual_qty": flt(child_item_balance.qty_after_transaction),
-					"minimum_qty": flt(child_item_detail.qty),
+					"minimum_qty": child_item_detail.stock_qty,
 					"company": company,
 				}
 				# divide as decimals, 1.2 / 0.4 is 2.9999999999999996 in floats

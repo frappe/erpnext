@@ -51,22 +51,13 @@ class SubcontractingReceiptGLComposer(BaseStockGLComposer):
 
 		received_qty_ratios = doc.get_received_qty_ratios_for_return(doc.get_rejected_return_rows())
 		invoice_differences = doc.get_invoice_differences()
+		stock_value_diffs = self._get_stock_value_differences()
 		for item in doc.items:
 			if flt(item.rate) and flt(item.qty):
 				_inv_dict = doc.get_inventory_account_dict(item, inventory_account_map)
 
 				if _inv_dict.get("account"):
-					stock_value_diff = frappe.db.get_value(
-						"Stock Ledger Entry",
-						{
-							"voucher_type": "Subcontracting Receipt",
-							"voucher_no": doc.name,
-							"voucher_detail_no": item.name,
-							"warehouse": item.warehouse,
-							"is_cancelled": 0,
-						},
-						"stock_value_difference",
-					)
+					stock_value_diff = stock_value_diffs.get((item.name, item.warehouse))
 
 					self.add_gl_entry(
 						gl_entries=gl_entries,
@@ -195,6 +186,21 @@ class SubcontractingReceiptGLComposer(BaseStockGLComposer):
 				+ ": \n"
 				+ "\n".join(warehouse_with_no_account)
 			)
+
+	def _get_stock_value_differences(self) -> dict:
+		"""Stock value difference of the receipt's SLEs keyed by (voucher_detail_no, warehouse)."""
+		stock_value_diffs = {}
+		for sle in frappe.get_all(
+			"Stock Ledger Entry",
+			filters={
+				"voucher_type": "Subcontracting Receipt",
+				"voucher_no": self.doc.name,
+				"is_cancelled": 0,
+			},
+			fields=["voucher_detail_no", "warehouse", "stock_value_difference"],
+		):
+			stock_value_diffs.setdefault((sle.voucher_detail_no, sle.warehouse), sle.stock_value_difference)
+		return stock_value_diffs
 
 	def _make_supplied_items_gl_entries(
 		self, gl_entries: list, item, supplied_items: list, inventory_account_map: dict | None, remarks: str

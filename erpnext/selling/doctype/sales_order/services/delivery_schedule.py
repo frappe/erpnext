@@ -86,11 +86,16 @@ class DeliveryScheduleService:
 
 	def sync_schedule_with_item(self, child_row) -> None:
 		"""Rescale and refresh an item's schedules after its qty, UOM or conversion factor changed."""
-		schedules = frappe.get_all(
-			"Delivery Schedule Item",
-			filters={"sales_order_item": child_row.name, "sales_order": self.doc.name},
-			fields=["name", "qty"],
-			order_by="delivery_date asc, creation asc",
+		schedule = frappe.qb.DocType("Delivery Schedule Item")
+		schedules = (
+			frappe.qb.from_(schedule)
+			.select(schedule.name, schedule.qty)
+			.where((schedule.sales_order_item == child_row.name) & (schedule.sales_order == self.doc.name))
+			# undated schedules first, where MariaDB sorts NULLs
+			.orderby(schedule.delivery_date.isnotnull())
+			.orderby(schedule.delivery_date)
+			.orderby(schedule.creation)
+			.run(as_dict=True)
 		)
 		if not schedules:
 			return

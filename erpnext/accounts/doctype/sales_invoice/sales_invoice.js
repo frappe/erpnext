@@ -129,7 +129,11 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 				}
 			}
 
-			if (cint(doc.update_stock) != 1 && frappe.model.can_create("Delivery Note")) {
+			if (
+				cint(doc.update_stock) != 1 &&
+				!doc.is_debit_note &&
+				frappe.model.can_create("Delivery Note")
+			) {
 				if (!is_delivered_by_supplier) {
 					const should_create_delivery_note = doc.items.some(
 						(item) =>
@@ -532,20 +536,11 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 	debit_to() {
 		var me = this;
 		if (this.frm.doc.debit_to) {
-			me.frm.call({
-				method: "frappe.client.get_value",
-				type: "QUERY",
-				args: {
-					doctype: "Account",
-					fieldname: "account_currency",
-					filters: { name: me.frm.doc.debit_to },
-				},
-				callback: function (r, rt) {
-					if (r.message) {
-						me.frm.set_value("party_account_currency", r.message.account_currency);
-						me.set_dynamic_labels();
-					}
-				},
+			frappe.db.get_value("Account", me.frm.doc.debit_to, "account_currency").then((r) => {
+				if (r.message.account_currency) {
+					me.frm.set_value("party_account_currency", r.message.account_currency);
+					me.set_dynamic_labels();
+				}
 			});
 		}
 	}
@@ -609,13 +604,13 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 		});
 	}
 
-	asset(frm, cdt, cdn) {
+	asset(doc, cdt, cdn) {
 		var row = locals[cdt][cdn];
 		if (row.asset) {
 			frappe.call({
-				method: erpnext.assets.doctype.asset.depreciation.get_disposal_account_and_cost_center,
+				method: "erpnext.assets.doctype.asset.depreciation.get_disposal_account_and_cost_center",
 				args: {
-					company: frm.doc.company,
+					company: doc.company,
 				},
 				callback: function (r, rt) {
 					frappe.model.set_value(cdt, cdn, "income_account", r.message[0]);
@@ -675,13 +670,26 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 	}
 
 	change_amount() {
-		if (this.frm.doc.paid_amount > this.frm.doc.grand_total) {
+		let grand_total = this.frm.doc.rounded_total || this.frm.doc.grand_total;
+		if (this.frm.doc.paid_amount > grand_total) {
+			// change that is not handed back is kept by the store
+			this.frm.doc.change_adjustment = flt(
+				this.frm.doc.paid_amount - grand_total - flt(this.frm.doc.change_amount),
+				precision("change_adjustment")
+			);
+			this.change_adjustment();
 			this.calculate_write_off_amount();
 		} else {
 			this.frm.set_value("change_amount", 0.0);
 			this.frm.set_value("base_change_amount", 0.0);
 		}
 
+		this.frm.refresh_fields();
+	}
+
+	change_adjustment() {
+		this.set_in_company_currency(this.frm.doc, ["change_adjustment"]);
+		this.calculate_outstanding_amount(false);
 		this.frm.refresh_fields();
 	}
 
@@ -781,6 +789,17 @@ frappe.ui.form.on("Sales Invoice", {
 					report_type: "Profit and Loss",
 					is_group: 0,
 					company: doc.company,
+				},
+			};
+		});
+
+		frm.set_query("change_adjustment_account", function (doc) {
+			return {
+				filters: {
+					report_type: "Profit and Loss",
+					is_group: 0,
+					company: doc.company,
+					disabled: 0,
 				},
 			};
 		});
@@ -942,7 +961,6 @@ frappe.ui.form.on("Sales Invoice", {
 		frm.set_query("sales_person", "sales_team", function () {
 			return {
 				filters: {
-					is_group: 0,
 					enabled: 1,
 				},
 			};
@@ -1060,6 +1078,7 @@ frappe.ui.form.on("Sales Invoice", {
 	project: function (frm) {
 		if (frm.doc.project) {
 			frappe.call({
+				type: "QUERY",
 				method: "is_auto_fetch_timesheet_enabled",
 				doc: frm.doc,
 				callback: function (r) {
@@ -1082,6 +1101,7 @@ frappe.ui.form.on("Sales Invoice", {
 		if (!Object.prototype.hasOwnProperty.call(kwargs, "project") && frm.doc.project) {
 			kwargs.project = frm.doc.project;
 		}
+		kwargs.customer = frm.doc.customer;
 
 		const timesheets = await frm.events.get_timesheet_data(frm, kwargs);
 
@@ -1254,16 +1274,12 @@ var select_loyalty_program = function (frm, loyalty_programs) {
 
 	dialog.set_primary_action(__("Set Loyalty Program"), function () {
 		dialog.hide();
-		return frappe.call({
-			method: "frappe.client.set_value",
-			args: {
-				doctype: "Customer",
-				name: frm.doc.customer,
-				fieldname: "loyalty_program",
-				value: dialog.get_value("loyalty_program"),
-			},
-			callback: function (r) {},
-		});
+		return frappe.db.set_value(
+			"Customer",
+			frm.doc.customer,
+			"loyalty_program",
+			dialog.get_value("loyalty_program")
+		);
 	});
 
 	dialog.show();

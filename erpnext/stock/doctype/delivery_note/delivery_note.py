@@ -302,6 +302,8 @@ class DeliveryNote(SellingController):
 			self.delivery_trip = None
 
 	def validate(self):
+		from erpnext.stock.doctype.putaway_rule.putaway_rule import validate_putaway_capacity
+
 		self.validate_posting_time()
 		self.set_internal_return_target_warehouse()
 		super().validate()
@@ -318,6 +320,7 @@ class DeliveryNote(SellingController):
 		self.validate_against_pick_list_items()
 		self.set_serial_and_batch_bundle_from_pick_list()
 		make_packing_list(self)
+		validate_putaway_capacity(self)
 		self.update_current_stock()
 
 		if not self.installation_status:
@@ -325,6 +328,7 @@ class DeliveryNote(SellingController):
 
 		self.validate_against_stock_reservation_entries()
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
+		self.reset_default_field_value("set_target_warehouse", "items", "target_warehouse")
 		pre_submit_validation(self, check_credit_limit=True, check_packed_qty=True)
 
 	def get_unbilled_original_rows(self) -> set:
@@ -694,7 +698,6 @@ def get_list_context(context=None):
 			"show_search": True,
 			"no_breadcrumbs": True,
 			"title": _("Shipments"),
-			"list_template": "templates/includes/list/list.html",
 		}
 	)
 	return list_context

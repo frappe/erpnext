@@ -89,10 +89,19 @@ class Timesheet(Document):
 		company_currency = self.get_company_currency()
 		if not self.currency or self.currency == company_currency:
 			self.exchange_rate = 1
+		elif self.is_currency_changed():
+			self.exchange_rate = get_exchange_rate(self.currency, company_currency, self.start_date)
 		elif flt(self.exchange_rate) in (0, 1):
 			rate = get_exchange_rate(self.currency, company_currency, self.start_date)
 			if not rate or not flt(self.exchange_rate):
 				self.exchange_rate = rate
+
+	def is_currency_changed(self):
+		"""Currency changed but the exchange rate did not, e.g. through the API."""
+		before = self.get_doc_before_save()
+		return bool(before) and (
+			before.currency != self.currency and flt(before.exchange_rate) == flt(self.exchange_rate)
+		)
 
 	def validate_exchange_rate(self):
 		if not flt(self.exchange_rate):
@@ -134,8 +143,8 @@ class Timesheet(Document):
 		for row in self.time_logs:
 			if row.to_time and row.from_time:
 				row.calculate_hours()
-				row.validate_billing_hours()
 				row.update_billing_hours()
+				row.validate_billing_hours()
 
 	def calculate_total_amounts(self):
 		self.total_hours = 0.0
@@ -393,8 +402,21 @@ class Timesheet(Document):
 		return False
 
 	def update_cost(self):
+		employee_changed = self.employee and not self.is_new() and self.has_value_changed("employee")
 		for time_log in self.time_logs:
+			if employee_changed and time_log.activity_type:
+				self.clear_unchanged_rates(time_log)
 			time_log.update_cost(self.employee, self.currency, self.exchange_rate, self.start_date)
+
+	def clear_unchanged_rates(self, time_log):
+		"""Rates kept from the previous employee are fetched again for the new one."""
+		previous = time_log.get_doc_before_save()
+		if not previous:
+			return
+
+		for field in ("billing_rate", "costing_rate"):
+			if flt(previous.get(field)) == flt(time_log.get(field)):
+				time_log.set(field, 0)
 
 	def update_time_rates(self, ts_detail):
 		if not ts_detail.is_billable:
@@ -464,6 +486,7 @@ def get_projectwise_timesheet_data(
 	parent: str | None = None,
 	from_time: str | None = None,
 	to_time: str | None = None,
+	customer: str | None = None,
 ):
 	tsd = frappe.qb.DocType("Timesheet Detail")
 	ts = frappe.qb.DocType("Timesheet")
@@ -508,10 +531,13 @@ def get_projectwise_timesheet_data(
 		query = query.where(tsd.project == project)
 	if parent:
 		query = query.where(tsd.parent == parent)
+	if customer:
+		query = query.where((ts.customer == customer) | (Coalesce(ts.customer, "") == ""))
 	if from_time and to_time:
 		query = query.where(Date(tsd.from_time).between(from_time, to_time))
 
-	return query.orderby(tsd.from_time).run(as_dict=1)
+	# rows without a start time first, where MariaDB sorts NULLs
+	return query.orderby(tsd.from_time.isnotnull()).orderby(tsd.from_time).run(as_dict=1)
 
 
 @frappe.whitelist()
@@ -820,6 +846,4 @@ def get_list_context(context=None):
 		"no_breadcrumbs": True,
 		"title": _("Timesheets"),
 		"get_list": get_timesheets_list,
-		"row_template": "templates/includes/timesheet/timesheet_row.html",
-		"list_template": "templates/includes/list/list.html",
 	}

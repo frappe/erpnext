@@ -5,7 +5,6 @@ import json
 
 import frappe
 from frappe import _
-from frappe.desk.form.load import get_attachments
 from frappe.exceptions import QueryDeadlockError, QueryTimeoutError
 from frappe.model.document import Document
 from frappe.query_builder import DocType, Tuple
@@ -13,6 +12,7 @@ from frappe.query_builder.functions import CombineDatetime, IfNull, Max
 from frappe.utils import (
 	add_days,
 	cint,
+	formatdate,
 	get_datetime,
 	get_email_addresses,
 	get_link_to_form,
@@ -120,7 +120,7 @@ class RepostItemValuation(Document):
 		self.set_status(write=False)
 		self.reset_field_values()
 		self.validate_accounts_freeze()
-		check_stock_frozen_date(self.posting_date)
+		self.validate_stock_freeze()
 		self.reset_recreate_stock_ledgers()
 		self.validate_recreate_stock_ledgers()
 
@@ -346,7 +346,20 @@ class RepostItemValuation(Document):
 			):
 				frappe.msgprint(_("Caution: This might alter frozen accounts."))
 				return
-			frappe.throw(_("You cannot repost item valuation before {0}").format(acc_frozen_till_date))
+			frappe.throw(
+				_(
+					"You cannot repost item valuation on or before {0} because {1} in Company {2} is set to this date. Change the date, or ask a user with the role set in {3} to repost."
+				).format(
+					frappe.bold(formatdate(acc_frozen_till_date)),
+					frappe.bold(_("Accounts Frozen Till Date")),
+					get_link_to_form("Company", self.company),
+					frappe.bold(_("Roles Allowed to Set and Edit Frozen Account Entries")),
+				),
+				title=_("Accounts Frozen"),
+			)
+
+	def validate_stock_freeze(self):
+		check_stock_frozen_date(self.posting_date)
 
 	def reset_field_values(self):
 		if self.based_on == "Transaction":
@@ -380,9 +393,8 @@ class RepostItemValuation(Document):
 			self.db_set("status", self.status)
 
 	def clear_attachment(self):
-		if attachments := get_attachments(self.doctype, self.name):
-			attachment = attachments[0]
-			frappe.delete_doc("File", attachment.name, ignore_permissions=True, force=True)
+		for file_name in get_reposting_data_file_names(self.name):
+			frappe.delete_doc("File", file_name, ignore_permissions=True, force=True)
 
 		if self.reposting_data_file:
 			self.db_set("reposting_data_file", None)
@@ -585,11 +597,15 @@ class RepostItemValuation(Document):
 		"""Recreate Stock Ledger Entries for the transaction."""
 		if self.based_on == "Transaction" and self.recreate_stock_ledgers:
 			doc = frappe.get_doc(self.voucher_type, self.voucher_no)
-			doc.db_set("docstatus", 2)
-			doc.update_stock_ledger(allow_negative_stock=True)
+			frappe.flags.recreating_stock_ledger = True
+			try:
+				doc.db_set("docstatus", 2)
+				doc.update_stock_ledger(allow_negative_stock=True)
 
-			doc.db_set("docstatus", 1)
-			doc.update_stock_ledger(allow_negative_stock=True)
+				doc.db_set("docstatus", 1)
+				doc.update_stock_ledger(allow_negative_stock=True)
+			finally:
+				frappe.flags.recreating_stock_ledger = False
 
 
 @frappe.whitelist(methods=["POST"])
@@ -688,6 +704,7 @@ def get_queued_item_reposts(source_name, item_codes, started_at=None):
 
 def mark_covered_item_reposts(source_name, coverage, source_datetime, started_at=None, reposted_till=None):
 	item_codes = {item_code for item_code, _ in coverage}
+	skipped = []
 
 	for row in get_queued_item_reposts(source_name, list(item_codes), started_at):
 		from_datetime = coverage.get((row.item_code, row.warehouse))
@@ -701,7 +718,14 @@ def mark_covered_item_reposts(source_name, coverage, source_datetime, started_at
 		if get_datetime(from_datetime) <= get_datetime(row_datetime) and is_covered_till(
 			row, row_datetime, (reposted_till or {}).get((row.item_code, row.warehouse))
 		):
-			frappe.db.set_value("Repost Item Valuation", row.name, "status", "Skipped")
+			skipped.append(row.name)
+
+	mark_reposts_skipped(skipped)
+
+
+def mark_reposts_skipped(names):
+	if names:
+		frappe.db.set_value("Repost Item Valuation", {"name": ("in", names)}, "status", "Skipped")
 
 
 def get_queued_transaction_reposts(source_name, voucher_nos, started_at=None):
@@ -783,6 +807,7 @@ def mark_covered_transaction_reposts(source, coverage, affected, started_at=None
 
 	rows = get_queued_transaction_reposts(source.name, voucher_nos, started_at)
 	items_by_voucher = get_repost_items_by_voucher(rows)
+	skipped = []
 
 	for row in rows:
 		if (row.voucher_type, row.voucher_no) not in affected:
@@ -800,13 +825,23 @@ def mark_covered_transaction_reposts(source, coverage, affected, started_at=None
 		acc = accumulate_repost_coverage(row.name, covered, row_datetime)
 		items = items_by_voucher.get((row.voucher_type, row.voucher_no))
 		if is_transaction_repost_covered(items, acc, row_datetime):
-			frappe.db.set_value("Repost Item Valuation", row.name, "status", "Skipped")
-			frappe.cache().delete_value(repost_coverage_cache_key(row.name))
+			skipped.append(row.name)
+
+	mark_reposts_skipped(skipped)
+	frappe.cache().delete_value([repost_coverage_cache_key(name) for name in skipped])
 
 
 def on_doctype_update():
 	frappe.db.add_index("Repost Item Valuation", ["warehouse", "item_code"], "item_warehouse")
 	frappe.db.add_index("Repost Item Valuation", ["voucher_no", "voucher_type", "status"], "voucher_status")
+
+	if frappe.db.db_type == "postgres":
+		frappe.db.add_index(
+			"Repost Item Valuation",
+			["company", "posting_date"],
+			index_name="riv_open",
+			where="docstatus = 1 and status in ('Queued', 'In Progress')",
+		)
 
 
 def repost(doc):
@@ -899,10 +934,20 @@ def repost(doc):
 
 
 def remove_attached_file(docname):
-	if file_name := frappe.db.get_value(
-		"File", {"attached_to_name": docname, "attached_to_doctype": "Repost Item Valuation"}, "name"
-	):
+	for file_name in get_reposting_data_file_names(docname):
 		frappe.delete_doc("File", file_name, ignore_permissions=True, delete_permanently=True, force=True)
+
+
+def get_reposting_data_file_names(docname):
+	return frappe.get_all(
+		"File",
+		filters={
+			"attached_to_doctype": "Repost Item Valuation",
+			"attached_to_name": docname,
+			"attached_to_field": "reposting_data_file",
+		},
+		pluck="name",
+	)
 
 
 def repost_sl_entries(doc):
@@ -1034,18 +1079,21 @@ def _update_post_delivery_billed_vouchers(transactions: list) -> None:
 	si = DocType("Sales Invoice")
 	dni = DocType("Delivery Note Item")
 
-	query = (
+	invoice_items = (
 		frappe.qb.from_(sii)
 		.inner_join(si)
 		.on(si.name == sii.parent)
-		.left_join(dni)
-		.on(dni.name == sii.dn_detail)
 		.select(sii.parenttype, sii.parent)
-		.where((sii.delivery_note.isin(dn_vouchers) | dni.parent.isin(dn_vouchers)) & (si.docstatus == 1))
-		.groupby(sii.parenttype, sii.parent)
+		.where(si.docstatus == 1)
 	)
 
-	result = query.run(as_dict=True)
+	# UNION, not OR, so each side can use its own index
+	billed_against_note = invoice_items.where(sii.delivery_note.isin(dn_vouchers))
+	billed_against_note_item = (
+		invoice_items.inner_join(dni).on(dni.name == sii.dn_detail).where(dni.parent.isin(dn_vouchers))
+	)
+
+	result = billed_against_note.union(billed_against_note_item).run(as_dict=True)
 
 	si_vouchers = {(d.parenttype, d.parent) for d in result}
 	existing = set(transactions)
@@ -1202,7 +1250,8 @@ def _execute_reposting_entry(name):
 
 	if doc.status in ("Queued", "In Progress"):
 		repost(doc)
-		doc.deduplicate_similar_repost()
+		if doc.status == "Completed":
+			doc.deduplicate_similar_repost()
 
 
 def get_repost_item_valuation_entries(limit=None):
@@ -1280,6 +1329,7 @@ def execute_repost_item_valuation():
 
 def make_reposting_for_accounting_ledgers(transactions, company, repost_doc):
 	reposting_map = get_existing_reposting_only_gl_entries(repost_doc.name)
+	failed_vouchers = []
 
 	for voucher_type, voucher_no in transactions:
 		if reposting_map.get((voucher_type, voucher_no)):
@@ -1295,8 +1345,12 @@ def make_reposting_for_accounting_ledgers(transactions, company, repost_doc):
 			new_repost_doc.reposting_reference = repost_doc.name
 			new_repost_doc.flags.ignore_permissions = True
 			new_repost_doc.submit()
-		except Exception:
+		except Exception as e:
 			frappe.db.rollback(save_point="repost_accounting_ledger")
+			failed_vouchers.append(f"{voucher_type} {voucher_no}: {e}")
+
+	if failed_vouchers:
+		repost_doc.log_error("Unable to queue accounting ledger reposts", "\n".join(failed_vouchers))
 
 
 def get_existing_reposting_only_gl_entries(reposting_reference):

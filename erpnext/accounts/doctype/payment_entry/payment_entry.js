@@ -502,6 +502,7 @@ frappe.ui.form.on("Payment Entry", {
 		const { company, payment_type } = frm.doc;
 		for (const account_type of ["Bank", "Cash"]) {
 			const { message } = await frappe.call({
+				type: "GET",
 				method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_default_bank_cash_account",
 				args: { company, account_type, fetch_balance: 0 },
 			});
@@ -640,6 +641,7 @@ frappe.ui.form.on("Payment Entry", {
 		}
 
 		frappe.call({
+			type: "GET",
 			method: "erpnext.accounts.doctype.payment_entry.payment_entry.get_party_balance",
 			args: {
 				company: frm.doc.company,
@@ -1852,19 +1854,15 @@ frappe.ui.form.on("Payment Entry", {
 						if (!auto_filled || !mode_of_payment) {
 							frm.set_value(field, r.message.account);
 						} else {
-							frappe.call({
-								method: "frappe.client.get_value",
-								type: "QUERY",
-								args: {
-									doctype: "Mode of Payment Account",
-									filters: {
-										parent: mode_of_payment,
-										company,
-									},
-									fieldname: "default_account",
-									parent: "Mode of Payment",
-								},
-								callback: function (res) {
+							frappe.db
+								.get_value(
+									"Mode of Payment Account",
+									{ parent: mode_of_payment, company },
+									"default_account",
+									null,
+									"Mode of Payment"
+								)
+								.then((res) => {
 									if (
 										frm.doc.bank_account != bank_account ||
 										frm.doc.company != company ||
@@ -1876,8 +1874,7 @@ frappe.ui.form.on("Payment Entry", {
 									if (!res.message.default_account) {
 										frm.set_value(field, r.message.account);
 									}
-								},
-							});
+								});
 						}
 						frm.set_value("bank", r.message.bank);
 						frm.set_value("bank_account_no", r.message.bank_account_no);
@@ -1897,34 +1894,20 @@ frappe.ui.form.on("Payment Entry", {
 		const account = frm.doc[field];
 		const { bank_account, company, payment_type } = frm.doc;
 
-		frappe.call({
-			method: "frappe.client.get_value",
-			type: "QUERY",
-			args: {
-				doctype: "Bank Account",
-				filters: {
-					company,
-					account,
-					disabled: 0,
-				},
-				fieldname: ["name"],
-			},
-			callback: function (r) {
-				if (
-					frm.doc[field] != account ||
-					frm.doc.bank_account != bank_account ||
-					frm.doc.company != company ||
-					frm.doc.payment_type != payment_type
-				)
-					return;
+		frappe.db.get_value("Bank Account", { company, account, disabled: 0 }, "name").then((r) => {
+			if (
+				frm.doc[field] != account ||
+				frm.doc.bank_account != bank_account ||
+				frm.doc.company != company ||
+				frm.doc.payment_type != payment_type
+			)
+				return;
 
-				if (r.message) {
-					frm.set_company_bank_account_based_on_coa = true;
-					return frm.set_value("bank_account", r.message.name).finally(() => {
-						frm.set_company_bank_account_based_on_coa = false;
-					});
-				}
-			},
+			// an account with no bank account clears the field
+			frm.set_company_bank_account_based_on_coa = true;
+			return frm.set_value("bank_account", r.message.name).finally(() => {
+				frm.set_company_bank_account_based_on_coa = false;
+			});
 		});
 	},
 

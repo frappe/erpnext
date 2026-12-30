@@ -545,6 +545,10 @@ class MaterialRequirementsPlanningReport:
 				row.capacity = self.get_capacity(row.item_code)
 
 			self.set_lead_time(row)
+			# the MPS row, or the sales order or forecast demand of that item and date
+			row.row_id = (
+				row.name or f"{row.item_code}/{row.delivery_date}/{'so' if row.is_adhoc else 'forecast'}"
+			)
 			data.append(row)
 			if rm_details.raw_materials:
 				self.update_rm_details(
@@ -554,6 +558,7 @@ class MaterialRequirementsPlanningReport:
 					rm_details.bom_no,
 					data,
 					row.get("warehouse") or row.get("parent_warehouse"),
+					row.row_id,
 				)
 
 		return data
@@ -836,7 +841,9 @@ class MaterialRequirementsPlanningReport:
 
 		return query.run(as_dict=True)
 
-	def update_rm_details(self, raw_materials, delivery_date, planned_qty, bom_no, data, warehouse=None):
+	def update_rm_details(
+		self, raw_materials, delivery_date, planned_qty, bom_no, data, warehouse=None, parent_row_id=None
+	):
 		for material in raw_materials:
 			details = self.item_details[material.item_code]
 			row = frappe._dict(
@@ -850,6 +857,8 @@ class MaterialRequirementsPlanningReport:
 					"delivery_date": delivery_date,
 					"indent": material.indent + 1,
 					"parent_bom": bom_no,
+					"row_id": f"{parent_row_id}/{material.bom_item}",
+					"parent_row_id": parent_row_id,
 					"bom_no": material.bom_no,
 					"warehouse": warehouse,
 					"min_order_qty": flt(details.min_order_qty),
@@ -876,6 +885,7 @@ class MaterialRequirementsPlanningReport:
 					material.bom_no,
 					data,
 					warehouse,
+					row.row_id,
 				)
 
 	def get_mps_data(self, from_date=None, to_date=None):
@@ -957,6 +967,10 @@ class MaterialRequirementsPlanningReport:
 	def get_raw_materials_data(self, items):
 		company = self.filters.get("company")
 		self.item_details = get_item_details(items, company)
+		self.load_bom_items(
+			{self.item_details[item_code].bom_no for item_code in items}
+			| {row.bom_no for row in self.mps_data if row.get("bom_no")}
+		)
 		item_wise_rm_details = frappe._dict()
 		for item_code in items:
 			if item_code in item_wise_rm_details:
@@ -982,20 +996,33 @@ class MaterialRequirementsPlanningReport:
 		self.item_details.update(get_item_details(new_items, company))
 		return item_wise_rm_details
 
+	def load_bom_items(self, bom_nos):
+		"""Load the items of the submitted BOMs and of all their sub-BOMs, one query per BOM level."""
+		self.bom_items = {}
+		bom_nos = {bom_no for bom_no in bom_nos if bom_no}
+		while bom_nos:
+			self.bom_items.update({bom_no: [] for bom_no in bom_nos})
+			bom_items = frappe.get_all(
+				"BOM",
+				filters=[["BOM Item", "parent", "in", list(bom_nos)], ["BOM", "docstatus", "=", 1]],
+				fields=[
+					"`tabBOM Item`.`name` as bom_item",
+					"`tabBOM Item`.`item_code`",
+					"`tabBOM Item`.`stock_qty`",
+					"`tabBOM`.quantity as parent_qty",
+					"`tabBOM Item`.`bom_no`",
+					"`tabBOM`.`name` as parent_bom",
+					"`tabBOM Item`.`item_name`",
+					"`tabBOM Item`.`stock_uom` as uom",
+				],
+			)
+			for bom_item in bom_items:
+				self.bom_items[bom_item.parent_bom].append(bom_item)
+
+			bom_nos = {d.bom_no for d in bom_items if d.bom_no and d.bom_no not in self.bom_items}
+
 	def get_raw_materials(self, bom_no, indent=0):
-		raw_materials = frappe.get_all(
-			"BOM",
-			filters=[["BOM Item", "parent", "=", bom_no], ["BOM", "docstatus", "=", 1]],
-			fields=[
-				"`tabBOM Item`.`item_code`",
-				"`tabBOM Item`.`stock_qty`",
-				"`tabBOM`.quantity as parent_qty",
-				"`tabBOM Item`.`bom_no`",
-				"`tabBOM`.`name` as parent_bom",
-				"`tabBOM Item`.`item_name`",
-				"`tabBOM Item`.`stock_uom` as uom",
-			],
-		)
+		raw_materials = [frappe._dict(bom_item) for bom_item in self.bom_items[bom_no]]
 
 		for material in raw_materials:
 			material.indent = indent
@@ -1601,6 +1628,7 @@ def get_purchase_order_item(item, warehouse=None):
 
 
 def make_work_orders(work_orders, company, warehouse=None, mps=None):
+	parents_of_sub_assemblies = {item.parent_row_id for item in work_orders if item.parent_row_id}
 	for item in work_orders:
 		uom = get_item_uom(item.item_code).stock_uom
 		if is_whole_number(uom):
@@ -1612,6 +1640,9 @@ def make_work_orders(work_orders, company, warehouse=None, mps=None):
 		wo.company = company
 		wo.qty = item.required_qty
 		wo.mps = mps
+		if item.row_id in parents_of_sub_assemblies:
+			# the sub-assembly's own work order plans its materials
+			wo.use_multi_level_bom = 0
 		wo.stock_uom = uom
 		wo.wip_warehouse = item.default_warehouse
 		wo.fg_warehouse = warehouse or item.default_warehouse

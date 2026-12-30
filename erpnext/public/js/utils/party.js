@@ -17,10 +17,7 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 	}
 
 	if (!args) {
-		if (
-			(frm.doctype != "Purchase Order" && frm.doc.customer) ||
-			(frm.doc.party_name && ["Quotation", "Opportunity"].includes(frm.doc.doctype))
-		) {
+		if (has_customer_party(frm)) {
 			let party_type = "Customer";
 			if (frm.doc.quotation_to && ["Lead", "Prospect", "CRM Deal"].includes(frm.doc.quotation_to)) {
 				party_type = frm.doc.quotation_to;
@@ -106,7 +103,16 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 		);
 	}
 
-	args.currency = frm.doc.currency;
+	// a reload of the same party (amend, mapping) keeps the doc's own template
+	args.fallback_tax_template = cint(frm.doc.__taxes_party != args.party);
+	// a new party starts from its own defaults, not the previous party's currency and price list
+	if (frm.doc.__details_party == args.party) {
+		args.currency = frm.doc.currency;
+	} else {
+		args.price_list = frappe.defaults.get_default(
+			args.party_type == "Supplier" ? "buying_price_list" : "selling_price_list"
+		);
+	}
 	args.company = frm.doc.company;
 	args.doctype = frm.doc.doctype;
 	frappe.call({
@@ -118,6 +124,9 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 				frm.tax_withholding_category = r.message.tax_withholding_category;
 				frm.tax_withholding_group = r.message.tax_withholding_group;
 				const tax_category = frm.doc.tax_category;
+				const taxes_and_charges = frm.doc.taxes_and_charges;
+				frm.doc.__taxes_party = args.party;
+				frm.doc.__details_party = args.party;
 				frm.updating_party_details = true;
 				frappe.run_serially([
 					() => frm.set_value(r.message),
@@ -133,6 +142,19 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 								() => frm.cscript.calculate_taxes_and_totals(),
 							]);
 						}
+						// no template for the new party, so the previous one's rows go too
+						if (
+							taxes_and_charges &&
+							!frm.doc.taxes_and_charges &&
+							frm.cscript.calculate_taxes_and_totals
+						) {
+							// the shipping rule's row is not from the template
+							frm.set_value(
+								"taxes",
+								(frm.doc.taxes || []).filter((tax) => tax.set_by_shipping_rule)
+							);
+							frm.cscript.calculate_taxes_and_totals();
+						}
 						if (callback) callback();
 						frm.refresh();
 						erpnext.utils.add_item(frm);
@@ -141,6 +163,21 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 			}
 		},
 	});
+};
+
+// the party the doc's taxes were set for
+erpnext.utils.set_taxes_party = function (frm) {
+	frm.doc.__taxes_party =
+		frm.doc.doctype == "Purchase Order"
+			? frm.doc.supplier
+			: frm.doc.customer || frm.doc.party_name || frm.doc.supplier;
+};
+
+// the party whose currency and price list the doc carries
+erpnext.utils.set_details_party = function (frm) {
+	frm.doc.__details_party = has_customer_party(frm)
+		? frm.doc.customer || frm.doc.party_name
+		: frm.doc.supplier;
 };
 
 erpnext.utils.add_item = function (frm) {
@@ -314,7 +351,8 @@ erpnext.utils.set_taxes = function (frm, triggered_from_field) {
 			supplier_group: frm.doc.supplier_group,
 			tax_category: frm.doc.tax_category,
 			billing_address: party_type === "Supplier" ? frm.doc.supplier_address : frm.doc.customer_address,
-			shipping_address: frm.doc.shipping_address_name,
+			shipping_address:
+				party_type === "Supplier" ? frm.doc.dispatch_address : frm.doc.shipping_address_name,
 		},
 		callback: function (r) {
 			if (r.message) {
@@ -405,6 +443,13 @@ erpnext.utils.get_shipping_address = function (frm, callback) {
 		frappe.msgprint(__("Select company first"));
 	}
 };
+
+function has_customer_party(frm) {
+	return (
+		(frm.doctype != "Purchase Order" && frm.doc.customer) ||
+		(frm.doc.party_name && ["Quotation", "Opportunity"].includes(frm.doc.doctype))
+	);
+}
 
 function party_field(frm, party_type) {
 	if (frappe.meta.get_docfield(frm.doc.doctype, "party_name")) {

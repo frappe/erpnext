@@ -96,11 +96,14 @@ class POSService:
 			"company",
 			"select_print_heading",
 			"write_off_account",
+			"change_adjustment_account",
 			"taxes_and_charges",
 			"write_off_cost_center",
 			"apply_discount_on",
 			"cost_center",
 		):
+			if fieldname == "taxes_and_charges" and doc.flags.is_consolidated:
+				continue
 			if (not for_validate) or (for_validate and not doc.get(fieldname)):
 				doc.set(fieldname, pos.get(fieldname))
 		if doc.currency != previous_currency:
@@ -147,7 +150,7 @@ class POSService:
 		if doc.tc_name and not doc.terms:
 			doc.terms = frappe.db.get_value("Terms and Conditions", doc.tc_name, "terms")
 
-		if doc.taxes_and_charges and not len(doc.get("taxes")):
+		if not doc.flags.is_consolidated and doc.taxes_and_charges and not len(doc.get("taxes")):
 			from erpnext.accounts.services.taxes import TaxService
 
 			TaxService(doc).set_taxes()
@@ -167,8 +170,13 @@ class POSService:
 			data.base_amount = flt(data.amount * doc.conversion_rate, doc.precision("base_paid_amount"))
 			paid_amount += data.amount
 			base_paid_amount += data.base_amount
-		doc.paid_amount = paid_amount
-		doc.base_paid_amount = base_paid_amount
+
+		if doc.redeem_loyalty_points and doc.loyalty_amount:
+			base_paid_amount += flt(doc.loyalty_amount)
+			paid_amount += flt(doc.loyalty_amount) / flt(doc.conversion_rate)
+
+		doc.paid_amount = flt(paid_amount, doc.precision("paid_amount"))
+		doc.base_paid_amount = flt(base_paid_amount, doc.precision("base_paid_amount"))
 
 	def set_account_for_mode_of_payment(self) -> None:
 		for payment in self.doc.payments:
@@ -396,6 +404,16 @@ class POSService:
 		for entry in self.doc.payments:
 			if entry.amount > 0:
 				frappe.throw(_("Row #{0} (Payment Table): Amount must be negative").format(entry.idx))
+
+
+def check_mode_of_payment_permission(mode_of_payment: str) -> None:
+	if not frappe.get_list("Mode of Payment", filters={"name": mode_of_payment}, pluck="name", limit=1):
+		frappe.throw(
+			_("You do not have permission to select Mode of Payment {0}").format(
+				frappe.bold(mode_of_payment)
+			),
+			frappe.PermissionError,
+		)
 
 
 def get_bank_cash_account(mode_of_payment: str, company: str) -> dict:

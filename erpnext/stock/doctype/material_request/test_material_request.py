@@ -210,6 +210,35 @@ class TestMaterialRequest(ERPNextTestSuite):
 		self.assertNotIn(mr.items[0].item_code, message)
 		self.assertIn(mr.items[1].item_code, message)
 
+	def test_subcontracted_purchase_order_uses_service_item_expense_account(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.subcontracting.doctype.subcontracting_bom.test_subcontracting_bom import (
+			create_subcontracting_bom,
+		)
+
+		fg_item = make_item(properties={"is_stock_item": 1, "is_sub_contracted_item": 1}).name
+		service_item = make_item(
+			properties={
+				"is_stock_item": 0,
+				"item_defaults": [
+					{"company": "_Test Company", "expense_account": "Administrative Expenses - _TC"}
+				],
+			}
+		).name
+		make_bom(item=fg_item, raw_materials=["_Test Item"])
+		create_subcontracting_bom(finished_good=fg_item, service_item=service_item)
+
+		mr = make_material_request(
+			item_code=fg_item, uom="Nos", material_request_type="Subcontracting", do_not_submit=True
+		)
+		mr.items[0].expense_account = "Cost of Goods Sold - _TC"
+		mr.submit()
+
+		po = make_purchase_order(mr.name)
+		self.assertEqual(po.items[0].item_code, service_item)
+		self.assertEqual(po.items[0].expense_account, "Administrative Expenses - _TC")
+
 	def test_subcontracting_material_request_item_validation(self):
 		from erpnext.stock.doctype.item.test_item import make_item
 

@@ -63,10 +63,12 @@ class TestProductBundleBalanceQuantity(UnitTestCase):
 
 
 class TestProductBundleBalance(ERPNextTestSuite):
-	def make_bundle(self, parent, child_qty):
+	def make_bundle(self, parent, child_qty, child_uom=None):
 		bundle = frappe.get_doc({"doctype": "Product Bundle", "new_item_code": parent})
 		for item_code, qty in child_qty.items():
-			bundle.append("items", {"item_code": item_code, "qty": qty})
+			bundle.append(
+				"items", {"item_code": item_code, "qty": qty, "uom": (child_uom or {}).get(item_code)}
+			)
 		bundle.insert()
 		bundle.submit()
 
@@ -100,6 +102,29 @@ class TestProductBundleBalance(ERPNextTestSuite):
 		)
 		self.assertEqual((row_a["actual_qty"], row_a["minimum_qty"], row_a["bundle_qty"]), (10, 2, 5))
 		self.assertEqual((row_b["actual_qty"], row_b["minimum_qty"], row_b["bundle_qty"]), (3, 1, 3))
+
+	def test_component_qty_is_converted_to_stock_uom(self):
+		parent = make_item(properties={"is_stock_item": 0}).name
+		in_box = make_item(
+			properties={"is_stock_item": 1, "stock_uom": "Nos"},
+			uoms=[{"uom": "Box", "conversion_factor": 12}],
+		).name
+		in_gram = make_item(
+			properties={"is_stock_item": 1, "stock_uom": "Kg"},
+			uoms=[{"uom": "Gram", "conversion_factor": 0.001}],
+		).name
+		self.make_bundle(parent, {in_box: 1, in_gram: 700}, {in_box: "Box", in_gram: "Gram"})
+		make_stock_entry(item_code=in_box, target=WH, qty=24, basic_rate=100)
+		make_stock_entry(item_code=in_gram, target=WH, qty=1.4, basic_rate=100)
+
+		data = self.run_report(parent)
+
+		# 700 * 0.001 is 0.7000000000000001, which would floor 1.4 / 0.7 to 1
+		self.assertCountEqual(
+			[(row["uom"], row["minimum_qty"], row["bundle_qty"]) for row in data if row.get("indent")],
+			[("Nos", 12, 2), ("Kg", 0.7, 2)],
+		)
+		self.assertEqual(data[0]["bundle_qty"], 2)
 
 	def test_balance_is_taken_on_the_report_date(self):
 		from frappe.utils import add_days, today

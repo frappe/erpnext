@@ -38,7 +38,7 @@ from erpnext.tests.permission_test_utils import (
 	make_fenced_user,
 	malformed_names,
 )
-from erpnext.tests.utils import ERPNextTestSuite
+from erpnext.tests.utils import ERPNextTestSuite, get_query_texts
 
 
 class TestSerialBatchBundleEntry(ERPNextTestSuite):
@@ -148,10 +148,13 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			)
 
 	def test_voucher_no_and_voucher_type_are_indexed(self):
-		if frappe.db.db_type != "mariadb":
-			self.skipTest("MariaDB index names")
+		index_name = "voucher_no_voucher_type_index"
+		if frappe.db.db_type == "postgres":
+			index_name = f"tabSerial and Batch Bundle_{index_name}"
+		elif frappe.db.db_type != "mariadb":
+			self.skipTest("MariaDB and Postgres index names")
 
-		self.assertTrue(frappe.db.has_index("tabSerial and Batch Bundle", "voucher_no_voucher_type_index"))
+		self.assertTrue(frappe.db.has_index("tabSerial and Batch Bundle", index_name))
 		self.assertFalse(
 			frappe.db.get_column_index("tabSerial and Batch Bundle", "voucher_type", unique=False)
 		)
@@ -494,11 +497,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			)
 
 		rate_updates = [
-			call
-			for call in queries.call_args_list
-			if " ".join(str(call.args[0]).split()).startswith(
-				"UPDATE `tabSerial and Batch Entry` SET `incoming_rate`"
-			)
+			query
+			for query in get_query_texts(queries)
+			if query.startswith("UPDATE `tabSerial and Batch Entry` SET `incoming_rate`")
 		]
 		self.assertEqual(len(rate_updates), 1)
 
@@ -530,11 +531,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			receipt = make_purchase_receipt(item_code=item_code, qty=5, rate=100)
 
 		entry_rewrites = [
-			call
-			for call in queries.call_args_list
-			if " ".join(str(call.args[0]).split()).startswith(
-				"UPDATE `tabSerial and Batch Entry` SET `owner`"
-			)
+			query
+			for query in get_query_texts(queries)
+			if query.startswith("UPDATE `tabSerial and Batch Entry` SET `owner`")
 		]
 		self.assertEqual(len(entry_rewrites), 0)
 
@@ -598,11 +597,7 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			delivery.submit()
 
 		self.assertFalse(
-			[
-				call
-				for call in queries.call_args_list
-				if "IN (SELECT `serial_and_batch_bundle`" in str(call.args[0])
-			]
+			[query for query in get_query_texts(queries) if "IN (SELECT `serial_and_batch_bundle`" in query]
 		)
 		bundles = [
 			frappe.db.get_value(
@@ -626,9 +621,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			receipt.cancel()
 
 		entry_updates = [
-			" ".join(str(call.args[0]).split())
-			for call in queries.call_args_list
-			if str(call.args[0]).startswith("UPDATE `tabSerial and Batch Entry`")
+			query
+			for query in get_query_texts(queries)
+			if query.startswith("UPDATE `tabSerial and Batch Entry`")
 		]
 		self.assertTrue(entry_updates)
 		for query in entry_updates:
@@ -662,9 +657,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			)
 
 		row_by_row_writes = [
-			call
-			for call in queries.call_args_list
-			if " ".join(str(call.args[0]).split()).startswith(
+			query
+			for query in get_query_texts(queries)
+			if query.startswith(
 				("UPDATE `tabSerial and Batch Entry` SET `owner`", "DELETE FROM `tabSerial and Batch Entry`")
 			)
 		]
@@ -721,7 +716,7 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		self.assertEqual([d.batch_no for d in bundle.entries], [batch_no] * 5)
 
 		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
-			BundleBatchStock(bundle).validate_batch_quantity()
+			BundleBatchStock(bundle).validate_future_batch_quantity()
 
 		batch_counts = [
 			list(call.args[1].values()).count(batch_no)
@@ -770,6 +765,76 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		bundle.save()
 		saved_qty = frappe.get_all("Serial and Batch Entry", filters={"parent": bundle.name}, pluck="qty")
 		self.assertEqual(sorted(saved_qty), [4, 5])
+
+	def test_bundle_entries_are_inserted_in_one_query(self):
+		item_code = make_item(
+			"_Test Serial Bulk Insert Item",
+			{"has_serial_no": 1, "serial_no_series": "TEST-SER-BLK-.#####", "is_stock_item": 1},
+		).name
+
+		with patch.object(frappe.db, "bulk_insert", wraps=frappe.db.bulk_insert) as bulk_insert:
+			receipt = make_stock_entry(item_code=item_code, qty=5, rate=100, target="_Test Warehouse - _TC")
+
+		entry_inserts = [
+			call for call in bulk_insert.call_args_list if call.args[0] == "Serial and Batch Entry"
+		]
+		self.assertEqual([len(call.args[2]) for call in entry_inserts], [5])
+
+		bundle = receipt.items[0].serial_and_batch_bundle
+		entries = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": bundle},
+			fields=["serial_no", "qty", "idx", "parenttype", "parentfield", "docstatus", "incoming_rate"],
+			order_by="idx",
+		)
+		self.assertEqual(len(entries), 5)
+		self.assertEqual(len({entry.serial_no for entry in entries}), 5)
+		self.assertEqual([entry.idx for entry in entries], [1, 2, 3, 4, 5])
+		for entry in entries:
+			self.assertEqual(entry.qty, 1)
+			self.assertEqual(entry.parenttype, "Serial and Batch Bundle")
+			self.assertEqual(entry.parentfield, "entries")
+			self.assertEqual(entry.docstatus, 1)
+			self.assertEqual(flt(entry.incoming_rate), 100)
+
+	def test_entry_added_to_saved_draft_bundle_is_inserted(self):
+		item_code = make_item(
+			"_Test Batch Draft Add Item",
+			{
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TST-BDA-.#####",
+				"is_stock_item": 1,
+			},
+		).name
+		batches = []
+		for batch_id in ("TST-BDA-A", "TST-BDA-B"):
+			if not frappe.db.exists("Batch", {"item": item_code, "batch_id": batch_id}):
+				frappe.get_doc(
+					{"doctype": "Batch", "batch_id": batch_id, "item": item_code, "company": "_Test Company"}
+				).insert(ignore_permissions=True)
+			batches.append(frappe.db.get_value("Batch", {"item": item_code, "batch_id": batch_id}, "name"))
+
+		bundle = make_serial_batch_bundle(
+			{
+				"item_code": item_code,
+				"warehouse": "_Test Warehouse - _TC",
+				"voucher_type": "Stock Entry",
+				"qty": 2,
+				"batches": frappe._dict({batches[0]: 2}),
+				"type_of_transaction": "Inward",
+				"do_not_submit": True,
+			}
+		)
+
+		bundle = frappe.get_doc("Serial and Batch Bundle", bundle.name)
+		bundle.append("entries", {"batch_no": batches[1], "qty": 3})
+		bundle.save()
+
+		saved = frappe.get_all(
+			"Serial and Batch Entry", filters={"parent": bundle.name}, fields=["batch_no", "qty"]
+		)
+		self.assertEqual({row.batch_no: row.qty for row in saved}, {batches[0]: 2, batches[1]: 3})
 
 	def test_repost_values_serial_without_later_inward_on_same_posting_datetime(self):
 		item_code = make_item(
@@ -2636,6 +2701,117 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		)
 		self.assertRaises(NegativeStockError, backdated.submit)
 
+	def test_cancelling_backdated_inward_cannot_make_future_batch_stock_negative(self):
+		from erpnext.stock.stock_ledger import NegativeStockError
+
+		item_code = "Test Cancel Inward Neg Batch Item"
+		ballast_batch, batch_no = self._setup_negative_batch_item(
+			item_code, ["TCINB-BALLAST-001", "TCINB-BATCH-001"]
+		)
+		warehouse = "_Test Warehouse - _TC"
+
+		def make_entry(batch, qty, days, is_inward=True):
+			return make_stock_entry(
+				item_code=item_code,
+				qty=qty,
+				rate=100,
+				target=warehouse if is_inward else None,
+				source=None if is_inward else warehouse,
+				use_serial_batch_fields=True,
+				batch_no=batch,
+				posting_date=add_days(today(), days),
+				posting_time="10:00:00",
+			)
+
+		make_entry(ballast_batch, 1000, -10)
+		make_entry(batch_no, 12, -10)
+		backdated = make_entry(batch_no, 3, -6)
+		make_entry(batch_no, 15, -4, is_inward=False)
+		make_entry(batch_no, 20, -1)
+
+		# the batch ends at 20, but the issue would go to -3 without the backdated receipt
+		self.assertRaises(NegativeStockError, backdated.cancel)
+
+	def _make_batch_entry(self, item_code, batch_no, qty, days, posting_time, is_inward=True):
+		return make_stock_entry(
+			item_code=item_code,
+			qty=qty,
+			rate=100,
+			target="_Test Warehouse - _TC" if is_inward else None,
+			source=None if is_inward else "_Test Warehouse - _TC",
+			use_serial_batch_fields=True,
+			batch_no=batch_no,
+			posting_date=add_days(today(), days),
+			posting_time=posting_time,
+		)
+
+	def _make_batch_repack(self, item_code, batch_no, days, posting_time):
+		"""Take 10 of the batch out and put 10 of it back."""
+		row = {
+			"item_code": item_code,
+			"qty": 10,
+			"basic_rate": 100,
+			"batch_no": batch_no,
+			"use_serial_batch_fields": 1,
+		}
+		return frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"purpose": "Repack",
+				"stock_entry_type": "Repack",
+				"company": "_Test Company",
+				"set_posting_time": 1,
+				"posting_date": add_days(today(), days),
+				"posting_time": posting_time,
+				"items": [
+					{**row, "s_warehouse": "_Test Warehouse - _TC"},
+					{**row, "t_warehouse": "_Test Warehouse - _TC", "is_finished_item": 1},
+				],
+			}
+		).submit()
+
+	def test_backdated_repack_of_a_batch_into_itself(self):
+		item_code = "Test Backdated Batch Repack Item"
+		ballast_batch, batch_no = self._setup_negative_batch_item(
+			item_code, ["TBBR-BALLAST-001", "TBBR-BATCH-001"]
+		)
+		self._make_batch_entry(item_code, ballast_batch, 100, -10, "09:00:00")
+		self._make_batch_entry(item_code, batch_no, 10, -3, "10:00:00")
+		self._make_batch_entry(item_code, batch_no, 5, -2, "10:00:00")
+		self._make_batch_entry(item_code, batch_no, 15, -2, "11:00:00", is_inward=False)
+
+		# the batch goes 10 -> 10 -> 15 -> 0
+		repack = self._make_batch_repack(item_code, batch_no, -3, "11:00:00")
+		self.assertEqual(repack.docstatus, 1)
+
+	def test_batch_quantity_check_follows_ledger_order(self):
+		item_code = "Test Batch Check Ledger Order Item"
+		(batch_no,) = self._setup_negative_batch_item(item_code, ["TBCLO-BATCH-001"])
+		posting = {"posting_date": add_days(today(), -2), "posting_time": "10:00:00"}
+
+		# the issue's bundle is saved before the receipt at the same time is posted
+		issue = make_stock_entry(
+			item_code=item_code,
+			qty=3,
+			source="_Test Warehouse - _TC",
+			batch_no=batch_no,
+			do_not_submit=True,
+			**posting,
+		)
+		make_stock_entry(
+			item_code=item_code,
+			qty=5,
+			rate=100,
+			target="_Test Warehouse - _TC",
+			use_serial_batch_fields=True,
+			batch_no=batch_no,
+			**posting,
+		)
+
+		issue.reload()
+		issue.submit()
+		self.assertEqual(issue.docstatus, 1)
+
 	def test_batch_quantity_check_sums_entries_before_posting_time(self):
 		item_code = "Test Batch Quantity Before Posting Item"
 		(batch_no,) = self._setup_negative_batch_item(item_code, ["TBQBP-BATCH-001"])
@@ -2876,7 +3052,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		riv.reload()
 		self.assertEqual(riv.status, "Completed")
 
-	def assert_outward_sle_at_moving_average(self, voucher_no, warehouse, rate, qty_after_transaction):
+	def assert_outward_sle_at_moving_average(
+		self, voucher_no, warehouse, rate, qty_after_transaction, outgoing_rate
+	):
 		sle = frappe.db.get_value(
 			"Stock Ledger Entry",
 			{"voucher_no": voucher_no, "warehouse": warehouse, "is_cancelled": 0},
@@ -2884,7 +3062,7 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			as_dict=True,
 		)
 
-		self.assertEqual(flt(sle.outgoing_rate), rate, voucher_no)
+		self.assertEqual(flt(sle.outgoing_rate), outgoing_rate, voucher_no)
 		self.assertEqual(flt(sle.valuation_rate), rate, voucher_no)
 		self.assertEqual(flt(sle.stock_value), rate * qty_after_transaction, voucher_no)
 		self.assertEqual(flt(sle.stock_value_difference), -rate, voucher_no)
@@ -2917,8 +3095,8 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		self.repost_item_and_warehouse(item.name, warehouse, posting_date)
 
 		# 2 @ 100 plus 2 @ 200 makes the moving average 150, and neither outward entry may move it
-		self.assert_outward_sle_at_moving_average(issue.name, warehouse, 150.0, 3.0)
-		self.assert_outward_sle_at_moving_average(delivery.name, warehouse, 150.0, 2.0)
+		self.assert_outward_sle_at_moving_average(issue.name, warehouse, 150.0, 3.0, outgoing_rate=0.0)
+		self.assert_outward_sle_at_moving_average(delivery.name, warehouse, 150.0, 2.0, outgoing_rate=150.0)
 
 	def test_repost_values_purchase_return_at_moving_average_when_disabled(self):
 		"""Same as above for a purchase return: it must leave the remaining stock at the moving average,
@@ -2950,7 +3128,7 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 
 		self.repost_item_and_warehouse(item.name, warehouse, posting_date)
 
-		self.assert_outward_sle_at_moving_average(entry.name, warehouse, 150.0, 3.0)
+		self.assert_outward_sle_at_moving_average(entry.name, warehouse, 150.0, 3.0, outgoing_rate=150.0)
 
 	def test_valuation_method_forced_to_moving_average_when_disabled(self):
 		item = self.make_serial_item_for_valuation("_Test Serial Wise Valuation Forced MA", 1)

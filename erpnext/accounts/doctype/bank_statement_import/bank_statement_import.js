@@ -455,7 +455,7 @@ frappe.ui.form.on("Bank Statement Import", {
 					let column_number = `<span class="text-uppercase">${__("Column {0}", [
 						warning.col,
 					])}</span>`;
-					let column_header = columns[warning.col].header_title;
+					let column_header = frappe.utils.escape_html(columns[warning.col]?.header_title || "");
 					header = `${column_number} (${column_header})`;
 				}
 				return `
@@ -515,7 +515,9 @@ frappe.ui.form.on("Bank Statement Import", {
 						} else {
 							let messages = JSON.parse(log.messages || "[]")
 								.map((m) => {
-									let title = m.title ? `<strong>${m.title}</strong>` : "";
+									let title = m.title
+										? `<strong>${frappe.utils.escape_html(m.title)}</strong>`
+										: "";
 									let message = m.message ? `<div>${m.message}</div>` : "";
 									return title + message;
 								})
@@ -527,7 +529,7 @@ frappe.ui.form.on("Bank Statement Import", {
 						</button>
 						<div class="collapse" id="${id}" style="margin-top: 15px;">
 							<div class="well">
-								<pre>${log.exception}</pre>
+								<pre>${frappe.utils.escape_html(log.exception || "")}</pre>
 							</div>
 						</div>`;
 						}
@@ -585,24 +587,13 @@ frappe.ui.form.on("Bank Statement Import", {
 			return;
 		}
 
-		frappe.call({
-			method: "frappe.client.get_count",
-			type: "QUERY",
-			args: {
-				doctype: "Data Import Log",
-				filters: {
-					data_import: frm.doc.name,
-				},
-			},
-			callback: function (r) {
-				let count = r.message;
-				if (count < 5000) {
-					frm.trigger("render_import_log");
-				} else {
-					frm.toggle_display("import_log_section", false);
-					frm.add_custom_button(__("Export Import Log"), () => frm.trigger("export_import_log"));
-				}
-			},
+		frappe.db.count("Data Import Log", { filters: { data_import: frm.doc.name } }).then((count) => {
+			if (count < 5000) {
+				frm.trigger("render_import_log");
+			} else {
+				frm.toggle_display("import_log_section", false);
+				frm.add_custom_button(__("Export Import Log"), () => frm.trigger("export_import_log"));
+			}
 		});
 	},
 });

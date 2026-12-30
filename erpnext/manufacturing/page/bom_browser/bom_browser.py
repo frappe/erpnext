@@ -61,34 +61,6 @@ def get_bom_tree(bom: str) -> dict:
 	return BOMTree(bom).as_dict()
 
 
-@frappe.whitelist(methods=["GET"])
-def get_boms(txt: str | None = None) -> list[dict]:
-	"""Submitted BOMs the user can read, default BOMs first."""
-	or_filters = None
-	if txt:
-		like = f"%{txt}%"
-		or_filters = [["name", "like", like], ["item", "like", like], ["item_name", "like", like]]
-
-	return frappe.get_list(
-		"BOM",
-		fields=[
-			"name",
-			"item",
-			"item_name",
-			"quantity",
-			"uom",
-			"is_active",
-			"is_default",
-			"base_total_cost",
-			"modified",
-		],
-		filters={"docstatus": 1},
-		or_filters=or_filters,
-		order_by="is_default desc, modified desc",
-		limit=100,
-	)
-
-
 class BOMTree:
 	"""Loads a BOM and every BOM below it with one query per level."""
 

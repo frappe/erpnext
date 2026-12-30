@@ -99,7 +99,10 @@ class ProductionPlanReport:
 				)
 
 				if order_by == "Delivery Date":
-					query = query.orderby(child.delivery_date, order=Order.asc)
+					# undated rows first on every database
+					query = query.orderby(child.delivery_date.isnotnull()).orderby(
+						child.delivery_date, order=Order.asc
+					)
 				elif order_by == "Total Amount":
 					query = query.orderby(parent.base_grand_total, order=Order.desc)
 

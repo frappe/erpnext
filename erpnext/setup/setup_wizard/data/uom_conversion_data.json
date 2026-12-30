@@ -66,7 +66,7 @@
 		"from_uom": "Meter",
 		"to_uom": "Ells (UK)",
 		"abbr": "ells",
-		"value": "0.006993s"
+		"value": "0.874890639"
 	},
 	{
 		"category": "Length",
@@ -1033,7 +1033,7 @@
 		"from_uom": "Joule",
 		"to_uom": "Kilojoule",
 		"abbr": "kJ",
-		"value": "0.0011"
+		"value": "0.001"
 	},
 	{
 		"category": "Energy",

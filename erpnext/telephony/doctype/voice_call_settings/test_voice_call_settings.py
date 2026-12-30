@@ -2,7 +2,6 @@
 # See license.txt
 
 import frappe
-import frappe.client
 
 from erpnext.tests.permission_test_utils import as_user, make_fenced_user
 from erpnext.tests.utils import ERPNextTestSuite
@@ -35,10 +34,10 @@ class TestVoiceCallSettings(ERPNextTestSuite):
 
 		for outsider in (other_user, website_user):
 			with as_user(outsider):
-				self.assertRaises(frappe.PermissionError, frappe.client.get, "Voice Call Settings", owner)
+				self.assertRaises(frappe.PermissionError, frappe.read_doc, "Voice Call Settings", owner)
 				self.assertRaises(
 					frappe.PermissionError,
-					frappe.client.set_value,
+					frappe.set_value,
 					"Voice Call Settings",
 					owner,
 					"greeting_message",
@@ -48,16 +47,14 @@ class TestVoiceCallSettings(ERPNextTestSuite):
 
 		with as_user(owner):
 			self.assertEqual(frappe.get_list("Voice Call Settings", pluck="name"), [owner])
-			frappe.client.set_value("Voice Call Settings", owner, "greeting_message", "Owner changed")
+			frappe.set_value("Voice Call Settings", owner, "greeting_message", "Owner changed")
 
 		with as_user(make_fenced_user("voice-call-manager@example.com", ["System Manager"])):
 			self.assertIn(owner, frappe.get_list("Voice Call Settings", pluck="name"))
 			self.assertRaises(
 				frappe.PermissionError, frappe.share.add, "Voice Call Settings", owner, other_user
 			)
-			self.assertEqual(
-				frappe.client.get("Voice Call Settings", owner)["greeting_message"], "Owner changed"
-			)
+			self.assertEqual(frappe.read_doc("Voice Call Settings", owner).greeting_message, "Owner changed")
 		self.assertTrue(frappe.db.exists("Voice Call Settings", settings.name))
 
 	def test_patch_removes_existing_shares(self):
@@ -76,7 +73,7 @@ class TestVoiceCallSettings(ERPNextTestSuite):
 
 		with as_user(other_user):
 			self.assertNotIn(owner, frappe.get_list("Voice Call Settings", pluck="name"))
-			self.assertRaises(frappe.PermissionError, frappe.client.get, "Voice Call Settings", owner)
+			self.assertRaises(frappe.PermissionError, frappe.read_doc, "Voice Call Settings", owner)
 
 
 def make_user(email: str) -> str:

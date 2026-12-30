@@ -146,7 +146,7 @@ frappe.ui.form.on("Job Card", {
 		if (!can_make_stock_entry) return;
 
 		frm.add_custom_button(
-			__("Record Output"),
+			doc.finished_good ? __("Record Output") : __("Consume Materials"),
 			() => frm.events.confirm_record_output(frm),
 			null,
 			"primary"
@@ -155,21 +155,17 @@ frappe.ui.form.on("Job Card", {
 
 	confirm_record_output(frm) {
 		const { doc } = frm;
+		const message = doc.finished_good
+			? __("This makes a Stock Entry that puts {0} made in this Job Card into {1}.", [
+					frappe.utils.escape_html(doc.finished_good),
+					frappe.utils.escape_html(doc.target_warehouse || __("the target warehouse")),
+			  ])
+			: __(
+					"This makes a Stock Entry that consumes the materials of this Job Card. Their cost goes into the item of the Last Step."
+			  );
 		const dialog = new frappe.ui.Dialog({
-			title: __("Record Output"),
-			fields: [
-				{
-					fieldtype: "HTML",
-					fieldname: "message",
-					options: `<p>${__(
-						"This makes a Stock Entry that puts {0} made in this Job Card into {1}.",
-						[
-							frappe.utils.escape_html(doc.finished_good),
-							frappe.utils.escape_html(doc.target_warehouse || __("the target warehouse")),
-						]
-					)}</p>`,
-				},
-			],
+			title: doc.finished_good ? __("Record Output") : __("Consume Materials"),
+			fields: [{ fieldtype: "HTML", fieldname: "message", options: `<p>${message}</p>` }],
 			primary_action_label: __("Save and Submit"),
 			primary_action() {
 				dialog.hide();
@@ -234,14 +230,14 @@ frappe.ui.form.on("Job Card", {
 
 		frm.events.setup_material_transfer_buttons(frm, has_items);
 
-		if (doc.docstatus == 1 && !doc.is_corrective_job_card && !doc.finished_good) {
+		if (doc.docstatus == 1 && !doc.is_corrective_job_card && !doc.track_semi_finished_goods) {
 			frm.trigger("setup_corrective_job_card");
 		}
 
 		frm.set_query("quality_inspection", () => ({
 			query: "erpnext.stock.doctype.quality_inspection.quality_inspection.quality_inspection_query",
 			filters: {
-				item_code: doc.production_item,
+				item_code: doc.finished_good || doc.production_item,
 				reference_name: doc.name,
 			},
 		}));
@@ -455,9 +451,10 @@ frappe.ui.form.on("Job Card", {
 	},
 
 	complete_job_card(frm) {
+		const qty_precision = precision("for_quantity", frm.doc);
 		let pending_qty = flt(
 			frm.doc.for_quantity - frm.doc.total_completed_qty - frm.doc.process_loss_qty,
-			precision("for_quantity", frm.doc)
+			qty_precision
 		);
 		if (frm.doc.pending_qty > 0) {
 			pending_qty = frm.doc.pending_qty;
@@ -477,7 +474,7 @@ frappe.ui.form.on("Job Card", {
 					const for_quantity = dialog.get_value("for_quantity");
 					const completed_qty = get_completable_qty(frm, for_quantity);
 					dialog.set_value("completed_qty", completed_qty);
-					dialog.set_value("pending_qty", for_quantity - completed_qty);
+					dialog.set_value("pending_qty", flt(for_quantity - completed_qty, qty_precision));
 					dialog.set_value("process_loss_qty", 0);
 				},
 			},
@@ -488,14 +485,23 @@ frappe.ui.form.on("Job Card", {
 				default: completed_qty,
 				change() {
 					const dialog = frm.job_completion_dialog;
-					const remaining =
+					const remaining = flt(
 						dialog.get_value("for_quantity") -
-						dialog.get_value("completed_qty") -
-						dialog.get_value("process_loss_qty");
+							dialog.get_value("completed_qty") -
+							dialog.get_value("process_loss_qty"),
+						qty_precision
+					);
+
+					if (remaining < 0 && can_overproduce(frm) && !flt(dialog.get_value("process_loss_qty"))) {
+						dialog.set_value("pending_qty", 0);
+						return;
+					}
 
 					if (remaining < 0) {
-						const max_completed_qty =
-							flt(dialog.get_value("for_quantity")) - flt(dialog.get_value("process_loss_qty"));
+						const max_completed_qty = flt(
+							dialog.get_value("for_quantity") - dialog.get_value("process_loss_qty"),
+							qty_precision
+						);
 						dialog.set_value("completed_qty", max_completed_qty);
 						frappe.throw(
 							__("Completed Quantity cannot be greater than {0}", [
@@ -513,22 +519,34 @@ frappe.ui.form.on("Job Card", {
 				fieldtype: "Float",
 				label: __("Pending Quantity"),
 				fieldname: "pending_qty",
-				default: pending_qty - completed_qty,
+				default: flt(pending_qty - completed_qty, qty_precision),
 				description: __("Qty left for a later cycle or for another job card."),
 				change() {
 					const dialog = frm.job_completion_dialog;
-					const process_loss_qty =
+					const process_loss_qty = flt(
 						dialog.get_value("for_quantity") -
-						dialog.get_value("completed_qty") -
-						dialog.get_value("pending_qty");
+							dialog.get_value("completed_qty") -
+							dialog.get_value("pending_qty"),
+						qty_precision
+					);
+
+					if (process_loss_qty < 0 && can_overproduce(frm) && !dialog.get_value("pending_qty")) {
+						return;
+					}
 
 					if (process_loss_qty < 0) {
 						dialog.set_value("pending_qty", 0);
 						frappe.throw(
 							__("Pending Quantity cannot be greater than {0}", [
 								get_qty_with_uom(
-									flt(dialog.get_value("for_quantity")) -
-										flt(dialog.get_value("completed_qty")),
+									flt(
+										Math.max(
+											dialog.get_value("for_quantity") -
+												dialog.get_value("completed_qty"),
+											0
+										),
+										qty_precision
+									),
 									frm.doc.stock_uom
 								),
 							])
@@ -547,18 +565,30 @@ frappe.ui.form.on("Job Card", {
 				description: __("Qty scrapped in this cycle, nobody will produce it."),
 				onchange() {
 					const dialog = frm.job_completion_dialog;
-					const remaining =
+					const remaining = flt(
 						dialog.get_value("for_quantity") -
-						dialog.get_value("completed_qty") -
-						dialog.get_value("process_loss_qty");
+							dialog.get_value("completed_qty") -
+							dialog.get_value("process_loss_qty"),
+						qty_precision
+					);
+
+					if (remaining < 0 && !flt(dialog.get_value("process_loss_qty"))) {
+						return;
+					}
 
 					if (remaining < 0) {
 						dialog.set_value("process_loss_qty", 0);
 						frappe.throw(
 							__("Process Loss Quantity cannot be greater than {0}", [
 								get_qty_with_uom(
-									flt(dialog.get_value("for_quantity")) -
-										flt(dialog.get_value("completed_qty")),
+									flt(
+										Math.max(
+											dialog.get_value("for_quantity") -
+												dialog.get_value("completed_qty"),
+											0
+										),
+										qty_precision
+									),
 									frm.doc.stock_uom
 								),
 							])
@@ -672,8 +702,7 @@ frappe.ui.form.on("Job Card", {
 				inspection_type: "In Process",
 				reference_type: "Job Card",
 				reference_name: frm.doc.name,
-				item_code: frm.doc.production_item,
-				item_name: frm.doc.item_name,
+				item_code: frm.doc.finished_good || frm.doc.production_item,
 				item_serial_no: frm.doc.serial_no ? frm.doc.serial_no.split("\n")[0] : null,
 				batch_no: frm.doc.batch_no,
 				quality_inspection_template: frm.doc.quality_inspection_template,
@@ -1160,6 +1189,10 @@ function get_last_completed_row(time_logs) {
 
 function get_last_row(time_logs) {
 	return time_logs[time_logs.length - 1] || {};
+}
+
+function can_overproduce(frm) {
+	return flt(frm.doc.__onload?.overproduction_percentage) > 0;
 }
 
 function get_completable_qty(frm, qty) {

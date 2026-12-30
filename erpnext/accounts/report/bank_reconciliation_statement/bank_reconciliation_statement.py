@@ -22,6 +22,8 @@ def execute(filters=None):
 	if not filters.get("account"):
 		return columns, []
 
+	validate_account(filters)
+
 	account_currency = frappe.get_cached_value("Account", filters.account, "account_currency")
 
 	data = get_entries(filters)
@@ -63,6 +65,25 @@ def execute(filters=None):
 	]
 
 	return columns, data
+
+
+def validate_account(filters):
+	"""Allow only the accounts the Desk picker offers: enabled Bank or Cash ledgers of the Company."""
+	account = frappe.get_cached_value(
+		"Account", filters.account, ["account_type", "is_group", "disabled", "company"], as_dict=True
+	)
+	if (
+		account.account_type not in ("Bank", "Cash")
+		or account.is_group
+		or account.disabled
+		or (filters.get("company") and account.company != filters.company)
+	):
+		frappe.throw(
+			_("{0} must be an enabled Bank or Cash account of Company {1} that is not a group").format(
+				frappe.bold(filters.account), frappe.bold(filters.get("company") or account.company)
+			),
+			title=_("Invalid Filters"),
+		)
 
 
 def get_columns():

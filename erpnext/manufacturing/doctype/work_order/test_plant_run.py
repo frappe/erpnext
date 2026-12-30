@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.core.doctype.user_permission.test_user_permission import create_user
-from frappe.utils import add_days, add_to_date, now_datetime, today
+from frappe.utils import add_days, add_to_date, flt, now_datetime, today
 
 from erpnext.manufacturing.doctype.bom_creator.test_process_design import (
 	FINISHED_GOODS,
@@ -113,6 +113,38 @@ class TestPlantRun(ERPNextTestSuite):
 		self.assertEqual((work_order.status, work_order.produced_qty), ("Completed", 1975))
 		self.assertEqual(work_order.process_loss_qty, 25.34)
 
+	def test_semi_finished_good_with_a_long_decimal_quantity_still_makes_the_whole_order(self):
+		stock_ketchup_materials()
+		design = make_ketchup_design()
+		design.operations[1].yield_percentage = 70
+		design.save()
+		work_order = make_process_work_order(make_ketchup_bom(design), 2000)
+
+		outputs = []
+		for idx, start in ((1, 180), (2, 150), (3, 105)):
+			with minutes_ago(start):
+				run = PlantRun(work_order.name)
+				if run.work_order.docstatus == 0:
+					run.start()
+				job_card = run.get_open_job_card(idx)
+				run.start(job_card.name)
+				run.consume(job_card.name, get_quantities(run, job_card, {}))
+
+			output = PlantRunState(PlantRun(work_order.name)).as_dict().stages[idx - 1].output
+			outputs.append(output.expected_qty)
+			with minutes_ago(start - 30):
+				PlantRun(work_order.name).produce(job_card.name, output.expected_qty, 0)
+
+		self.assertEqual(outputs[1:], [1000, 2000])
+		work_order.reload()
+		self.assertEqual((work_order.status, work_order.produced_qty), ("Completed", 2000))
+
+	def test_process_work_order_runs_in_plant_builder(self):
+		work_order = make_ketchup_work_order()
+		work_order.run_method("onload")
+
+		self.assertTrue(work_order.get_onload().is_process_manufacturing)
+
 	def test_lot_preview_plans_materials_and_lists_errors(self):
 		stock_ketchup_materials()
 		work_order = make_ketchup_work_order()
@@ -161,6 +193,25 @@ class TestPlantRun(ERPNextTestSuite):
 			1251,
 		)
 
+	def test_produce_with_readings_submits_the_quality_inspection(self):
+		stock_ketchup_materials()
+		work_order = make_ketchup_work_order()
+		with minutes_ago(60):
+			run = PlantRun(work_order.name)
+			run.start()
+			job_card = run.get_open_job_card(1)
+			run.consume(job_card.name, get_quantities(run, job_card, {}))
+		job_card.db_set("quality_inspection_template", "_Test Quality Inspection Template")
+
+		readings = [{"specification": "_Test Param", "status": "Rejected"}]
+		PlantRun(work_order.name).produce(job_card.name, 1250, readings=readings)
+
+		inspection = frappe.get_doc(
+			"Quality Inspection", frappe.db.get_value("Job Card", job_card.name, "quality_inspection")
+		)
+		self.assertEqual((inspection.docstatus, inspection.status), (1, "Rejected"))
+		self.assertEqual((inspection.reference_type, inspection.reference_name), ("Job Card", job_card.name))
+
 	def test_transfer_posts_today_when_the_job_card_is_older_than_its_input(self):
 		stock_ketchup_materials()
 		work_order = make_ketchup_work_order()
@@ -184,6 +235,26 @@ class TestPlantRun(ERPNextTestSuite):
 		self.assertEqual(materials["_Test Process Water"].percentage, 30)
 		self.assertTrue(materials["_Test Process Water"].is_balance_item)
 		self.assertEqual(plant.packing_materials[0].qty_per_unit, 1)
+
+	def test_another_batch_keeps_the_transfer_settings_and_takes_the_given_warehouses(self):
+		from erpnext.manufacturing.page.plant_builder.plant_builder import repeat_work_order
+
+		work_order = make_ketchup_work_order()
+		work_order.update({"skip_transfer": 1, "wip_warehouse": None})
+		work_order.save()
+
+		repeat = frappe.get_doc("Work Order", repeat_work_order(work_order.name, fg_warehouse=STORE))
+		self.assertEqual((repeat.skip_transfer, repeat.wip_warehouse, repeat.fg_warehouse), (1, None, STORE))
+		repeat.submit()
+
+		repeat = frappe.get_doc(
+			"Work Order",
+			repeat_work_order(
+				work_order.name, qty=7, wip_warehouse=STORE, fg_warehouse=STORE, skip_transfer=0
+			),
+		)
+		self.assertEqual((repeat.qty, repeat.skip_transfer, repeat.wip_warehouse), (7, 0, STORE))
+		repeat.submit()
 
 	def test_plant_builder_run_follows_work_order_permissions(self):
 		from erpnext.manufacturing.page.plant_builder.plant_builder import get_run, set_run_qty
@@ -292,6 +363,59 @@ class TestPlantRun(ERPNextTestSuite):
 			mixer = PlantRun(second.name).get_open_job_card(1)
 			self.assertFalse(mixer.time_logs)
 			self.assertRaisesRegex(MachineBusyError, "reserved", PlantRun(second.name).start, mixer.name)
+
+	def test_stage_can_start_on_a_free_machine_of_the_same_type(self):
+		stock_ketchup_materials()
+		bom = make_ketchup_bom(make_ketchup_design())
+		with self.change_settings("Manufacturing Settings", {"disable_capacity_planning": 0}):
+			make_process_work_order(bom, 1000).submit()
+			work_order = make_process_work_order(bom, 1000)
+			PlantRun(work_order.name).start()
+			mixer = PlantRun(work_order.name).get_open_job_card(1)
+			spare = make_spare_machine(mixer.workstation, hour_rate=90)
+
+			stage = PlantRunState(PlantRun(work_order.name)).as_dict().stages[0]
+			self.assertEqual(
+				[(row.workstation, row.is_free) for row in stage.machines],
+				[(mixer.workstation, False), (spare, True)],
+			)
+
+			self.assertRaisesRegex(
+				MachineBusyError,
+				f"Free machines of the same type: <strong>{spare}</strong>",
+				PlantRun(work_order.name).start,
+				mixer.name,
+			)
+
+			PlantRun(work_order.name).change_workstation(mixer.name, spare)
+			PlantRun(work_order.name).start(mixer.name)
+
+		mixer.reload()
+		self.assertEqual((mixer.workstation, mixer.hour_rate), (spare, 90))
+		self.assertTrue(mixer.time_logs)
+		self.assertEqual(PlantRunState(PlantRun(work_order.name)).as_dict().stages[0].workstation, spare)
+
+		frappe.db.set_value("Workstation", spare, "status", "Problem")
+		state = PlantRunState(PlantRun(work_order.name))
+		self.assertIn(spare, state.as_dict().levels.machines)
+		self.assertIn(spare, state.machine_details)
+		self.assertIn(spare, state.broken_machines)
+
+	def test_machine_change_needs_the_same_type_and_an_unstarted_stage(self):
+		stock_ketchup_materials()
+		work_order = make_process_work_order(make_ketchup_bom(make_ketchup_design()), 1000)
+		with minutes_ago(30):
+			PlantRun(work_order.name).start()
+		run = PlantRun(work_order.name)
+		mixer, kettle = run.get_open_job_card(1), run.get_open_job_card(2)
+		spare = make_spare_machine(mixer.workstation)
+
+		self.assertRaisesRegex(
+			frappe.ValidationError, "same Workstation Type", run.change_workstation, kettle.name, spare
+		)
+		self.assertRaisesRegex(
+			frappe.ValidationError, "only before it starts", run.change_workstation, mixer.name, spare
+		)
 
 	def test_parallel_stages_feed_the_stage_after_them(self):
 		work_order = make_process_work_order(make_ketchup_bom(make_parallel_ketchup_design()), 2000)
@@ -421,9 +545,355 @@ class TestPlantRun(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Job Card", job_card.name, "status"), "Cancelled")
 		self.assertEqual(frappe.db.get_value("Workstation", "_Test Mixer", "status"), "Off")
 
+	def test_run_skipping_semi_finished_goods_carries_cost_to_the_last_stage(self):
+		stock_ketchup_materials()
+		work_order = make_skipped_ketchup_work_order()
+		with minutes_ago(200):
+			PlantRun(work_order.name).start()
+		flow = PlantRun(work_order.name).get_flow()
+		self.assertEqual([flow.has_input(stage.idx) for stage in flow.stages], [True, False, False])
+
+		run_stage(work_order, 180, 150, output_qty=1990, stage=1)
+		job_card = PlantRun(work_order.name).get_open_job_card(2)
+		self.assertFalse(job_card.items)
+		with minutes_ago(100):
+			PlantRun(work_order.name).produce(job_card.name, 1980)
+		flow = PlantRun(work_order.name).get_flow()
+		self.assertEqual(len(flow.get_cards(2)), 1)
+		self.assertEqual(flow.get_output_limit(3), 1980)
+		run_stage(work_order, 80, 45, output_qty=1980, stage=3)
+
+		work_order.reload()
+		self.assertEqual((work_order.status, work_order.produced_qty), ("Completed", 1980))
+		entries = frappe.get_all(
+			"Stock Entry",
+			filters={"work_order": work_order.name, "docstatus": 1},
+			fields=["name", "purpose"],
+		)
+		purposes = sorted(entry.purpose for entry in entries)
+		self.assertEqual(purposes.count("Manufacture"), 1)
+		self.assertEqual(purposes.count("Material Consumption for Manufacture"), 1)
+
+		consumption = next(
+			row.name for row in entries if row.purpose == "Material Consumption for Manufacture"
+		)
+		manufacture = frappe.get_doc(
+			"Stock Entry", next(row.name for row in entries if row.purpose == "Manufacture")
+		)
+		consumed_value = -sum(
+			frappe.get_all(
+				"Stock Ledger Entry",
+				filters={"voucher_no": consumption, "is_cancelled": 0},
+				pluck="stock_value_difference",
+			)
+		)
+		carried = [
+			(row.operation_id, row.amount) for row in manufacture.additional_costs if row.has_carried_cost
+		]
+		self.assertEqual(carried, [(work_order.operations[0].name, consumed_value)])
+
+		state = PlantRunState(PlantRun(work_order.name)).as_dict()
+		self.assertEqual([stage.phase for stage in state.stages], ["done", "done", "done"])
+		self.assertEqual([stage.output.carries_cost for stage in state.stages], [True, True, False])
+		self.assertEqual(state.stages[1].output.completed_qty, 1980)
+		self.assertEqual(state.stages[1].output.process_loss_qty, 10)
+
+	def test_pending_lot_keeps_the_rest_of_the_materials_in_the_machine(self):
+		stock_ketchup_materials()
+		work_order = make_ketchup_work_order()
+		run_stage(work_order, 180, 150, output_qty=1000, pending_qty=250, stage=1)
+
+		flow = PlantRun(work_order.name).get_flow()
+		pending = PlantRun(work_order.name).get_open_job_card(1)
+		self.assertEqual((pending.for_quantity, pending.skip_material_transfer), (250, 1))
+		self.assertEqual(
+			{row.item_code: row.required_qty for row in pending.items}["_Test Tomato Paste"], 100
+		)
+		self.assertEqual(get_stock_balance("_Test Tomato Paste", "_Test Mixer Warehouse - _TC"), 100)
+		self.assertEqual(get_stock_balance("_Test Ketchup Pre-mix", "_Test Mixer Warehouse - _TC"), 1000)
+		self.assertTrue(flow.can_start(1))
+		self.assertTrue(flow.get_open_card(2))
+
+		with minutes_ago(140):
+			PlantRun(work_order.name).start(pending.name)
+		state = PlantRunState(PlantRun(work_order.name)).as_dict()
+		self.assertEqual(state.stages[0].phase, "processing")
+		with minutes_ago(120):
+			PlantRun(work_order.name).produce(pending.name, 245, process_loss_qty=5)
+
+		self.assertEqual(get_stock_balance("_Test Tomato Paste", "_Test Mixer Warehouse - _TC"), 0)
+		self.assertEqual(get_stock_balance("_Test Ketchup Pre-mix", "_Test Mixer Warehouse - _TC"), 1245)
+		self.assertTrue(PlantRun(work_order.name).get_flow().is_done(1))
+
+	def test_pending_lot_of_a_pending_lot_keeps_the_rest_of_the_materials_in_the_machine(self):
+		stock_ketchup_materials()
+		work_order = make_ketchup_work_order()
+		run_stage(work_order, 180, 150, output_qty=1000, pending_qty=250, stage=1)
+		pending = PlantRun(work_order.name).get_open_job_card(1)
+		with minutes_ago(140):
+			PlantRun(work_order.name).start(pending.name)
+		with minutes_ago(120):
+			PlantRun(work_order.name).produce(pending.name, 170, process_loss_qty=0, pending_qty=80)
+
+		last = PlantRun(work_order.name).get_open_job_card(1)
+		self.assertEqual(
+			(last.for_quantity, last.skip_material_transfer, last.backflush_from_wip_warehouse), (80, 1, 1)
+		)
+		self.assertEqual(
+			{row.item_code: row.required_qty for row in last.items},
+			{"_Test Tomato Paste": 32, "_Test Process Water": 24, "_Test Ketchup Sugar": 24},
+		)
+		self.produce_open_lot(work_order, 1, 100)
+
+		self.assertEqual(get_stock_balance("_Test Tomato Paste", "_Test Mixer Warehouse - _TC"), 0)
+		self.assertTrue(PlantRun(work_order.name).get_flow().is_done(1))
+
+	def test_skipped_semi_finished_goods_do_not_claim_a_loss_for_each_operation(self):
+		plan = PlantRun(make_skipped_ketchup_work_order().name).get_flow().plan
+		carried = [stage for stage in plan.stages if stage.carries_cost]
+
+		self.assertEqual(len(carried), 2)
+		self.assertGreater(carried[0].input_weight, 0)
+		self.assertEqual(carried[0].output_weight, carried[0].input_weight)
+		self.assertEqual(carried[1].output_weight, carried[0].input_weight + carried[1].input_weight)
+		self.assertEqual([stage.yield_percentage for stage in plan.get_plant_doc().stages[:2]], [100, 100])
+		self.assertLess(plan.output_weight, plan.input_weight)
+
+	def test_produce_needs_done_loss_and_pending_to_add_up(self):
+		stock_ketchup_materials()
+		work_order = make_ketchup_work_order()
+		with minutes_ago(60):
+			run = PlantRun(work_order.name)
+			run.start()
+			job_card = run.get_open_job_card(1)
+			run.consume(job_card.name, get_quantities(run, job_card, {}))
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"must add up to the lot quantity",
+			PlantRun(work_order.name).produce,
+			job_card.name,
+			1000,
+			pending_qty=100,
+			process_loss_qty=100,
+		)
+		for quantities in ({"pending_qty": float("nan")}, {"process_loss_qty": float("nan")}):
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"Enter a number for each quantity",
+				PlantRun(work_order.name).produce,
+				job_card.name,
+				1250,
+				**quantities,
+			)
+
+	def test_skipped_transfer_stages_wait_for_the_stages_before_them(self):
+		stock_ketchup_materials()
+		work_order = make_skipped_ketchup_work_order()
+		work_order.skip_transfer = 1
+		work_order.save()
+		with minutes_ago(120):
+			PlantRun(work_order.name).start()
+
+		flow = PlantRun(work_order.name).get_flow()
+		self.assertEqual([flow.can_start(stage.idx) for stage in flow.stages], [True, False, False])
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"waits for the operations before it",
+			PlantRun(work_order.name).start,
+			flow.get_open_card(3).name,
+		)
+
+		self.produce_open_lot(work_order, 1, 100)
+		flow = PlantRun(work_order.name).get_flow()
+		self.assertEqual([flow.can_start(stage.idx) for stage in flow.stages], [False, True, False])
+		consumption = frappe.get_all(
+			"Stock Entry",
+			filters={"work_order": work_order.name, "purpose": "Material Consumption for Manufacture"},
+			pluck="name",
+		)
+		consumed_from = frappe.get_all(
+			"Stock Entry Detail", filters={"parent": ("in", consumption)}, pluck="s_warehouse"
+		)
+		self.assertEqual(set(consumed_from), {STORE})
+
+	def test_skipped_transfer_stage_holds_its_required_materials(self):
+		stock_ketchup_materials()
+		work_order = make_ketchup_work_order()
+		work_order.skip_transfer = 1
+		work_order.save()
+		with minutes_ago(120):
+			PlantRun(work_order.name).start()
+
+		items = PlantRunState(PlantRun(work_order.name)).as_dict().stages[0]["items"]
+		self.assertTrue(items)
+		self.assertEqual(
+			[(row.held_qty, row.transferred_qty) for row in items], [(row.required_qty, 0) for row in items]
+		)
+		state = PlantRunState(PlantRun(work_order.name))
+		held_weight = sum(row.required_qty / row.weight_factor for row in items if row.weight_factor)
+		self.assertTrue(held_weight)
+		self.assertAlmostEqual(state.as_dict().levels.machines[state.get_workstation(1)], held_weight, 3)
+
+	def test_machine_empties_when_the_next_operation_takes_its_output(self):
+		stock_ketchup_materials()
+		work_order = make_ketchup_work_order()
+		work_order.skip_transfer = 1
+		work_order.save()
+		with minutes_ago(120):
+			PlantRun(work_order.name).start()
+		self.assertEqual(self.get_machine_levels(work_order), [1250, 0, 0])
+
+		self.produce_open_lot(work_order, 1, 100)
+		self.assertTrue(PlantRun(work_order.name).get_open_job_card(2).time_logs)
+		self.assertEqual(self.get_machine_levels(work_order), [0, 1250, 0])
+
+	def get_machine_levels(self, work_order):
+		state = PlantRunState(PlantRun(work_order.name))
+		levels = state.as_dict().levels.machines
+		return [flt(levels[state.get_workstation(idx)], 3) for idx in state.stage_indexes]
+
+	def test_pending_lot_of_a_skipped_transfer_stage_consumes_the_rest_of_the_materials(self):
+		stock_ketchup_materials()
+		work_order = make_skipped_ketchup_work_order()
+		work_order.skip_transfer = 1
+		work_order.save()
+		with minutes_ago(120):
+			PlantRun(work_order.name).start()
+		job_card = PlantRun(work_order.name).get_open_job_card(1)
+		with minutes_ago(100):
+			PlantRun(work_order.name).produce(job_card.name, 1300, process_loss_qty=0, pending_qty=700)
+
+		pending = PlantRun(work_order.name).get_open_job_card(1)
+		self.assertEqual(
+			(pending.for_quantity, pending.skip_material_transfer, pending.backflush_from_wip_warehouse),
+			(700, 1, 0),
+		)
+		self.assertEqual(
+			{row.item_code: row.required_qty for row in pending.items},
+			{"_Test Tomato Paste": 175, "_Test Process Water": 131.25, "_Test Ketchup Sugar": 131.25},
+		)
+		self.produce_open_lot(work_order, 1, 80)
+
+		consumption = frappe.get_all(
+			"Stock Entry",
+			filters={
+				"work_order": work_order.name,
+				"docstatus": 1,
+				"purpose": "Material Consumption for Manufacture",
+			},
+			pluck="name",
+		)
+		consumed = {}
+		for row in frappe.get_all(
+			"Stock Entry Detail",
+			filters={"parent": ("in", consumption)},
+			fields=["item_code", "s_warehouse", "qty"],
+		):
+			key = (row.item_code, row.s_warehouse)
+			consumed[key] = consumed.get(key, 0) + row.qty
+		self.assertEqual(
+			consumed,
+			{
+				("_Test Tomato Paste", STORE): 500,
+				("_Test Process Water", STORE): 375,
+				("_Test Ketchup Sugar", STORE): 375,
+			},
+		)
+
+	def test_skipped_transfer_run_makes_one_lot_for_each_stage(self):
+		stock_ketchup_materials()
+		work_order = make_ketchup_work_order()
+		work_order.skip_transfer = 1
+		work_order.save()
+		with minutes_ago(120):
+			PlantRun(work_order.name).start()
+
+		self.produce_open_lot(work_order, 1, 100)
+		state = PlantRunState(PlantRun(work_order.name)).as_dict()
+		self.assertEqual(state.stages[1].output.expected_qty, 1000)
+		self.produce_open_lot(work_order, 2, 80)
+		self.produce_open_lot(work_order, 3, 60)
+
+		work_order.reload()
+		self.assertEqual(work_order.produced_qty, 2000)
+		self.assertEqual(frappe.db.count("Job Card", {"work_order": work_order.name, "docstatus": 1}), 3)
+		state = PlantRunState(PlantRun(work_order.name)).as_dict()
+		self.assertEqual(state.work_order["charged_weight"], 1250)
+
+	def test_pending_lot_with_skipped_semi_finished_goods_carries_all_cost(self):
+		stock_ketchup_materials()
+		work_order = make_skipped_ketchup_work_order()
+		run_stage(work_order, 180, 150, output_qty=1500, pending_qty=500, stage=1)
+		self.assertTrue(PlantRun(work_order.name).get_flow().can_start(2))
+
+		state = PlantRunState(PlantRun(work_order.name)).as_dict()
+		self.assertEqual(state.stages[1].output.expected_qty, 1500)
+		self.produce_open_lot(work_order, 2, 140)
+		self.assertEqual(PlantRun(work_order.name).get_flow().get_done_qty(2), 1500)
+		self.produce_open_lot(work_order, 1, 120)
+		self.produce_open_lot(work_order, 2, 100)
+		run_stage(work_order, 80, 45, output_qty=2000, stage=3)
+
+		work_order.reload()
+		self.assertEqual((work_order.status, work_order.produced_qty), ("Completed", 2000))
+		consumptions = frappe.get_all(
+			"Stock Entry",
+			filters={
+				"work_order": work_order.name,
+				"docstatus": 1,
+				"purpose": "Material Consumption for Manufacture",
+			},
+			pluck="name",
+		)
+		self.assertEqual(len(consumptions), 2)
+		consumed_value = -sum(
+			frappe.get_all(
+				"Stock Ledger Entry",
+				filters={"voucher_no": ("in", consumptions), "is_cancelled": 0},
+				pluck="stock_value_difference",
+			)
+		)
+		manufacture = frappe.get_doc(
+			"Stock Entry", {"work_order": work_order.name, "purpose": "Manufacture", "docstatus": 1}
+		)
+		carried = sum(row.amount for row in manufacture.additional_costs if row.has_carried_cost)
+		self.assertAlmostEqual(carried, consumed_value, places=2)
+		self.assertEqual(get_stock_balance("_Test Tomato Paste", "_Test Mixer Warehouse - _TC"), 0)
+
+	def produce_open_lot(self, work_order, stage, start):
+		job_card = PlantRun(work_order.name).get_open_job_card(stage)
+		with minutes_ago(start):
+			if not job_card.time_logs:
+				PlantRun(work_order.name).start(job_card.name)
+			job_card.reload()
+			qty = Lot(PlantRun(work_order.name).get_flow(), job_card, {}).for_quantity
+			PlantRun(work_order.name).produce(
+				job_card.name, qty if not job_card.items else job_card.for_quantity
+			)
+
+
+def make_spare_machine(workstation, hour_rate=0):
+	spare = frappe.copy_doc(frappe.get_doc("Workstation", workstation))
+	spare.update(
+		{"workstation_name": f"{workstation} Spare", "hour_rate": hour_rate, "workstation_costs": []}
+	)
+	if hour_rate:
+		spare.append("workstation_costs", {"operating_component": "Wages", "operating_cost": hour_rate})
+	return spare.insert().name
+
 
 def make_ketchup_work_order(qty=2000):
 	return make_process_work_order(make_ketchup_bom(make_ketchup_design()), qty)
+
+
+def make_skipped_ketchup_work_order(qty=2000):
+	design = make_ketchup_design()
+	design.skip_semi_finished_goods = 1
+	for stage in design.operations:
+		stage.output_item = None
+	design.save()
+	return make_process_work_order(make_ketchup_bom(design), qty)
 
 
 def start_with_sugar_batches():
@@ -456,7 +926,7 @@ def minutes_ago(minutes):
 	)
 
 
-def run_stage(work_order, start, end, output_qty, rejected_qty=0, actual=None, stage=None):
+def run_stage(work_order, start, end, output_qty, rejected_qty=0, actual=None, stage=None, pending_qty=0):
 	with minutes_ago(start):
 		run = PlantRun(work_order.name)
 		if run.work_order.docstatus == 0:
@@ -467,7 +937,8 @@ def run_stage(work_order, start, end, output_qty, rejected_qty=0, actual=None, s
 		run.consume(job_card.name, get_quantities(run, job_card, actual or {}))
 
 	with minutes_ago(end):
-		PlantRun(work_order.name).produce(job_card.name, output_qty, rejected_qty)
+		PlantRun(work_order.name).produce(job_card.name, output_qty, rejected_qty, pending_qty=pending_qty)
+	return job_card
 
 
 def get_next_stage(run):

@@ -14,7 +14,11 @@ from erpnext.manufacturing.doctype.production_plan.services.work_order_quantitie
 )
 from erpnext.manufacturing.doctype.work_order.mapper import get_upstream_process_loss
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
-from erpnext.stock.get_item_details import get_conversion_factor
+from erpnext.stock.get_item_details import (
+	get_accessible_warehouse,
+	get_conversion_factor,
+	get_default_warehouses,
+)
 from erpnext.stock.serial_batch_bundle import (
 	SerialBatchCreation,
 	get_batch_nos,
@@ -26,6 +30,7 @@ from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batc
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity, SerialBatchNotFoundError
 from erpnext.stock.utils import get_combine_datetime
 
+from .carried_cost import is_skipped_step_consumption, validate_consumption_cancel
 from .serial_batch import create_serial_and_batch_bundle
 from .stock_entry_base import BaseStockEntry
 
@@ -113,11 +118,9 @@ class BaseManufactureStockEntry(BaseStockEntry):
 				item_args["set_basic_rate_manually"] = 1
 				item_args["basic_rate"] = flt(row.get("manual_rate"))
 
-			item_args["t_warehouse"] = self.get_secondary_item_warehouse(row.secondary_item_type)
-			if not item_args.get("t_warehouse"):
-				item_args["t_warehouse"] = frappe.get_cached_value(
-					"BOM", self.doc.bom_no, "default_target_warehouse"
-				)
+			item_args["t_warehouse"] = (
+				self.get_secondary_item_warehouse(row.secondary_item_type) or self.get_target_warehouse()
+			)
 
 			item_args["qty"] = get_secondary_item_qty(row, self.doc.fg_completed_qty)
 			# the BOM's rounded loss or the row's precision can take the whole qty
@@ -129,6 +132,13 @@ class BaseManufactureStockEntry(BaseStockEntry):
 		if secondary_item_type == "Scrap" and self.wo_doc and self.wo_doc.get("scrap_warehouse"):
 			return self.wo_doc.scrap_warehouse
 		return self.doc.to_warehouse
+
+	def get_target_warehouse(self):
+		return (
+			self.doc.to_warehouse
+			or (self.wo_doc and self.wo_doc.fg_warehouse)
+			or frappe.get_cached_value("BOM", self.doc.bom_no, "default_target_warehouse")
+		)
 
 	def get_bom_secondary_items(self):
 		return get_secondary_items(self.doc.bom_no, self.doc.work_order)
@@ -153,8 +163,7 @@ class BaseManufactureStockEntry(BaseStockEntry):
 				"conversion_factor": 1,
 				"uom": item_details.stock_uom,
 				"qty": ceil_qty_if_uom_has_whole_number(fg_item_qty, item_details.stock_uom),
-				"t_warehouse": self.doc.to_warehouse
-				or frappe.get_cached_value("BOM", self.doc.bom_no, "default_target_warehouse"),
+				"t_warehouse": self.get_finished_good_warehouse(item_details.name),
 				"s_warehouse": None,
 				"is_finished_item": 1,
 			}
@@ -180,6 +189,11 @@ class BaseManufactureStockEntry(BaseStockEntry):
 				self.set_batchwise_finished_goods(item_details)
 		else:
 			self.doc.append("items", item_details)
+
+	def get_finished_good_warehouse(self, item_code):
+		return self.get_target_warehouse() or get_accessible_warehouse(
+			*get_default_warehouses(item_code, self.doc.company)
+		)
 
 	def set_serial_nos_for_finished_good(self, item_details, existing_row=None):
 		serial_nos = self.get_available_serial_nos_for_fg(item_details.item_code)
@@ -759,7 +773,7 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 		return ceil_qty_if_uom_has_whole_number(qty_per_unit * flt(self.doc.fg_completed_qty), row.stock_uom)
 
 	def _resolve_rm_warehouse(self, row):
-		if self.wo_doc and self.wo_doc.skip_transfer and not self.wo_doc.from_wip_warehouse:
+		if self.wo_doc and not self.wo_doc.uses_wip_warehouse:
 			return row.get("source_warehouse")
 		if self.doc.from_warehouse:
 			return self.doc.from_warehouse
@@ -1153,6 +1167,7 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 		return query
 
 	def add_materials_from_transfer(self):
+		sabb_details = self.get_sabb_details(self._transfer_entries)
 		for row in self._transfer_entries:
 			row.warehouse = row.t_warehouse
 			key = (row.item_code, row.warehouse, row.original_item or None)
@@ -1171,7 +1186,7 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 
 			if row.serial_and_batch_bundle:
 				material = self.available_materials[key]
-				details = self.get_sabb_details(row.serial_and_batch_bundle)
+				details = sabb_details[row.serial_and_batch_bundle]
 				material.serial_nos.extend(details.serial_nos)
 				for batch_no, qty in details.batches.items():
 					material.batches[batch_no] += qty
@@ -1207,6 +1222,7 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 		return self.filter_job_card_return(query, stock_entry).run(as_dict=1)
 
 	def remove_consumed_materials_from_available(self):
+		sabb_details = self.get_sabb_details(self._consumption_entries)
 		for row in self._consumption_entries:
 			row.warehouse = row.s_warehouse
 			buckets = self._get_available_buckets(row)
@@ -1215,7 +1231,7 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 
 			available_qty = [bucket.qty for bucket in buckets]
 			if row.serial_and_batch_bundle:
-				self._deduct_consumed_serial_batch(buckets, row.serial_and_batch_bundle)
+				self._deduct_consumed_serial_batch(buckets, sabb_details[row.serial_and_batch_bundle])
 			else:
 				self._deduct_consumed_qty(buckets, flt(row.transfer_qty))
 
@@ -1245,12 +1261,11 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 			consumed_qty -= deducted
 		buckets[-1].qty -= consumed_qty
 
-	def _deduct_consumed_serial_batch(self, buckets, sabb_name):
-		_details = self.get_sabb_details(sabb_name)
-		if _details.serial_nos:
-			self._deduct_consumed_serial_nos(buckets, _details.serial_nos)
-		elif _details.batches:
-			for batch_no, qty in _details.batches.items():
+	def _deduct_consumed_serial_batch(self, buckets, details):
+		if details.serial_nos:
+			self._deduct_consumed_serial_nos(buckets, details.serial_nos)
+		elif details.batches:
+			for batch_no, qty in details.batches.items():
 				self._deduct_consumed_batch_qty(buckets, batch_no, qty)
 
 	def _deduct_consumed_serial_nos(self, buckets, serial_nos):
@@ -1286,12 +1301,13 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 
 		secondary_items = self.get_secondary_items_from_job_card()
 		bom_rows = self.get_bom_secondary_item_details(secondary_items)
+		precision = frappe.get_precision("Stock Entry Detail", "qty")
 		for row in secondary_items:
-			if row.stock_qty <= 0:
+			row.qty = flt(ceil_qty_if_uom_has_whole_number(row.stock_qty, row.stock_uom), precision)
+			if row.qty <= 0:
 				continue
 
 			row.uom = row.uom or row.stock_uom
-			row.qty = ceil_qty_if_uom_has_whole_number(row.stock_qty, row.stock_uom)
 			row.transfer_qty = row.qty
 			row.s_warehouse = None
 			row.t_warehouse = self.get_secondary_item_warehouse(row.secondary_item_type)
@@ -1345,6 +1361,10 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 		if not secondary_items:
 			return []
 		pending_qty = self._get_pending_secondary_qty()
+		# overproduction past the Job Card's completed qty has no recorded output left
+		if flt(pending_qty, self.doc.precision("fg_completed_qty")) <= 0:
+			return []
+
 		used_secondary_items = self.get_used_secondary_items()
 		self._adjust_secondary_item_qtys(secondary_items, used_secondary_items, pending_qty)
 		return secondary_items
@@ -1360,9 +1380,11 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 		)
 
 	def _adjust_secondary_item_qtys(self, secondary_items, used_secondary_items, pending_qty):
+		# the part made past the Job Card's completed qty has no recorded output
+		covered_qty = min(flt(self.doc.fg_completed_qty), flt(pending_qty))
 		for row in secondary_items:
 			row.stock_qty -= flt(used_secondary_items.get(get_secondary_item_key(row)))
-			row.stock_qty = row.stock_qty * flt(self.doc.fg_completed_qty) / flt(pending_qty)
+			row.stock_qty = row.stock_qty * covered_qty / flt(pending_qty)
 
 	def get_used_secondary_items(self):
 		data = self._query_used_secondary_items()
@@ -1400,24 +1422,27 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 	def get_completed_job_card_qty(self):
 		return flt(min([d.completed_qty for d in self.wo_doc.operations]))
 
-	def get_sabb_details(self, sabb):
+	def get_sabb_details(self, rows):
+		"""Return serial nos and batch qty per bundle of the given rows."""
+		details = defaultdict(lambda: frappe._dict(serial_nos=[], batches=defaultdict(float)))
+		bundles = {row.serial_and_batch_bundle for row in rows if row.serial_and_batch_bundle}
+		if not bundles:
+			return details
+
 		sabb_entries = frappe.get_all(
 			"Serial and Batch Entry",
-			filters={"parent": sabb, "docstatus": 1, "is_cancelled": 0},
-			fields=["serial_no", "batch_no", "qty"],
+			filters={"parent": ("in", list(bundles)), "docstatus": 1, "is_cancelled": 0},
+			fields=["parent", "serial_no", "batch_no", "qty"],
 			order_by="idx",
 		)
 
-		serial_nos = []
-		batches = defaultdict(float)
-
 		for row in sabb_entries:
 			if row.serial_no:
-				serial_nos.append(row.serial_no)
+				details[row.parent].serial_nos.append(row.serial_no)
 			else:
-				batches[row.batch_no] += abs(row.qty)
+				details[row.parent].batches[row.batch_no] += abs(row.qty)
 
-		return frappe._dict({"serial_nos": serial_nos, "batches": batches})
+		return details
 
 	def on_submit(self):
 		self.update_job_card_and_work_order()
@@ -1579,11 +1604,24 @@ class MaterialConsumptionForManufactureStockEntry(ManufactureStockEntry):
 	def before_validate(self):
 		self.set_default_warehouse()
 
+	def on_cancel(self):
+		validate_consumption_cancel(self.doc)
+		super().on_cancel()
+
 	def validate(self):
+		self.validate_material_consumption_enabled()
 		self.validate_work_order()
 		self.validate_manufactured_qty()
 		self.check_if_operations_completed()
 		self.validate_alternative_items()
+
+	def validate_material_consumption_enabled(self):
+		# with it off, Manufacture does not account for consumption entries
+		if is_skipped_step_consumption(self.doc):
+			return
+
+		if not frappe.db.get_single_value("Manufacturing Settings", "material_consumption"):
+			frappe.throw(_("Material Consumption is not set in Manufacturing Settings."))
 
 	def add_items(self):
 		if self.backflush_based_on == "BOM" or not self.wo_doc or self.wo_doc.skip_transfer:
@@ -2069,12 +2107,15 @@ def _process_sample_batch(sabb, item, warehouse, batch_no, company):
 
 def _apply_sample_quantity(sabb, sabe, warehouse, batch_no, sample_quantity):
 	if sabb.has_serial_no:
-		entries = [
-			e
-			for e in sabb.entries
-			if e.batch_no == batch_no
-			and frappe.db.exists("Serial No", {"name": e.serial_no, "warehouse": warehouse})
-		][: int(sample_quantity)]
+		batch_entries = [e for e in sabb.entries if e.batch_no == batch_no]
+		serial_nos_in_warehouse = set(
+			frappe.get_all(
+				"Serial No",
+				filters={"name": ("in", [e.serial_no for e in batch_entries]), "warehouse": warehouse},
+				pluck="name",
+			)
+		)
+		entries = [e for e in batch_entries if e.serial_no in serial_nos_in_warehouse][: int(sample_quantity)]
 		return len(entries), entries
 	sabe.qty = sample_quantity
 	return sample_quantity, []

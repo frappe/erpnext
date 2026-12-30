@@ -13,18 +13,13 @@ frappe.ui.form.on("Global Defaults", {
 	get_distance_uoms: function (frm) {
 		let units = [];
 
-		frappe.call({
-			method: "frappe.client.get_list",
-			args: {
-				doctype: "UOM Conversion Factor",
+		frappe.db
+			.get_list("UOM Conversion Factor", {
 				filters: { category: "Length" },
-				fields: ["to_uom"],
-				limit_page_length: 500,
-			},
-			callback: function (r) {
-				r.message.forEach((row) => units.push(row.to_uom));
-			},
-		});
+				pluck: "to_uom",
+				limit: 500,
+			})
+			.then((uoms) => units.push(...uoms));
 		frm.set_query("default_distance_unit", function () {
 			return { filters: { name: ["IN", units] } };
 		});

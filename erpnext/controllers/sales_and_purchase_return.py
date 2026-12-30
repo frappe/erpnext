@@ -195,6 +195,13 @@ def validate_return_against(doc):
 					_("Posting timestamp must be after {0}").format(format_datetime(ref_posting_datetime))
 				)
 
+			if doc.get("currency") != ref_doc.get("currency"):
+				frappe.throw(
+					_("Currency must be same as {0} {1} ({2})").format(
+						doc.doctype, doc.return_against, ref_doc.currency
+					)
+				)
+
 			# validate same exchange rate
 			if doc.get("conversion_rate") != ref_doc.get("conversion_rate"):
 				frappe.throw(
@@ -918,7 +925,8 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 					)
 				if doc.is_pos:
 					doc.paid_amount = flt(
-						flt(source.change_amount) - source.paid_amount, doc.precision("paid_amount")
+						flt(source.change_amount) + flt(source.get("change_adjustment")) - source.paid_amount,
+						doc.precision("paid_amount"),
 					)
 			elif doc.doctype == "Purchase Invoice":
 				doc.paid_amount = -1 * source.paid_amount
@@ -1180,7 +1188,12 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 			},
 			doctype + " Item": {
 				"doctype": doctype + " Item",
-				"field_map": {"serial_no": "serial_no", "batch_no": "batch_no", "bom": "bom"},
+				"field_map": {
+					"serial_no": "serial_no",
+					"batch_no": "batch_no",
+					"bom": "bom",
+					"allow_zero_valuation_rate": "allow_zero_valuation_rate",
+				},
 				"postprocess": update_item,
 				"condition": item_condition,
 			},
@@ -1268,7 +1281,7 @@ def get_rate_for_return(
 	if rate is None:
 		rate = flt(frappe.db.get_value("Stock Ledger Entry", filters, select_field))
 	if not (rate and return_against) and voucher_type in ["Sales Invoice", "Delivery Note"]:
-		rate = frappe.db.get_value(f"{voucher_type} Item", voucher_detail_no, "incoming_rate")
+		rate = get_incoming_rate_of_return_row(voucher_type, voucher_detail_no, sle, return_against)
 
 		if rate is None and sle:
 			rate = _get_incoming_rate(
@@ -1286,15 +1299,29 @@ def get_rate_for_return(
 				raise_error_if_no_rate=False,
 			)
 
-	if not rate and voucher_type in ["Sales Invoice", "Delivery Note"]:
-		details = frappe.db.get_value(
-			voucher_type + " Item", voucher_detail_no, ["rate", "allow_zero_valuation_rate"], as_dict=1
-		)
-
-		if details and not details.allow_zero_valuation_rate:
-			rate = flt(details.rate)
-
 	return rate
+
+
+def get_incoming_rate_of_return_row(voucher_type, voucher_detail_no, sle=None, return_against=None):
+	"""Incoming rate entered on a return's row; for a stand-alone return's bundle component, on its packed rows."""
+	from erpnext.stock.doctype.packed_item.packed_item import get_location_filters
+
+	row = frappe.db.get_value(
+		f"{voucher_type} Item", voucher_detail_no, ["item_code", "incoming_rate"], as_dict=True
+	)
+	if row and sle and not return_against and row.item_code != sle.item_code:
+		filters = {"parent_detail_docname": voucher_detail_no, "item_code": sle.item_code}
+		packed_rows = frappe.get_all(
+			"Packed Item", filters=filters | get_location_filters(sle), fields=["qty", "incoming_rate"]
+		)
+		if not packed_rows:
+			return None
+
+		# by qty, as a component listed twice in the bundle has a ledger entry per packed row
+		qty = sum(flt(d.qty) for d in packed_rows)
+		return sum(flt(d.qty) * flt(d.incoming_rate) for d in packed_rows) / qty
+
+	return row.incoming_rate if row else None
 
 
 def get_rate_for_returned_packed_item(voucher_type, return_against, item_row=None, sle=None):
@@ -1953,14 +1980,36 @@ def is_invoice_returnable(doctype: str, invoice: str):
 		return False
 
 	invoice_item_qty = frappe.db.get_all(f"{doctype} Item", {"parent": invoice}, ["name", "qty"])
+	returned_qty = get_returned_qty_by_row(doctype, invoice, customer)
 
 	already_full_returned = 0
 	for d in invoice_item_qty:
-		returned_qty = get_returned_qty_map_for_row(invoice, customer, d.name, doctype)
-		if returned_qty.qty == d.qty:
+		if returned_qty.get(d.name) == d.qty:
 			already_full_returned += 1
 
 	return len(invoice_item_qty) != already_full_returned
+
+
+def get_returned_qty_by_row(doctype, invoice, customer) -> dict:
+	"""Map each invoice row to the qty returned against it."""
+	parent = DocType(doctype)
+	child = DocType(f"{doctype} Item")
+	reference_field = child[frappe.scrub(f"{doctype} Item")]
+
+	return dict(
+		frappe.qb.from_(parent)
+		.join(child)
+		.on(child.parent == parent.name)
+		.select(reference_field, Sum(Abs(child.qty)))
+		.where(
+			(parent.return_against == invoice)
+			& (parent.customer == customer)
+			& (parent.docstatus == 1)
+			& (parent.is_return == 1)
+		)
+		.groupby(reference_field)
+		.run()
+	)
 
 
 def get_sales_invoice_item_from_consolidated_invoice(return_against_pos_invoice, pos_invoice_item):
@@ -2007,7 +2056,8 @@ def get_change_by_payment_row(invoice):
 	# take the change off its own row first, a smaller row spills over to the rest
 	rows = sorted(invoice.payments, key=lambda row: row is not change_row)
 
-	change_left = flt(invoice.change_amount)
+	# the change handed back and the change the store kept are not refunded
+	change_left = flt(invoice.change_amount) + flt(invoice.get("change_adjustment"))
 	change_by_row = {}
 	for row in rows:
 		change_by_row[row.idx] = min(change_left, flt(row.amount))

@@ -22,6 +22,10 @@ class BundleBatchStock:
 		self.doc.check_future_entries_exists(is_cancelled=True)
 		self.validate_batch_inventory()
 
+		# removing a backdated inward entry can leave later entries negative
+		if self.doc.type_of_transaction == "Inward":
+			self.validate_future_batch_quantity()
+
 	def validate_batch_inventory(self):
 		if not self.doc.has_batch_no:
 			return
@@ -58,11 +62,17 @@ class BundleBatchStock:
 				)
 
 	def validate_batch_quantity(self):
-		# a reconciliation checks its outward bundles once its inward ones are posted
-		if self.doc.type_of_transaction != "Outward" or self.doc.voucher_type == "Stock Reconciliation":
+		if self.doc.type_of_transaction != "Outward" or self.is_checked_by_voucher():
 			return
 
 		self.validate_future_batch_quantity()
+
+	def is_checked_by_voucher(self):
+		"""A reconciliation, or a stock entry on submit, checks its outward bundles after its inward ones."""
+		if self.doc.voucher_type == "Stock Reconciliation":
+			return True
+
+		return self.doc.voucher_type == "Stock Entry" and self.doc.docstatus == 1
 
 	def validate_future_batch_quantity(self):
 		if not self.doc.has_batch_no:
@@ -185,11 +195,31 @@ class BundleBatchStock:
 
 	def get_available_qty_from_sabb(self, posting_datetime=None):
 		query, child = self.get_batch_query_from_sabb()
-		query = query.select(child.qty, child.posting_datetime, child.creation)
+		query = query.select(child.qty, child.posting_datetime, child.creation, child.parent)
 		if posting_datetime:
 			query = query.where(child.posting_datetime >= posting_datetime)
 
-		return query.run(as_dict=True)
+		entries = query.run(as_dict=True)
+		self.set_ledger_creation(entries)
+		return entries
+
+	def set_ledger_creation(self, entries):
+		"""Order bundle rows as the ledger does: a bundle saved in draft predates its ledger entry."""
+		if not entries:
+			return
+
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		ledger_creation = dict(
+			frappe.qb.from_(sle)
+			.select(sle.serial_and_batch_bundle, sle.creation)
+			.where(
+				sle.serial_and_batch_bundle.isin(list({d.parent for d in entries})) & (sle.is_cancelled == 0)
+			)
+			.for_update()
+			.run()
+		)
+		for d in entries:
+			d.creation = ledger_creation.get(d.parent, d.creation)
 
 	def get_batch_query_from_stock_ledger(self):
 		batches = self.get_unique_batch_nos()

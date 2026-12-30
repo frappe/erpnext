@@ -58,10 +58,14 @@ frappe.ui.form.on("Asset Category Account", {
 
 		// fetch from the server, because the boot data can be older than the Company
 		const get_account = (purpose) =>
-			frappe.xcall("erpnext.accounts.default_accounts.get_company_default_account", {
-				company,
-				purpose,
-			});
+			frappe.xcall(
+				"erpnext.accounts.default_accounts.get_company_default_account",
+				{
+					company,
+					purpose,
+				},
+				"GET"
+			);
 		const [accumulated_depreciation_account, depreciation_expense_account] = await Promise.all([
 			get_account("ACCUMULATED_DEPRECIATION"),
 			get_account("DEPRECIATION_EXPENSE"),

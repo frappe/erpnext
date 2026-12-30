@@ -10,28 +10,25 @@
   "payment_request_type",
   "transaction_date",
   "failed_reason",
+  "company",
   "column_break_2",
   "naming_series",
-  "company",
+  "reference_doctype",
+  "reference_name",
   "mode_of_payment",
   "party_details",
   "party_type",
   "party",
-  "party_name",
   "column_break_4",
-  "reference_doctype",
-  "reference_name",
-  "payment_reference_section",
-  "payment_reference",
+  "party_name",
   "transaction_details",
   "grand_total",
-  "currency",
-  "is_a_subscription",
-  "column_break_18",
   "outstanding_amount",
+  "column_break_18",
+  "currency",
   "party_account_currency",
-  "subscription_section",
-  "subscription_plans",
+  "payment_reference_section",
+  "payment_reference",
   "bank_account_details",
   "bank_account",
   "bank",
@@ -41,23 +38,23 @@
   "iban",
   "branch_code",
   "swift_number",
+  "subscription_section",
+  "is_a_subscription",
+  "subscription_plans",
   "accounting_dimensions_section",
   "cost_center",
   "dimension_col_break",
   "project",
   "recipient_and_message",
-  "print_format",
   "email_to",
   "subject",
-  "column_break_9",
-  "status",
-  "make_sales_invoice",
-  "section_break_10",
   "message",
   "message_examples",
+  "print_format",
   "mute_email",
+  "status",
+  "make_sales_invoice",
   "section_break_7",
-  "payment_order",
   "amended_from"
  ],
  "fields": [
@@ -67,9 +64,11 @@
    "fieldtype": "Select",
    "label": "Payment Request Type",
    "options": "Outward\nInward",
+   "read_only": 1,
    "reqd": 1
   },
   {
+   "default": "Today",
    "fieldname": "transaction_date",
    "fieldtype": "Date",
    "in_preview": 1,
@@ -91,6 +90,7 @@
    "set_only_once": 1
   },
   {
+   "depends_on": "eval: doc.payment_request_type == 'Outward'",
    "fieldname": "mode_of_payment",
    "fieldtype": "Link",
    "label": "Mode of Payment",
@@ -158,6 +158,7 @@
   },
   {
    "default": "0",
+   "description": "Charges the customer automatically every billing period. Untick to collect only this payment. Works with Stripe.",
    "fieldname": "is_a_subscription",
    "fieldtype": "Check",
    "label": "Is a Subscription"
@@ -174,22 +175,26 @@
    "read_only": 1
   },
   {
-   "depends_on": "eval:doc.is_a_subscription",
+   "depends_on": "eval: doc.payment_request_type == 'Inward' && doc.payment_gateway",
    "fieldname": "subscription_section",
    "fieldtype": "Section Break",
    "label": "Subscription"
   },
   {
+   "depends_on": "eval:doc.is_a_subscription",
    "fieldname": "subscription_plans",
    "fieldtype": "Table",
    "label": "Subscription Plans",
+   "mandatory_depends_on": "eval: doc.is_a_subscription && doc.payment_request_type == 'Inward' && doc.payment_gateway",
    "options": "Subscription Plan Detail"
   },
   {
    "collapsible": 1,
+   "collapsible_depends_on": "eval: !doc.payment_gateway",
+   "depends_on": "eval: doc.docstatus == 0 || doc.payment_request_type == 'Outward' || !doc.payment_gateway || doc.bank_account",
    "fieldname": "bank_account_details",
    "fieldtype": "Section Break",
-   "label": "Bank Account Details"
+   "label": "Bank Details"
   },
   {
    "fieldname": "bank_account",
@@ -212,6 +217,7 @@
    "label": "Bank Account No"
   },
   {
+   "depends_on": "eval: doc.payment_request_type == 'Inward'",
    "fetch_from": "bank_account.account",
    "fieldname": "account",
    "fieldtype": "Read Only",
@@ -264,33 +270,31 @@
    "options": "Project"
   },
   {
-   "depends_on": "eval: doc.payment_request_type == 'Inward'",
+   "collapsible": 1,
+   "depends_on": "eval: doc.payment_request_type == \"Inward\" && (!doc.payment_channel || doc.payment_channel == \"Email\")",
    "fieldname": "recipient_and_message",
    "fieldtype": "Section Break",
-   "label": "Recipient Message And Payment Details"
+   "label": "Email Details"
   },
   {
-   "depends_on": "eval: doc.payment_channel == \"Email\" || (!doc.payment_channel)",
+   "description": "Layout of the invoice or order PDF attached to the email. Leave empty to use its default print format.",
    "fieldname": "print_format",
-   "fieldtype": "Select",
-   "label": "Print Format"
+   "fieldtype": "Link",
+   "label": "Attachment Print Format",
+   "options": "Print Format"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "email_to",
    "fieldtype": "Data",
    "in_global_search": 1,
    "label": "To"
   },
   {
-   "depends_on": "eval: doc.payment_channel == \"Email\" || (!doc.payment_channel)",
    "fieldname": "subject",
    "fieldtype": "Data",
    "in_global_search": 1,
    "label": "Subject"
-  },
-  {
-   "fieldname": "column_break_9",
-   "fieldtype": "Column Break"
   },
   {
    "default": "Draft",
@@ -312,46 +316,31 @@
    "read_only": 1
   },
   {
-   "depends_on": "eval: doc.payment_request_type == 'Inward' || doc.payment_channel == \"Email\" || (!doc.payment_channel)",
-   "fieldname": "section_break_10",
-   "fieldtype": "Section Break"
-  },
-  {
-   "depends_on": "eval: doc.payment_channel == \"Email\" || (!doc.payment_channel)",
    "fieldname": "message",
    "fieldtype": "Text",
    "label": "Message"
   },
   {
-   "depends_on": "eval: doc.payment_channel == \"Email\" || (!doc.payment_channel)",
    "fieldname": "message_examples",
    "fieldtype": "HTML",
    "label": "Message Examples",
-   "options": "<pre><h5>Message Example</h5>\n\n&lt;p&gt;Dear {{ doc.contact_person }},&lt;/p&gt;\n\n&lt;p&gt;Requesting payment for {{ doc.doctype }}, {{ doc.name }} for {{ doc.grand_total }}.&lt;/p&gt;\n\n&lt;a href=\"{{ payment_url }}\"&gt; click here to pay &lt;/a&gt;\n\n</pre>\n",
+   "options": "<pre><h5>Message Example</h5>\n\n&lt;p&gt;Dear {{ doc.contact_display }},&lt;/p&gt;\n\n&lt;p&gt;Requesting payment of {{ payment_request.get_formatted(\"grand_total\") }} for {{ doc.doctype }} {{ doc.name }}.&lt;/p&gt;\n\nWhen paid through a payment gateway:\n&lt;a href=\"{{ payment_url }}\"&gt;Click here to pay&lt;/a&gt;\n\nWhen paid into a bank account:\n{{ bank_details }}\n\n</pre>\n",
    "print_hide": 1
   },
   {
    "default": "0",
+   "depends_on": "eval: doc.payment_request_type == 'Inward' && doc.payment_channel != 'Phone'",
+   "description": "Submit without emailing the customer. The email can be sent later from the form.",
    "fieldname": "mute_email",
    "fieldtype": "Check",
-   "hidden": 1,
    "label": "Mute Email",
    "no_copy": 1,
    "print_hide": 1,
-   "read_only": 1,
    "report_hide": 1
   },
   {
-   "depends_on": "eval: doc.payment_request_type == 'Inward'",
    "fieldname": "section_break_7",
    "fieldtype": "Section Break"
-  },
-  {
-   "fieldname": "payment_order",
-   "fieldtype": "Link",
-   "label": "Payment Order",
-   "options": "Payment Order",
-   "read_only": 1
   },
   {
    "fieldname": "amended_from",
@@ -373,7 +362,6 @@
   },
   {
    "depends_on": "eval: doc.docstatus === 1",
-   "description": "Amount in party's bank account currency",
    "fieldname": "outstanding_amount",
    "fieldtype": "Currency",
    "in_preview": 1,
@@ -392,6 +380,7 @@
   {
    "fieldname": "party_account_currency",
    "fieldtype": "Link",
+   "hidden": 1,
    "label": "Party Account Currency",
    "options": "Currency",
    "read_only": 1
@@ -403,13 +392,14 @@
    "read_only": 1
   },
   {
+   "depends_on": "eval: doc.payment_reference?.length",
    "fieldname": "payment_reference_section",
    "fieldtype": "Section Break"
   },
   {
    "fieldname": "payment_reference",
    "fieldtype": "Table",
-   "label": "Payment Reference",
+   "label": "Payment Terms",
    "options": "Payment Reference",
    "read_only": 1
   }
@@ -420,7 +410,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-06 18:00:00.000000",
+ "modified": "2026-12-16 16:05:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Payment Request",

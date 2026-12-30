@@ -59,13 +59,17 @@ class PickedSerialBatch:
 		for name, pick in self.picks.items():
 			row = rows.get(name)
 			if not row:
-				frappe.throw(_("Serial and batch nos were picked for a material this stage does not consume"))
+				frappe.throw(
+					_("Serial and batch nos were picked for a material this operation does not consume")
+				)
 			self.set_bundle(row, pick)
 
 	def set_bundle(self, row, pick):
 		if row.serial_and_batch_bundle:
 			frappe.throw(
-				_("{0} already takes its serial and batch nos from the stage before").format(row.item_code)
+				_("{0} already takes its serial and batch nos from the operation before").format(
+					row.item_code
+				)
 			)
 
 		serial_nos = list(pick.get("serial_nos") or [])

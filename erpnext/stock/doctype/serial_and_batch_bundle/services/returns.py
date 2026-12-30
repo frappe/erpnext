@@ -7,7 +7,7 @@ from frappe.query_builder.functions import Abs, Coalesce, Sum
 from frappe.utils import cint, escape_html, flt, parse_json
 
 from erpnext.stock.doctype.serial_and_batch_bundle.services.valuation import BundleValuation
-from erpnext.stock.serial_batch_bundle import BatchNoValuation, get_batches_from_bundle
+from erpnext.stock.serial_batch_bundle import BatchNoValuation, get_batch_nos, get_batches_from_bundle
 from erpnext.stock.serial_batch_bundle import get_serial_nos as get_serial_nos_from_bundle
 from erpnext.stock.serial_batch_bundle.bundle_entries import parse_serial_nos
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
@@ -217,6 +217,7 @@ class BundleReturn(BundleValuation):
 				"name",
 				"`tabSerial and Batch Entry`.`serial_no`",
 				"`tabSerial and Batch Entry`.`batch_no`",
+				"`tabSerial and Batch Entry`.`qty`",
 				"`tabSerial and Batch Entry`.`incoming_rate`",
 			],
 			filters=filters,
@@ -251,7 +252,7 @@ class BundleReturn(BundleValuation):
 			.on((consumed.reference_name == original.name) & (consumed.rm_item_code == returned.rm_item_code))
 			.join(entry)
 			.on(entry.parent == consumed.serial_and_batch_bundle)
-			.select(entry.serial_no, entry.batch_no, entry.incoming_rate)
+			.select(entry.parent.as_("name"), entry.serial_no, entry.batch_no, entry.qty, entry.incoming_rate)
 			.where(
 				(returned.name == self.doc.voucher_detail_no)
 				& (consumed.parent == return_against)
@@ -276,11 +277,18 @@ class BundleReturn(BundleValuation):
 				"batches": defaultdict(float),
 			}
 		)
+		batch_entries = defaultdict(list)
+		# the last bundle of a batch sets its rate, see get_delivered_packed_item_bundle
+		last_bundle = {}
 		for row in bundle_data:
 			if row.serial_no:
 				valuation_details["serial_nos"][row.serial_no] = row.incoming_rate
 			if row.batch_no:
-				valuation_details["batches"][row.batch_no] = row.incoming_rate
+				batch_entries[(row.name, row.batch_no)].append(row)
+				last_bundle[row.batch_no] = row.name
+
+		for batch_no, bundle in last_bundle.items():
+			valuation_details["batches"][batch_no] = get_average_rate(batch_entries[(bundle, batch_no)])
 
 		return valuation_details
 
@@ -501,9 +509,10 @@ class BundleReturn(BundleValuation):
 		if not original:
 			return {}
 
-		delivered = get_batches_from_bundle(original.serial_and_batch_bundle) or {
-			original.batch_no: original.stock_qty
-		}
+		# a bundle can hold a batch in more than one entry
+		delivered = {
+			batch_no: row.qty for batch_no, row in get_batch_nos(original.serial_and_batch_bundle).items()
+		} or {original.batch_no: original.stock_qty}
 		available = {batch_no: abs(flt(qty)) for batch_no, qty in delivered.items() if batch_no}
 		if not available:
 			return available
@@ -532,3 +541,13 @@ class BundleReturn(BundleValuation):
 			)
 			.groupby(entry.batch_no)
 		).run()
+
+
+def get_average_rate(entries):
+	"""Qty-weighted rate of the entries a bundle holds for one batch."""
+	qty = sum(flt(d.qty) for d in entries)
+	# legacy SLE rows carry no qty
+	if len(entries) == 1 or not qty:
+		return entries[-1].incoming_rate
+
+	return sum(flt(d.qty) * flt(d.incoming_rate) for d in entries) / qty

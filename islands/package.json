@@ -11,17 +11,19 @@
 	"dependencies": {
 		"@framework/ui": "link:../../frappe/ui",
 		"@vitejs/plugin-vue": "^6.0.0",
+		"@vueuse/core": "^11.3.0",
 		"autoprefixer": "^10.4.2",
 		"frappe-ui": "1.1.0",
 		"patch-package": "^8.0.0",
 		"postcss": "^8.4.5",
 		"tailwindcss": "^3.4.3",
 		"typescript": "^5.8.3",
-		"vite": "8.1.6",
+		"vite": "8.1.7",
 		"vue": "^3.5.14",
 		"vue-router": "^4.2.2"
 	},
 	"resolutions": {
+		"postcss-selector-parser": "^6.1.6",
 		"reka-ui": "2.10.1"
 	}
 }

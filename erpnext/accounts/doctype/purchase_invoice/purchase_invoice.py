@@ -10,6 +10,7 @@ from frappe.utils import (
 	cint,
 	cstr,
 	flt,
+	fmt_money,
 	formatdate,
 	get_link_to_form,
 	getdate,
@@ -49,6 +50,7 @@ from erpnext.accounts.utils import (
 	update_voucher_outstanding,
 )
 from erpnext.assets.doctype.asset.asset import is_cwip_accounting_enabled
+from erpnext.assets.doctype.asset_repair.asset_repair import validate_debit_note_against_repair_cost
 from erpnext.controllers.buying_controller import BuyingController, get_received_stock_qty_status_args
 from erpnext.manufacturing.doctype.production_plan.services.reservation import reserve_received_stock
 from erpnext.projects.doctype.project.project import update_purchase_cost
@@ -324,6 +326,7 @@ class PurchaseInvoice(BuyingController):
 		expense_account_service.set_against_expense_account()
 		self.validate_write_off_account()
 		self.validate_write_off_cost_center()
+		self.validate_write_off_amount()
 
 		from erpnext.accounts.services.billing_validation import BillingValidationService
 
@@ -343,7 +346,12 @@ class PurchaseInvoice(BuyingController):
 				"Purchase Order", "po_detail", "qty", billing_flag="update_billed_amount_in_purchase_order"
 			)
 		else:
-			billing_validation.validate_multiple_billing("Purchase Receipt", "pr_detail", "amount")
+			billing_validation.validate_multiple_billing(
+				"Purchase Receipt",
+				"pr_detail",
+				"amount",
+				billing_flag="update_billed_amount_in_purchase_receipt",
+			)
 		self.set_status()
 		self.validate_purchase_receipt_if_update_stock()
 		self.validate_exchange_rate_with_purchase_receipt()
@@ -362,7 +370,8 @@ class PurchaseInvoice(BuyingController):
 		pre_submit_validation(self, check_prev_docstatus=True)
 
 	def reset_receipt_qty(self):
-		"""Clear qty left over from Update Stock once it is turned off."""
+		"""Clear qty left over from Update Stock once it is turned off, and keep a debit note's received qty
+		in step with its returned qty."""
 		if self.update_stock:
 			return
 
@@ -370,6 +379,8 @@ class PurchaseInvoice(BuyingController):
 			if not row.pr_detail:
 				row.received_qty = 0
 				row.rejected_qty = 0
+			elif self.is_return:
+				row.received_qty = flt(row.qty + row.rejected_qty, row.precision("received_qty"))
 
 	def set_percentage_received(self):
 		total_billed_qty = 0.0
@@ -686,16 +697,35 @@ class PurchaseInvoice(BuyingController):
 		if not doc or doc.is_group or doc.company != self.company:
 			throw(_("Please enter a valid Write Off Cost Center"))
 
+	def validate_write_off_amount(self):
+		# Returns carry negative amounts, so compare sizes.
+		precision = self.precision("grand_total")
+		write_off_amount = abs(flt(self.write_off_amount, precision))
+		grand_total = abs(flt(self.get("rounded_total") or self.grand_total, precision))
+		if write_off_amount > grand_total:
+			throw(
+				_("Write Off Amount cannot be greater than {0}").format(
+					frappe.bold(fmt_money(grand_total, currency=self.currency))
+				)
+			)
+
 	def check_prev_docstatus(self):
+		submitted_orders = self.get_submitted_names("Purchase Order", "purchase_order")
+		submitted_receipts = self.get_submitted_names("Purchase Receipt", "purchase_receipt")
 		for d in self.get("items"):
-			if d.purchase_order:
-				submitted = frappe.db.exists("Purchase Order", {"docstatus": 1, "name": d.purchase_order})
-				if not submitted:
-					frappe.throw(_("Purchase Order {0} is not submitted").format(d.purchase_order))
-			if d.purchase_receipt:
-				submitted = frappe.db.exists("Purchase Receipt", {"docstatus": 1, "name": d.purchase_receipt})
-				if not submitted:
-					frappe.throw(_("Purchase Receipt {0} is not submitted").format(d.purchase_receipt))
+			if d.purchase_order and d.purchase_order not in submitted_orders:
+				frappe.throw(_("Purchase Order {0} is not submitted").format(d.purchase_order))
+			if d.purchase_receipt and d.purchase_receipt not in submitted_receipts:
+				frappe.throw(_("Purchase Receipt {0} is not submitted").format(d.purchase_receipt))
+
+	def get_submitted_names(self, doctype, fieldname):
+		names = {d.get(fieldname) for d in self.get("items") if d.get(fieldname)}
+		if not names:
+			return set()
+
+		return set(
+			frappe.get_all(doctype, filters={"docstatus": 1, "name": ["in", list(names)]}, pluck="name")
+		)
 
 	def update_status_updater_args(self):
 		if is_billed_by_qty():
@@ -823,6 +853,9 @@ class PurchaseInvoice(BuyingController):
 
 		# this sequence because outstanding may get -negative
 		self.make_gl_entries()
+
+		if self.is_return and self.return_against:
+			validate_debit_note_against_repair_cost(self)
 
 		if self.update_stock == 1:
 			self.repost_future_sle_and_gle()
@@ -1132,7 +1165,6 @@ def get_list_context(context=None):
 			"show_search": True,
 			"no_breadcrumbs": True,
 			"title": _("Purchase Invoices"),
-			"list_template": "templates/includes/list/list.html",
 		}
 	)
 	return list_context

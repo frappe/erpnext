@@ -289,11 +289,8 @@ class BundleVoucherLink:
 			frappe.db.set_value(self.doc.child_table, voucher.name, "serial_and_batch_bundle", None)
 
 	def delink_reference_from_batch(self):
-		batches = frappe.get_all(
+		frappe.db.set_value(
 			"Batch",
-			fields=["name"],
-			filters={"reference_name": self.doc.name, "reference_doctype": "Serial and Batch Bundle"},
+			{"reference_name": self.doc.name, "reference_doctype": "Serial and Batch Bundle"},
+			{"reference_name": None, "reference_doctype": None},
 		)
-
-		for batch in batches:
-			frappe.db.set_value("Batch", batch.name, {"reference_name": None, "reference_doctype": None})

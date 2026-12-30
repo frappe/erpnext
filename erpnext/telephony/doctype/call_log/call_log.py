@@ -6,7 +6,7 @@ import frappe
 from frappe import _
 from frappe.core.doctype.dynamic_link.dynamic_link import deduplicate_dynamic_links
 from frappe.model.document import Document
-from frappe.permissions import get_valid_perms
+from frappe.permissions import get_allowed_docs_for_doctype, get_user_permissions, get_valid_perms
 from frappe.query_builder import Case
 from frappe.query_builder.functions import Sum
 
@@ -170,9 +170,13 @@ def add_call_summary_and_call_type(call_log: str, summary: str, call_type: str |
 
 
 def has_permission(doc: CallLog, ptype: str | None = None, user: str | None = None) -> bool:
-	"""Limit users who read call logs only as Employee to unassigned calls of their own."""
+	"""Limit users who read call logs only as Employee to their own calls, plus the received calls
+	their Employee user permissions allow."""
 	user = user or frappe.session.user
-	return bool(doc.call_received_by) or doc.employee_user_id == user or has_unrestricted_access(user)
+	if doc.employee_user_id == user or has_unrestricted_access(user):
+		return True
+
+	return bool(doc.call_received_by) and has_employee_user_permission(user)
 
 
 def get_permission_query_conditions(user: str | None = None) -> str | None:
@@ -180,10 +184,16 @@ def get_permission_query_conditions(user: str | None = None) -> str | None:
 	if has_unrestricted_access(user):
 		return None
 
-	return (
-		"(coalesce(`tabCall Log`.`call_received_by`, '') != ''"
-		f" or `tabCall Log`.`employee_user_id` = {frappe.db.escape(user)})"
-	)
+	own_calls = f"`tabCall Log`.`employee_user_id` = {frappe.db.escape(user)}"
+	if not has_employee_user_permission(user):
+		return own_calls
+
+	return f"(coalesce(`tabCall Log`.`call_received_by`, '') != '' or {own_calls})"
+
+
+def has_employee_user_permission(user: str) -> bool:
+	employee_permissions = get_user_permissions(user).get("Employee", [])
+	return bool(get_allowed_docs_for_doctype(employee_permissions, "Call Log"))
 
 
 def has_unrestricted_access(user: str) -> bool:

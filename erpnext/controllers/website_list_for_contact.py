@@ -1,9 +1,6 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
-
-import json
-
 import frappe
 from frappe import _
 from frappe.modules.utils import get_module_app
@@ -12,7 +9,6 @@ from frappe.query_builder.functions import Lower, Max
 from frappe.utils import cint, flt, get_email_addresses, has_common
 from frappe.utils.user import is_website_user
 
-# fields read by templates/includes/transaction_row.html
 PORTAL_ROW_FIELDS = (
 	"name",
 	"docstatus",
@@ -33,23 +29,7 @@ PORTAL_ROW_DISPLAY_KEYS = (
 
 
 def get_list_context(context=None):
-	return {
-		"global_number_format": frappe.db.get_default("number_format") or "#,###.##",
-		"currency": frappe.db.get_default("currency"),
-		"currency_symbols": json.dumps(
-			dict(
-				frappe.get_all(
-					"Currency",
-					filters={"enabled": 1},
-					fields=["name", "symbol"],
-					as_list=True,
-					limit_page_length=0,  # all enabled currencies are needed for the symbol map
-				)
-			)
-		),
-		"row_template": "templates/includes/transaction_row.html",
-		"get_list": get_transaction_list,
-	}
+	return {"get_list": get_transaction_list}
 
 
 def get_webform_list_context(module):
@@ -62,7 +42,7 @@ def get_webform_transaction_list(
 	doctype, txt=None, filters=None, limit_start=0, limit_page_length=20, order_by="creation"
 ):
 	"""Get List of transactions for custom doctypes"""
-	from frappe.www.list import get_list
+	from frappe.website.doctype.web_form.web_form import get_list
 
 	if not filters:
 		filters = []
@@ -159,7 +139,7 @@ def get_list_for_transactions(
 	order_by=None,
 ):
 	"""Get List of transactions like Invoices, Orders"""
-	from frappe.www.list import get_list
+	from frappe.website.doctype.web_form.web_form import get_list
 
 	meta = frappe.get_meta(doctype)
 	data = []
@@ -181,9 +161,10 @@ def get_list_for_transactions(
 		if meta.get_field("items"):
 			if meta.get_field("items").options:
 				child_doctype = meta.get_field("items").options
-				for item in frappe.get_all(child_doctype, {"item_name": ["like", "%" + txt + "%"]}):
-					child = frappe.get_doc(child_doctype, item.name)
-					or_filters.append([doctype, "name", "=", child.parent])
+				for parent in frappe.get_all(
+					child_doctype, {"item_name": ["like", "%" + txt + "%"]}, pluck="parent", distinct=True
+				):
+					or_filters.append([doctype, "name", "=", parent])
 
 	if or_filters:
 		for r in frappe.get_list(

@@ -64,11 +64,12 @@ frappe.ui.form.on("Customer", {
 		frm.set_query("advance_account", "accounts", function (doc, cdt, cdn) {
 			let d = locals[cdt][cdn];
 			return {
+				query: "erpnext.controllers.queries.get_party_advance_accounts",
 				filters: {
-					account_type: "Receivable",
-					root_type: "Liability",
+					party_type: doc.doctype,
 					company: d.company,
-					is_group: 0,
+					account: d.account,
+					party_currency: doc.default_currency,
 				},
 			};
 		});
@@ -116,6 +117,7 @@ frappe.ui.form.on("Customer", {
 	customer_primary_address: function (frm) {
 		if (frm.doc.customer_primary_address) {
 			frappe.call({
+				type: "GET",
 				method: "frappe.contacts.doctype.address.address.get_address_display",
 				args: {
 					address_dict: frm.doc.customer_primary_address,

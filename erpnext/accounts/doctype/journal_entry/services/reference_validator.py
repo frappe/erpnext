@@ -3,6 +3,7 @@
 
 import frappe
 from frappe import _, scrub
+from frappe.model.meta import get_field_precision
 from frappe.utils import cstr, flt, fmt_money
 
 from erpnext.accounts.deferred_revenue import get_deferred_booking_accounts
@@ -16,6 +17,15 @@ REFERENCE_PARTY_ACCOUNT_FIELDS = {
 	"Purchase Invoice": ["Supplier", "Credit To"],
 	"Sales Order": ["Customer"],
 	"Purchase Order": ["Supplier"],
+}
+
+ORDER_FIELDS = ["docstatus", "per_billed", "status", "grand_total", "base_grand_total", "advance_paid"]
+INVOICE_FIELDS = ["docstatus", "outstanding_amount", "party_account_currency"]
+REFERENCE_VALIDATION_FIELDS = {
+	"Sales Invoice": INVOICE_FIELDS,
+	"Purchase Invoice": [*INVOICE_FIELDS, "on_hold"],
+	"Sales Order": ORDER_FIELDS,
+	"Purchase Order": ORDER_FIELDS,
 }
 
 
@@ -37,6 +47,7 @@ class JournalEntryReferenceValidator:
 		self.doc.reference_totals = {}
 		self.doc.reference_types = {}
 		self.doc.reference_accounts = {}
+		self.reference_docs = self._get_reference_docs()
 		for row in self.doc.get("accounts"):
 			self._normalize_reference_fields(row)
 			if not self._has_party_reference(row):
@@ -47,6 +58,24 @@ class JournalEntryReferenceValidator:
 
 		self._validate_orders()
 		self._validate_invoices()
+
+	def _get_reference_docs(self) -> dict:
+		"""Referenced documents keyed by (reference_type, reference_name), one query per doctype."""
+		names_by_type = {}
+		for row in self.doc.get("accounts"):
+			if self._has_party_reference(row):
+				names_by_type.setdefault(row.reference_type, set()).add(row.reference_name)
+
+		reference_docs = {}
+		for reference_type, names in names_by_type.items():
+			party_fields = [scrub(f) for f in REFERENCE_PARTY_ACCOUNT_FIELDS[reference_type]]
+			for reference in frappe.get_all(
+				reference_type,
+				filters={"name": ["in", list(names)]},
+				fields=["name", *party_fields, *REFERENCE_VALIDATION_FIELDS[reference_type]],
+			):
+				reference_docs[(reference_type, reference.name)] = reference
+		return reference_docs
 
 	def _normalize_reference_fields(self, row) -> None:
 		if not row.reference_type:
@@ -87,16 +116,15 @@ class JournalEntryReferenceValidator:
 	def _validate_reference_party_and_account(self, row) -> None:
 		"""Reject a missing reference, then check party/account against the linked document."""
 		party_fields = REFERENCE_PARTY_ACCOUNT_FIELDS[row.reference_type]
-		against_voucher = frappe.db.get_value(
-			row.reference_type, row.reference_name, [scrub(f) for f in party_fields]
-		)
-		if not against_voucher:
+		reference = self.reference_docs.get((row.reference_type, row.reference_name))
+		if not reference:
 			frappe.throw(_("Row {0}: Invalid reference {1}").format(row.idx, row.reference_name))
 
+		against_voucher = [reference[scrub(f)] for f in party_fields]
 		if row.reference_type in ("Sales Invoice", "Purchase Invoice"):
 			self._validate_invoice_party_and_account(row, against_voucher, party_fields)
 		elif row.reference_type in ("Sales Order", "Purchase Order"):
-			self._validate_order_party(row, against_voucher)
+			self._validate_order_party(row, against_voucher[0])
 
 	def _validate_invoice_party_and_account(self, row, against_voucher, party_fields) -> None:
 		party_account, against_party = self._resolve_invoice_party_account(row, against_voucher)
@@ -142,7 +170,7 @@ class JournalEntryReferenceValidator:
 			if reference_type not in ("Sales Order", "Purchase Order"):
 				continue
 
-			order = frappe.get_doc(reference_type, reference_name)
+			order = self.reference_docs[(reference_type, reference_name)]
 			self._validate_order_status(order, reference_type, reference_name)
 			self._validate_order_advance_total(order, account, total, reference_type, reference_name)
 
@@ -165,9 +193,8 @@ class JournalEntryReferenceValidator:
 			field = "grand_total"
 
 		if flt(voucher_total) < (flt(order.advance_paid) + total):
-			formatted_voucher_total = fmt_money(
-				voucher_total, order.precision(field), currency=account_currency
-			)
+			precision = frappe.get_doc(reference_type, reference_name).precision(field)
+			formatted_voucher_total = fmt_money(voucher_total, precision, currency=account_currency)
 			frappe.throw(
 				_("Advance paid against {0} {1} cannot be greater than Grand Total {2}").format(
 					reference_type, reference_name, formatted_voucher_total
@@ -182,16 +209,19 @@ class JournalEntryReferenceValidator:
 			reference_type = self.doc.reference_types[reference_name]
 			if reference_type not in ("Sales Invoice", "Purchase Invoice"):
 				continue
-			invoice = frappe.get_doc(reference_type, reference_name)
+			invoice = self.reference_docs[(reference_type, reference_name)]
 			self._validate_invoice_outstanding(invoice, total, reference_type, reference_name)
-			self._validate_block_invoice(invoice)
+			self._validate_block_invoice(invoice, reference_type, reference_name)
 
 	def _validate_invoice_outstanding(self, invoice, total, reference_type, reference_name) -> None:
 		"""Payment booked against an invoice cannot exceed its outstanding amount."""
 		if invoice.docstatus != 1:
 			frappe.throw(_("{0} {1} is not submitted").format(reference_type, reference_name))
 
-		precision = invoice.precision("outstanding_amount")
+		precision = get_field_precision(
+			frappe.get_meta(reference_type).get_field("outstanding_amount"),
+			currency=invoice.party_account_currency,
+		)
 		if total and flt(invoice.outstanding_amount, precision) < flt(total, precision):
 			frappe.throw(
 				_("Payment against {0} {1} cannot be greater than Outstanding Amount {2}").format(
@@ -199,11 +229,12 @@ class JournalEntryReferenceValidator:
 				)
 			)
 
-	def _validate_block_invoice(self, invoice):
+	def _validate_block_invoice(self, invoice, reference_type, reference_name):
 		"""Payment cannnot be booked against blocked Purchase Invoices"""
-		if invoice.doctype != "Purchase Invoice":
+		if reference_type != "Purchase Invoice" or not invoice.on_hold:
 			return
 
+		invoice = frappe.get_doc(reference_type, reference_name)
 		if invoice.invoice_is_blocked():
 			frappe.throw(
 				_("{0} {1} is blocked and on hold until {2}.").format(

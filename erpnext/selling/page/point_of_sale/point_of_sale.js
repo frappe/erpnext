@@ -19,5 +19,8 @@ frappe.pages["point-of-sale"].refresh = function (wrapper) {
 		onScan.detachFrom(document);
 		wrapper.pos.wrapper.html("");
 		wrapper.pos.check_opening_entry();
+	} else if (wrapper.pos && !wrapper.pos.pos_opening) {
+		// left before opening an entry: ask again
+		wrapper.pos.check_opening_entry();
 	}
 };

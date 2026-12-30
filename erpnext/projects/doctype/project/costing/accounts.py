@@ -6,10 +6,11 @@ from functools import cached_property
 import frappe
 from frappe import qb
 from frappe.query_builder import Case, Criterion
-from frappe.query_builder.functions import Coalesce, Count, Extract, Sum
+from frappe.query_builder.functions import Count, Extract, Sum
 from frappe.utils import flt, get_last_day, getdate
 from pypika.enums import DatePart
 
+from erpnext.accounts.doctype.budget.budget import get_unbilled_order_amount
 from erpnext.accounts.utils import get_fiscal_year
 from erpnext.projects.doctype.project.costing.budgets import BUDGET_FIELDS, account_status, budget_summary
 from erpnext.projects.doctype.project.costing.project_costing import (
@@ -159,7 +160,7 @@ class ProjectAccounts:
 	def ordered_by_account(self) -> list[tuple[str, float]]:
 		"""What submitted, open purchase orders dated in the fiscal year have not billed yet."""
 		item, order = qb.DocType("Purchase Order Item"), qb.DocType("Purchase Order")
-		unbilled = (item.amount - item.billed_amt) * Coalesce(order.conversion_rate, 1)
+		unbilled = get_unbilled_order_amount(item, order)
 		query = (
 			qb.from_(item)
 			.join(order)

@@ -35,6 +35,7 @@ frappe.ui.form.on("Bank Clearance", {
 
 	refresh: function (frm) {
 		frm.disable_save();
+		frm.set_df_property("payment_entries", "cannot_add_rows", true);
 		frm.add_custom_button(__("Get Payment Entries"), () => frm.trigger("get_payment_entries"));
 
 		frm.change_custom_button_type(__("Get Payment Entries"), null, "primary");
@@ -57,6 +58,7 @@ frappe.ui.form.on("Bank Clearance", {
 
 	get_payment_entries: function (frm) {
 		return frappe.call({
+			type: "QUERY",
 			method: "get_payment_entries",
 			doc: frm.doc,
 			callback: function () {

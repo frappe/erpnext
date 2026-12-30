@@ -30,8 +30,6 @@ def after_install():
 	if not frappe.db.exists("Role", "Analytics"):
 		frappe.get_doc({"doctype": "Role", "role_name": "Analytics"}).insert()
 
-	create_shop_floor_roles()
-
 	set_single_defaults()
 	setup_repost_defaults()
 	create_print_setting_custom_fields()
@@ -129,15 +127,6 @@ def make_default_operations():
 			doc = frappe.get_doc({"doctype": "Operation", "name": operation})
 			doc.flags.ignore_mandatory = True
 			doc.insert(ignore_permissions=True)
-
-
-def create_shop_floor_roles():
-	"""Roles that drive the Shop Floor page's two experiences (manager board vs operator view)."""
-	for role_name in ("Shop Floor Manager", "Shop Floor User"):
-		if not frappe.db.exists("Role", role_name):
-			frappe.get_doc({"doctype": "Role", "role_name": role_name, "desk_access": 1}).insert(
-				ignore_permissions=True
-			)
 
 
 def set_single_defaults():
@@ -373,7 +362,12 @@ def add_app_name():
 def update_roles():
 	website_user_roles = ("Customer", "Supplier")
 	for role in website_user_roles:
-		frappe.db.set_value("Role", role, "desk_access", 0)
+		if frappe.db.exists("Role", role):
+			frappe.db.set_value("Role", role, "desk_access", 0)
+		else:
+			frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 0}).insert(
+				ignore_permissions=True
+			)
 
 
 def create_default_role_profiles():
@@ -531,3 +525,18 @@ def after_app_uninstall(app_name=None):
 		disable_frappe_crm_data_synchronization_on_crm_uninstall()
 
 		frappe.db.commit()  # nosemgrep
+
+	if app_name == "mint":
+		delete_mint_rule_link_fields()
+		frappe.db.commit()  # nosemgrep
+
+
+def delete_mint_rule_link_fields():
+	# Mint leaves its rule link field on Bank Transaction after uninstall, breaking saves and list views
+	if frappe.db.exists("DocType", "Mint Bank Transaction Rule"):
+		return
+
+	for name in frappe.get_all(
+		"Custom Field", filters={"options": "Mint Bank Transaction Rule"}, pluck="name"
+	):
+		frappe.delete_doc("Custom Field", name, ignore_permissions=True)

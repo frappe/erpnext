@@ -836,7 +836,7 @@ class TaxWithholdingController:
 		category_withholding_map = self._get_category_withholding_map()
 		existing_taxes = {row.account_head: row for row in self.doc.taxes if row.is_tax_withholding_account}
 		precision = self.doc.precision("tax_amount", "taxes")
-		conversion_rate = self.get_conversion_rate()
+		conversion_rate = self.get_tax_row_conversion_rate()
 		add_deduct_tax = "Deduct"
 
 		if self.party_type == "Customer":
@@ -858,6 +858,7 @@ class TaxWithholdingController:
 				for_update = False
 
 			tax_row.add_deduct_tax = add_deduct_tax
+			tax_row._fixed_base_tax_amount = base_amount
 			# Set item-wise tax breakup for this tax row
 			self._set_item_wise_tax_for_tds(
 				tax_row, account_head, category_withholding_map, for_update=for_update
@@ -1005,11 +1006,14 @@ class TaxWithholdingController:
 				round_off_tax_amount=category.round_off_tax_amount,
 			)
 
-			tax_amount = flt(min(tax_amount, over.withholding_amount), self.precision)
+			over_withholding_amount = flt(over.withholding_amount, self.precision)
 
 			if tax_rate == 0:
 				taxable_amount = min(under.taxable_amount, over.taxable_amount)
+			elif tax_amount <= over_withholding_amount:
+				taxable_amount = flt(under.taxable_amount, self.precision)
 			else:
+				tax_amount = over_withholding_amount
 				taxable_amount = flt(100 / tax_rate * tax_amount, self.precision)
 
 			# Create merged entry
@@ -1228,15 +1232,19 @@ class TaxWithholdingController:
 
 	def _clear_existing_tax_amounts(self):
 		for row in self.doc.taxes:
-			if row.is_tax_withholding_account and row.tax_amount:
+			if row.is_tax_withholding_account:
 				row.tax_amount = 0
 				row.base_tax_amount_after_discount_amount = 0
+				row._fixed_base_tax_amount = None
 
 	def calculate_taxes_and_totals(self):
 		self.doc.calculate_taxes_and_totals()
 
 	def get_conversion_rate(self):
 		return self.doc.get("conversion_rate") or 1
+
+	def get_tax_row_conversion_rate(self):
+		return self.get_conversion_rate()
 
 	def on_validate(self):
 		if self._is_tax_withholding_applicable():
@@ -1295,6 +1303,10 @@ class PaymentTaxWithholding(TaxWithholdingController):
 			return self.doc.source_exchange_rate or 1
 		else:
 			return self.doc.target_exchange_rate or 1
+
+	def get_tax_row_conversion_rate(self):
+		# Advance Taxes and Charges rows are in company currency
+		return 1
 
 	def calculate_taxes_and_totals(self):
 		self.doc.apply_taxes()

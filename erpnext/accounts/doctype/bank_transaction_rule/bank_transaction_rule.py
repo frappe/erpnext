@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import re
+from collections import defaultdict
 
 import frappe
 import regex
@@ -310,16 +311,14 @@ def _run_rule_evaluation(force_evaluate=False):
 		rule_docs.append(rule_doc)
 
 	# Run evaluation for each transaction
+	transactions_by_rule = defaultdict(list)
 	for transaction in unreconciled_transactions:
-		matched_rule = None
+		matched_rule = next((rule.name for rule in rule_docs if rule.evaluate_rule(transaction)), None)
+		transactions_by_rule[matched_rule].append(transaction.name)
 
-		for rule in rule_docs:
-			if rule.evaluate_rule(transaction):
-				matched_rule = rule
-				break
-
+	for matched_rule, transactions in transactions_by_rule.items():
 		frappe.db.set_value(
 			"Bank Transaction",
-			transaction.name,
-			{"is_rule_evaluated": 1, "matched_transaction_rule": matched_rule.name if matched_rule else None},
+			{"name": ("in", transactions)},
+			{"is_rule_evaluated": 1, "matched_transaction_rule": matched_rule},
 		)

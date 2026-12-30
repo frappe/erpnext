@@ -37,8 +37,9 @@ How an entry is valued
   With them, it is an issue of the counted-out lots and a receipt of the counted-in ones.
   For an item valued in the pool alone (serial no wise valuation off, no batches) both
   its entries set the counted qty: the count-out at the rate on hand, the count-in at
-  the reconciled rate. Either way the balance comes from the reconciliation row, never
-  from the ledger entry being checked.
+  the reconciled rate. A row that counts only its selected serial nos moves them instead.
+  Either way the balance comes from the reconciliation row, never from the ledger entry
+  being checked.
 * Once the warehouse holds no stock, whatever value is left over is written off.
   A lot that runs out takes its leftover value with it.
 * Stock going out with nothing on hand to price it uses the warehouse's average
@@ -65,6 +66,7 @@ from frappe.utils import cint, create_batch, flt, get_datetime, getdate
 
 from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+from erpnext.stock.utils import get_stock_value_precision
 
 # Why an entry got the value it did; shown next to the expected values.
 BASIS_INCOMING_RATE = "Incoming rate"
@@ -193,7 +195,8 @@ class QueuePool:
 
 	@property
 	def value(self) -> float:
-		return sum(qty * rate for qty, rate in self.layers)
+		# added up in order like the ledger's queue: sum() compensates and can round a half cent the other way
+		return reduce(operator.add, (qty * rate for qty, rate in self.layers), 0.0)
 
 	def receive(self, qty: float, rate: float) -> None:
 		self.last_rate = rate or self.last_rate
@@ -494,7 +497,7 @@ def value_ledger_entry(stock: ItemWarehouseStock, entry, details: "ValuationDeta
 		basis = BASIS_INCOMING_RATE
 
 	if abs(stock.qty) < details.qty_tolerance:
-		if abs(stock.carried_value + stock.value - value_before) >= details.value_tolerance:
+		if abs(stock.carried_value + (stock.value - value_before)) >= details.value_tolerance:
 			basis = f"{basis}, {BASIS_WRITE_OFF}" if basis != BASIS_WRITE_OFF else basis
 		stock.write_off_leftover_value()
 		stock.carried_value = 0.0
@@ -503,7 +506,7 @@ def value_ledger_entry(stock: ItemWarehouseStock, entry, details: "ValuationDeta
 		carry_moving_average_rate_from_rounded_value(stock)
 	else:
 		stock.carried_value = flt(
-			stock.carried_value + stock.value - value_before, details.currency_precision
+			stock.carried_value + (stock.value - value_before), details.currency_precision
 		)
 
 	return make_expected_values(stock, carried_value_before, basis, details.is_rated_by_queue(entry))
@@ -536,7 +539,7 @@ def value_adjustment_entry(stock: ItemWarehouseStock, entry, details: "Valuation
 			stock.carried_value = flt(stock.value, details.currency_precision)
 		else:
 			stock.carried_value = flt(
-				stock.carried_value + stock.value - value_before, details.currency_precision
+				stock.carried_value + (stock.value - value_before), details.currency_precision
 			)
 
 	carry_moving_average_rate_from_rounded_value(stock)
@@ -653,9 +656,7 @@ class ValuationSettings:
 
 	def __init__(self):
 		float_precision = cint(frappe.db.get_single_value("System Settings", "float_precision")) or 3
-		self.currency_precision = (
-			cint(frappe.db.get_single_value("System Settings", "currency_precision")) or float_precision
-		)
+		self.currency_precision = get_stock_value_precision()
 		self.qty_tolerance = 1.0 / 10**float_precision
 		self.value_tolerance = 1.0 / 10**self.currency_precision
 		self.dimension_fields = get_inventory_dimension_fields()
@@ -752,11 +753,18 @@ class ValuationDetails:
 			return False
 
 		if self.values_everything_in_pool and not self.has_batch_no:
-			return True
+			return not self.is_specific_serial_batch_count(entry)
 
 		# otherwise a serial / batch reconciliation is a count-out of the lots on hand and a
 		# count-in of the counted ones, which are replayed as movements
 		return not entry.serial_and_batch_bundle and not entry.serial_no
+
+	def is_specific_serial_batch_count(self, entry) -> bool:
+		"""A row that counts only its selected serial nos moves them, as in the stock ledger."""
+		reconciled = self.data.reconciled_balances.get(entry.voucher_detail_no)
+		return bool(
+			entry.serial_and_batch_bundle and reconciled and not reconciled.reconcile_all_serial_batch
+		)
 
 	def get_reconciled_balance(self, entry) -> tuple[float, float]:
 		reconciled = self.data.reconciled_balances.get(entry.voucher_detail_no)
@@ -795,7 +803,13 @@ class ValuationDetails:
 		qty = abs(flt(entry.actual_qty))
 
 		if self.values_everything_in_pool:
-			return [LotMovement(qty=qty, rate=flt(entry.incoming_rate))]
+			rate = entry.incoming_rate
+			reconciled = self.data.reconciled_balances.get(entry.voucher_detail_no)
+			if entry.voucher_type == "Stock Reconciliation" and reconciled:
+				# counted in at the rate on its row
+				rate = reconciled.valuation_rate
+
+			return [LotMovement(qty=qty, rate=flt(rate))]
 
 		bundle_rows = self.data.bundle_rows.get(entry.serial_and_batch_bundle)
 		if entry.serial_and_batch_bundle and bundle_rows:
@@ -957,7 +971,7 @@ def get_reconciled_balances(ledger_entries) -> dict[str, frappe._dict]:
 		for row in frappe.get_all(
 			"Stock Reconciliation Item",
 			filters={"name": ("in", rows_to_read)},
-			fields=["name", "qty", "valuation_rate", "current_valuation_rate"],
+			fields=["name", "qty", "valuation_rate", "current_valuation_rate", "reconcile_all_serial_batch"],
 		):
 			reconciled_balances[row.name] = row
 

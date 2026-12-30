@@ -795,7 +795,7 @@ class TestEmployee(ERPNextTestSuite):
 
 		with test_user(roles=["Employee"], generated_id=True) as user:
 			employee = new_employee(user.name)
-			employee.prefered_contact_email = "User ID"
+			employee.prefered_contact_email = "User Email"
 			employee.set_preferred_email()
 
 			self.assertEqual(employee.prefered_email, user.email)
@@ -835,6 +835,28 @@ class TestEmployee(ERPNextTestSuite):
 		employee.db_set("user_id", "Administrator")
 
 		self.assertEqual(get_employee_emails([employee.name]), ["_test_admin_employee@example.com"])
+
+	def test_changing_a_users_email_updates_their_preferred_email(self):
+		from frappe.core.doctype.user.test_user import test_user
+
+		from erpnext.setup.doctype.employee.employee import update_preferred_email
+
+		with test_user(roles=["Employee"], generated_id=True) as user:
+			employee = new_employee(user.email)
+			employee.user_id = None
+			employee.insert()
+			# linking through on_update re-saves the user, which a generated-ID user can't survive
+			employee.db_set({"user_id": user.name, "prefered_contact_email": "User Email"})
+
+			user_doc = frappe.get_doc("User", user.name)
+			user_doc.load_doc_before_save()
+			user_doc.email = "_test_changed_email@example.com"
+			update_preferred_email(user_doc)
+
+			self.assertEqual(
+				frappe.db.get_value("Employee", employee.name, "prefered_email"),
+				"_test_changed_email@example.com",
+			)
 
 
 def new_employee(user_id: str):

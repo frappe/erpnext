@@ -10,6 +10,9 @@ from frappe.model.base_document import BaseDocument
 from frappe.model.document import Document
 from frappe.utils.caching import request_cache
 
+# Invoices move stock only when Update Stock is checked
+STOCK_UPDATE_OPTIONAL_DOCTYPES = ("Sales Invoice Item", "Purchase Invoice Item")
+
 
 class DoNotChangeError(frappe.ValidationError):
 	pass
@@ -38,7 +41,7 @@ class InventoryDimension(Document):
 		document_type: DF.Link | None
 		fetch_from_parent: DF.Literal[None]
 		istable: DF.Check
-		mandatory_depends_on: DF.SmallText | None
+		mandatory_depends_on_backend: DF.SmallText | None
 		reference_document: DF.Link
 		reqd: DF.Check
 		source_fieldname: DF.Data | None
@@ -62,6 +65,28 @@ class InventoryDimension(Document):
 	def validate(self):
 		self.validate_reference_document()
 		self.validate_fetch_from_parent()
+		self.validate_conditions()
+
+	def validate_conditions(self):
+		"""Conditions run through `frappe.safe_eval`, so each must compile as one complete expression."""
+		conditions_in_use = (
+			("condition", not self.apply_to_all_doctypes),
+			("mandatory_depends_on_backend", not self.reqd),
+		)
+		for fieldname, is_used in conditions_in_use:
+			condition = (self.get(fieldname) or "").strip()
+			if not is_used or not condition:
+				continue
+
+			# safe_eval reads the stored value, and a leading space fails there
+			self.set(fieldname, condition)
+			try:
+				compile(condition, fieldname, "eval")
+			except SyntaxError as error:
+				frappe.throw(
+					_("{0}: Invalid python code. {1}").format(_(self.meta.get_label(fieldname)), error.msg),
+					title=_("Syntax Error"),
+				)
 
 	def validate_fetch_from_parent(self):
 		if not self.fetch_from_parent:
@@ -102,6 +127,7 @@ class InventoryDimension(Document):
 			"fetch_from_parent",
 			"type_of_transaction",
 			"condition",
+			"mandatory_depends_on_backend",
 			"validate_negative_stock",
 		]
 
@@ -158,7 +184,6 @@ class InventoryDimension(Document):
 	def reset_value(self):
 		if self.apply_to_all_doctypes:
 			self.type_of_transaction = ""
-			self.mandatory_depends_on = ""
 
 			self.istable = 0
 			for field in ["document_type", "condition"]:
@@ -214,15 +239,6 @@ class InventoryDimension(Document):
 		if label_start_with:
 			label = f"{label_start_with} {self.dimension_name}"
 
-		mandatory_depends_on = self.mandatory_depends_on
-		if self.reqd:
-			if doctype == "Stock Entry Detail":
-				mandatory_depends_on = "eval:doc.s_warehouse"
-			elif doctype == "Subcontracting Receipt Supplied Item":
-				mandatory_depends_on = "eval:doc.reference_name"
-			elif doctype == "Packed Item":
-				mandatory_depends_on = "eval:doc.parent_detail_docname && ['Delivery Note', 'Sales Invoice', 'POS Invoice'].includes(parent.doctype)"
-
 		dimension_fields = [
 			dict(
 				fieldname="inventory_dimension",
@@ -230,6 +246,7 @@ class InventoryDimension(Document):
 				insert_after=self.get_insert_after_fieldname(doctype),
 				label=_("Inventory Dimension"),
 				collapsible=1,
+				depends_on="eval:parent.update_stock" if doctype in STOCK_UPDATE_OPTIONAL_DOCTYPES else "",
 			),
 			dict(
 				fieldname=self.source_fieldname,
@@ -239,13 +256,6 @@ class InventoryDimension(Document):
 				label=_(label),
 				depends_on="eval:doc.s_warehouse" if doctype == "Stock Entry Detail" else "",
 				search_index=1,
-				reqd=1
-				if self.reqd
-				and not self.mandatory_depends_on
-				and doctype
-				not in ["Stock Entry Detail", "Subcontracting Receipt Supplied Item", "Packed Item"]
-				else 0,
-				mandatory_depends_on=mandatory_depends_on,
 			),
 		]
 
@@ -258,7 +268,6 @@ class InventoryDimension(Document):
 					options=self.reference_document,
 					label=_("Rejected " + self.dimension_name),
 					search_index=1,
-					mandatory_depends_on="eval:doc.rejected_qty > 0",
 				)
 			)
 
@@ -286,8 +295,6 @@ class InventoryDimension(Document):
 				and not field_exists(dt, self.target_fieldname)
 			):
 				dimension_field = dimension_fields[1].copy()
-				dimension_field["mandatory_depends_on"] = ""
-				dimension_field["reqd"] = 0
 				dimension_field["fieldname"] = self.target_fieldname
 				custom_fields[dt] = dimension_field
 
@@ -356,7 +363,6 @@ class InventoryDimension(Document):
 					options=self.reference_document,
 					label=label,
 					depends_on=display_depends_on,
-					mandatory_depends_on=display_depends_on if self.reqd else self.mandatory_depends_on,
 				),
 			]
 		)
@@ -451,6 +457,69 @@ def get_document_wise_inventory_dimensions(doctype) -> dict:
 		],
 		or_filters={"document_type": doctype, "apply_to_all_doctypes": 1},
 	)
+
+
+# rows of these doctypes need the source field only when this holds
+MANDATORY_SOURCE_CONDITIONS = {
+	"Stock Entry Detail": "doc.s_warehouse",
+	"Purchase Receipt Item": "doc.qty",
+	"Purchase Invoice Item": "doc.qty",
+	"Subcontracting Receipt Supplied Item": "doc.reference_name",
+	"Packed Item": "doc.parent_detail_docname and parent.doctype in ('Delivery Note', 'Sales Invoice', 'POS Invoice')",
+}
+
+# internal transfer field prefix and the condition under which it shows
+TRANSFER_DIMENSION_FIELDS = {
+	"Stock Entry Detail": ("to_", "doc.t_warehouse"),
+	"Delivery Note Item": ("to_", "parent.is_internal_customer == 1"),
+	"Sales Invoice Item": ("to_", "parent.is_internal_customer == 1"),
+	"Purchase Receipt Item": ("from_", "parent.is_internal_supplier == 1"),
+	"Purchase Invoice Item": ("from_", "parent.is_internal_supplier == 1"),
+}
+
+
+@request_cache
+def get_mandatory_inventory_dimensions(doctype) -> list:
+	"""Return the mandatory or conditionally mandatory dimensions of the child `doctype`."""
+	dimensions = frappe.get_all(
+		"Inventory Dimension",
+		fields=["name", "source_fieldname", "reqd", "mandatory_depends_on_backend"],
+		or_filters={"document_type": doctype, "apply_to_all_doctypes": 1},
+	)
+
+	return [d for d in dimensions if d.reqd or (d.mandatory_depends_on_backend or "").strip()]
+
+
+def get_mandatory_dimension_fields(doctype, dimension) -> list:
+	"""Return (fieldname, condition) pairs a row of `doctype` must fill. A `None` condition means always."""
+	fieldname = dimension.source_fieldname
+	backend_condition = None if dimension.reqd else dimension.mandatory_depends_on_backend.strip()
+	condition = join_conditions(MANDATORY_SOURCE_CONDITIONS.get(doctype), backend_condition)
+	fields = [(fieldname, condition)]
+
+	if doctype in ("Purchase Receipt Item", "Purchase Invoice Item"):
+		fields.append((f"rejected_{fieldname}", join_conditions("doc.rejected_qty > 0", backend_condition)))
+
+	if transfer_field := TRANSFER_DIMENSION_FIELDS.get(doctype):
+		prefix, display_condition = transfer_field
+		fields.append((prefix + fieldname, join_conditions(display_condition, backend_condition)))
+
+	return fields
+
+
+def join_conditions(*conditions) -> str | None:
+	return " and ".join(f"({condition})" for condition in conditions if condition) or None
+
+
+def set_transit_dimensions(source_row, target_row):
+	"""Map the transit dimension of an internal transfer: the sender's target is the receiver's source."""
+	to_receiver = target_row.doctype in ("Purchase Receipt Item", "Purchase Invoice Item")
+	source_prefix, target_prefix = ("to_", "from_") if to_receiver else ("from_", "to_")
+	for dimension in get_inventory_dimensions():
+		fieldname = dimension.source_fieldname
+		value = source_row.get(source_prefix + fieldname) or source_row.get(fieldname)
+		if value and target_row.meta.has_field(target_prefix + fieldname):
+			target_row.set(target_prefix + fieldname, value)
 
 
 @frappe.whitelist()

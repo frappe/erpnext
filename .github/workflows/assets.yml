@@ -22,11 +22,13 @@ jobs:
     name: Open the marketplace release PR
     needs: assets
     if: github.ref_name == 'develop' || startsWith(github.event.head_commit.message, 'chore(release):')
+    permissions:
+      contents: read
+      id-token: write
     uses: frappe/marketplace/.github/workflows/publish-release.yml@main
     with:
       app: erpnext
       branch: ${{ github.ref_name }}
       commit: ${{ github.sha }}
       channel: ${{ github.ref_name == 'develop' && 'nightly' || 'stable' }}
-    secrets:
-      registry_token: ${{ secrets.MARKETPLACE_PR_TOKEN }}
+      client_id: ${{ vars.MARKETPLACE_BOT_CLIENT_ID }}

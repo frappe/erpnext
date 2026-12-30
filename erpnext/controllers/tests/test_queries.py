@@ -6,9 +6,11 @@ from frappe.core.doctype.user_permission.test_user_permission import create_user
 from frappe.core.doctype.user_permission.user_permission import add_user_permissions
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 from frappe.desk.search import search_widget
+from frappe.permissions import add_user_permission
 
 from erpnext.controllers import queries
 from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.subcontracting.doctype.subcontracting_order.test_subcontracting_order import (
 	make_subcontracted_variant,
 )
@@ -74,6 +76,14 @@ class TestQueries(ERPNextTestSuite):
 		query(txt="", filters={"customer": ""})
 		query(txt="", filters={"supplier": None})
 		query(txt="", filters={"supplier": ""})
+
+	def test_item_query_matches_barcode(self):
+		item = make_item(properties={"barcodes": [{"barcode": "8901234567890"}]}).name
+		query = add_default_params(queries.item_query, "Item")
+
+		self.assert_nested_in(item, query(txt="12345678"))
+		with patch.object(queries, "BARCODE_MATCH_LIMIT", 0):
+			self.assert_nested_in(item, query(txt="12345678"))
 
 	def test_item_manufacturer_query_requires_item_read_permission(self):
 		item = make_item("Steel Sheet With Manufacturer", {"is_stock_item": 1})
@@ -220,15 +230,46 @@ class TestQueries(ERPNextTestSuite):
 		stock_user = create_user("warehouse_query_stock_user@example.com", "Stock User")
 		website_manager = create_user("warehouse_query_website_manager@example.com", "Website Manager")
 
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=10)
+
 		with self.set_user(stock_user.name):
-			rows = query(txt="_Test Warehouse - _TC", filters=[])
-			self.assertTrue(rows)
-			self.assertTrue(all(row[1].startswith("Actual Qty : ") for row in rows))
+			rows = dict(query(txt="_Test Warehouse", filters=[["Bin", "item_code", "=", item]], page_len=500))
+			self.assertTrue(rows["_Test Warehouse - _TC"].startswith("Actual Qty : 5"))
+			self.assertIsNone(rows["_Test Warehouse 1 - _TC"])
 
 		with self.set_user(website_manager.name):
 			rows = query(txt="_Test Warehouse - _TC", filters=[])
 			self.assert_nested_in("_Test Warehouse - _TC", rows)
 			self.assertTrue(all(len(row) == 1 for row in rows))
+
+	def test_warehouse_query_hides_stock_of_restricted_warehouses(self):
+		for allow, for_value, hidden_warehouse in (
+			("Warehouse", "_Test Warehouse - _TC", "_Test Warehouse 1 - _TC"),
+			("Company", "_Test Company", "_Test Warehouse 2 - _TC1"),
+		):
+			with self.subTest(allow=allow):
+				item = make_item(properties={"is_stock_item": 1}).name
+				make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=10)
+				make_stock_entry(item_code=item, target=hidden_warehouse, qty=10, basic_rate=10)
+				stock_user = create_user(f"warehouse_query_{allow.lower()}_user@example.com", "Stock User")
+				add_user_permission(allow, for_value, stock_user.name)
+
+				with self.set_user(stock_user.name):
+					rows = search_widget(
+						doctype="Warehouse",
+						txt="_Test Warehouse",
+						query="erpnext.controllers.queries.warehouse_query",
+						filters=[["Bin", "item_code", "=", item]],
+						page_length=500,
+						reference_doctype="Material Request",
+						link_fieldname="set_from_warehouse",
+						ignore_user_permissions=True,
+					)
+
+				self.assertEqual(rows[0][0], "_Test Warehouse - _TC")
+				self.assertTrue(rows[0][1].startswith("Actual Qty : 5"))
+				self.assertIsNone(dict(rows)[hidden_warehouse])
 
 	def test_get_batch_numbers_query(self):
 		# converted from raw SQL to query builder; assert it executes on both engines
@@ -265,6 +306,28 @@ class TestQueries(ERPNextTestSuite):
 
 		with self.set_user(website_manager.name), self.assertRaises(frappe.PermissionError):
 			query(filters={"warehouse": "Stores - _TC"})
+
+	def test_get_filtered_dimensions_paginates_in_name_order(self):
+		from erpnext.accounts.doctype.cost_center.test_cost_center import create_cost_center
+
+		txt = "_Test Dimension Paging CC"
+		expected = []
+		for i in range(25):
+			name = f"{txt} {i:02d}"
+			create_cost_center(cost_center_name=name)
+			expected.append(f"{name} - _TC")
+
+		query = add_default_params(queries.get_filtered_dimensions, "Cost Center")
+		filters = {"company": "_Test Company"}
+
+		pages = [query(txt=txt, start=start, page_len=10, filters=filters) for start in (0, 10, 20, 30)]
+		self.assertEqual([len(page) for page in pages], [10, 10, 5, 0])
+
+		names = [row[0] for page in pages for row in page]
+		self.assertEqual(names, sorted(expected))
+
+		all_rows = query(txt=txt, page_len=100, filters=filters)
+		self.assertEqual([row[0] for row in all_rows], sorted(expected))
 
 	def test_get_delivery_notes_to_be_billed_skips_fully_returned(self):
 		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return

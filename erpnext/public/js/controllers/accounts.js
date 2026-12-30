@@ -278,6 +278,7 @@ erpnext.accounts.pos = {
 		}
 
 		return frappe.call({
+			type: "GET",
 			method: "erpnext.accounts.doctype.sales_invoice.sales_invoice.get_bank_cash_account",
 			args: {
 				mode_of_payment: mode_of_payment,

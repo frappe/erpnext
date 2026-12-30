@@ -20,6 +20,10 @@ class RunPlan:
 		)
 
 	@property
+	def skips_semi_finished_goods(self):
+		return bool(self.work_order.skip_semi_finished_goods)
+
+	@property
 	def weight_uom(self):
 		return self.item.weight_uom
 
@@ -53,6 +57,7 @@ class RunPlan:
 	@cached_property
 	def stages(self):
 		stages = [self.get_stage(row) for row in self.operations]
+		carried_weight = 0
 		for stage in stages:
 			stage.inputs = [
 				self.get_input(row, stages[self.outputs[row.item_code] - 1])
@@ -62,12 +67,16 @@ class RunPlan:
 			stage.input_weight = flt(
 				sum(self.get_weight(row.item_code, row.required_qty) for row in self.get_rows(stage.idx)), 3
 			)
+			if stage.carries_cost:
+				carried_weight += stage.input_weight
+				stage.output_weight = flt(carried_weight, 3)
 		return stages
 
 	def get_stage(self, operation):
 		is_packing = operation.idx == len(self.operations)
+		carries_cost = self.skips_semi_finished_goods and not is_packing
 		output_item = self.work_order.production_item if is_packing else operation.finished_good
-		output_qty = flt(self.work_order.qty) if is_packing else flt(operation.output_qty)
+		output_qty = flt(self.work_order.qty) if is_packing or carries_cost else flt(operation.output_qty)
 		return frappe._dict(
 			idx=operation.idx,
 			stage_name=operation.operation,
@@ -77,7 +86,9 @@ class RunPlan:
 			time_in_mins=flt(operation.time_in_mins),
 			sequence_id=cint(operation.sequence_id) or operation.idx,
 			is_packing=is_packing,
+			carries_cost=carries_cost,
 			output_item=output_item,
+			count_item=output_item or self.work_order.production_item,
 			output_qty=output_qty,
 			output_weight=flt(
 				output_qty * self.weight_per_unit if is_packing else self.get_weight(output_item, output_qty),
@@ -87,12 +98,14 @@ class RunPlan:
 
 	@staticmethod
 	def get_input(row, source):
+		output_qty = flt(source.output_qty)
+		qty = min(flt(row.required_qty), output_qty) if output_qty else flt(row.required_qty)
 		return frappe._dict(
 			stage_idx=source.idx,
 			item_code=row.item_code,
 			warehouse=row.source_warehouse,
-			share=flt(row.required_qty) / flt(source.output_qty) if flt(source.output_qty) else 0,
-			qty=flt(row.required_qty),
+			share=qty / output_qty if output_qty else 0,
+			qty=qty,
 		)
 
 	@cached_property

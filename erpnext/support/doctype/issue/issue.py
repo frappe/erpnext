@@ -286,7 +286,7 @@ def get_list_context(context=None):
 
 
 def get_issue_list(doctype, txt, filters, limit_start, limit_page_length=20, order_by=None):
-	from frappe.www.list import get_list
+	from frappe.website.doctype.web_form.web_form import get_list
 
 	from erpnext.controllers.website_list_for_contact import get_parents_for_user
 

@@ -14,6 +14,7 @@ from erpnext.accounts.default_accounts import PROVISIONAL, SERVICE_EXPENSE, set_
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
+from erpnext.accounts.doctype.payment_request.test_payment_request import get_company_bank_account
 from erpnext.accounts.doctype.repost_accounting_ledger.repost_accounting_ledger import (
 	_lock_vouchers,
 	_record_repost_failure,
@@ -119,6 +120,7 @@ class TestRepostAccountingLedger(ERPNextTestSuite):
 				payment_request_type="Inward",
 				party_type="Customer",
 				party=si.customer,
+				bank_account=get_company_bank_account(),
 			)
 		)
 		preq.save().submit()

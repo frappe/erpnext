@@ -49,22 +49,12 @@ frappe.ui.form.on("Shipment", {
 			return frm.events.contact_query(frm, frm.doc.pickup_from_type, frm.doc[pickup_from]);
 		});
 		frm.set_query("delivery_note", "shipment_delivery_note", function () {
-			let customer = "";
-			if (frm.doc.delivery_to_type == "Customer") {
-				customer = frm.doc.delivery_customer;
-			}
-			if (frm.doc.delivery_to_type == "Company") {
-				customer = frm.doc.delivery_company;
-			}
-			if (customer) {
-				return {
-					filters: {
-						customer: customer,
-						docstatus: 1,
-						status: ["not in", ["Cancelled"]],
-					},
-				};
-			}
+			return {
+				filters: {
+					docstatus: 1,
+					status: ["not in", ["Cancelled"]],
+				},
+			};
 		});
 	},
 	refresh: function () {
@@ -289,6 +279,7 @@ frappe.ui.form.on("Shipment", {
 	},
 	set_company_contact: function (frm, delivery_type) {
 		frappe.call({
+			type: "GET",
 			method: "erpnext.stock.doctype.shipment.shipment.get_company_contact",
 			args: { user: frappe.session.user },
 			callback: ({ message: r }) => {

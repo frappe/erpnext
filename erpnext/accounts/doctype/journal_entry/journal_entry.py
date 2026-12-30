@@ -371,6 +371,12 @@ class JournalEntry(AccountsController):
 		self.update_payment_order_requests(cancel=True)
 		self.sync_payment_schedules()
 
+	def on_discard(self):
+		from erpnext.accounts.doctype.payment_order.payment_order import clear_payment_reference
+
+		super().on_discard()
+		clear_payment_reference(self)
+
 	def on_trash(self):
 		from erpnext.accounts.doctype.payment_order.payment_order import clear_payment_reference
 
@@ -500,7 +506,7 @@ class JournalEntry(AccountsController):
 
 	def validate_party(self):
 		for d in self.get("accounts"):
-			if d.party_type and not frappe.db.exists("Party Type", d.party_type):
+			if d.party_type and not frappe.get_cached_value("Party Type", d.party_type, "name"):
 				frappe.throw(_("Row {0}: {1} is not a valid Party Type").format(d.idx, d.party_type))
 
 			account_type = frappe.get_cached_value("Account", d.account, "account_type")
@@ -516,7 +522,7 @@ class JournalEntry(AccountsController):
 					)
 				elif (
 					d.party_type
-					and frappe.db.get_value("Party Type", d.party_type, "account_type") != account_type
+					and frappe.get_cached_value("Party Type", d.party_type, "account_type") != account_type
 					and d.party_type
 					!= "Employee"  # making an excpetion for employee since they can be both payable and receivable
 				):
@@ -1048,7 +1054,10 @@ def get_default_bank_cash_account(
 	*,
 	fetch_balance: bool = True,
 ) -> dict:
-	from erpnext.accounts.doctype.sales_invoice.services.pos import get_bank_cash_account
+	from erpnext.accounts.doctype.sales_invoice.services.pos import (
+		check_mode_of_payment_permission,
+		get_bank_cash_account,
+	)
 
 	# the company is the scope being authorised, and doc= brings User Permissions to bear. `select`,
 	# not `read`: this also runs server-side from get_payment_entry, and Auditor/HR User/Desk User
@@ -1056,7 +1065,7 @@ def get_default_bank_cash_account(
 	frappe.has_permission("Company", ptype="select", doc=company, throw=True)
 
 	if mode_of_payment:
-		frappe.has_permission("Mode of Payment", "select", mode_of_payment, throw=True)
+		check_mode_of_payment_permission(mode_of_payment)
 		account = get_bank_cash_account(mode_of_payment, company).get("account")
 
 	if not account:

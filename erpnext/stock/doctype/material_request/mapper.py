@@ -152,7 +152,9 @@ def make_purchase_order(
 			"Material Request Item": {
 				"doctype": "Purchase Order Item",
 				"field_map": generate_field_map(),
-				"field_no_map": ["item_code", "item_name", "qty"] if is_subcontracted else [],
+				"field_no_map": ["item_code", "item_name", "qty", "expense_account"]
+				if is_subcontracted
+				else [],
 				"postprocess": update_requested_item,
 				"condition": select_item,
 			},

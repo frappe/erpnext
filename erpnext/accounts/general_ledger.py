@@ -3,6 +3,7 @@
 
 
 import copy
+import math
 
 import frappe
 from frappe import _
@@ -12,7 +13,6 @@ from frappe.utils.caching import request_cache
 
 import erpnext
 from erpnext.accounts.default_accounts import (
-	COST_OF_GOODS_SOLD,
 	ROUND_OFF,
 	ROUND_OFF_FOR_OPENING,
 	get_default_account,
@@ -95,6 +95,8 @@ def make_acc_dimensions_offsetting_entry(gl_map):
 			offsetting_entry = gle.copy()
 			debit = flt(gle.credit) / no_of_dimensions if gle.credit != 0 else 0
 			credit = flt(gle.debit) / no_of_dimensions if gle.debit != 0 else 0
+			debit_in_transaction_currency = flt(gle.get("credit_in_transaction_currency")) / no_of_dimensions
+			credit_in_transaction_currency = flt(gle.get("debit_in_transaction_currency")) / no_of_dimensions
 			offsetting_entry.update(
 				{
 					"account": dimension.offsetting_account,
@@ -102,6 +104,8 @@ def make_acc_dimensions_offsetting_entry(gl_map):
 					"credit": credit,
 					"debit_in_account_currency": debit,
 					"credit_in_account_currency": credit,
+					"debit_in_transaction_currency": debit_in_transaction_currency,
+					"credit_in_transaction_currency": credit_in_transaction_currency,
 					"remarks": _("Offsetting for Accounting Dimension") + f" - {dimension.name}",
 					"against_voucher": None,
 					"account_currency": dimension.account_currency,
@@ -398,13 +402,13 @@ def save_entries(gl_map, adv_adj, update_outstanding, from_repost=False):
 
 	process_debit_credit_difference(gl_map)
 
-	dimension_filter_map = get_dimension_filter_map()
-	if gl_map:
-		check_freezing_date(gl_map[0]["posting_date"], gl_map[0]["company"], adv_adj)
-		is_opening = any(d.get("is_opening") == "Yes" for d in gl_map)
-		if gl_map[0]["voucher_type"] != "Period Closing Voucher":
-			validate_against_pcv(is_opening, gl_map[0]["posting_date"], gl_map[0]["company"])
+	is_period_closing_voucher = gl_map[0]["voucher_type"] == "Period Closing Voucher"
+	check_freezing_date(gl_map[0]["posting_date"], gl_map[0]["company"], adv_adj)
+	is_opening = any(d.get("is_opening") == "Yes" for d in gl_map)
+	if not is_period_closing_voucher:
+		validate_against_pcv(is_opening, gl_map[0]["posting_date"], gl_map[0]["company"])
 
+	dimension_filter_map = {} if is_period_closing_voucher else get_dimension_filter_map()
 	for entry in gl_map:
 		validate_allowed_dimensions(entry, dimension_filter_map)
 		make_entry(entry, adv_adj, update_outstanding, from_repost)
@@ -465,14 +469,12 @@ def process_debit_credit_difference(gl_map):
 
 
 def get_debit_credit_difference(gl_map, precision):
-	debit_credit_diff = 0.0
 	trx_cur_debit_credit_diff = 0
 	transaction_precision = 0
 
 	for entry in gl_map:
 		entry.debit = flt(entry.debit, precision)
 		entry.credit = flt(entry.credit, precision)
-		debit_credit_diff += entry.debit - entry.credit
 
 		entry_precision = get_transaction_currency_precision(entry, precision)
 		transaction_precision = max(transaction_precision, entry_precision)
@@ -482,7 +484,7 @@ def get_debit_credit_difference(gl_map, precision):
 			entry.debit_in_transaction_currency - entry.credit_in_transaction_currency
 		)
 
-	debit_credit_diff = flt(debit_credit_diff, precision)
+	debit_credit_diff = flt(math.fsum(entry.debit - entry.credit for entry in gl_map), precision)
 	trx_cur_debit_credit_diff = flt(trx_cur_debit_credit_diff, transaction_precision)
 
 	return debit_credit_diff, trx_cur_debit_credit_diff
@@ -536,14 +538,13 @@ def make_round_off_gle(gl_map, debit_credit_diff, trx_cur_debit_credit_diff, pre
 		for d in gl_map:
 			if d.account == account:
 				round_off_gle = d
-				if d.debit:
-					debit_credit_diff -= flt(d.debit) - flt(d.credit)
-				else:
-					debit_credit_diff += flt(d.credit)
-				trx_cur_debit_credit_diff -= flt(d.debit_in_transaction_currency) - flt(
-					d.credit_in_transaction_currency
-				)
 				round_off_account_exists = True
+
+		if round_off_account_exists:
+			debit_credit_diff -= flt(round_off_gle.debit) - flt(round_off_gle.credit)
+			trx_cur_debit_credit_diff -= flt(round_off_gle.debit_in_transaction_currency) - flt(
+				round_off_gle.credit_in_transaction_currency
+			)
 
 		debit_credit_diff = flt(debit_credit_diff, precision)
 
@@ -619,10 +620,6 @@ def get_round_off_account_and_cost_center(company, voucher_type, voucher_no, use
 	round_off_cost_center = frappe.get_cached_value("Company", company, "round_off_cost_center")
 	round_off_for_opening = get_default_account(company, ROUND_OFF_FOR_OPENING)
 	round_off_account = get_default_account(company, ROUND_OFF)
-
-	# Use expense account as fallback
-	if not round_off_account:
-		round_off_account = get_default_account(company, COST_OF_GOODS_SOLD)
 
 	meta = frappe.get_meta(voucher_type)
 

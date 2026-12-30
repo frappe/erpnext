@@ -54,12 +54,19 @@ frappe.ui.form.on("Asset Maintenance", {
 					(r.message || []).forEach(function (d) {
 						$(`<div class='row' style='margin-bottom: 10px;'>
 							<div class='col-sm-3 small'>
-								<a onclick="frappe.set_route('List', 'Asset Maintenance Log',
-									{'asset_name': '${d.asset_name}','maintenance_status': '${d.maintenance_status}' });">
+								<a>
 									${__(d.maintenance_status)} <span class="badge">${d.count}</span>
 								</a>
 							</div>
-						</div>`).appendTo(rows);
+						</div>`)
+							.appendTo(rows)
+							.find("a")
+							.on("click", () =>
+								frappe.set_route("List", "Asset Maintenance Log", {
+									asset_name: d.asset_name,
+									maintenance_status: d.maintenance_status,
+								})
+							);
 					});
 					frm.dashboard.show();
 				},

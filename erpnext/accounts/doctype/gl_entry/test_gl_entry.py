@@ -2,20 +2,31 @@
 # License: GNU General Public License v3. See license.txt
 
 import frappe
-from frappe.model.naming import parse_naming_series
 from frappe.utils import flt
 
 from erpnext.accounts.default_accounts import ROUND_OFF, set_default_account
 from erpnext.accounts.doctype.account_closing_balance.account_closing_balance import (
 	set_amount_in_reporting_currency,
 )
-from erpnext.accounts.doctype.gl_entry.gl_entry import rename_gle_sle_docs
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
-from erpnext.accounts.general_ledger import make_round_off_gle
+from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+from erpnext.accounts.general_ledger import (
+	get_debit_credit_difference,
+	get_round_off_account_and_cost_center,
+	make_round_off_gle,
+)
 from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestGLEntry(ERPNextTestSuite):
+	def test_debit_credit_difference_ignores_float_drift(self):
+		gl_map = [
+			frappe._dict(debit=debit, credit=credit)
+			for debit, credit in [(98765432.12345, 0)] * 1000 + [(0, 98765432.12345)] * 1000
+		]
+		self.assertEqual(get_debit_credit_difference(gl_map, 5), (0, 0))
+
 	def test_unregistered_party_type_is_rejected_without_a_party(self):
 		entry = frappe.get_doc(doctype="GL Entry", account="Debtors - _TC", party_type="User", is_cancelled=0)
 		self.assertRaises(frappe.ValidationError, entry.validate_party)
@@ -64,6 +75,23 @@ class TestGLEntry(ERPNextTestSuite):
 		self.assertEqual(sum(row.debit - row.credit for row in entries), 0)
 		self.assertTrue(all(row.party_type == "User" and row.party == "Administrator" for row in entries))
 
+	def test_round_off_account_is_required(self):
+		set_default_account("_Test Company", ROUND_OFF, None)
+
+		self.assertRaises(
+			frappe.ValidationError,
+			get_round_off_account_and_cost_center,
+			"_Test Company",
+			"Journal Entry",
+			None,
+		)
+
+	def test_invoice_without_round_off_needs_no_round_off_account(self):
+		set_default_account("_Test Company", ROUND_OFF, None)
+
+		create_sales_invoice(rate=100)
+		make_purchase_invoice(rate=100)
+
 	def test_round_off_entry(self):
 		set_default_account("_Test Company", ROUND_OFF, "_Test Write Off - _TC")
 		frappe.db.set_value("Company", "_Test Company", "round_off_cost_center", "_Test Cost Center - _TC")
@@ -99,25 +127,10 @@ class TestGLEntry(ERPNextTestSuite):
 		set_default_account("_Test Company", ROUND_OFF, "_Test Write Off - _TC")
 		frappe.db.set_value("Company", "_Test Company", "round_off_cost_center", "_Test Cost Center - _TC")
 
-		def make_entry(account, debit=0, credit=0):
-			return frappe._dict(
-				voucher_type="Journal Entry",
-				voucher_no="_Test Round Off JV",
-				company="_Test Company",
-				posting_date="2024-01-01",
-				remarks="",
-				is_opening="No",
-				account=account,
-				debit=debit,
-				credit=credit,
-				debit_in_account_currency=debit,
-				credit_in_account_currency=credit,
-			)
-
-		round_off_gle = make_entry("_Test Write Off - _TC", debit=0.03)
+		round_off_gle = make_gl_map_entry("_Test Write Off - _TC", debit=0.03)
 		gl_map = [
-			make_entry("_Test Account Cost for Goods Sold - _TC", debit=100),
-			make_entry("_Test Bank - _TC", credit=100.01),
+			make_gl_map_entry("_Test Account Cost for Goods Sold - _TC", debit=100),
+			make_gl_map_entry("_Test Bank - _TC", credit=100.01),
 			round_off_gle,
 		]
 
@@ -129,48 +142,24 @@ class TestGLEntry(ERPNextTestSuite):
 		self.assertEqual(round_off_gle.credit, 0)
 		self.assertEqual(flt(sum(d.debit - d.credit for d in gl_map), 2), 0)
 
-	def test_rename_entries(self):
-		je = make_journal_entry(
-			"_Test Account Cost for Goods Sold - _TC", "_Test Bank - _TC", 100, submit=True
-		)
-		rename_gle_sle_docs()
-		naming_series = parse_naming_series(parts=frappe.get_meta("GL Entry").autoname.split(".")[:-1])
+	def test_round_off_keeps_earlier_entries_on_round_off_account(self):
+		set_default_account("_Test Company", ROUND_OFF, "_Test Write Off - _TC")
+		frappe.db.set_value("Company", "_Test Company", "round_off_cost_center", "_Test Cost Center - _TC")
 
-		je = make_journal_entry(
-			"_Test Account Cost for Goods Sold - _TC", "_Test Bank - _TC", 100, submit=True
-		)
+		precision_loss_gle = make_gl_map_entry("_Test Write Off - _TC", debit=0.02)
+		rounding_adjustment_gle = make_gl_map_entry("_Test Write Off - _TC", debit=0.01)
+		gl_map = [
+			make_gl_map_entry("_Test Account Cost for Goods Sold - _TC", debit=194.06),
+			make_gl_map_entry("_Test Bank - _TC", credit=194.07),
+			precision_loss_gle,
+			rounding_adjustment_gle,
+		]
 
-		gl_entries = frappe.get_all(
-			"GL Entry",
-			fields=["name", "to_rename"],
-			filters={"voucher_type": "Journal Entry", "voucher_no": je.name},
-			order_by="creation",
-		)
+		make_round_off_gle(gl_map, 0.02, 0.02, 2)
 
-		self.assertTrue(all(entry.to_rename == 1 for entry in gl_entries))
-		series = frappe.qb.DocType("Series")
-		old_naming_series_current_value = (
-			frappe.qb.from_(series).select(series["current"]).where(series.name == naming_series).run()
-		)[0][0]
-
-		rename_gle_sle_docs()
-
-		new_gl_entries = frappe.get_all(
-			"GL Entry",
-			fields=["name", "to_rename"],
-			filters={"voucher_type": "Journal Entry", "voucher_no": je.name},
-			order_by="creation",
-		)
-		self.assertTrue(all(entry.to_rename == 0 for entry in new_gl_entries))
-
-		self.assertTrue(
-			all(new.name != old.name for new, old in zip(gl_entries, new_gl_entries, strict=False))
-		)
-
-		new_naming_series_current_value = (
-			frappe.qb.from_(series).select(series["current"]).where(series.name == naming_series).run()
-		)[0][0]
-		self.assertEqual(old_naming_series_current_value + 2, new_naming_series_current_value)
+		self.assertEqual(precision_loss_gle.debit, 0.02)
+		self.assertEqual(rounding_adjustment_gle.credit, 0.01)
+		self.assertEqual(flt(sum(d.debit - d.credit for d in gl_map), 2), 0)
 
 	def test_validate_account_party_type(self):
 		jv = make_journal_entry(
@@ -254,3 +243,19 @@ class TestGLEntry(ERPNextTestSuite):
 		closing_entry = frappe._dict(debit=100, credit=0)
 		set_amount_in_reporting_currency(closing_entry, company, je.posting_date)
 		self.assertEqual(closing_entry, {"debit": 100, "credit": 0})
+
+
+def make_gl_map_entry(account, debit=0, credit=0):
+	return frappe._dict(
+		voucher_type="Journal Entry",
+		voucher_no="_Test Round Off JV",
+		company="_Test Company",
+		posting_date="2024-01-01",
+		remarks="",
+		is_opening="No",
+		account=account,
+		debit=debit,
+		credit=credit,
+		debit_in_account_currency=debit,
+		credit_in_account_currency=credit,
+	)

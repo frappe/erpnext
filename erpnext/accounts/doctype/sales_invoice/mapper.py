@@ -16,6 +16,7 @@ from erpnext.accounts.doctype.dunning.dunning import (
 from erpnext.accounts.doctype.sales_invoice.services.inter_company import get_inter_company_counterpart
 from erpnext.accounts.party import CROSS_PARTY_FIELD_NO_MAP, _get_party_details
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import clear_inapplicable_terms
+from erpnext.stock.doctype.inventory_dimension.inventory_dimension import set_transit_dimensions
 
 
 @frappe.whitelist()
@@ -53,7 +54,10 @@ def make_delivery_note(source_name: str, target_doc: str | dict | Document | Non
 		"Sales Invoice",
 		source_name,
 		{
-			"Sales Invoice": {"doctype": "Delivery Note", "validation": {"docstatus": ["=", 1]}},
+			"Sales Invoice": {
+				"doctype": "Delivery Note",
+				"validation": {"docstatus": ["=", 1], "is_debit_note": ["=", 0]},
+			},
 			"Sales Invoice Item": {
 				"doctype": "Delivery Note Item",
 				"field_map": {
@@ -249,6 +253,9 @@ def make_inter_company_transaction(doctype, source_name, target_doc=None):
 
 		if (source.get("serial_no") or source.get("batch_no")) and not source.get("serial_and_batch_bundle"):
 			target.use_serial_batch_fields = 1
+
+		if source_doc.get("update_stock"):
+			set_transit_dimensions(source, target)
 
 		clear_item_tax_template_of_other_company(target, details.get("company"))
 
@@ -526,22 +533,41 @@ def update_pi_items(
 	parent_child_map,
 	warehouse_map,
 ):
+	po_item_warehouses = get_po_item_warehouses(doc) if doc.update_stock else {}
 	for item in doc.get("items"):
 		item.set(detail_field, purchase_item_map.get(sales_item_map.get(item.sales_invoice_item)))
 		item.set(parent_field, parent_child_map.get(sales_item_map.get(item.sales_invoice_item)))
 		if doc.update_stock:
 			item.warehouse = warehouse_map.get(sales_item_map.get(item.sales_invoice_item))
 			if not item.warehouse and item.get("purchase_order") and item.get("purchase_order_item"):
-				item.warehouse = frappe.db.get_value(
-					"Purchase Order Item", item.purchase_order_item, "warehouse"
-				)
+				item.warehouse = po_item_warehouses.get(item.purchase_order_item)
 
 
 def update_pr_items(doc, sales_item_map, purchase_item_map, parent_child_map, warehouse_map):
+	po_item_warehouses = get_po_item_warehouses(doc)
 	for item in doc.get("items"):
 		item.warehouse = warehouse_map.get(sales_item_map.get(item.delivery_note_item))
 		if not item.warehouse and item.get("purchase_order") and item.get("purchase_order_item"):
-			item.warehouse = frappe.db.get_value("Purchase Order Item", item.purchase_order_item, "warehouse")
+			item.warehouse = po_item_warehouses.get(item.purchase_order_item)
+
+
+def get_po_item_warehouses(doc):
+	po_items = [
+		d.purchase_order_item
+		for d in doc.get("items")
+		if d.get("purchase_order") and d.get("purchase_order_item")
+	]
+	if not po_items:
+		return {}
+
+	return dict(
+		frappe.get_all(
+			"Purchase Order Item",
+			filters={"name": ["in", po_items]},
+			fields=["name", "warehouse"],
+			as_list=True,
+		)
+	)
 
 
 def get_delivery_note_details(internal_reference):

@@ -14,6 +14,7 @@ from erpnext.accounts.default_accounts import (
 	STOCK_RECEIVED_BUT_NOT_BILLED,
 	get_default_account,
 )
+from erpnext.accounts.doctype.purchase_invoice.services.expense_account import get_receipts_with_gl_entries
 from erpnext.accounts.general_ledger import get_round_off_account_and_cost_center
 from erpnext.accounts.services.base_gl_composer import BaseGLComposer
 from erpnext.accounts.services.taxes import TaxService
@@ -61,6 +62,16 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 
 	def make_precision_loss_gl_entry(self, gl_entries):
 		doc = self.doc
+		# without Total taxes, base grand total is the summed base net total and already holds the loss
+		if not (doc.taxes_and_charges_added or doc.taxes_and_charges_deducted):
+			return
+
+		precision_loss = doc.get("base_net_total") - flt(
+			doc.get("net_total") * doc.conversion_rate, doc.precision("net_total")
+		)
+		if not precision_loss:
+			return
+
 		(
 			round_off_account,
 			round_off_cost_center,
@@ -68,25 +79,19 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 		) = get_round_off_account_and_cost_center(
 			doc.company, "Purchase Invoice", doc.name, doc.use_company_roundoff_cost_center
 		)
-
-		precision_loss = doc.get("base_net_total") - flt(
-			doc.get("net_total") * doc.conversion_rate, doc.precision("net_total")
-		)
-
-		if precision_loss:
-			gl_entries.append(
-				doc.get_gl_dict(
-					{
-						"account": round_off_account,
-						"against": doc.supplier,
-						"credit": precision_loss,
-						"cost_center": round_off_cost_center
-						if doc.use_company_roundoff_cost_center
-						else doc.cost_center or round_off_cost_center,
-						"remarks": _("Net total calculation precision loss"),
-					}
-				)
+		gl_entries.append(
+			doc.get_gl_dict(
+				{
+					"account": round_off_account,
+					"against": doc.supplier,
+					"credit": precision_loss,
+					"cost_center": round_off_cost_center
+					if doc.use_company_roundoff_cost_center
+					else doc.cost_center or round_off_cost_center,
+					"remarks": _("Net total calculation precision loss"),
+				}
 			)
+		)
 
 	def make_supplier_gl_entry(self, gl_entries):
 		doc = self.doc
@@ -171,6 +176,10 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 			if d.category in ("Valuation", "Valuation and Total")
 			and flt(d.base_tax_amount_after_discount_amount)
 		]
+
+		receipts_with_valuation_tax_gl = get_receipts_with_gl_entries(
+			doc.get("items"), valuation_tax_accounts
+		)
 
 		exchange_rate_map, net_rate_map = get_purchase_document_details(doc)
 
@@ -438,15 +447,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 			):
 				# Post reverse entry for Stock-Received-But-Not-Billed if booked in Purchase Receipt
 				if item.purchase_receipt and valuation_tax_accounts:
-					negative_expense_booked_in_pr = frappe.get_all(
-						"GL Entry",
-						filters={
-							"voucher_type": "Purchase Receipt",
-							"voucher_no": item.purchase_receipt,
-							"account": ["in", valuation_tax_accounts],
-						},
-						pluck="name",
-					)
+					negative_expense_booked_in_pr = item.purchase_receipt in receipts_with_valuation_tax_gl
 
 					(
 						get_default_account(doc.company, ASSET_RECEIVED_BUT_NOT_BILLED, required=True)
@@ -475,9 +476,6 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 						doc.negative_expense_to_be_booked += flt(
 							item.item_tax_amount, item.precision("item_tax_amount")
 						)
-
-			if item.is_fixed_asset and item.landed_cost_voucher_amount:
-				self.update_net_purchase_amount_for_linked_assets(item)
 
 	def get_provisional_accounts(self):
 		from erpnext.stock.doctype.purchase_receipt.services.provisional_accounting import (
@@ -554,30 +552,6 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 				reverse=1,
 				item_amount=qty * flt(row.rate) * flt(row.conversion_rate),
 				pr_detail=row.name,
-			)
-
-	def update_net_purchase_amount_for_linked_assets(self, item):
-		doc = self.doc
-		assets = frappe.db.get_all(
-			"Asset",
-			filters={
-				"purchase_invoice": doc.name,
-				"item_code": item.item_code,
-				"purchase_invoice_item": ("in", [item.name, ""]),
-			},
-			fields=["name", "asset_quantity"],
-		)
-		for asset in assets:
-			purchase_amount = (
-				flt(item.valuation_rate) * flt(item.conversion_factor or 1) * asset.asset_quantity
-			)
-			frappe.db.set_value(
-				"Asset",
-				asset.name,
-				{
-					"net_purchase_amount": purchase_amount,
-					"purchase_amount": purchase_amount,
-				},
 			)
 
 	def get_stock_variance_account(self, item):

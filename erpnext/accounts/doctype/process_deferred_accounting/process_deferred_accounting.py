@@ -5,6 +5,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import add_days, getdate
 
 from erpnext.accounts.deferred_revenue import (
 	build_conditions,
@@ -12,6 +13,7 @@ from erpnext.accounts.deferred_revenue import (
 	convert_deferred_revenue_to_income,
 )
 from erpnext.accounts.general_ledger import make_gl_entries
+from erpnext.accounts.utils import get_fiscal_year
 
 
 class ProcessDeferredAccounting(Document):
@@ -36,7 +38,19 @@ class ProcessDeferredAccounting(Document):
 		if self.end_date < self.start_date:
 			frappe.throw(_("End date cannot be before start date"))
 
+		self.validate_fiscal_year()
 		self.validate_account_company()
+
+	def validate_fiscal_year(self):
+		# Check that Fiscal Years cover the whole period of the run before booking starts,
+		# so a missing Fiscal Year does not stop the run after some entries are posted.
+		# Entries of invoices that were never processed can be dated before Start Date,
+		# and are not checked here.
+		date, end_date = getdate(self.start_date), getdate(self.end_date)
+		label = self.meta.get_label("start_date")
+		while date <= end_date:
+			year_end_date = get_fiscal_year(date, label=label, company=self.company)[2]
+			date, label = add_days(year_end_date, 1), "Date"
 
 	def validate_account_company(self):
 		if not self.account:

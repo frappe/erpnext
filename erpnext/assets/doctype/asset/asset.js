@@ -468,14 +468,15 @@ frappe.ui.form.on("Asset", {
 			}
 
 			let asset_depr_schedule_doc = (
-				await frappe.call(
-					"erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_schedule.get_asset_depreciation_schedule",
-					{
+				await frappe.call({
+					method: "erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_schedule.get_asset_depreciation_schedule",
+					type: "GET",
+					args: {
 						asset_name: frm.doc.name,
 						status: "Active",
 						finance_book: frm.doc.finance_books[0].finance_book || null,
-					}
-				)
+					},
+				})
 			).message;
 
 			$.each(asset_depr_schedule_doc.depreciation_schedule || [], function (i, v) {
@@ -509,10 +510,7 @@ frappe.ui.form.on("Asset", {
 			}
 
 			let depr_entries = (
-				await frappe.call({
-					method: "get_manual_depreciation_entries",
-					doc: frm.doc,
-				})
+				await frappe.call({ type: "QUERY", method: "get_manual_depreciation_entries", doc: frm.doc })
 			).message;
 
 			$.each(depr_entries || [], function (i, v) {
@@ -562,6 +560,7 @@ frappe.ui.form.on("Asset", {
 				item_code: item_code,
 				asset_category: frm.doc.asset_category,
 				net_purchase_amount: net_purchase_amount,
+				available_for_use_date: frm.doc.available_for_use_date,
 			},
 			callback: function (r, rt) {
 				if (
@@ -854,6 +853,7 @@ frappe.ui.form.on("Asset", {
 			row.expected_value_after_useful_life
 		) {
 			frappe.call({
+				type: "QUERY",
 				method: "get_depreciation_rate",
 				doc: frm.doc,
 				args: row,
@@ -980,7 +980,6 @@ erpnext.asset.scrap_asset = function (frm) {
 			},
 		],
 		size: "medium",
-		primary_action_label: "Submit",
 		primary_action(values) {
 			frappe.call({
 				args: {

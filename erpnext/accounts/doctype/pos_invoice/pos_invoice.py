@@ -74,6 +74,7 @@ class POSInvoice(SalesInvoice):
 		amount_eligible_for_commission: DF.Currency
 		apply_discount_on: DF.Literal["", "Grand Total", "Net Total"]
 		auto_repeat: DF.Link | None
+		base_change_adjustment: DF.Currency
 		base_change_amount: DF.Currency
 		base_discount_amount: DF.Currency
 		base_grand_total: DF.Currency
@@ -86,6 +87,8 @@ class POSInvoice(SalesInvoice):
 		base_total_taxes_and_charges: DF.Currency
 		base_write_off_amount: DF.Currency
 		cash_bank_account: DF.Link | None
+		change_adjustment: DF.Currency
+		change_adjustment_account: DF.Link | None
 		change_amount: DF.Currency
 		commission_rate: DF.Float
 		company: DF.Link
@@ -229,11 +232,13 @@ class POSInvoice(SalesInvoice):
 		self.validate_debit_to_acc()
 		self.validate_write_off_account()
 		self.validate_loyalty_transaction()
-		self.set_paid_amount()
+		POSService(self).update_paid_amount()
 		self.validate_change_amount()
+		self.validate_change_adjustment()
 		self.validate_change_account()
 		self.validate_item_cost_centers()
 		self.validate_warehouse()
+		self.validate_dropship_item()
 		self.validate_serialised_or_batched_item()
 		self.validate_stock_availablility()
 		self.validate_return_items_qty()
@@ -524,6 +529,14 @@ class POSInvoice(SalesInvoice):
 		if not self.get("is_return"):
 			return
 
+		original_items = {}
+		for row in frappe.get_all(
+			"POS Invoice Item",
+			filters={"parent": self.return_against},
+			fields=["item_code", "serial_no", "batch_no", "serial_and_batch_bundle"],
+		):
+			original_items.setdefault(row.item_code, []).append(row)
+
 		for d in self.get("items"):
 			if d.get("qty") > 0:
 				frappe.throw(
@@ -532,18 +545,14 @@ class POSInvoice(SalesInvoice):
 					).format(d.idx, frappe.bold(d.item_code)),
 					title=_("Invalid Item"),
 				)
-			self.validate_return_serial_nos(d)
+			self.validate_return_serial_nos(d, original_items.get(d.item_code, []))
 
-	def validate_return_serial_nos(self, item):
+	def validate_return_serial_nos(self, item, original_items):
 		serial_ids = get_serial_batch_list_from_item(item)[0]
 		if not serial_ids:
 			return
 		original_serials = set()
-		for row in frappe.get_all(
-			"POS Invoice Item",
-			filters={"parent": self.return_against, "item_code": item.item_code},
-			fields=["item_code", "serial_no", "batch_no", "serial_and_batch_bundle"],
-		):
+		for row in original_items:
 			original_serials.update(get_serial_batch_list_from_item(row)[0])
 
 		invalid_serials = [name for name in serial_ids if name not in original_serials]
@@ -570,23 +579,26 @@ class POSInvoice(SalesInvoice):
 				)
 			)
 
-	def set_paid_amount(self):
-		POSService(self).update_paid_amount()
-		if self.redeem_loyalty_points and self.loyalty_amount:
-			self.base_paid_amount += flt(self.loyalty_amount)
-			self.paid_amount += flt(self.loyalty_amount) / flt(self.conversion_rate)
-
-		self.paid_amount = flt(self.paid_amount, self.precision("paid_amount"))
-		self.base_paid_amount = flt(self.base_paid_amount, self.precision("base_paid_amount"))
+	def get_change_before_adjustment(self) -> float:
+		# a POS Invoice gives change out of the write-off as well
+		return flt(
+			super().get_change_before_adjustment() + flt(self.write_off_amount),
+			self.precision("change_amount"),
+		)
 
 	def validate_change_amount(self):
 		grand_total = flt(self.rounded_total) or flt(self.grand_total)
 		self.change_amount = self.base_change_amount = 0
+		self.change_adjustment = flt(self.change_adjustment, self.precision("change_adjustment"))
+		self.base_change_adjustment = flt(
+			self.change_adjustment * flt(self.conversion_rate), self.precision("base_change_adjustment")
+		)
 		if grand_total < flt(
 			flt(self.paid_amount) + flt(self.write_off_amount), self.precision("grand_total")
 		):
 			self.change_amount = flt(
-				self.paid_amount - grand_total + flt(self.write_off_amount), self.precision("change_amount")
+				self.paid_amount - grand_total + flt(self.write_off_amount) - self.change_adjustment,
+				self.precision("change_amount"),
 			)
 			self.base_change_amount = flt(
 				self.change_amount * flt(self.conversion_rate), self.precision("base_change_amount")
@@ -741,6 +753,7 @@ class POSInvoice(SalesInvoice):
 				"company",
 				"select_print_heading",
 				"write_off_account",
+				"change_adjustment_account",
 				"taxes_and_charges",
 				"write_off_cost_center",
 				"apply_discount_on",
@@ -892,7 +905,8 @@ class POSInvoice(SalesInvoice):
 		args = {
 			"dt": "POS Invoice",
 			"dn": self.name,
-			"recipient_id": self.contact_mobile,
+			"recipient_id": self.contact_email,
+			"phone_number": self.contact_mobile,
 			"mode_of_payment": mop.mode_of_payment,
 			"payment_gateway": payment_gateway_details.parent,
 			"payment_account": payment_gateway_details.payment_account,
@@ -908,9 +922,11 @@ class POSInvoice(SalesInvoice):
 			"reference_doctype": "POS Invoice",
 			"reference_name": self.name,
 			"payment_account": pay.account,
-			"email_to": self.contact_mobile,
 		}
-		pr = frappe.db.get_value("Payment Request", filters=filters)
+		# requests made before the phone number field was used carry the number in email_to
+		pr = frappe.db.get_value(
+			"Payment Request", filters={**filters, "phone_number": self.contact_mobile}
+		) or frappe.db.get_value("Payment Request", filters={**filters, "email_to": self.contact_mobile})
 		if pr:
 			return frappe.get_doc("Payment Request", pr)
 
@@ -1170,12 +1186,19 @@ def make_merge_log(invoices: str | list):
 		if not inv["name"] or not frappe.has_permission("POS Invoice", "read", doc=inv["name"]):
 			_refuse()
 
+	invoice_data = {
+		d.name: d
+		for d in frappe.get_all(
+			"POS Invoice",
+			filters={"name": ["in", [inv["name"] for inv in invoices]]},
+			fields=["name", "customer", "posting_date", "grand_total"],
+		)
+	}
+
 	merge_log = frappe.new_doc("POS Invoice Merge Log")
 	merge_log.posting_date = getdate(nowdate())
 	for inv in invoices:
-		inv_data = frappe.db.get_values(
-			"POS Invoice", inv.get("name"), ["customer", "posting_date", "grand_total"], as_dict=1
-		)[0]
+		inv_data = invoice_data[inv.get("name")]
 		merge_log.customer = inv_data.customer
 		merge_log.append(
 			"pos_invoices",

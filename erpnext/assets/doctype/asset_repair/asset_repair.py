@@ -312,6 +312,7 @@ class AssetRepair(AccountsController):
 		self.asset_doc.flags.ignore_validate_update_after_submit = True
 		self.asset_doc.flags.ignore_permissions = True
 		self.asset_doc.save()
+		self.asset_doc.sync_value_after_depreciation()
 
 	def update_value_after_depreciation(self, total_repair_cost: float):
 		# repairs submitted before asset_value_updated existed never raised the value, so don't lower it
@@ -610,8 +611,42 @@ def _get_unallocated_repair_cost(
 	return flt(total_amount - used_amount, precision)
 
 
+def validate_debit_note_against_repair_cost(debit_note) -> None:
+	precision = frappe.get_precision("Asset Repair Purchase Invoice", "repair_cost")
+	for account in {d.expense_account for d in debit_note.items if d.expense_account}:
+		allocated_amount = get_allocated_repair_cost(
+			debit_note.return_against, account, capitalized_only=True
+		)
+		if not allocated_amount:
+			continue
+
+		net_amount = get_total_expense_amount(
+			debit_note.return_against, account, exclude_debit_note=debit_note.name
+		)
+		returnable_amount = net_amount - allocated_amount
+		returned_amount = -get_net_expense_amount([debit_note.name], account)
+		if flt(returned_amount - returnable_amount, precision) <= 0:
+			continue
+
+		previously_returned = get_net_expense_amount([debit_note.return_against], account) - net_amount
+		frappe.throw(
+			_(
+				"Only {0} can be returned against Purchase Invoice {1} for Account {2}, as {3} has already been returned by Debit Notes and Asset Repairs have capitalized {4}"
+			).format(
+				frappe.bold(frappe.format_value(max(returnable_amount, 0), {"fieldtype": "Currency"})),
+				get_link_to_form("Purchase Invoice", debit_note.return_against),
+				frappe.bold(account),
+				frappe.bold(frappe.format_value(previously_returned, {"fieldtype": "Currency"})),
+				frappe.bold(frappe.format_value(allocated_amount, {"fieldtype": "Currency"})),
+			)
+		)
+
+
 def get_allocated_repair_cost(
-	purchase_invoice: str, expense_account: str, exclude_asset_repair: str | None = None
+	purchase_invoice: str,
+	expense_account: str,
+	exclude_asset_repair: str | None = None,
+	capitalized_only: bool = False,
 ) -> float:
 	"""Get the total repair cost already allocated from submitted Asset Repairs."""
 	asset_repair_pi = DocType("Asset Repair Purchase Invoice")
@@ -629,21 +664,39 @@ def get_allocated_repair_cost(
 	if exclude_asset_repair:
 		query = query.where(asset_repair_pi.parent != exclude_asset_repair)
 
+	if capitalized_only:
+		asset_repair = DocType("Asset Repair")
+		query = (
+			query.join(asset_repair)
+			.on(asset_repair.name == asset_repair_pi.parent)
+			.where(asset_repair.capitalize_repair_cost == 1)
+		)
+
 	result = query.run(as_dict=True)
 
 	return flt(result[0].total) if result else 0.0
 
 
-def get_total_expense_amount(purchase_invoice: str, expense_account: str) -> float:
-	"""Get the total expense amount from GL entries for a purchase invoice and account."""
-	gl_entry = DocType("GL Entry")
+def get_total_expense_amount(
+	purchase_invoice: str, expense_account: str, exclude_debit_note: str | None = None
+) -> float:
+	"""Get the net expense posted to the account by a purchase invoice and its debit notes."""
+	filters = {"return_against": purchase_invoice, "docstatus": 1}
+	if exclude_debit_note:
+		filters["name"] = ["!=", exclude_debit_note]
 
+	debit_notes = frappe.get_all("Purchase Invoice", filters=filters, pluck="name")
+	return get_net_expense_amount([purchase_invoice, *debit_notes], expense_account)
+
+
+def get_net_expense_amount(purchase_invoices: list[str], expense_account: str) -> float:
+	gl_entry = DocType("GL Entry")
 	result = (
 		frappe.qb.from_(gl_entry)
 		.select((Sum(gl_entry.debit) - Sum(gl_entry.credit)).as_("total"))
 		.where(
 			(gl_entry.voucher_type == "Purchase Invoice")
-			& (gl_entry.voucher_no == purchase_invoice)
+			& (gl_entry.voucher_no.isin(purchase_invoices))
 			& (gl_entry.account == expense_account)
 			& (gl_entry.is_cancelled == 0)
 		)
