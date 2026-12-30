@@ -28,6 +28,8 @@ UNREALIZED_PROFIT_LOSS = "UNREALIZED_PROFIT_LOSS"
 COST_OF_GOODS_SOLD = "COST_OF_GOODS_SOLD"
 INCOME = "INCOME"
 PAYMENT_DISCOUNT = "PAYMENT_DISCOUNT"
+PAYMENT_DISCOUNT_RECEIVED = "PAYMENT_DISCOUNT_RECEIVED"
+PAYMENT_DISCOUNT_ALLOWED = "PAYMENT_DISCOUNT_ALLOWED"
 EXCHANGE_GAIN_LOSS = "EXCHANGE_GAIN_LOSS"
 EXCHANGE_GAIN = "EXCHANGE_GAIN"
 EXCHANGE_LOSS = "EXCHANGE_LOSS"
@@ -143,6 +145,26 @@ DEFAULT_ACCOUNT_PURPOSES = [
 		label=N_("Default Payment Discount Account"),
 		filters={},
 		fieldname="default_discount_account",
+	),
+	DefaultAccountPurpose(
+		key=PAYMENT_DISCOUNT_RECEIVED,
+		label=N_("Payment Discount Received Account"),
+		filters={"root_type": ["in", ["Expense", "Income"]]},
+		fieldname="payment_discount_received_account",
+		fallback=PAYMENT_DISCOUNT,
+		description=N_(
+			"Used for early payment discounts on payments to suppliers. If not set, the Default Payment Discount Account is used."
+		),
+	),
+	DefaultAccountPurpose(
+		key=PAYMENT_DISCOUNT_ALLOWED,
+		label=N_("Payment Discount Allowed Account"),
+		filters={"root_type": ["in", ["Expense", "Income"]]},
+		fieldname="payment_discount_allowed_account",
+		fallback=PAYMENT_DISCOUNT,
+		description=N_(
+			"Used for early payment discounts on payments from customers. If not set, the Default Payment Discount Account is used."
+		),
 	),
 	DefaultAccountPurpose(
 		key=EXCHANGE_GAIN_LOSS,
