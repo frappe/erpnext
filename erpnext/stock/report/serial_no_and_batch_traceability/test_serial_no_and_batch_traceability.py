@@ -1410,6 +1410,11 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			[qty for _, qty in self.get_backward_materials(fg, self.get_fg_batch(output))], [2.5, 2.5]
 		)
 
+		# which half got the alternative is not recorded
+		self.make_work_order_entry(order, "Manufacture", 5)
+		estimates = self.get_forward_estimates(alternative, self.get_batch(entry, 0))
+		self.assertEqual([is_estimated for _, is_estimated in estimates], [True, True])
+
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_direct_and_separate_consumption_share_each_finished_serial(self):
 		raw, fg = self.make_batch_item("TRMSR"), self.make_fg_item()
@@ -2972,4 +2977,26 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 
 		self.assertEqual(
 			self.get_forward_estimates(raw, raw_batches[0]), sorted((batch, True) for batch in fg_batches)
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_forward_trace_marks_goods_sharing_direct_and_separate_consumption(self):
+		raw, finished_good = self.make_batch_item("TRDS"), self.make_fg_item()
+		raw_batches = self.receive_batches(raw, 1)
+		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=2)
+		self.make_work_order_entry(work_order, "Material Consumption for Manufacture", 1)
+		self.make_work_order_entry(work_order, "Manufacture", 2)
+
+		for raw_batch in raw_batches:
+			self.assertEqual(self.get_forward_estimates(raw, raw_batch), [(None, True)] * 2)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_batch_consumed_after_the_finished_goods_does_not_make_them_estimated(self):
+		consumption = "Material Consumption for Manufacture"
+		_finished_good, raw_batches, fg_batches = self.make_consumption_sequence(
+			"TRLT", [consumption, "Manufacture", "Manufacture", consumption]
+		)
+		raw = frappe.db.get_value("Batch", raw_batches[0], "item")
+		self.assertEqual(
+			self.get_forward_estimates(raw, raw_batches[0]), sorted((batch, False) for batch in fg_batches)
 		)
