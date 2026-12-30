@@ -2114,6 +2114,26 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 		self.assertEqual(mapped, [batches[1], *[batches[0]] * 6, *[batches[1]] * 3])
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	def test_auto_mapping_shares_serial_nos_evenly_between_stock_uoms(self):
+		raw = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TREV-.#####"}
+		).name
+		make_stock_entry(item_code=raw, target="Stores - _TC", qty=10, basic_rate=100)
+		in_kg, in_nos = self.make_batch_item("TREK"), self.make_batch_item("TREN")
+		frappe.db.set_value("Item", in_kg, "stock_uom", "Kg")
+		frappe.clear_document_cache("Item", in_kg)
+		repack = self.make_repack([(raw, 10, None)], [(in_kg, 1000, None), (in_nos, 1, None)])
+		repack.reload()
+
+		mapped = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": repack.items[0].serial_and_batch_bundle},
+			order_by="idx",
+			pluck="fg_batch_no",
+		)
+		self.assertEqual(mapped, [self.get_batch(repack, 1)] * 5 + [self.get_batch(repack, 2)] * 5)
+
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
 	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
 	def test_mapped_supplied_serial_nos_trace_to_their_finished_good_batch(self):
