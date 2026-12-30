@@ -1,7 +1,6 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
-import frappe
 from frappe.model.document import Document
 
 
@@ -37,5 +36,6 @@ class SerialandBatchValuation(Document):
 
 
 def on_doctype_update():
-	frappe.db.add_index("Serial and Batch Valuation", ["warehouse", "batch_no", "posting_datetime"])
-	frappe.db.add_index("Serial and Batch Valuation", ["serial_no", "posting_datetime"])
+	from erpnext.stock.serial_batch_bundle.tracking_indexes import add_indexes_for_enabled_settings
+
+	add_indexes_for_enabled_settings("Serial and Batch Valuation")

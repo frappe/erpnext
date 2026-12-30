@@ -1,10 +1,18 @@
 import frappe
 from frappe.utils import cint
 
+from erpnext.stock.serial_batch_bundle.tracking_indexes import add_indexes_for_enabled_settings
+
 OLD_SETTING = "enable_serial_and_batch_no_for_item"
 
 
 def execute():
+	split_setting()
+	# doctypes are synced before the settings are split, so their indexes are not added yet
+	add_indexes_for_enabled_settings()
+
+
+def split_setting():
 	singles = frappe.qb.DocType("Singles")
 	saved_setting = (
 		frappe.qb.from_(singles)

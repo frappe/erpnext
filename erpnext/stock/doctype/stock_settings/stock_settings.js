@@ -55,12 +55,13 @@ frappe.ui.form.on("Stock Settings", {
 		configure_naming_series(frm, "Inventory Bundle", "naming_series_preview");
 	},
 
+	before_save(frm) {
+		return confirm_tracking_settings(frm);
+	},
+
 	after_save(frm) {
 		// user_defaults are loaded at boot, so reload to apply the changed setting across forms
-		const changed = ["enable_serial_no", "enable_batch"].some(
-			(field) => cint(frappe.user_defaults?.[field]) !== cint(frm.doc[field])
-		);
-		if (changed) {
+		if (get_changed_tracking_settings(frm).length) {
 			window.location.reload();
 		}
 	},
@@ -150,5 +151,31 @@ function configure_naming_series(frm, doctype, fieldname) {
 	frm.naming_controller.show_naming_series_dialog(doctype, ({ naming_series_options }) => {
 		frm.doc[fieldname] = naming_series_options;
 		frm.refresh_field(fieldname);
+	});
+}
+
+const TRACKING_SETTINGS = ["enable_serial_no", "enable_batch"];
+
+function get_changed_tracking_settings(frm) {
+	return TRACKING_SETTINGS.filter((field) => cint(frappe.user_defaults?.[field]) !== cint(frm.doc[field]));
+}
+
+function confirm_tracking_settings(frm) {
+	const enabled = get_changed_tracking_settings(frm).filter((field) => cint(frm.doc[field]));
+	if (!enabled.length) return;
+
+	const labels = enabled.map((field) => __(frm.get_docfield(field).label).bold());
+	return new Promise((resolve) => {
+		frappe.confirm(
+			__(
+				"You are turning on {0}. The database indexes it needs will be added in a background job if they do not exist yet. This can take several minutes on a large site. Do you want to continue?",
+				[frappe.utils.comma_and(labels)]
+			),
+			resolve,
+			() => {
+				frappe.validated = false;
+				resolve();
+			}
+		);
 	});
 }

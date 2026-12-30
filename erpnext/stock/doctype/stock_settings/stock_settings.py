@@ -10,6 +10,7 @@ from frappe.custom.doctype.property_setter.property_setter import make_property_
 from frappe.model.document import Document
 from frappe.utils.html_utils import clean_html
 
+from erpnext.stock.serial_batch_bundle.tracking_indexes import enqueue_missing_indexes
 from erpnext.stock.utils import check_pending_reposting
 
 BOOT_FIELDS = (
@@ -109,6 +110,7 @@ class StockSettings(Document):
 
 	def on_update(self):
 		self.clear_boot_cache()
+		enqueue_missing_indexes(self)
 
 	def clear_boot_cache(self):
 		"""Boot sends `BOOT_FIELDS` in sysdefaults."""
