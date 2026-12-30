@@ -943,6 +943,67 @@ class TestAsset(AssetSetup):
 		self.assertEqual(jv.accounts[2].reference_name, new_asset.name)
 		self.assertEqual(jv.accounts[3].reference_name, new_asset.name)
 
+	def test_asset_splitting_keeps_parts_whole(self):
+		assets = [
+			# thirds with salvage value and opening depreciation
+			create_asset(
+				calculate_depreciation=1,
+				asset_quantity=3,
+				available_for_use_date="2023-01-01",
+				purchase_date="2023-01-01",
+				total_number_of_depreciations=6,
+				opening_number_of_booked_depreciations=1,
+				frequency_of_depreciation=12,
+				depreciation_start_date="2024-03-31",
+				opening_accumulated_depreciation=493.15,
+				expected_value_after_useful_life=5000,
+				submit=1,
+			),
+			# halves that land on half a paisa
+			create_asset(
+				calculate_depreciation=1,
+				asset_quantity=2,
+				available_for_use_date="2024-02-01",
+				purchase_date="2024-02-01",
+				total_number_of_depreciations=12,
+				frequency_of_depreciation=1,
+				depreciation_start_date="2024-02-29",
+				net_purchase_amount=100000.01,
+				purchase_amount=100000.01,
+				submit=1,
+			),
+		]
+		post_depreciation_entries(date="2024-03-31")
+
+		for asset in assets:
+			net_purchase_amount = asset.net_purchase_amount
+			new_asset = split_asset(asset.name, 1)
+			asset.load_from_db()
+			self.assertEqual(
+				flt(asset.net_purchase_amount + new_asset.net_purchase_amount, 2), net_purchase_amount
+			)
+			self.assert_split_part_is_whole(asset.name)
+			self.assert_split_part_is_whole(new_asset.name)
+
+	def assert_split_part_is_whole(self, asset_name):
+		asset = frappe.get_doc("Asset", asset_name)
+		fb_row = asset.finance_books[0]
+		cost = asset.net_purchase_amount + asset.additional_asset_cost
+		schedule = get_asset_depr_schedule_doc(asset.name, "Active").get("depreciation_schedule")
+		self.assertEqual(
+			schedule[-1].accumulated_depreciation_amount,
+			flt(cost - fb_row.expected_value_after_useful_life, 2),
+		)
+
+		last_booked = [row for row in schedule if row.journal_entry][-1]
+		self.assertEqual(
+			fb_row.value_after_depreciation, flt(cost - last_booked.accumulated_depreciation_amount, 2)
+		)
+
+		jv = frappe.get_doc("Journal Entry", last_booked.journal_entry)
+		booked = sum(row.credit for row in jv.accounts if row.reference_name == asset.name)
+		self.assertEqual(booked, last_booked.depreciation_amount)
+
 	def test_expense_head(self):
 		pr = make_purchase_receipt(item_code="Macbook Pro", qty=2, rate=200000.0, location="Test Location")
 		doc = make_invoice(pr.name)
@@ -1154,7 +1215,7 @@ class TestAsset(AssetSetup):
 		self.assertEqual(asset.net_purchase_amount, 500000)
 		self.assertEqual(asset.status, "Sold")
 		self.assertEqual(
-			asset_depr_schedule_after_sale.depreciation_schedule[0].get("depreciation_amount"), 41666.66
+			asset_depr_schedule_after_sale.depreciation_schedule[0].get("depreciation_amount"), 41666.67
 		)
 
 	def test_asset_splitting_for_non_existing_asset(self):
@@ -1224,7 +1285,10 @@ class TestAsset(AssetSetup):
 		self.assertEqual(asset_doc.asset_quantity, 5)
 		self.assertEqual(asset_doc.net_purchase_amount, 500000)
 		self.assertEqual(
-			asset_depr_schedule_after_sale.depreciation_schedule[0].get("depreciation_amount"), 41666.66
+			asset_depr_schedule_after_sale.depreciation_schedule[0].get("depreciation_amount"), 41666.67
+		)
+		self.assertEqual(
+			asset_depr_schedule_after_sale.depreciation_schedule[-1].accumulated_depreciation_amount, 500000
 		)
 
 		# check new asset values after splitting
@@ -1232,6 +1296,9 @@ class TestAsset(AssetSetup):
 		self.assertEqual(new_asset.net_purchase_amount, 500000)
 		self.assertEqual(
 			new_asset_depr_schedule.depreciation_schedule[0].get("depreciation_amount"), 41666.66
+		)
+		self.assertEqual(
+			new_asset_depr_schedule.depreciation_schedule[-1].accumulated_depreciation_amount, 500000
 		)
 
 		frappe.db.set_value("Item", asset_item, "is_grouped_asset", 0)
