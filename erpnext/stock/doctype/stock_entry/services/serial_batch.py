@@ -747,15 +747,17 @@ def get_split_parts(doc, row, splits, fg_targets, is_submitted, labels=None):
 		)
 		for split in splits
 	]
-	if any(qty <= 0 for _target, qty in splits) or flt(sum(qty for _target, qty in splits), precision) != flt(
-		abs(row.qty), precision
-	):
+	entry_qty, total_qty = abs(flt(row.qty)), sum(qty for _target, qty in splits)
+	if any(qty <= 0 for _target, qty in splits) or flt(total_qty, precision) != flt(entry_qty, precision):
 		frappe.throw(
 			_("The split quantities of batch {0} must add up to {1}").format(
-				frappe.bold(SerialBatchIdentity("Batch").get_label(row.batch_no)), abs(flt(row.qty))
+				frappe.bold(SerialBatchIdentity("Batch").get_label(row.batch_no)), entry_qty
 			)
 		)
 
+	# digits of the entry beyond the precision stay in the last part, so that the bundle keeps its quantity
+	fg_target, qty = splits[-1]
+	splits[-1] = (fg_target, flt(qty + entry_qty - total_qty, 9))
 	return splits
 
 
