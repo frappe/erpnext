@@ -5981,6 +5981,31 @@ class TestStockEntry(ERPNextTestSuite):
 
 		self.assertEqual(self.get_row_bundle(disassembly, made.rm_item, get_batches_from_bundle), {rm_y: 2})
 
+	def test_backdated_disassembly_takes_no_more_of_an_entry_than_is_left(self):
+		from erpnext.stock.serial_batch_bundle import get_batches_from_bundle
+
+		made = self.make_dated_work_order(4, ((2, 10), (2, 30)))
+		(rm_x, rm_y), fg = made.rm_batches, {made.fg_item: made.fg_batch}
+		first = made.make_entry("Manufacture", 1, -4, {made.rm_item: rm_x, **fg})
+		made.make_entry("Manufacture", 1, -4, {made.rm_item: rm_x})
+		made.make_entry("Manufacture", 2, -2, {made.rm_item: rm_y, **fg})
+		# in stock before the later entry made it
+		make_stock_entry(
+			item_code=made.fg_item,
+			target=next(row for row in first.items if row.is_finished_item).t_warehouse,
+			qty=1,
+			basic_rate=100,
+			batch_no=made.fg_batch,
+			use_serial_batch_fields=1,
+			posting_date=add_days(today(), -5),
+			posting_time="10:00:00",
+		)
+		disassembly = made.make_entry("Disassemble", 2, -3, fg)
+
+		self.assertEqual(
+			self.get_row_bundle(disassembly, made.rm_item, get_batches_from_bundle), {rm_x: 1, rm_y: 1}
+		)
+
 	def test_disassembly_from_bom_keeps_the_finished_serial_no_entered(self):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 
