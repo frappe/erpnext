@@ -15,6 +15,7 @@ from erpnext.stock.doctype.company_restriction.company_restriction import (
 	get_allowed_companies_condition,
 	get_allowed_masters_condition,
 )
+from erpnext.stock.doctype.stock_entry.services.serial_batch import get_fg_values
 from erpnext.stock.report.utils import prepare_serial_batch_report
 from erpnext.stock.utils import get_combine_datetime
 
@@ -404,7 +405,7 @@ class ReportData:
 	def add_backward_material(self, sabb_data, material):
 		# a share of an estimated qty is an estimate too
 		material.is_estimated = (
-			material.is_estimated or sabb_data.get("is_estimated") or is_partial_serial_no(material)
+			material.is_estimated or sabb_data.get("is_estimated") or is_guessed_share(material, sabb_data)
 		)
 
 		# Recursive: batch has sub-components
@@ -629,7 +630,11 @@ class ReportData:
 			return self.get_disassembled_goods(sabb_data, [row for row in materials if row.is_finished_item])
 
 		for material in materials:
-			material.qty = get_material_qty(material, sabb_data.qty, self.get_mapped_fg_batch_qty(material))
+			# every serial no of the entry went into its secondary items
+			is_whole = material.serial_no and sabb_data.item_code not in material.fg_items
+			material.qty = get_material_qty(
+				material, None if is_whole else sabb_data.qty, self.get_mapped_fg_batch_qty(material)
+			)
 
 		materials += self.get_consumed_materials(sabb_data)
 		value_field = "serial_no" if sabb_data.serial_no else "batch_no"
@@ -670,8 +675,11 @@ class ReportData:
 			& (stock_entry.name == entry_name)
 		)
 		shared_fields = get_shared_fields(self.get_entry_goods(entry_name)) if materials else set()
+		goods = get_fg_values(entry_name) if materials else []
+		fg_items = {good.item_code for good in goods}
 		for material in materials:
 			material.shared_fields = shared_fields
+			material.fg_items = fg_items
 
 		return materials
 
@@ -1979,10 +1987,16 @@ def get_material_qty(material, fg_qty, mapped_fg_qty=0):
 	return flt(material.row_qty) * ratio
 
 
-def is_partial_serial_no(material):
-	"""Whether only a share of the serial no is traced: which unit it went into is not known."""
+def is_guessed_share(material, good):
+	"""Whether the serial no is shared with other units of the good: which one it went into is not known."""
+	# a Disassemble records what it took apart
+	if not material.serial_no or material.purpose == "Disassemble":
+		return False
+
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
-	return bool(material.serial_no) and flt(material.qty, precision) < abs(flt(material.quantity, precision))
+	# a serialized good is one unit, or the share of it that is traced
+	good_qty = (flt(good.qty) or 1) if good.serial_no else 1
+	return flt(material.qty, precision) < flt(abs(flt(material.quantity)) * good_qty, precision)
 
 
 def add_good_part(good, part):
