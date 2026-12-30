@@ -696,9 +696,7 @@ def validate_split_batches(doc, entries_by_fg_target, draft_only, skip=()):
 	"""
 	new_targets = {name: target for target, names in entries_by_fg_target.items() for name in names}
 	seen = set()
-	# two rows can use one bundle, so an entry can come twice
-	entries = {row.name: row for row in get_voucher_raw_materials(doc, draft_only=draft_only)}
-	for row in entries.values():
+	for row in get_voucher_raw_materials(doc, draft_only=draft_only):
 		if row.serial_no or not row.batch_no or row.name in skip:
 			continue
 
@@ -800,9 +798,12 @@ def get_voucher_raw_materials(doc, draft_only=False, for_update=False):
 			get_supplied_material_entries,
 		)
 
-		return get_supplied_material_entries(doc.name, draft_only, for_update)
+		entries = get_supplied_material_entries(doc.name, draft_only, for_update)
+	else:
+		entries = get_raw_material_entries(doc.name, draft_only, for_update)
 
-	return get_raw_material_entries(doc.name, draft_only, for_update)
+	# two rows can use one bundle, so an entry can come twice
+	return list({row.name: row for row in entries}.values())
 
 
 def get_voucher_for_fg_mapping(voucher_type, voucher_no, permission_type, for_update=False):
