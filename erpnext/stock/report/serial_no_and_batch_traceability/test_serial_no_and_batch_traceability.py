@@ -2373,10 +2373,12 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		parts = frappe.get_all(
 			"Serial and Batch Entry",
 			filters={"parent": receipt.supplied_items[0].serial_and_batch_bundle},
-			fields=["name", "qty"],
+			fields=["name", "qty", "incoming_rate"],
 			order_by="idx",
 		)
 		self.assertEqual([part.qty for part in parts], [-6, -4])
+		self.assertGreater(parts[0].incoming_rate, 0)
+		self.assertEqual(parts[1].incoming_rate, parts[0].incoming_rate)
 
 		# both parts mapped to one finished good
 		self.assertRaises(
