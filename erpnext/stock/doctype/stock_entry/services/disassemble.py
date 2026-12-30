@@ -59,6 +59,7 @@ def get_source_balances(source, work_order, exclude=None):
 		.on(entry.parent == detail.serial_and_batch_bundle)
 		.select(
 			se.name,
+			se.purpose,
 			se.source_stock_entry,
 			detail.is_finished_item,
 			entry.serial_no,
@@ -69,21 +70,27 @@ def get_source_balances(source, work_order, exclude=None):
 			(se.docstatus == 1)
 			& (se.name != (exclude or ""))
 			& (se.purpose.isin(["Manufacture", "Disassemble"]))
-			& ((se.work_order == work_order) | (se.source_stock_entry == source))
+			& (
+				(se.work_order == work_order)
+				| ((se.purpose == "Disassemble") & (se.source_stock_entry == source))
+			)
 			& (entry.docstatus == 1)
 		)
 	).run(as_dict=True)
 
-	order_qty, source_qty = defaultdict(float), defaultdict(float)
+	order_qty, source_qty, source_keys = defaultdict(float), defaultdict(float), set()
 	for row in rows:
 		key = (row.is_finished_item, row.serial_no, row.batch_no)
-		qty = flt(row.qty) if row.is_finished_item else -flt(row.qty)
+		# a Disassemble entry reverses both what was consumed and what was made
+		qty = abs(flt(row.qty)) * (1 if row.purpose == "Manufacture" else -1)
 		order_qty[key] += qty
 		if row.name == source or row.source_stock_entry == source:
 			source_qty[key] += qty
+		if row.name == source:
+			source_keys.add(key)
 
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
-	return {key: max(flt(min(qty, order_qty[key]), precision), 0) for key, qty in source_qty.items()}
+	return {key: max(flt(min(source_qty[key], order_qty[key]), precision), 0) for key in source_keys}
 
 
 class DisassembleStockEntry(BaseStockEntry):
