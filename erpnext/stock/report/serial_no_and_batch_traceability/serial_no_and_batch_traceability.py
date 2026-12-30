@@ -1196,7 +1196,8 @@ class ReportData:
 		parts = self.get_disassembled_parts(row.reference_name)
 		# which of several finished goods gave which of several parts of an item is not recorded
 		shared_parts = get_shared_goods(parts)
-		if shared_parts and count_values(self.get_taken_apart_entries(row.reference_name)) > 1:
+		goods = [good for good in self.get_voucher_materials(row) if good.is_finished_item]
+		if shared_parts and count_values(goods) > 1:
 			for part in shared_parts:
 				part.is_estimated = 1
 
@@ -1344,18 +1345,6 @@ class ReportData:
 			material.is_finished_item and material.name == row.voucher_detail_no
 			for material in self.get_voucher_materials(row)
 		)
-
-	def get_taken_apart_entries(self, stock_entry):
-		"""Serial and batch entries of the finished goods a Disassemble entry took apart, on every row."""
-		item = frappe.qb.DocType("Stock Entry Detail")
-		sabe = frappe.qb.DocType("Serial and Batch Entry")
-		return (
-			frappe.qb.from_(item)
-			.inner_join(sabe)
-			.on(sabe.parent == item.serial_and_batch_bundle)
-			.select(sabe.serial_no, sabe.batch_no)
-			.where((item.parent == stock_entry) & (item.is_finished_item == 1))
-		).run(as_dict=True)
 
 	def get_disassembled_parts(self, stock_entry):
 		"""Serial / batch tracked parts a Disassemble entry gave back."""
