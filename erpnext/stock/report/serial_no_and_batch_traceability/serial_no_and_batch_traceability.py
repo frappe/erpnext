@@ -638,10 +638,10 @@ class ReportData:
 			main_row = entry.reference_name or entry.name
 			row = rows.setdefault(
 				main_row,
-				frappe._dict(
-					made_qty=0, received_qty=0, serial_nos=set(), is_secondary=bool(entry.reference_name)
-				),
+				frappe._dict(made_qty=0, received_qty=0, serial_nos=set(), is_secondary=False),
 			)
+			# one batch can hold both the finished good and a secondary item of its row
+			row.is_secondary = row.is_secondary or bool(entry.reference_name)
 			row.made_qty += abs(flt(entry.made_qty))
 			row.serial_nos.add(entry.serial_no)
 			# a receipt row comes once for each of its accepted and rejected entries
