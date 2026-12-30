@@ -809,6 +809,9 @@ class DisassembleStockEntry(BaseStockEntry):
 					)
 				)
 
+		if picked_serial_nos:
+			return  # each serial no is in one batch only
+
 		for batch_no, qty in picked_batches.items():
 			if flt(qty, precision) > flt(batch_details.get(batch_no), precision):
 				frappe.throw(
