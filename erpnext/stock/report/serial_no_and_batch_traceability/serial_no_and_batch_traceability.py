@@ -403,7 +403,9 @@ class ReportData:
 
 	def add_backward_material(self, sabb_data, material):
 		# a share of an estimated qty is an estimate too
-		material.is_estimated = material.is_estimated or sabb_data.get("is_estimated")
+		material.is_estimated = (
+			material.is_estimated or sabb_data.get("is_estimated") or is_partial_serial_no(material)
+		)
 
 		# Recursive: batch has sub-components
 		if material.serial_no or material.batch_no:
@@ -1956,9 +1958,6 @@ def get_consumption_run_starts(consumed_on, made_on):
 
 
 def get_material_qty(material, fg_qty, mapped_fg_qty=0):
-	if material.serial_no:
-		return abs(flt(material.quantity))
-
 	if material.fg_serial_no:
 		# the finished good is one unit, or the share of it that is traced
 		return abs(flt(material.quantity)) * (flt(fg_qty) or 1)
@@ -1970,10 +1969,20 @@ def get_material_qty(material, fg_qty, mapped_fg_qty=0):
 
 	ratio = flt(fg_qty) / (flt(material.fg_completed_qty) or flt(fg_qty)) if fg_qty else 1.0
 
+	if material.serial_no:
+		# never more than the one unit
+		return abs(flt(material.quantity)) * min(ratio, 1)
+
 	if material.batch_no:
 		return abs(flt(material.quantity)) * ratio
 
 	return flt(material.row_qty) * ratio
+
+
+def is_partial_serial_no(material):
+	"""Whether only a share of the serial no is traced: which unit it went into is not known."""
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	return bool(material.serial_no) and flt(material.qty, precision) < abs(flt(material.quantity, precision))
 
 
 def add_good_part(good, part):
