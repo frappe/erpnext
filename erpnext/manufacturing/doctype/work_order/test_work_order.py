@@ -6317,7 +6317,8 @@ class TestWorkOrder(ERPNextTestSuite):
 			"enable_stock_reservation": 1,
 			"allow_negative_stock": 0,
 			"auto_reserve_serial_and_batch": 1,
-			"enable_serial_and_batch_no_for_item": 1,
+			"enable_serial_no": 1,
+			"enable_batch": 1,
 		},
 	)
 	def test_work_order_serial_reservation_cannot_take_serials_reserved_elsewhere(self):
@@ -6361,7 +6362,8 @@ class TestWorkOrder(ERPNextTestSuite):
 			"enable_stock_reservation": 1,
 			"allow_negative_stock": 0,
 			"auto_reserve_serial_and_batch": 0,
-			"enable_serial_and_batch_no_for_item": 1,
+			"enable_serial_no": 1,
+			"enable_batch": 1,
 		},
 	)
 	def test_work_order_reserves_serial_items_by_qty_without_auto_selection(self):

@@ -51,7 +51,8 @@ class StockSettings(Document):
 		disable_serial_no_and_batch_selector: DF.Check
 		do_not_update_serial_batch_on_creation_of_auto_bundle: DF.Check
 		do_not_use_batchwise_valuation: DF.Check
-		enable_serial_and_batch_no_for_item: DF.Check
+		enable_batch: DF.Check
+		enable_serial_no: DF.Check
 		enable_stock_reservation: DF.Check
 		item_group: DF.Link | None
 		item_naming_by: DF.Literal["Item Code", "Naming Series"]
@@ -85,7 +86,8 @@ class StockSettings(Document):
 			"stock_uom",
 			"allow_negative_stock",
 			"use_serial_batch_fields",
-			"enable_serial_and_batch_no_for_item",
+			"enable_serial_no",
+			"enable_batch",
 			"set_serial_and_batch_bundle_naming_based_on_naming_series",
 		]:
 			value = self.get(key)
@@ -160,33 +162,23 @@ class StockSettings(Document):
 			)
 
 	def validate_serial_and_batch_no_settings(self):
+		self.validate_tracking_is_unused("enable_serial_no", "has_serial_no")
+		self.validate_tracking_is_unused("enable_batch", "has_batch_no")
+
+	def validate_tracking_is_unused(self, setting, item_field):
 		doc_before_save = self.get_doc_before_save()
-		if not doc_before_save:
+		if not doc_before_save or not doc_before_save.get(setting) or self.get(setting):
 			return
 
-		if doc_before_save.enable_serial_and_batch_no_for_item == self.enable_serial_and_batch_no_for_item:
-			return
+		label = frappe.bold(self.meta.get_label(setting))
+		if frappe.db.exists("Inventory Bundle", {"docstatus": 1, item_field: 1}):
+			frappe.throw(
+				_("Cannot disable {0}, as there are submitted Inventory Bundles that use it.").format(label)
+			)
 
-		if (
-			doc_before_save.enable_serial_and_batch_no_for_item
-			and not self.enable_serial_and_batch_no_for_item
-		):
-			if frappe.db.exists("Inventory Bundle", {"docstatus": 1}):
-				frappe.throw(
-					_(
-						"Cannot disable Serial and Batch No for Item, as there are existing records for serial / batch."
-					)
-				)
-
-			# settings hidden by this flag still apply to items that track serial / batch
-			if frappe.db.exists("Item", {"has_serial_no": 1}) or frappe.db.exists(
-				"Item", {"has_batch_no": 1}
-			):
-				frappe.throw(
-					_(
-						"Cannot disable Serial and Batch No for Item, as there are items with serial / batch enabled."
-					)
-				)
+		# settings hidden by this flag still apply to items that track serial / batch
+		if frappe.db.exists("Item", {item_field: 1}):
+			frappe.throw(_("Cannot disable {0}, as there are items that use it.").format(label))
 
 	def cant_change_valuation_method(self):
 		doc_before_save = self.get_doc_before_save()

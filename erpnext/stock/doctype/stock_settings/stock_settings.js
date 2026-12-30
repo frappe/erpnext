@@ -39,7 +39,11 @@ frappe.ui.form.on("Stock Settings", {
 		toggle_serial_and_batch_naming_series(frm);
 	},
 
-	enable_serial_and_batch_no_for_item(frm) {
+	enable_serial_no(frm) {
+		toggle_serial_and_batch_naming_series(frm);
+	},
+
+	enable_batch(frm) {
 		toggle_serial_and_batch_naming_series(frm);
 	},
 
@@ -53,10 +57,10 @@ frappe.ui.form.on("Stock Settings", {
 
 	after_save(frm) {
 		// user_defaults are loaded at boot, so reload to apply the changed setting across forms
-		if (
-			cint(frappe.user_defaults?.enable_serial_and_batch_no_for_item) !==
-			cint(frm.doc.enable_serial_and_batch_no_for_item)
-		) {
+		const changed = ["enable_serial_no", "enable_batch"].some(
+			(field) => cint(frappe.user_defaults?.[field]) !== cint(frm.doc[field])
+		);
+		if (changed) {
 			window.location.reload();
 		}
 	},
@@ -109,7 +113,7 @@ frappe.ui.form.on("Stock Settings", {
 
 function toggle_serial_and_batch_naming_series(frm) {
 	const display =
-		frm.doc.enable_serial_and_batch_no_for_item &&
+		(frm.doc.enable_serial_no || frm.doc.enable_batch) &&
 		frm.doc.set_serial_and_batch_bundle_naming_based_on_naming_series;
 
 	frm.set_df_property("naming_series_preview", "hidden", !display);

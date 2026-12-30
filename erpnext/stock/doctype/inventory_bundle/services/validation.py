@@ -26,13 +26,22 @@ class BundleValidation:
 		self.doc = doc
 
 	def validate_allow_to_set_serial_batch(self):
-		if not frappe.db.get_single_value("Stock Settings", "enable_serial_and_batch_no_for_item"):
-			frappe.throw(
-				_(
-					"Please check the 'Activate Serial and Batch No for Item' checkbox in the {0} to make Inventory Bundle for the item."
-				).format(get_link_to_form("Stock Settings", "Stock Settings")),
-				title=_("Serial and Batch No for Item Disabled"),
-			)
+		item = frappe.get_cached_value(
+			"Item", self.doc.item_code, ["has_serial_no", "has_batch_no"], as_dict=True
+		)
+		if not item:
+			return
+
+		for fieldname, setting in (("has_serial_no", "enable_serial_no"), ("has_batch_no", "enable_batch")):
+			if item.get(fieldname) and not frappe.get_single_value("Stock Settings", setting):
+				frappe.throw(
+					_("Please enable {0} in {1} to make an Inventory Bundle for Item {2}.").format(
+						bold(_(frappe.get_meta("Stock Settings").get_label(setting))),
+						get_link_to_form("Stock Settings", "Stock Settings"),
+						bold(self.doc.item_code),
+					),
+					title=_("Serial and Batch No for Item Disabled"),
+				)
 
 	def validate_voucher_detail_no(self):
 		if self.doc.type_of_transaction not in ["Inward", "Outward"] or self.doc.voucher_type in [

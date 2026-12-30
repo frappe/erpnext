@@ -126,19 +126,17 @@ frappe.ui.form.on("Item", {
 	},
 
 	toggle_has_serial_batch_fields(frm) {
-		let hide_fields = cint(frappe.user_defaults?.enable_serial_and_batch_no_for_item) === 0 ? 1 : 0;
+		const serial_enabled = cint(frappe.user_defaults?.enable_serial_no);
+		const batch_enabled = cint(frappe.user_defaults?.enable_batch);
+		const hide_fields = !serial_enabled && !batch_enabled;
 
+		frm.toggle_display("serial_no_series", serial_enabled);
 		frm.toggle_display(
-			[
-				"serial_no_series",
-				"batch_number_series",
-				"create_new_batch",
-				"has_expiry_date",
-				"retain_sample",
-			],
-			!hide_fields
+			["batch_number_series", "create_new_batch", "has_expiry_date", "retain_sample"],
+			batch_enabled
 		);
-		frm.toggle_enable(["has_serial_no", "has_batch_no"], !hide_fields);
+		frm.toggle_enable("has_serial_no", serial_enabled);
+		frm.toggle_enable("has_batch_no", batch_enabled);
 
 		if (hide_fields) {
 			let header = frm.fields_dict["serial_nos_and_batches"].wrapper;
@@ -504,8 +502,9 @@ function render_serial_batch_banner(wrapper) {
 			<div class="banner-content">
 				<span class="banner-icon">${frappe.utils.icon("triangle-alert", "lg", "", "padding-bottom:2px")}</span>
 				<span class="banner-text">
-					${__("To use Serial / Batch feature, enable {0} in {1}.", [
-						`<b>${__("Activate Serial / Batch No for Item")}</b>`,
+					${__("To use Serial / Batch feature, enable {0} or {1} in {2}.", [
+						`<b>${__("Enable Serial No")}</b>`,
+						`<b>${__("Enable Batch")}</b>`,
 						`<a class="go-to-settings" style="text-decoration: underline;">${__(
 							"Stock Settings"
 						)}</a>`,

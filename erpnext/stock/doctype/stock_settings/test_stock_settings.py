@@ -85,25 +85,58 @@ class TestStockSettings(ERPNextTestSuite):
 		set_by_naming_series.assert_called_once()
 		self.assertEqual(make_property_setter.call_count, len(get_transaction_barcode_fields()))
 
-	def test_cannot_disable_serial_and_batch_with_tracked_items(self):
+	def test_cannot_disable_serial_or_batch_with_tracked_items(self):
 		from erpnext.stock.doctype.item.test_item import make_item
 
 		make_item("_Test Serial Deactivation Item", {"has_serial_no": 1})
-
-		settings = frappe.get_single("Stock Settings")
-		settings.enable_serial_and_batch_no_for_item = 0
-
+		make_item("_Test Batch Deactivation Item", {"has_batch_no": 1, "create_new_batch": 1})
 		exists = frappe.db.exists
 
 		def exists_without_bundles(doctype, *args, **kwargs):
 			# test data has submitted bundles, which would throw before the item check
 			return doctype != "Inventory Bundle" and exists(doctype, *args, **kwargs)
 
-		with (
-			patch.object(frappe.db, "exists", side_effect=exists_without_bundles),
-			self.assertRaisesRegex(frappe.ValidationError, "items with serial / batch enabled"),
-		):
+		for setting, label in (("enable_serial_no", "Enable Serial No"), ("enable_batch", "Enable Batch")):
+			settings = frappe.get_single("Stock Settings")
+			settings.set(setting, 0)
+			with (
+				self.subTest(setting=setting),
+				patch.object(frappe.db, "exists", side_effect=exists_without_bundles),
+				self.assertRaisesRegex(frappe.ValidationError, f"{label}.*items that use it"),
+			):
+				settings.save()
+
+	def test_batch_can_be_disabled_while_serial_nos_are_used(self):
+		exists = frappe.db.exists
+
+		def exists_without_batches(doctype, filters=None, *args, **kwargs):
+			if isinstance(filters, dict) and "has_batch_no" in filters:
+				return None
+			return exists(doctype, filters, *args, **kwargs)
+
+		settings = frappe.get_single("Stock Settings")
+		settings.enable_batch = 0
+		with patch.object(frappe.db, "exists", side_effect=exists_without_batches):
 			settings.save()
+
+		self.assertEqual(frappe.db.get_single_value("Stock Settings", "enable_serial_no"), 1)
+		self.assertEqual(frappe.db.get_single_value("Stock Settings", "enable_batch"), 0)
+
+	def test_split_serial_and_batch_setting_patch(self):
+		from erpnext.patches.v17_0.split_serial_and_batch_setting import OLD_SETTING, execute
+
+		new_settings = ("enable_serial_no", "enable_batch")
+		for value in ("0", "1"):
+			frappe.qb.into("Singles").columns("doctype", "field", "value").insert(
+				"Stock Settings", OLD_SETTING, value
+			).run()
+			execute()
+			for setting in new_settings:
+				self.assertEqual(frappe.db.get_single_value("Stock Settings", setting), int(value))
+
+		frappe.db.set_single_value("Stock Settings", "enable_batch", 0)
+		execute()
+		self.assertEqual(frappe.db.get_single_value("Stock Settings", "enable_batch"), 0)
 
 	def test_company_valuation_method_drives_reposting(self):
 		from frappe.utils import add_days, today

@@ -1473,16 +1473,17 @@ class Item(Document):
 				)
 
 	def validate_serial_and_batch_no_enabled_in_stock_settings(self):
-		if frappe.get_single_value("Stock Settings", "enable_serial_and_batch_no_for_item"):
-			return
-
 		doc_before_save = self.get_doc_before_save()
-		for fieldname in ("has_serial_no", "has_batch_no"):
+		settings_meta = frappe.get_meta("Stock Settings")
+		for fieldname, setting in (("has_serial_no", "enable_serial_no"), ("has_batch_no", "enable_batch")):
+			if frappe.get_single_value("Stock Settings", setting):
+				continue
+
 			if self.get(fieldname) and not (doc_before_save and doc_before_save.get(fieldname)):
 				frappe.throw(
 					_("Cannot enable {0} as {1} is disabled in {2}").format(
 						bold(self.meta.get_label(fieldname)),
-						bold(_("Activate Serial / Batch No for Item")),
+						bold(_(settings_meta.get_label(setting))),
 						get_link_to_form("Stock Settings", "Stock Settings"),
 					),
 					title=_("Serial / Batch No Not Activated"),

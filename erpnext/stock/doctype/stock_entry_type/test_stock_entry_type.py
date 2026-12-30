@@ -79,7 +79,7 @@ class TestStockEntryType(ERPNextTestSuite):
 		expected_purpose="Manufacture",
 	):
 		with (
-			self.change_settings("Stock Settings", {"enable_serial_and_batch_no_for_item": 1}),
+			self.change_settings("Stock Settings", {"enable_serial_no": 1, "enable_batch": 1}),
 			self.change_settings(
 				"Manufacturing Settings",
 				{
@@ -134,7 +134,7 @@ class TestStockEntryType(ERPNextTestSuite):
 			hour=8,
 		)
 
-	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_serial_and_batch_no_for_item": 1})
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_serial_no": 1, "enable_batch": 1})
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"enable_operations_and_job_cards": 1})
 	def test_job_card_counts_same_time_transfers(self):
 		from erpnext.manufacturing.doctype.job_card.mapper import make_stock_entry as make_transfer_entry
@@ -196,7 +196,7 @@ class TestStockEntryType(ERPNextTestSuite):
 			hour=10,
 		)
 
-	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_serial_and_batch_no_for_item": 1})
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_serial_no": 1, "enable_batch": 1})
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings",
 		{

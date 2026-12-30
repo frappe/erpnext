@@ -19,8 +19,9 @@ $.extend(erpnext, {
 	},
 
 	toggle_serial_batch_fields(frm) {
-		let hide_fields = cint(frappe.user_defaults?.enable_serial_and_batch_no_for_item) === 0 ? 1 : 0;
-		if (!hide_fields) {
+		const serial_enabled = cint(frappe.user_defaults?.enable_serial_no);
+		const batch_enabled = cint(frappe.user_defaults?.enable_batch);
+		if (serial_enabled && batch_enabled) {
 			return;
 		}
 
@@ -63,21 +64,21 @@ $.extend(erpnext, {
 			child_name = "stock_items";
 		}
 
-		let sn_field = frm.fields_dict[child_name].grid.docfields.filter((d) => d.fieldname === "serial_no");
-		if (sn_field?.length && sn_field[0].hidden === 1) {
+		if (serial_enabled || batch_enabled) {
+			fields = serial_enabled ? ["batch_no"] : ["serial_no", "rejected_serial_no"];
+		}
+
+		const marker = serial_enabled ? "batch_no" : "serial_no";
+		if (frm.fields_dict[child_name].grid.docfields.find((d) => d.fieldname === marker)?.hidden === 1) {
 			// Already field is hidden
 			return;
 		}
 
 		fields.forEach((field) => {
 			if (frm.fields_dict[child_name].get_field(field)) {
-				frm.fields_dict[child_name].grid.update_docfield_property(field, "hidden", hide_fields);
+				frm.fields_dict[child_name].grid.update_docfield_property(field, "hidden", 1);
 
-				frm.fields_dict[child_name].grid.update_docfield_property(
-					field,
-					"in_list_view",
-					hide_fields ? 0 : 1
-				);
+				frm.fields_dict[child_name].grid.update_docfield_property(field, "in_list_view", 0);
 
 				if (
 					frm.doc.doctype === "Subcontracting Receipt" &&
@@ -87,17 +88,9 @@ $.extend(erpnext, {
 						"rejected_serial_no",
 					].includes(field)
 				) {
-					frm.fields_dict["supplied_items"].grid.update_docfield_property(
-						field,
-						"hidden",
-						hide_fields
-					);
+					frm.fields_dict["supplied_items"].grid.update_docfield_property(field, "hidden", 1);
 
-					frm.fields_dict["supplied_items"].grid.update_docfield_property(
-						field,
-						"in_list_view",
-						hide_fields ? 0 : 1
-					);
+					frm.fields_dict["supplied_items"].grid.update_docfield_property(field, "in_list_view", 0);
 				}
 			}
 		});

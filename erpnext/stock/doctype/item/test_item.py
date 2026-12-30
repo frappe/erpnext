@@ -1641,16 +1641,27 @@ class TestItem(ERPNextTestSuite):
 		plain_item = make_item("_Test Serial Batch Plain Item")
 
 		# set directly as test data already has serial / batch records blocking the settings save
-		frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 0)
-		self.addCleanup(
-			frappe.db.set_single_value, "Stock Settings", "enable_serial_and_batch_no_for_item", 1
+		flags = (
+			("has_serial_no", "enable_serial_no", "Enable Serial No"),
+			("has_batch_no", "enable_batch", "Enable Batch"),
 		)
+		for _fieldname, setting, _label in flags:
+			frappe.db.set_single_value("Stock Settings", setting, 0)
+			self.addCleanup(frappe.db.set_single_value, "Stock Settings", setting, 1)
 
-		for fieldname in ("has_serial_no", "has_batch_no"):
+		for fieldname, setting, label in flags:
 			item = frappe.get_doc("Item", plain_item.name)
 			item.set(fieldname, 1)
-			with self.assertRaisesRegex(frappe.ValidationError, "Activate Serial / Batch No for Item"):
+			with self.assertRaisesRegex(frappe.ValidationError, label):
 				item.save()
+
+			# the other setting stays off and does not matter
+			frappe.db.set_single_value("Stock Settings", setting, 1)
+			item = frappe.get_doc("Item", plain_item.name)
+			item.set(fieldname, 1)
+			item.save()
+			frappe.db.set_single_value("Stock Settings", setting, 0)
+			frappe.db.set_value("Item", item.name, fieldname, 0)
 
 		# items already tracking serial / batch stay editable
 		for item in (serial_item, batch_item):
