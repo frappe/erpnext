@@ -2261,7 +2261,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
-	def test_split_batch_adds_up_on_a_receipt_of_a_company_the_user_cannot_see(self):
+	def test_split_batch_skips_a_receipt_of_a_company_the_user_cannot_see(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
 		from frappe.permissions import add_user_permission
 
@@ -2274,10 +2274,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		with self.set_user(user.name):
 			rows = self.get_traced_rows(raw, raw_entry.batch_no, "Forward")
 
-		self.assertEqual(
-			[(row["batch_no"], row["qty"]) for row in rows if row.get("reference_name") == receipt.name],
-			[(raw_entry.batch_no, -10)],
-		)
+		self.assertNotIn(receipt.name, [row["reference_name"] for row in rows])
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
 	def test_batch_of_a_whole_number_item_is_split_into_whole_units(self):
