@@ -15,7 +15,6 @@ from erpnext.stock.doctype.company_restriction.company_restriction import (
 	get_allowed_companies_condition,
 	get_allowed_masters_condition,
 )
-from erpnext.stock.doctype.stock_entry.services.serial_batch import get_fg_values
 from erpnext.stock.report.utils import prepare_serial_batch_report
 from erpnext.stock.utils import get_combine_datetime
 
@@ -553,7 +552,13 @@ class ReportData:
 		for material in materials:
 			material.qty = get_material_qty(material, sabb_data.qty, self.get_mapped_fg_batch_qty(material))
 
-		return materials + self.get_consumed_materials(sabb_data)
+		materials += self.get_consumed_materials(sabb_data)
+		value_field = "serial_no" if sabb_data.serial_no else "batch_no"
+		for material in materials:
+			is_shared = value_field in material.shared_fields and not is_mapped(material)
+			material.is_estimated = is_shared or material.is_left_over
+
+		return materials
 
 	def get_voucher_materials(self, sabb_data):
 		key = (sabb_data.reference_doctype, sabb_data.reference_name)
@@ -566,14 +571,27 @@ class ReportData:
 
 		return self.voucher_materials[key]
 
+	def get_entry_goods(self, entry_name):
+		"""Serial / batch nos of the entry's finished goods, a row without them for an untracked one."""
+		item = frappe.qb.DocType("Stock Entry Detail")
+		sabe = frappe.qb.DocType("Serial and Batch Entry")
+
+		return (
+			frappe.qb.from_(item)
+			.left_join(sabe)
+			.on((sabe.parent == item.serial_and_batch_bundle) & (sabe.docstatus == 1))
+			.select(sabe.serial_no, sabe.batch_no)
+			.where((item.parent == entry_name) & (item.is_finished_item == 1))
+		).run(as_dict=True)
+
 	def get_entry_material_rows(self, entry_name):
 		stock_entry = frappe.qb.DocType("Stock Entry")
 		materials = self.get_material_rows(
 			stock_entry.purpose.isin(["Manufacture", "Repack"]) & (stock_entry.name == entry_name)
 		)
-		makes_other_goods = bool(materials) and len(get_fg_values(entry_name)) > 1
+		shared_fields = get_shared_fields(self.get_entry_goods(entry_name)) if materials else set()
 		for material in materials:
-			material.is_estimated = makes_other_goods and not is_mapped(material)
+			material.shared_fields = shared_fields
 
 		return materials
 
@@ -730,10 +748,10 @@ class ReportData:
 			since: sum(qty for made_on, qty in made.items() if made_on >= since)
 			for since in set(starts.values())
 		}
-		makes_other_goods = {}
-		for since in produced:
-			values = {good.serial_no or good.batch_no for good in goods if good.posting_datetime >= since}
-			makes_other_goods[since] = len(values) > 1
+		shared_fields = {
+			since: get_shared_fields([good for good in goods if good.posting_datetime >= since])
+			for since in produced
+		}
 
 		# Count an entry once per operation and required item, even if it used several batches or alternatives.
 		covered = defaultdict(dict)
@@ -753,8 +771,8 @@ class ReportData:
 			run_qty = produced[starts[material.entry_datetime]]
 			# entries of several stages can cover the same goods, so no more than are still to be made
 			material.fg_completed_qty = max(min(covered_qty[material.run], run_qty + still_to_make), run_qty)
-			is_left_over = flt(material.fg_completed_qty, precision) > flt(run_qty, precision)
-			material.is_estimated = makes_other_goods[starts[material.entry_datetime]] or is_left_over
+			material.is_left_over = flt(material.fg_completed_qty, precision) > flt(run_qty, precision)
+			material.shared_fields = shared_fields[starts[material.entry_datetime]]
 
 		return materials
 
@@ -1491,6 +1509,11 @@ class ReportData:
 			)
 
 		return columns
+
+
+def get_shared_fields(goods):
+	"""Which of the serial no and the batch no differ between the goods: a trace by it finds only some of them."""
+	return {field for field in ("serial_no", "batch_no") if len({good[field] for good in goods}) > 1}
 
 
 def get_made_qty(goods):
