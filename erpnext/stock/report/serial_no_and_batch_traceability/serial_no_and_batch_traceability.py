@@ -148,6 +148,7 @@ class ReportData:
 		self.consumed_materials = {}
 		self.work_order_consumption = {}
 		self.work_order_materials = {}
+		self.shared_manufactures = {}
 		self.component_sources = {}
 		self.inward_entries = {}
 		self.voucher_materials = {}
@@ -1116,32 +1117,41 @@ class ReportData:
 				)
 
 	def get_shared_manufactures(self, row, work_order, goods):
-		"""Manufacture entries of the goods that several serial / batch nos of the row's material may have gone
-		into, by an earlier consumption entry or by the Manufacture itself."""
+		"""Manufacture entries that several serial / batch nos of the row's material may have gone into."""
+		if row.voucher_detail_no not in self.shared_manufactures:
+			self.shared_manufactures[row.voucher_detail_no] = self.load_shared_manufactures(
+				row, work_order, goods
+			)
+
+		return self.shared_manufactures[row.voucher_detail_no]
+
+	def load_shared_manufactures(self, row, work_order, goods):
 		materials = self.get_work_order_materials(work_order)
 		required_items = {
 			get_required_item(material) for material in materials if material.name == row.voucher_detail_no
 		}
 		values = {good.serial_no or good.batch_no for good in goods}
-		materials = [
-			material
-			for material in materials
-			if get_required_item(material) in required_items
-			and (not is_mapped(material) or (material.fg_serial_no or material.fg_batch_no) in values)
-		]
 
-		made_on = {good.reference_name: good.posting_datetime for good in goods}
-		return {
-			manufacture
-			for manufacture, posting_datetime in made_on.items()
-			if count_values(
-				material
-				for material in materials
-				if material.reference_name == manufacture
-				or (material.purpose == CONSUMPTION and material.entry_datetime <= posting_datetime)
-			)
-			> 1
-		}
+		inputs = {(good.posting_datetime, True, good.reference_name): set() for good in goods}
+		for material in materials:
+			if get_required_item(material) in required_items and (
+				not is_mapped(material) or (material.fg_serial_no or material.fg_batch_no) in values
+			):
+				voucher = (material.entry_datetime, material.purpose != CONSUMPTION, material.reference_name)
+				inputs.setdefault(voucher, set()).add(
+					(material.item_code, material.serial_no, material.batch_no)
+				)
+
+		# a consumption entry consumes for every Manufacture posted at or after it
+		consumed, shared = set(), set()
+		for voucher in sorted(inputs):
+			_, is_manufacture, name = voucher
+			if not is_manufacture:
+				consumed |= inputs[voucher]
+			elif len(consumed) > 1 or len(consumed | inputs[voucher]) > 1:
+				shared.add(name)
+
+		return shared
 
 	def get_work_order_materials(self, work_order):
 		if work_order not in self.work_order_materials:
