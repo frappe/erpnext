@@ -702,6 +702,36 @@ class TestAssetRepair(ERPNextTestSuite):
 						delta=1,
 					)
 
+	def test_increase_in_asset_life_of_existing_asset(self):
+		# the extended life ends on a month end after a February end, and the last row takes the rest
+		for number_of_depreciations, increase, last_date in ((18, 1, "2028-03-31"), (17, 2, "2028-03-30")):
+			with self.subTest(number_of_depreciations=number_of_depreciations, increase=increase):
+				asset = create_asset(
+					calculate_depreciation=1,
+					purchase_date="2026-08-30",
+					available_for_use_date="2026-08-30",
+					net_purchase_amount=180000,
+					opening_accumulated_depreciation=10000,
+					opening_number_of_booked_depreciations=2,
+					depreciation_start_date="2026-10-31",
+					total_number_of_depreciations=number_of_depreciations,
+					frequency_of_depreciation=1,
+					submit=1,
+				)
+				create_asset_repair(
+					asset=asset,
+					capitalize_repair_cost=1,
+					item="_Test Non Stock Item",
+					submit=1,
+					increase_in_asset_life=increase,
+				)
+
+				schedule = get_asset_depr_schedule_doc(asset.name, "Active").get("depreciation_schedule")
+				self.assertEqual(len(schedule), 18)
+				self.assertEqual(getdate(schedule[-1].schedule_date), getdate(last_date))
+				# the repair adds 550 to the 180,000
+				self.assertEqual(schedule[-1].accumulated_depreciation_amount, 180550)
+
 	def test_asset_repiar_link_in_stock_entry(self):
 		asset = create_asset(calculate_depreciation=1, submit=1)
 		asset_repair = create_asset_repair(asset=asset, stock_consumption=1, submit=1)
