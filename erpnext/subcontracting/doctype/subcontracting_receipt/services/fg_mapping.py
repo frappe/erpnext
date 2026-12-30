@@ -1,3 +1,5 @@
+from collections import defaultdict
+
 import frappe
 from frappe.query_builder.functions import Coalesce
 
@@ -16,22 +18,26 @@ def get_receipt_fg_values(receipt):
 		fields=["name", "item_code", "serial_and_batch_bundle", "rejected_serial_and_batch_bundle"],
 		order_by="idx",
 	)
-	item_by_bundle = {
-		bundle: item
+	rows = [
+		(item, bundle)
 		for item in items
 		for bundle in (item.serial_and_batch_bundle, item.rejected_serial_and_batch_bundle)
 		if bundle
-	}
-	if not item_by_bundle:
+	]
+	if not rows:
 		return []
 
-	bundles = list(item_by_bundle)
-	fg_entries = get_bundle_entries(bundles, receipt)
-	for entry in fg_entries:
-		item = item_by_bundle[entry.bundle]
-		entry.update({"detail_name": item.name, "group": item.name, "item_code": item.item_code})
+	entries = defaultdict(list)
+	for entry in get_bundle_entries([bundle for _item, bundle in rows], receipt):
+		entries[entry.bundle].append(entry)
 
-	return group_fg_values(sorted(fg_entries, key=lambda entry: bundles.index(entry.bundle)))
+	return group_fg_values(
+		[
+			frappe._dict(entry, detail_name=item.name, group=item.name, item_code=item.item_code)
+			for item, bundle in rows
+			for entry in entries[bundle]
+		]
+	)
 
 
 def get_bundle_entries(bundles, receipt):
