@@ -1629,7 +1629,7 @@ def get_work_order_pick_list_holds(item_codes, warehouses):
 
 
 def get_bin_qty_map(item_codes, warehouses):
-	bin = frappe.qb.DocType("Bin")
+	bin = frappe.qb.DocType("Inventory Level")
 
 	data = (
 		frappe.qb.from_(bin)
@@ -2083,7 +2083,7 @@ def get_available_item_locations_for_other_item(
 	company,
 	consider_rejected_warehouses=False,
 ):
-	bin = frappe.qb.DocType("Bin")
+	bin = frappe.qb.DocType("Inventory Level")
 	query = (
 		frappe.qb.from_(bin)
 		.select(bin.warehouse, bin.actual_qty.as_("qty"))
@@ -2216,7 +2216,7 @@ def get_stock_details(rows, company=None):
 	actual_qty = {}
 	if warehouses := list({row.warehouse for row in rows if row.warehouse}):
 		for item_code, warehouse, qty in frappe.get_all(
-			"Bin",
+			"Inventory Level",
 			filters={"item_code": ("in", item_codes), "warehouse": ("in", warehouses)},
 			fields=["item_code", "warehouse", "actual_qty"],
 			as_list=True,

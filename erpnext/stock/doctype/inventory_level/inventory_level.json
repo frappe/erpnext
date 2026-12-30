@@ -224,10 +224,10 @@
  "idx": 1,
  "in_create": 1,
  "links": [],
- "modified": "2026-02-05 17:34:44.541175",
+ "modified": "2026-12-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
- "name": "Bin",
+ "name": "Inventory Level",
  "naming_rule": "Random",
  "owner": "Administrator",
  "permissions": [

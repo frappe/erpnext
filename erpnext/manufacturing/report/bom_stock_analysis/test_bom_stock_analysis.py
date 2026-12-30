@@ -94,7 +94,9 @@ class TestBOMStockAnalysis(ERPNextTestSuite):
 		warehouse = create_warehouse("_Test BOM Stock Analysis Stores", {"parent_warehouse": group})
 		stocked_item, missing_item = self.rm_items
 		create_stock_reconciliation(item_code=stocked_item, warehouse=warehouse, qty=100, rate=100)
-		self.assertFalse(frappe.db.exists("Bin", {"item_code": missing_item, "warehouse": warehouse}))
+		self.assertFalse(
+			frappe.db.exists("Inventory Level", {"item_code": missing_item, "warehouse": warehouse})
+		)
 
 		for selected_warehouse in (warehouse, group):
 			for exploded in (False, True):
@@ -180,7 +182,7 @@ class TestBOMStockAnalysis(ERPNextTestSuite):
 		self._assert_phantom_exploded(*self._build_duplicate_component_bom(phantom_first=False))
 
 	def test_bom_data_is_not_multiplied_by_the_bin_join(self):
-		"""Bin joins one row per warehouse, BOM Item one per line -- neither sum may count the other.
+		"""Inventory Level joins one row per warehouse, BOM Item one per line -- neither sum may count the other.
 
 		With the component listed on two BOM lines and stocked in two warehouses, the join yields
 		four rows. Summing qty_consumed_per_unit over it counts each line once per warehouse, and

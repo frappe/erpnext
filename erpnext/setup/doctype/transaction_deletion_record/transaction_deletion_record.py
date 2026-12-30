@@ -757,13 +757,13 @@ class TransactionDeletionRecord(Document):
 			if not self._is_any_doctype_in_deletion_list(stock_related_doctypes):
 				self.db_set("delete_bin_data_status", "Skipped")
 			else:
-				from erpnext.stock.doctype.bin.bin import RECALCULATED_FIELDS
+				from erpnext.stock.doctype.inventory_level.inventory_level import RECALCULATED_FIELDS
 				from erpnext.stock.utils import get_bin
 
 				bin_value_fields = (*RECALCULATED_FIELDS, "reserved_stock")
 				warehouses = frappe.get_all("Warehouse", filters={"company": self.company}, pluck="name")
 				item_warehouses = set()
-				for doctype in ("Bin", "Stock Ledger Entry"):
+				for doctype in ("Inventory Level", "Stock Ledger Entry"):
 					item_warehouses.update(
 						tuple(row)
 						for row in frappe.get_all(
@@ -778,10 +778,12 @@ class TransactionDeletionRecord(Document):
 					bin = get_bin(item_code, warehouse)
 					bin.recalculate_values()
 					bin.update_reserved_stock()
-					# An empty Bin equals a missing one; removing it keeps the Company deletable.
-					# Filter on stored values so a concurrent stock update keeps its Bin.
+					# An empty Inventory Level equals a missing one; removing it keeps the Company deletable.
+					# Filter on stored values so a concurrent stock update keeps its Inventory Level.
 					if not any(flt(bin.get(field)) for field in bin_value_fields):
-						frappe.db.delete("Bin", {"name": bin.name, **dict.fromkeys(bin_value_fields, 0)})
+						frappe.db.delete(
+							"Inventory Level", {"name": bin.name, **dict.fromkeys(bin_value_fields, 0)}
+						)
 				self.db_set("delete_bin_data_status", "Completed")
 		self.db_set("status", "Completed")
 		self.db_set("error_log", None)
@@ -1196,7 +1198,7 @@ def get_doctypes_to_be_ignored():
 		"Cost Center",
 		"Cost Center Allocation",
 		"Warehouse",
-		"Bin",
+		"Inventory Level",
 		"Budget",
 		"Party Account",
 		"Employee",

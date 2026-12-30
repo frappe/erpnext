@@ -60,7 +60,7 @@ def _reorder_item():
 		reorder_level = flt(kwargs.reorder_level)
 		reorder_qty = flt(kwargs.reorder_qty)
 
-		# projected_qty will be 0 if Bin does not exist
+		# projected_qty will be 0 if Inventory Level does not exist
 		if kwargs.warehouse_group:
 			projected_qty = flt(
 				item_warehouse_projected_qty.get(kwargs.item_code, {}).get(kwargs.warehouse_group)
@@ -191,7 +191,7 @@ def get_item_warehouse_projected_qty(items_to_consider):
 	)
 
 	for item_code, warehouse, projected_qty in frappe.get_all(
-		"Bin",
+		"Inventory Level",
 		filters={"item_code": ["in", items_to_consider], "warehouse": ["is", "set"]},
 		fields=["item_code", "warehouse", "projected_qty"],
 		as_list=True,

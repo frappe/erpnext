@@ -79,7 +79,9 @@ class TestWorkOrder(ERPNextTestSuite):
 	def check_planned_qty(self):
 		planned0 = (
 			frappe.db.get_value(
-				"Bin", {"item_code": "_Test FG Item", "warehouse": "_Test Warehouse 1 - _TC"}, "planned_qty"
+				"Inventory Level",
+				{"item_code": "_Test FG Item", "warehouse": "_Test Warehouse 1 - _TC"},
+				"planned_qty",
 			)
 			or 0
 		)
@@ -87,7 +89,9 @@ class TestWorkOrder(ERPNextTestSuite):
 		wo_order = make_wo_order_test_record()
 
 		planned1 = frappe.db.get_value(
-			"Bin", {"item_code": "_Test FG Item", "warehouse": "_Test Warehouse 1 - _TC"}, "planned_qty"
+			"Inventory Level",
+			{"item_code": "_Test FG Item", "warehouse": "_Test Warehouse 1 - _TC"},
+			"planned_qty",
 		)
 
 		self.assertEqual(planned1, planned0 + 10)
@@ -115,7 +119,9 @@ class TestWorkOrder(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Work Order", wo_order.name, "produced_qty"), 4)
 
 		planned2 = frappe.db.get_value(
-			"Bin", {"item_code": "_Test FG Item", "warehouse": "_Test Warehouse 1 - _TC"}, "planned_qty"
+			"Inventory Level",
+			{"item_code": "_Test FG Item", "warehouse": "_Test Warehouse 1 - _TC"},
+			"planned_qty",
 		)
 
 		self.assertEqual(planned2, planned0 + 6)
@@ -1020,14 +1026,18 @@ class TestWorkOrder(ERPNextTestSuite):
 		fg_warehouse = "_Test Warehouse 1 - _TC"
 
 		planned_before = (
-			frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": fg_warehouse}, "planned_qty")
+			frappe.db.get_value(
+				"Inventory Level", {"item_code": item_code, "warehouse": fg_warehouse}, "planned_qty"
+			)
 			or 0
 		)
 
 		wo = make_wo_order_test_record(item=item_code, fg_warehouse=fg_warehouse, qty=10)
 
 		planned_after_submit = (
-			frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": fg_warehouse}, "planned_qty")
+			frappe.db.get_value(
+				"Inventory Level", {"item_code": item_code, "warehouse": fg_warehouse}, "planned_qty"
+			)
 			or 0
 		)
 		self.assertEqual(planned_after_submit, planned_before + 10)
@@ -1037,7 +1047,9 @@ class TestWorkOrder(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Work Order", wo.name, "status"), "Closed")
 
 		planned_after_close = (
-			frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": fg_warehouse}, "planned_qty")
+			frappe.db.get_value(
+				"Inventory Level", {"item_code": item_code, "warehouse": fg_warehouse}, "planned_qty"
+			)
 			or 0
 		)
 		self.assertEqual(planned_after_close, planned_before)
@@ -10735,7 +10747,9 @@ class TestWorkOrder(ERPNextTestSuite):
 		wo.reload()
 		self.assertEqual([row.transferred_qty for row in wo.required_items], [2, 2])
 		reserved_qty = frappe.db.get_value(
-			"Bin", {"item_code": rm_item, "warehouse": "_Test Warehouse - _TC"}, "reserved_qty_for_production"
+			"Inventory Level",
+			{"item_code": rm_item, "warehouse": "_Test Warehouse - _TC"},
+			"reserved_qty_for_production",
 		)
 		self.assertEqual(reserved_qty, 4)
 
@@ -11148,7 +11162,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			frappe.db.get_value("Work Order", wo.name, ["produced_qty", "process_loss_qty"]), (4, 1)
 		)
 		planned_qty = frappe.db.get_value(
-			"Bin", {"item_code": fg_item, "warehouse": "_Test Warehouse 2 - _TC"}, "planned_qty"
+			"Inventory Level", {"item_code": fg_item, "warehouse": "_Test Warehouse 2 - _TC"}, "planned_qty"
 		)
 		self.assertEqual(planned_qty, 5)
 
@@ -11248,7 +11262,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		self.assertEqual((wo.produced_qty, wo.process_loss_qty, wo.status), (4, 1, "In Process"))
 		self.assertEqual(get_pending_fg_qty(wo, "Manufacture"), 6)
 		planned_qty = frappe.db.get_value(
-			"Bin", {"item_code": fg_item, "warehouse": "_Test Warehouse 2 - _TC"}, "planned_qty"
+			"Inventory Level", {"item_code": fg_item, "warehouse": "_Test Warehouse 2 - _TC"}, "planned_qty"
 		)
 		self.assertEqual(planned_qty, 6)
 
@@ -11865,7 +11879,9 @@ class TestWorkOrder(ERPNextTestSuite):
 		stock_entry.submit()
 
 		reserved_qty = frappe.db.get_value(
-			"Bin", {"item_code": raw_material, "warehouse": warehouse}, "reserved_qty_for_production"
+			"Inventory Level",
+			{"item_code": raw_material, "warehouse": warehouse},
+			"reserved_qty_for_production",
 		)
 		self.assertEqual(reserved_qty, 5)
 
@@ -12935,4 +12951,9 @@ def complete_review_job_card(work_order, qty, hours_ago=2):
 
 
 def get_projected_qty(item_code, warehouse):
-	return frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "projected_qty") or 0
+	return (
+		frappe.db.get_value(
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "projected_qty"
+		)
+		or 0
+	)

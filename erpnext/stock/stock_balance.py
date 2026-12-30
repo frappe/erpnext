@@ -20,7 +20,7 @@ def repost(only_actual=False, allow_negative_stock=False, allow_zero_rate=False,
 		existing_allow_negative_stock = frappe.get_single_value("Stock Settings", "allow_negative_stock")
 		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 1)
 
-	item_warehouses = frappe.get_all("Bin", fields=["item_code", "warehouse"], as_list=True)
+	item_warehouses = frappe.get_all("Inventory Level", fields=["item_code", "warehouse"], as_list=True)
 	item_warehouses += frappe.get_all(
 		"Stock Ledger Entry", fields=["item_code", "warehouse"], distinct=True, as_list=True
 	)
@@ -196,7 +196,7 @@ def get_ordered_qty(item_code, warehouse):
 def get_whole_number_qty_precision(item_code):
 	stock_uom = frappe.get_cached_value("Item", item_code, "stock_uom")
 	if stock_uom and frappe.get_cached_value("UOM", stock_uom, "must_be_whole_number"):
-		return frappe.get_precision("Bin", "ordered_qty")
+		return frappe.get_precision("Inventory Level", "ordered_qty")
 
 
 def get_purchase_order_qty(item_code, warehouse, precision=None):
@@ -279,7 +279,7 @@ def get_planned_qty(item_code, warehouse):
 
 
 def update_bin_qty(item_code, warehouse, qty_dict=None):
-	from erpnext.stock.doctype.bin.bin import update_bin_columns
+	from erpnext.stock.doctype.inventory_level.inventory_level import update_bin_columns
 	from erpnext.stock.utils import get_bin
 
 	bin = get_bin(item_code, warehouse)
@@ -299,7 +299,7 @@ def set_stock_balance_as_per_serial_no(
 	if not posting_time:
 		posting_time = nowtime()
 
-	bin_dt = frappe.qb.DocType("Bin")
+	bin_dt = frappe.qb.DocType("Inventory Level")
 	item = frappe.qb.DocType("Item")
 	query = (
 		frappe.qb.from_(bin_dt)

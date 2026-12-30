@@ -553,7 +553,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertFalse(repost_exists, msg="Negative stock validation not working on reco cancellation")
 
 	def test_intermediate_sr_bin_update(self):
-		"""Bin should show correct qty even for backdated entries.
+		"""Inventory Level should show correct qty even for backdated entries.
 
 		-------------------------------------------
 		| creation | Var | Doc  | Qty | balance qty
@@ -578,14 +578,14 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			item_code=item_code, warehouse=warehouse, qty=5, rate=120, posting_date=add_days(nowdate(), 12)
 		)
 		old_bin_qty = frappe.db.get_value(
-			"Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"
 		)
 
 		create_stock_reconciliation(
 			item_code=item_code, warehouse=warehouse, qty=11, rate=100, posting_date=add_days(nowdate(), 11)
 		)
 		new_bin_qty = frappe.db.get_value(
-			"Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"
 		)
 
 		self.assertEqual(old_bin_qty + 1, new_bin_qty)
@@ -1532,7 +1532,10 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 				self.assertEqual(sr.items[0].current_qty, 3)
 				self.assertEqual(
-					frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"), 3
+					frappe.db.get_value(
+						"Inventory Level", {"item_code": item, "warehouse": warehouse}, "actual_qty"
+					),
+					3,
 				)
 				self.assertEqual(
 					frappe.db.get_value(
@@ -2592,7 +2595,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(frappe.get_value("Serial No", serial_no, "status"), "Delivered")
 
 	def test_get_items_for_stock_reco_from_bin(self):
-		"""get_items_for_stock_reco Bin branch (comma-join -> inner_join, ifnull(disabled) ->
+		"""get_items_for_stock_reco Inventory Level branch (comma-join -> inner_join, ifnull(disabled) ->
 		disabled==0|isnull, warehouse-subtree EXISTS -> isin) must surface a stocked item."""
 		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
@@ -3893,7 +3896,8 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			1,
 		)
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"), 1
+			frappe.db.get_value("Inventory Level", {"item_code": item, "warehouse": warehouse}, "actual_qty"),
+			1,
 		)
 
 

@@ -532,7 +532,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 		for conversion_factor in (0.3356, 0.3344):
 			dn = self.return_delivery_in_parts(conversion_factor)
 			stock_bin = {"item_code": dn.items[0].item_code, "warehouse": dn.items[0].warehouse}
-			self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 10)
+			self.assertEqual(frappe.db.get_value("Inventory Level", stock_bin, "actual_qty"), 10)
 
 	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
 	def test_returns_of_parts_of_a_delivery_to_another_warehouse_put_back_only_its_stock_qty(self):
@@ -540,7 +540,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 		frappe.db.set_value("Company", "_Test Company", "default_warehouse_for_sales_return", "Stores - _TC")
 		dn = self.return_delivery_in_parts()
 		stock_bin = {"item_code": dn.items[0].item_code, "warehouse": "Stores - _TC"}
-		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 2.01)
+		self.assertEqual(frappe.db.get_value("Inventory Level", stock_bin, "actual_qty"), 2.01)
 
 	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
 	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
@@ -553,7 +553,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 		dn_return.submit()
 
 		stock_bin = {"item_code": dn.items[0].item_code, "warehouse": dn.items[0].warehouse}
-		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 10)
+		self.assertEqual(frappe.db.get_value("Inventory Level", stock_bin, "actual_qty"), 10)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_sales": 1})
 	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
@@ -575,7 +575,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 		]
 		self.assertEqual(posted_qty, [2.01, 0, 0.01])
 		stock_bin = {"item_code": dn.items[0].item_code, "warehouse": dn.items[0].warehouse}
-		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 10)
+		self.assertEqual(frappe.db.get_value("Inventory Level", stock_bin, "actual_qty"), 10)
 
 	def return_delivery_in_parts(self, conversion_factor=0.3356):
 		"""Delivery of 6 Box out of 10 Kg in stock, returned as two parts of 3 Box, whose stock qty rounds
@@ -1241,7 +1241,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 		make_stock_entry(item="_Packed Item New 1", target="_Test Warehouse - _TC", qty=120, rate=100)
 
 		bin_details = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": "_Packed Item New 1", "warehouse": "_Test Warehouse - _TC"},
 			["actual_qty", "projected_qty", "ordered_qty"],
 			as_dict=1,
@@ -6936,7 +6936,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 		self.assertEqual(
 			flt(
 				frappe.db.get_value(
-					"Bin", {"item_code": component, "warehouse": transit_warehouse}, "actual_qty"
+					"Inventory Level", {"item_code": component, "warehouse": transit_warehouse}, "actual_qty"
 				)
 			),
 			0,
@@ -6995,7 +6995,9 @@ class TestDeliveryNote(ERPNextTestSuite):
 		)
 		self.assertEqual(
 			flt(
-				frappe.db.get_value("Bin", {"item_code": item, "warehouse": transit_warehouse}, "actual_qty")
+				frappe.db.get_value(
+					"Inventory Level", {"item_code": item, "warehouse": transit_warehouse}, "actual_qty"
+				)
 			),
 			10,
 		)
@@ -7049,7 +7051,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 			self.assertEqual(
 				flt(
 					frappe.db.get_value(
-						"Bin", {"item_code": item, "warehouse": returned_warehouse}, "actual_qty"
+						"Inventory Level", {"item_code": item, "warehouse": returned_warehouse}, "actual_qty"
 					)
 				),
 				qty,

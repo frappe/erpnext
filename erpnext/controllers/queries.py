@@ -1149,18 +1149,18 @@ def warehouse_query(doctype: str, txt: str, searchfield: str, start: int, page_l
 	wh = frappe.qb.DocType("Warehouse")
 
 	# Base the query on Warehouse so get_query applies its user-permission match conditions;
-	# Bin is left-joined (its filters inside the JOIN) so warehouses without a Bin row still match.
+	# Inventory Level is left-joined (its filters inside the JOIN) so warehouses without an Inventory Level row still match.
 	query = frappe.qb.get_query("Warehouse", fields=[warehouse_field], ignore_permissions=False).where(
 		wh[searchfield].like(f"%{txt}%")
 	)
 
-	if frappe.has_permission("Bin", "read"):
+	if frappe.has_permission("Inventory Level", "read"):
 		# The Warehouse link field may ignore user permissions, so join only the stock the user can read
-		bin_dt = frappe.qb.DocType("Bin")
-		bin_query = frappe.qb.get_query("Bin", fields=["name"], ignore_permissions=False).select(
+		bin_dt = frappe.qb.DocType("Inventory Level")
+		bin_query = frappe.qb.get_query("Inventory Level", fields=["name"], ignore_permissions=False).select(
 			bin_dt.warehouse, bin_dt.actual_qty
 		)
-		for condition in get_filter_conditions_qb("Bin", filter_dict.get("Bin")):
+		for condition in get_filter_conditions_qb("Inventory Level", filter_dict.get("Inventory Level")):
 			bin_query = bin_query.where(condition)
 		stock = bin_query.as_("stock")
 

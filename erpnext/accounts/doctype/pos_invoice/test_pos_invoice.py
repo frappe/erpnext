@@ -1468,7 +1468,9 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 
 		warehouse = "_Test Warehouse - _TC"
 		item_code = make_stock_item_with_qty(20)
-		frappe.db.set_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "reserved_stock", 15)
+		frappe.db.set_value(
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "reserved_stock", 15
+		)
 		self.assertEqual(get_stock_availability(item_code, warehouse)[0], 5)
 
 		pos = create_pos_invoice(item=item_code, qty=10, rate=100, do_not_save=1)
@@ -1480,7 +1482,9 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		warehouse = "_Test Warehouse - _TC"
 		item_code = make_stock_item_with_qty(20)
 		frappe.db.set_value("Item", item_code, "allow_negative_stock", 1)
-		frappe.db.set_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "reserved_stock", 15)
+		frappe.db.set_value(
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "reserved_stock", 15
+		)
 
 		pos = create_pos_invoice(item=item_code, qty=10, rate=100, do_not_save=1)
 		pos.append("payments", {"mode_of_payment": "Cash", "amount": 1000})
@@ -1495,7 +1499,9 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		frappe.db.set_value("Item", item_code, "allow_negative_stock", 1)
 		self.assertEqual(get_stock_availability(item_code, warehouse), (20, True, True))
 
-		frappe.db.set_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "reserved_stock", 15)
+		frappe.db.set_value(
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "reserved_stock", 15
+		)
 		self.assertEqual(get_stock_availability(item_code, warehouse), (5, True, False))
 
 	def test_paid_and_change_amount_are_recomputed_on_submit(self):

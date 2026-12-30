@@ -76,7 +76,7 @@ def get_data(
 	sort_order: str = "desc",
 ):
 	"""Return data to render the item dashboard"""
-	if not frappe.has_permission("Bin", "read") or not frappe.has_permission("Warehouse", "read"):
+	if not frappe.has_permission("Inventory Level", "read") or not frappe.has_permission("Warehouse", "read"):
 		return []
 
 	if sort_by not in QTY_FIELDS or sort_order not in ("asc", "desc"):
@@ -109,7 +109,7 @@ def get_data(
 		filters.append(["warehouse", "in", frappe.get_list("Warehouse", pluck="name", limit_page_length=0)])
 
 	items = frappe.get_list(
-		"Bin",
+		"Inventory Level",
 		fields=[
 			"item_code",
 			"warehouse",

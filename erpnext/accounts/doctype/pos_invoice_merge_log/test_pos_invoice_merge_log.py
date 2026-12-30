@@ -200,7 +200,7 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 				self.assertEqual(consolidated_return.posting_time, credit_note.posting_time)
 				self.assertEqual(
 					frappe.db.get_value(
-						"Bin",
+						"Inventory Level",
 						{"item_code": item.name, "warehouse": "_Test Warehouse - _TC"},
 						"actual_qty",
 					),
@@ -236,7 +236,7 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 				closing_entry.cancel()
 				self.assertEqual(
 					frappe.db.get_value(
-						"Bin",
+						"Inventory Level",
 						{"item_code": item.name, "warehouse": "_Test Warehouse - _TC"},
 						"actual_qty",
 					),

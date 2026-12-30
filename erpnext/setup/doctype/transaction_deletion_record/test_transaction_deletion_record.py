@@ -835,8 +835,8 @@ class TestTransactionDeletionRecord(ERPNextTestSuite):
 		tdr = delete_selected_doctypes(company, ["Delivery Note"])
 		self.assertEqual(tdr.db_get("status"), "Completed")
 		self.assertTrue(frappe.db.exists("Sales Order", order.name))
-		self.assertTrue(frappe.db.exists("Bin", {"item_code": item, "warehouse": warehouse}))
-		bin = frappe.get_doc("Bin", {"item_code": item, "warehouse": warehouse})
+		self.assertTrue(frappe.db.exists("Inventory Level", {"item_code": item, "warehouse": warehouse}))
+		bin = frappe.get_doc("Inventory Level", {"item_code": item, "warehouse": warehouse})
 		self.assertEqual((bin.actual_qty, bin.reserved_qty, bin.projected_qty), (10, 4, 6))
 		self.assertEqual((bin.valuation_rate, bin.stock_value), (100, 1000))
 		make_stock_entry(item_code=item, company=company, target=warehouse, qty=1, rate=100)
@@ -903,10 +903,10 @@ class TestTransactionDeletionRecord(ERPNextTestSuite):
 			uom="Nos",
 			cost_center=frappe.get_cached_value("Company", company, "cost_center"),
 		)
-		bin = frappe.get_doc("Bin", {"item_code": item, "warehouse": warehouse})
+		bin = frappe.get_doc("Inventory Level", {"item_code": item, "warehouse": warehouse})
 		self.assertEqual((bin.reserved_qty, bin.ordered_qty, bin.indented_qty), (4, 3, 2))
 		delete_selected_doctypes(company, ["Sales Order", "Purchase Order", "Material Request"])
-		self.assertTrue(frappe.db.exists("Bin", bin.name))
+		self.assertTrue(frappe.db.exists("Inventory Level", bin.name))
 		bin.reload()
 		self.assertEqual((bin.actual_qty, bin.reserved_qty, bin.ordered_qty, bin.indented_qty), (10, 0, 0, 0))
 		self.assertEqual((bin.valuation_rate, bin.stock_value, bin.projected_qty), (100, 1000, 10))
@@ -920,11 +920,13 @@ class TestTransactionDeletionRecord(ERPNextTestSuite):
 		item = make_item().name
 		make_stock_entry(item_code=item, company=company, target=warehouse, qty=10, rate=100)
 		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=7, rate=100)
-		bin = frappe.get_doc("Bin", {"item_code": item, "warehouse": warehouse})
+		bin = frappe.get_doc("Inventory Level", {"item_code": item, "warehouse": warehouse})
 		tdr = create_and_submit_transaction_deletion_doc(company)
 		self.assertEqual(tdr.db_get("status"), "Completed")
-		self.assertFalse(frappe.db.exists("Bin", bin.name))
-		other_bin = frappe.get_doc("Bin", {"item_code": item, "warehouse": "_Test Warehouse - _TC"})
+		self.assertFalse(frappe.db.exists("Inventory Level", bin.name))
+		other_bin = frappe.get_doc(
+			"Inventory Level", {"item_code": item, "warehouse": "_Test Warehouse - _TC"}
+		)
 		self.assertEqual((other_bin.actual_qty, other_bin.stock_value), (7, 700))
 
 	@ERPNextTestSuite.change_settings(
@@ -941,7 +943,7 @@ class TestTransactionDeletionRecord(ERPNextTestSuite):
 		make_stock_entry(item_code=item, company=company, target=warehouse, qty=10, rate=100)
 		order = make_sales_order(item_code=item, company=company, warehouse=warehouse, qty=4)
 		order.create_stock_reservation_entries(notify=False)
-		bin = frappe.get_doc("Bin", {"item_code": item, "warehouse": warehouse})
+		bin = frappe.get_doc("Inventory Level", {"item_code": item, "warehouse": warehouse})
 		self.assertEqual(bin.reserved_stock, 4)
 		delete_selected_doctypes(company, ["Delivery Note"])
 		bin.reload()

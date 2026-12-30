@@ -2699,7 +2699,7 @@ def get_actual_qty_map(rows):
 	if not rows:
 		return {}
 
-	bin_table = frappe.qb.DocType("Bin")
+	bin_table = frappe.qb.DocType("Inventory Level")
 	stock = (
 		frappe.qb.from_(bin_table)
 		.select(bin_table.item_code, bin_table.warehouse, bin_table.actual_qty)

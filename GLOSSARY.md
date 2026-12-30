@@ -85,8 +85,9 @@ All **Stock Ledger Entries** of a **Company**. The source of truth for stock qua
 **Stock Ledger Entry (SLE)**:
 One change of stock for one **Item** in one **Warehouse** by one **Voucher** row. It carries the balance quantity, value and **Stock Queue** after the change.
 
-**Bin**:
-The current stock balance of one **Item** in one **Warehouse**, together with ordered, requested, planned, reserved and **Projected Qty**. It is a summary, not a ledger.
+**Inventory Level**:
+The current stock balance of one **Item** in one **Warehouse**, together with ordered, requested, planned, reserved and **Projected Qty**. It is a summary, not a ledger. Called Bin in earlier versions.
+_Avoid_: Bin (the old name; a bin now means a storage place inside a **Warehouse**)
 
 **Actual Qty**:
 The quantity physically in a **Warehouse** at a point in time.
@@ -135,7 +136,7 @@ _Avoid_: Bundle (alone; it clashes with **Product Bundle**)
 
 **Stock Reservation**:
 A hard hold of **Actual Qty** in a **Warehouse** for a **Sales Order**, **Work Order**, **Production Plan** or subcontracting order, recorded as a Stock Reservation Entry. It blocks other outward movements.
-_Avoid_: Reserved Qty (that is the soft **Bin** figure from open **Sales Orders**)
+_Avoid_: Reserved Qty (that is the soft **Inventory Level** figure from open **Sales Orders**)
 
 **Stock Entry**:
 A **Voucher** that moves stock for a stated purpose: Material Receipt, Material Issue, Material Transfer, Manufacture, Repack, Send to Subcontractor, and others.

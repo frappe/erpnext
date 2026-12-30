@@ -13,17 +13,17 @@ from erpnext.tests.assertions import assert_raises_with_savepoint
 from erpnext.tests.utils import ERPNextTestSuite
 
 
-class TestBin(ERPNextTestSuite):
+class TestInventoryLevel(ERPNextTestSuite):
 	def test_concurrent_inserts(self):
 		"""Ensure no duplicates are possible in case of concurrent inserts"""
 		item_code = "_TestConcurrentBin"
 		make_item(item_code)
 		warehouse = "_Test Warehouse - _TC"
 
-		bin1 = frappe.get_doc(doctype="Bin", item_code=item_code, warehouse=warehouse)
+		bin1 = frappe.get_doc(doctype="Inventory Level", item_code=item_code, warehouse=warehouse)
 		bin1.insert()
 
-		bin2 = frappe.get_doc(doctype="Bin", item_code=item_code, warehouse=warehouse)
+		bin2 = frappe.get_doc(doctype="Inventory Level", item_code=item_code, warehouse=warehouse)
 		with assert_raises_with_savepoint(self, frappe.UniqueValidationError):
 			bin2.insert()
 
@@ -45,7 +45,7 @@ class TestBin(ERPNextTestSuite):
 			update_bin_qty(item_code, warehouse, {"ordered_qty": 5})
 
 		bin = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": item_code, "warehouse": warehouse},
 			["actual_qty", "projected_qty"],
 			as_dict=1,
@@ -59,12 +59,12 @@ class TestBin(ERPNextTestSuite):
 		warehouse = "_Test Warehouse - _TC"
 		make_stock_entry(item_code=item_code, target=warehouse, qty=10, rate=100)
 
-		bin_name = frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse})
-		frappe.db.set_value("Bin", bin_name, {"actual_qty": 7, "projected_qty": 7})
+		bin_name = frappe.db.get_value("Inventory Level", {"item_code": item_code, "warehouse": warehouse})
+		frappe.db.set_value("Inventory Level", bin_name, {"actual_qty": 7, "projected_qty": 7})
 
 		repost_stock(item_code, warehouse)
 
-		bin = frappe.db.get_value("Bin", bin_name, ["actual_qty", "projected_qty"], as_dict=1)
+		bin = frappe.db.get_value("Inventory Level", bin_name, ["actual_qty", "projected_qty"], as_dict=1)
 		self.assertEqual((bin.actual_qty, bin.projected_qty), (10, 10))
 
 	def test_stock_manager_can_recalculate_values(self):
@@ -74,7 +74,7 @@ class TestBin(ERPNextTestSuite):
 		warehouse = "_Test Warehouse - _TC"
 		make_stock_entry(item_code=item_code, target=warehouse, qty=10, rate=100)
 
-		bin = frappe.get_doc("Bin", {"item_code": item_code, "warehouse": warehouse})
+		bin = frappe.get_doc("Inventory Level", {"item_code": item_code, "warehouse": warehouse})
 		bin.db_set("actual_qty", 0)
 
 		user = create_user("test_bin_recalculate@example.com", "Stock Manager")
@@ -85,7 +85,7 @@ class TestBin(ERPNextTestSuite):
 		finally:
 			frappe.set_user("Administrator")
 
-		self.assertEqual(frappe.db.get_value("Bin", bin.name, "actual_qty"), 10)
+		self.assertEqual(frappe.db.get_value("Inventory Level", bin.name, "actual_qty"), 10)
 
 	def test_recalculate_values(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
@@ -94,7 +94,7 @@ class TestBin(ERPNextTestSuite):
 		warehouse = "_Test Warehouse - _TC"
 		make_stock_entry(item_code=item_code, target=warehouse, qty=10, rate=100)
 
-		bin = frappe.get_doc("Bin", {"item_code": item_code, "warehouse": warehouse})
+		bin = frappe.get_doc("Inventory Level", {"item_code": item_code, "warehouse": warehouse})
 		bin.db_set({"actual_qty": 0, "valuation_rate": 0, "stock_value": 0})
 		bin.reload()
 		bin.recalculate_values()
@@ -108,26 +108,26 @@ class TestBin(ERPNextTestSuite):
 		warehouse = "_Test Warehouse - _TC"
 		make_stock_entry(item_code=item_code, target=warehouse, qty=10, rate=100)
 
-		bin = frappe.get_doc("Bin", {"item_code": item_code, "warehouse": warehouse})
+		bin = frappe.get_doc("Inventory Level", {"item_code": item_code, "warehouse": warehouse})
 		reserved_stock = bin.reserved_stock
 		bin.reserved_stock = 999
 		bin.actual_qty = 999
 		bin.recalculate_values()
 
-		values = frappe.db.get_value("Bin", bin.name, ["reserved_stock", "actual_qty"], as_dict=1)
+		values = frappe.db.get_value("Inventory Level", bin.name, ["reserved_stock", "actual_qty"], as_dict=1)
 		self.assertEqual(values.reserved_stock, reserved_stock)
 		self.assertEqual(values.actual_qty, 10)
 
 	def test_bin_column_update_clears_cached_bin(self):
-		from erpnext.stock.doctype.bin.bin import update_bin_columns
+		from erpnext.stock.doctype.inventory_level.inventory_level import update_bin_columns
 
 		item_code = make_item(properties={"is_stock_item": 1}).name
 		bin = _create_bin(item_code, "_Test Warehouse - _TC")
-		frappe.get_cached_doc("Bin", bin.name)
+		frappe.get_cached_doc("Inventory Level", bin.name)
 
 		update_bin_columns(bin.name, {"ordered_qty": 5})
 
-		cached_bin = frappe.get_cached_doc("Bin", bin.name)
+		cached_bin = frappe.get_cached_doc("Inventory Level", bin.name)
 		self.assertEqual((cached_bin.ordered_qty, cached_bin.projected_qty), (5, 5))
 
 	def test_recalculate_values_without_sle(self):
@@ -164,7 +164,7 @@ class TestBin(ERPNextTestSuite):
 			}
 		)
 
-		bin = frappe.get_doc("Bin", {"item_code": item_code, "warehouse": warehouse})
+		bin = frappe.get_doc("Inventory Level", {"item_code": item_code, "warehouse": warehouse})
 		self.assertEqual(bin.actual_qty, 0)
 		self.assertEqual(bin.valuation_rate, 0)
 		self.assertEqual(bin.stock_value, 0)
@@ -179,7 +179,7 @@ class TestBin(ERPNextTestSuite):
 
 		se.cancel()
 
-		bin = frappe.get_doc("Bin", {"item_code": item_code, "warehouse": warehouse})
+		bin = frappe.get_doc("Inventory Level", {"item_code": item_code, "warehouse": warehouse})
 		self.assertEqual(bin.actual_qty, 0)
 		self.assertEqual(bin.valuation_rate, 0)
 		self.assertEqual(bin.stock_value, 0)
@@ -200,7 +200,7 @@ class TestBin(ERPNextTestSuite):
 		se.cancel()
 
 		for warehouse, valuation_rate, stock_value in ((source, 100, 1000), (target, 200, 2000)):
-			bin = frappe.get_doc("Bin", {"item_code": item_code, "warehouse": warehouse})
+			bin = frappe.get_doc("Inventory Level", {"item_code": item_code, "warehouse": warehouse})
 			self.assertEqual(bin.actual_qty, 10)
 			self.assertEqual(bin.valuation_rate, valuation_rate)
 			self.assertEqual(bin.stock_value, stock_value)
@@ -221,12 +221,12 @@ class TestBin(ERPNextTestSuite):
 		finally:
 			frappe.db.set_single_value("Accounts Settings", "delete_linked_ledger_entries", delete_entries)
 
-		bin = frappe.get_doc("Bin", {"item_code": item_code, "warehouse": warehouse})
+		bin = frappe.get_doc("Inventory Level", {"item_code": item_code, "warehouse": warehouse})
 		self.assertEqual(bin.actual_qty, 0)
 		self.assertEqual(bin.valuation_rate, 0)
 		self.assertEqual(bin.stock_value, 0)
 
 	def test_index_exists(self):
 		# has_index is db-agnostic; raw "SHOW INDEX" is MySQL-only and errors on Postgres
-		if not frappe.db.has_index("tabBin", "unique_item_warehouse"):
+		if not frappe.db.has_index("tabInventory Level", "unique_item_warehouse"):
 			self.fail("Expected unique index on item-warehouse")

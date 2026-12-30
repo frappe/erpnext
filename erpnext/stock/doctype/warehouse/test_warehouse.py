@@ -144,11 +144,11 @@ class TestWarehouse(ERPNextTestSuite):
 		warehouse = create_warehouse("_Test Open Order WH")
 		item = create_item("_Test Open Order Item")
 		frappe.get_doc(
-			{"doctype": "Bin", "item_code": item.name, "warehouse": warehouse, "ordered_qty": 10}
+			{"doctype": "Inventory Level", "item_code": item.name, "warehouse": warehouse, "ordered_qty": 10}
 		).insert()
 		self.assertRaises(frappe.ValidationError, convert_to_group_or_ledger, warehouse)
 
-		frappe.db.delete("Bin", {"warehouse": warehouse})
+		frappe.db.delete("Inventory Level", {"warehouse": warehouse})
 		item.reload()
 		item.item_defaults[0].default_warehouse = warehouse
 		item.save()

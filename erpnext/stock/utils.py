@@ -36,7 +36,7 @@ class PendingRepostingError(frappe.ValidationError):
 
 
 def get_stock_value_from_bin(warehouse=None, item_code=None):
-	bin_dt = frappe.qb.DocType("Bin")
+	bin_dt = frappe.qb.DocType("Inventory Level")
 	item = frappe.qb.DocType("Item")
 
 	query = (
@@ -230,7 +230,7 @@ def get_serial_nos_data(serial_nos):
 
 @frappe.whitelist()
 def get_latest_stock_qty(item_code: str, warehouse: str | None = None):
-	# Same guard as get_stock_balance above, which returns the same Bin quantity from the same file.
+	# Same guard as get_stock_balance above, which returns the same Inventory Level quantity from the same file.
 	# Loser-free for the only caller: work_order.js:797, and Work Order write is held by
 	# Manufacturing User, who holds Item read. (Manufacturing Manager holds neither.)
 	frappe.has_permission("Item", "read", throw=True)
@@ -238,7 +238,7 @@ def get_latest_stock_qty(item_code: str, warehouse: str | None = None):
 	if warehouse:
 		erpnext.require_user_permission("Warehouse", warehouse)
 
-	bin_dt = frappe.qb.DocType("Bin")
+	bin_dt = frappe.qb.DocType("Inventory Level")
 	query = frappe.qb.from_(bin_dt).select(Sum(bin_dt.actual_qty)).where(bin_dt.item_code == item_code)
 
 	if warehouse:
@@ -253,7 +253,7 @@ def get_latest_stock_qty_for_items(items_by_warehouse: dict[str, set[str]]) -> d
 		return {}
 
 	frappe.has_permission("Item", "read", throw=True)
-	bin_dt = frappe.qb.DocType("Bin")
+	bin_dt = frappe.qb.DocType("Inventory Level")
 	quantities = {}
 	for warehouse, item_codes in items_by_warehouse.items():
 		check_warehouse_company(warehouse)
@@ -272,7 +272,7 @@ def get_latest_stock_qty_for_items(items_by_warehouse: dict[str, set[str]]) -> d
 
 
 def get_bin_warehouse_condition(warehouse):
-	bin_dt = frappe.qb.DocType("Bin")
+	bin_dt = frappe.qb.DocType("Inventory Level")
 	lft, rgt, is_group = frappe.db.get_value("Warehouse", warehouse, ["lft", "rgt", "is_group"])
 	if not is_group:
 		return bin_dt.warehouse == warehouse
@@ -283,18 +283,18 @@ def get_bin_warehouse_condition(warehouse):
 
 def get_latest_stock_balance():
 	bin_map = {}
-	for d in frappe.get_all("Bin", fields=["item_code", "warehouse", "stock_value"]):
+	for d in frappe.get_all("Inventory Level", fields=["item_code", "warehouse", "stock_value"]):
 		bin_map.setdefault(d.warehouse, {}).setdefault(d.item_code, flt(d.stock_value))
 
 	return bin_map
 
 
 def get_bin_qty_map(rows) -> dict[tuple[str, str], frappe._dict]:
-	"""Map ``(item_code, warehouse)`` to its Bin's actual and projected qty.
+	"""Map ``(item_code, warehouse)`` to its Inventory Level's actual and projected qty.
 
 	Fetched in a single query so a document costs one query instead of one per
 	row. Rows without an item or warehouse are skipped, and item/warehouse pairs
-	with no Bin are absent from the map.
+	with no Inventory Level are absent from the map.
 	"""
 	item_codes = set()
 	warehouses = set()
@@ -307,7 +307,7 @@ def get_bin_qty_map(rows) -> dict[tuple[str, str], frappe._dict]:
 		return {}
 
 	bins = frappe.get_all(
-		"Bin",
+		"Inventory Level",
 		filters={"item_code": ["in", item_codes], "warehouse": ["in", warehouses]},
 		fields=["item_code", "warehouse", "actual_qty", "projected_qty", "reserved_stock"],
 	)
@@ -316,17 +316,17 @@ def get_bin_qty_map(rows) -> dict[tuple[str, str], frappe._dict]:
 
 
 def get_bin(item_code, warehouse):
-	bin = frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse})
+	bin = frappe.db.get_value("Inventory Level", {"item_code": item_code, "warehouse": warehouse})
 	if not bin:
 		bin_obj = _create_bin(item_code, warehouse)
 	else:
-		bin_obj = frappe.get_doc("Bin", bin)
+		bin_obj = frappe.get_doc("Inventory Level", bin)
 	bin_obj.flags.ignore_permissions = True
 	return bin_obj
 
 
 def get_or_make_bin(item_code: str, warehouse: str) -> str:
-	bin_record = frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse})
+	bin_record = frappe.db.get_value("Inventory Level", {"item_code": item_code, "warehouse": warehouse})
 
 	if not bin_record:
 		bin_obj = _create_bin(item_code, warehouse)
@@ -338,7 +338,7 @@ def lock_bins(item_warehouses):
 	if not item_warehouses:
 		return
 
-	bin = frappe.qb.DocType("Bin")
+	bin = frappe.qb.DocType("Inventory Level")
 	bin_names = (
 		frappe.qb.from_(bin)
 		.select(bin.name)
@@ -368,12 +368,12 @@ def _create_bin(item_code, warehouse):
 	bin_creation_savepoint = "create_bin"
 	try:
 		frappe.db.savepoint(bin_creation_savepoint)
-		bin_obj = frappe.get_doc(doctype="Bin", item_code=item_code, warehouse=warehouse)
+		bin_obj = frappe.get_doc(doctype="Inventory Level", item_code=item_code, warehouse=warehouse)
 		bin_obj.flags.ignore_permissions = 1
 		bin_obj.insert()
 	except frappe.UniqueValidationError:
 		frappe.db.rollback(save_point=bin_creation_savepoint)  # preserve transaction in postgres
-		bin_obj = frappe.get_last_doc("Bin", {"item_code": item_code, "warehouse": warehouse})
+		bin_obj = frappe.get_last_doc("Inventory Level", {"item_code": item_code, "warehouse": warehouse})
 
 	return bin_obj
 

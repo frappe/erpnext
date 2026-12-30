@@ -157,5 +157,6 @@ class TestRepostQueue(ERPNextTestSuite):
 			)
 
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"), 15
+			frappe.db.get_value("Inventory Level", {"item_code": item, "warehouse": warehouse}, "actual_qty"),
+			15,
 		)

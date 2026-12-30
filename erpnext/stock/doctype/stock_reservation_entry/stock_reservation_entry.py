@@ -238,7 +238,9 @@ class StockReservationEntry(Document):
 		self.spread_used_qty([row for row in sres if row.name not in open_qty], counted_qty)
 
 		for warehouse in {row.warehouse for row in sres}:
-			frappe.get_cached_doc("Bin", get_or_make_bin(self.item_code, warehouse)).update_reserved_stock()
+			frappe.get_cached_doc(
+				"Inventory Level", get_or_make_bin(self.item_code, warehouse)
+			).update_reserved_stock()
 
 	def spread_used_qty(self, sres: list, counted_qty: float = 0) -> None:
 		"""Spread the used qty of reservations taken from the source row, less `counted_qty`, over these reservations oldest first."""
@@ -660,10 +662,10 @@ class StockReservationEntry(Document):
 			)
 
 	def update_reserved_stock_in_bin(self) -> None:
-		"""Updates `Reserved Stock` in Bin."""
+		"""Updates `Reserved Stock` in Inventory Level."""
 
 		bin_name = get_or_make_bin(self.item_code, self.warehouse)
-		bin_doc = frappe.get_cached_doc("Bin", bin_name)
+		bin_doc = frappe.get_cached_doc("Inventory Level", bin_name)
 		bin_doc.update_reserved_stock()
 
 	def update_status(self, status: str | None = None, update_modified: bool = True) -> None:
@@ -952,9 +954,9 @@ def get_available_qty_to_reserve(
 		# Lock the rows being aggregated so a concurrent reservation can't change them mid-transaction.
 		# MariaDB carries the lock on the aggregate query itself (its gap locks also serialize two
 		# FIRST reservations, when no SRE rows exist yet); postgres has no gap locks, so gate on the
-		# Bin row (exists once there is stock), then lock the matching SREs in a plain SELECT.
+		# Inventory Level row (exists once there is stock), then lock the matching SREs in a plain SELECT.
 		if frappe.db.db_type == "postgres":
-			bin_table = frappe.qb.DocType("Bin")
+			bin_table = frappe.qb.DocType("Inventory Level")
 			(
 				frappe.qb.from_(bin_table)
 				.select(bin_table.name)

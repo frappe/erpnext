@@ -869,7 +869,7 @@ def update_packed_item_price_data(pi_row, item_data, doc):
 
 def get_packed_item_bin_qty(item, warehouse):
 	bin_data = frappe.db.get_values(
-		"Bin",
+		"Inventory Level",
 		fieldname=["actual_qty", "projected_qty"],
 		filters={"item_code": item, "warehouse": warehouse},
 		as_dict=True,

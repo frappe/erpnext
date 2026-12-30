@@ -228,7 +228,7 @@ class StockReconciliation(StockController):
 			# This runs after make_sle_on_cancel has already marked this reco's SLEs is_cancelled=1, so
 			# the only remaining activity on/after the effective date is genuine later stock (receipts,
 			# issues) valued at this standard rate. Skip those — cancelling would corrupt their valuation.
-			# Checking on-hand Bin qty instead would falsely skip a plain rate change, whose on-hand qty
+			# Checking on-hand Inventory Level qty instead would falsely skip a plain rate change, whose on-hand qty
 			# reverts on cancellation, silently leaving the standard rate out of sync with every SLE.
 			if isc.has_stock_activity_on_or_after_effective_date():
 				continue
@@ -1633,7 +1633,7 @@ class StockReconciliation(StockController):
 
 
 def get_stocked_warehouses(item_code, company):
-	bin_table = frappe.qb.DocType("Bin")
+	bin_table = frappe.qb.DocType("Inventory Level")
 	warehouse = frappe.qb.DocType("Warehouse")
 	return (
 		frappe.qb.from_(bin_table)
@@ -1775,7 +1775,7 @@ def get_items_for_stock_reco(warehouse, company):
 	lft, rgt = frappe.db.get_value("Warehouse", warehouse, ["lft", "rgt"])
 
 	item = frappe.qb.DocType("Item")
-	bin_dt = frappe.qb.DocType("Bin")
+	bin_dt = frappe.qb.DocType("Inventory Level")
 	wh = frappe.qb.DocType("Warehouse")
 	item_default = frappe.qb.DocType("Item Default")
 

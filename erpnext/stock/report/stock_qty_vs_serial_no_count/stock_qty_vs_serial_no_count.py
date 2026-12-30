@@ -79,7 +79,7 @@ def get_data(warehouse, show_disabled_items):
 	data = []
 	for item in serial_item_list:
 		total_serial_no = serial_no_counts.get(item.item_code, 0)
-		# 0 when no Bin record exists for the item in these warehouses
+		# 0 when no Inventory Level record exists for the item in these warehouses
 		actual_qty = flt(bin_qty.get(item.item_code))
 
 		difference = total_serial_no - actual_qty
@@ -109,7 +109,7 @@ def get_serial_no_counts(warehouses):
 
 
 def get_bin_qty(warehouses):
-	bin_table = frappe.qb.DocType("Bin")
+	bin_table = frappe.qb.DocType("Inventory Level")
 	return dict(
 		frappe.qb.from_(bin_table)
 		.select(bin_table.item_code, Sum(bin_table.actual_qty))

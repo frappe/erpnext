@@ -1265,7 +1265,7 @@ class SellingController(StockController):
 					# Update Stock Reservation Entry `Status` based on `Delivered Qty`.
 					sre_doc.update_status()
 
-					# Update Reserved Stock in Bin.
+					# Update Reserved Stock in Inventory Level.
 					sre_doc.update_reserved_stock_in_bin()
 					sre_doc.update_reserved_qty_in_voucher(update_modified=False)
 

@@ -988,7 +988,7 @@ class POSInvoice(SalesInvoice):
 @frappe.whitelist()
 def get_stock_availability(item_code: str | None, warehouse: str):
 	# The POS Profile is what entitles a caller to POS stock figures, and it is the only boundary
-	# that fits: `Item` read and `Bin` read both exclude Accounts Manager, `Item` select is granted
+	# that fits: `Item` read and `Inventory Level` read both exclude Accounts Manager, `Item` select is granted
 	# to every desk user by `Desk User`, and `POS Invoice` read is granted to `All`.
 	frappe.has_permission("POS Profile", throw=True)
 
@@ -1057,7 +1057,7 @@ def get_bin_qty(item_code, warehouse):
 def get_bin_data(item_code, warehouse):
 	return (
 		frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": item_code, "warehouse": warehouse},
 			["actual_qty", "reserved_stock"],
 			as_dict=True,

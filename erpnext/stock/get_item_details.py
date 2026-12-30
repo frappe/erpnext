@@ -1943,7 +1943,7 @@ def get_projected_qty(item_code: str, warehouse: str):
 
 	return {
 		"projected_qty": frappe.db.get_value(
-			"Bin", {"item_code": item_code, "warehouse": warehouse}, "projected_qty"
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "projected_qty"
 		)
 	}
 
@@ -1973,7 +1973,7 @@ def _get_bin_details(
 
 		warehouses = get_child_warehouses(warehouse) if include_child_warehouses else [warehouse]
 
-		bin = frappe.qb.DocType("Bin")
+		bin = frappe.qb.DocType("Inventory Level")
 		bin_details = (
 			frappe.qb.from_(bin)
 			.select(
@@ -1995,7 +1995,7 @@ def get_company_total_stock(item_code, company):
 
 
 def get_company_total_stock_of_items(item_codes, company):
-	bin = frappe.qb.DocType("Bin")
+	bin = frappe.qb.DocType("Inventory Level")
 	wh = frappe.qb.DocType("Warehouse")
 
 	return dict(
@@ -2204,7 +2204,10 @@ def _get_valuation_rate(item_code: str, company: str, warehouse: str | None = No
 	if item.get("is_stock_item"):
 		warehouse = warehouse or get_accessible_warehouse(get_default_warehouse(item_code, company))
 		return frappe.db.get_value(
-			"Bin", {"item_code": item_code, "warehouse": warehouse}, ["valuation_rate"], as_dict=True
+			"Inventory Level",
+			{"item_code": item_code, "warehouse": warehouse},
+			["valuation_rate"],
+			as_dict=True,
 		) or {"valuation_rate": item.get("valuation_rate") or 0}
 
 	elif not item.get("is_stock_item"):

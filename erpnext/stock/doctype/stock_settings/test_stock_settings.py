@@ -127,7 +127,10 @@ class TestStockSettings(ERPNextTestSuite):
 		)
 		self.assertEqual(issue_value, -1000)
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "stock_value"), 2000
+			frappe.db.get_value(
+				"Inventory Level", {"item_code": item, "warehouse": warehouse}, "stock_value"
+			),
+			2000,
 		)
 
 	def test_split_batch_uses_warehouse_company_valuation(self):

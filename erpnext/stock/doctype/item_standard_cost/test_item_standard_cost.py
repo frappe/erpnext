@@ -192,7 +192,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 		self.assertEqual(reco_status, 1)
 
 		stock_value = frappe.db.get_value(
-			"Bin", {"item_code": item.name, "warehouse": TEST_WAREHOUSE}, "stock_value"
+			"Inventory Level", {"item_code": item.name, "warehouse": TEST_WAREHOUSE}, "stock_value"
 		)
 		self.assertEqual(flt(stock_value), 1300)
 
@@ -237,7 +237,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 		self.assertEqual(flt(sle(se2).stock_value), 3500)
 
 		bin_data = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": item.name, "warehouse": TEST_WAREHOUSE},
 			["actual_qty", "stock_value"],
 			as_dict=True,
@@ -281,7 +281,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 		def stock_value():
 			return flt(
 				frappe.db.get_value(
-					"Bin", {"item_code": item.name, "warehouse": TEST_WAREHOUSE}, "stock_value"
+					"Inventory Level", {"item_code": item.name, "warehouse": TEST_WAREHOUSE}, "stock_value"
 				)
 			)
 
@@ -320,7 +320,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 
 		self.assertEqual(flt(get_item_standard_rate(item.name, PI_COMPANY)), 130)
 		stock_value = frappe.db.get_value(
-			"Bin", {"item_code": item.name, "warehouse": PI_STORES}, "stock_value"
+			"Inventory Level", {"item_code": item.name, "warehouse": PI_STORES}, "stock_value"
 		)
 		self.assertEqual(flt(stock_value), 1300)
 
@@ -344,7 +344,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 		self.assertEqual(reco.docstatus, 1)
 
 		bin_data = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": item.name, "warehouse": PI_STORES},
 			["actual_qty", "stock_value"],
 			as_dict=True,
@@ -508,7 +508,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 		self.assertEqual(flt(get_item_standard_rate(item.name, PI_COMPANY)), 100)
 
 		bin_data = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": item.name, "warehouse": PI_STORES},
 			["actual_qty", "stock_value"],
 			as_dict=True,
@@ -777,7 +777,10 @@ class TestItemStandardCost(ERPNextTestSuite):
 
 		self.assertEqual(reco.docstatus, 1)
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item.name, "warehouse": TEST_WAREHOUSE}, "actual_qty"), 5
+			frappe.db.get_value(
+				"Inventory Level", {"item_code": item.name, "warehouse": TEST_WAREHOUSE}, "actual_qty"
+			),
+			5,
 		)
 
 	def test_backdated_transaction_blocked(self):
@@ -992,7 +995,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 
 		for warehouse, qty in ((PI_STORES, 3), (PI_FG, 2)):
 			stock_value = frappe.db.get_value(
-				"Bin", {"item_code": item.name, "warehouse": warehouse}, "stock_value"
+				"Inventory Level", {"item_code": item.name, "warehouse": warehouse}, "stock_value"
 			)
 			self.assertEqual(flt(stock_value), qty * 150)
 
@@ -1061,7 +1064,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 
 		for warehouse, qty in ((PI_STORES, 3), (PI_FG, 2)):
 			stock_value = frappe.db.get_value(
-				"Bin", {"item_code": item.name, "warehouse": warehouse}, "stock_value"
+				"Inventory Level", {"item_code": item.name, "warehouse": warehouse}, "stock_value"
 			)
 			self.assertEqual(flt(stock_value), qty * 150)
 			# the revaluation moves no serial: each one stays active where it was
@@ -1119,7 +1122,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 		}
 		self.assertEqual([status[serial_no] for serial_no in serial_nos], ["Active", "Active", "Delivered"])
 		bin_data = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": item.name, "warehouse": PI_STORES},
 			["actual_qty", "stock_value"],
 			as_dict=True,
@@ -1445,6 +1448,6 @@ class TestItemStandardCost(ERPNextTestSuite):
 		self.assertGreaterEqual(str(reco_time), str(se_time))
 
 		stock_value = frappe.db.get_value(
-			"Bin", {"item_code": item.name, "warehouse": TEST_WAREHOUSE}, "stock_value"
+			"Inventory Level", {"item_code": item.name, "warehouse": TEST_WAREHOUSE}, "stock_value"
 		)
 		self.assertEqual(flt(stock_value), 1500)

@@ -21,7 +21,7 @@ RECALCULATED_FIELDS = ("valuation_rate", "stock_value", *PROJECTED_QTY_ADDITIONS
 from erpnext.deprecation_dumpster import deprecated
 
 
-class Bin(Document):
+class InventoryLevel(Document):
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
 
@@ -137,7 +137,7 @@ class Bin(Document):
 			self.db_set("projected_qty", self.projected_qty, update_modified=True)
 
 	@deprecated(
-		"erpnext.stock.doctype.bin.bin.Bin.update_reserved_qty_for_for_sub_assembly",
+		"erpnext.stock.doctype.inventory_level.inventory_level.InventoryLevel.update_reserved_qty_for_for_sub_assembly",
 		"2026-10-07",
 		"v18",
 		"Use update_reserved_qty_for_production_plan, which also counts sub-assembly items.",
@@ -206,12 +206,14 @@ class Bin(Document):
 
 
 def on_doctype_update():
-	frappe.db.add_unique("Bin", ["item_code", "warehouse"], constraint_name="unique_item_warehouse")
+	frappe.db.add_unique(
+		"Inventory Level", ["item_code", "warehouse"], constraint_name="unique_item_warehouse"
+	)
 
 
 def get_bin_details(bin_name):
 	return frappe.db.get_value(
-		"Bin",
+		"Inventory Level",
 		bin_name,
 		[
 			"actual_qty",
@@ -228,14 +230,14 @@ def get_bin_details(bin_name):
 
 
 def update_bin_columns(bin_name, values):
-	table = frappe.qb.DocType("Bin")
+	table = frappe.qb.DocType("Inventory Level")
 	query = frappe.qb.update(table).set(table.modified, now()).where(table.name == bin_name)
 
 	for fieldname, value in values.items():
 		query = query.set(table[fieldname], value)
 
 	query.set(table.projected_qty, get_projected_qty_term(table, values)).run()
-	frappe.clear_document_cache("Bin", bin_name)
+	frappe.clear_document_cache("Inventory Level", bin_name)
 
 
 def get_projected_qty_term(table, values):
@@ -253,7 +255,7 @@ def get_projected_qty_term(table, values):
 
 
 def update_qty_from_sle(bin_name, args):
-	"""Refresh the Bin's quantity fields after an SLE has been processed.
+	"""Refresh the Inventory Level's quantity fields after an SLE has been processed.
 
 	Distinct from ``stock_balance.update_bin_qty``, which writes caller-supplied
 	absolute values; this recomputes every quantity from the ledger and open
@@ -296,7 +298,7 @@ def update_qty_from_sle(bin_name, args):
 		"projected_qty": projected_qty,
 	}
 
-	# Standard Cost items are not reposted on backdated entries, so the Bin's stock value is not
+	# Standard Cost items are not reposted on backdated entries, so the Inventory Level's stock value is not
 	# refreshed by a repost. Keep it in step with the balance at the standard rate.
 	from erpnext.stock.utils import get_valuation_method
 
@@ -307,7 +309,7 @@ def update_qty_from_sle(bin_name, args):
 			get_item_standard_rate(args.get("item_code"), args.get("company"))
 		)
 
-	frappe.db.set_value("Bin", bin_name, bin_values, update_modified=True)
+	frappe.db.set_value("Inventory Level", bin_name, bin_values, update_modified=True)
 
 
 def get_actual_qty(item_code, warehouse):

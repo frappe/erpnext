@@ -90,7 +90,7 @@
    "default": "Pending",
    "fieldname": "delete_bin_data_status",
    "fieldtype": "Select",
-   "label": "Rebuild Bins",
+   "label": "Rebuild Inventory Levels",
    "no_copy": 1,
    "options": "Pending\nCompleted\nSkipped",
    "read_only": 1
@@ -173,7 +173,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-05 10:00:01.000000",
+ "modified": "2026-12-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Setup",
  "name": "Transaction Deletion Record",

@@ -160,7 +160,7 @@ class WorkOrderStockReservation:
 	def _restore_unreserved_stock(self, name):
 		doc = frappe.get_doc("Stock Reservation Entry", name)
 		stock = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": doc.item_code, "warehouse": doc.warehouse},
 			["actual_qty", "reserved_stock"],
 			as_dict=True,

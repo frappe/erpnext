@@ -627,7 +627,9 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		self.assertEqual(self.get_delivered_qty_by_reservation(so), [("Qty", 1), ("Serial and Batch", 5)])
 		self.assertEqual(
 			frappe.db.get_value(
-				"Bin", {"item_code": so.items[0].item_code, "warehouse": self.warehouse}, "reserved_stock"
+				"Inventory Level",
+				{"item_code": so.items[0].item_code, "warehouse": self.warehouse},
+				"reserved_stock",
 			),
 			4,
 		)
@@ -711,7 +713,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		self.assertEqual(self.get_delivered_qty_by_reservation(so), [("Qty", 5), ("Serial and Batch", 0)])
 		self.assertEqual(
 			frappe.db.get_value(
-				"Bin", {"item_code": item_code, "warehouse": self.warehouse}, "reserved_stock"
+				"Inventory Level", {"item_code": item_code, "warehouse": self.warehouse}, "reserved_stock"
 			),
 			5,
 		)
@@ -721,7 +723,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		self.assertEqual(self.get_delivered_qty_by_reservation(so), [("Qty", 0), ("Serial and Batch", 0)])
 		self.assertEqual(
 			frappe.db.get_value(
-				"Bin", {"item_code": item_code, "warehouse": self.warehouse}, "reserved_stock"
+				"Inventory Level", {"item_code": item_code, "warehouse": self.warehouse}, "reserved_stock"
 			),
 			10,
 		)
@@ -759,7 +761,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		self.assertEqual(self.get_delivered_qty_by_reservation(so), [("Qty", 4)])
 		self.assertEqual(
 			frappe.db.get_value(
-				"Bin", {"item_code": item_code, "warehouse": self.warehouse}, "reserved_stock"
+				"Inventory Level", {"item_code": item_code, "warehouse": self.warehouse}, "reserved_stock"
 			),
 			6,
 		)
@@ -2570,7 +2572,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		self.assertEqual(delivered_qty(), [5, 1])
 		self.assertEqual(
 			frappe.db.get_value(
-				"Bin", {"item_code": item_code, "warehouse": self.warehouse}, "reserved_stock"
+				"Inventory Level", {"item_code": item_code, "warehouse": self.warehouse}, "reserved_stock"
 			),
 			4,
 		)

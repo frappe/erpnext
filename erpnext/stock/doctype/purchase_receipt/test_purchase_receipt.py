@@ -241,7 +241,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
 
 		existing_bin_qty, existing_bin_stock_value = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": "_Test Item", "warehouse": "_Test Warehouse - _TC"},
 			["actual_qty", "stock_value"],
 		)
@@ -252,7 +252,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			)
 
 		existing_bin_qty, existing_bin_stock_value = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": "_Test Item", "warehouse": "_Test Warehouse - _TC"},
 			["actual_qty", "stock_value"],
 		)
@@ -273,7 +273,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(stock_value_difference, 250)
 
 		current_bin_stock_value = frappe.db.get_value(
-			"Bin", {"item_code": "_Test Item", "warehouse": "_Test Warehouse - _TC"}, "stock_value"
+			"Inventory Level",
+			{"item_code": "_Test Item", "warehouse": "_Test Warehouse - _TC"},
+			"stock_value",
 		)
 		self.assertEqual(current_bin_stock_value, existing_bin_stock_value + 250)
 
@@ -549,10 +551,10 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		one puts back what it took."""
 		pr, last_return = self.return_receipt_in_parts()
 		stock_bin = {"item_code": pr.items[0].item_code, "warehouse": pr.items[0].warehouse}
-		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 0)
+		self.assertEqual(frappe.db.get_value("Inventory Level", stock_bin, "actual_qty"), 0)
 
 		last_return.cancel()
-		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 1.0)
+		self.assertEqual(frappe.db.get_value("Inventory Level", stock_bin, "actual_qty"), 1.0)
 
 	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
 	def test_last_return_of_parts_of_a_receipt_takes_back_what_is_left(self):
@@ -560,7 +562,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		rounds below it."""
 		pr, _last_return = self.return_receipt_in_parts(0.3344)
 		stock_bin = {"item_code": pr.items[0].item_code, "warehouse": pr.items[0].warehouse}
-		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 0)
+		self.assertEqual(frappe.db.get_value("Inventory Level", stock_bin, "actual_qty"), 0)
 
 	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
 	def test_return_in_another_uom_takes_back_only_its_stock_qty(self):
@@ -575,7 +577,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pr_return.submit()
 
 		stock_bin = {"item_code": item, "warehouse": pr.items[0].warehouse}
-		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 1.0)
+		self.assertEqual(frappe.db.get_value("Inventory Level", stock_bin, "actual_qty"), 1.0)
 
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"bill_for_rejected_quantity_in_purchase_invoice": 0}
@@ -785,7 +787,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 	def get_returns_of_parts_bin_qty(self, pr):
 		stock_bin = {"item_code": pr.items[0].item_code, "warehouse": pr.items[0].warehouse}
-		return frappe.db.get_value("Bin", stock_bin, "actual_qty")
+		return frappe.db.get_value("Inventory Level", stock_bin, "actual_qty")
 
 	def return_receipt_in_parts(self, conversion_factor=0.3356):
 		"""Receipt of 6 Box, returned as two parts of 3 Box, whose stock qty rounds unevenly: at 0.3356 Kg
@@ -3487,7 +3489,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 					for item_code in items:
 						self.assertEqual(
 							frappe.db.get_value(
-								"Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"
+								"Inventory Level",
+								{"item_code": item_code, "warehouse": warehouse},
+								"actual_qty",
 							),
 							0,
 						)
@@ -4330,7 +4334,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		dn, transit_warehouse = make_internal_delivery_of_fractional_boxes()
 		transit_bin = {"item_code": dn.items[0].item_code, "warehouse": transit_warehouse}
-		delivered_qty = frappe.db.get_value("Bin", transit_bin, "actual_qty")
+		delivered_qty = frappe.db.get_value("Inventory Level", transit_bin, "actual_qty")
 
 		receipts = []
 		for _ in range(2):
@@ -4341,12 +4345,12 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			pr.submit()
 			receipts.append(pr)
 
-		self.assertEqual(frappe.db.get_value("Bin", transit_bin, "actual_qty"), 0)
+		self.assertEqual(frappe.db.get_value("Inventory Level", transit_bin, "actual_qty"), 0)
 
 		for pr in receipts:
 			pr.cancel()
 
-		self.assertEqual(frappe.db.get_value("Bin", transit_bin, "actual_qty"), delivered_qty)
+		self.assertEqual(frappe.db.get_value("Inventory Level", transit_bin, "actual_qty"), delivered_qty)
 
 	def test_internal_transfer_receipt_after_a_return_takes_what_the_return_put_back(self):
 		"""A return of a partial receipt puts its stock qty back in transit, so the next receipt can
@@ -4378,7 +4382,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		dn, transit_warehouse = make_internal_delivery_of_fractional_boxes()
 		transit_bin = {"item_code": dn.items[0].item_code, "warehouse": transit_warehouse}
-		delivered_qty = frappe.db.get_value("Bin", transit_bin, "actual_qty")
+		delivered_qty = frappe.db.get_value("Inventory Level", transit_bin, "actual_qty")
 
 		receipts = []
 		for _ in range(2):
@@ -4392,7 +4396,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		for pr in receipts:
 			make_return_doc("Purchase Receipt", pr.name).submit()
 
-		self.assertEqual(frappe.db.get_value("Bin", transit_bin, "actual_qty"), delivered_qty)
+		self.assertEqual(frappe.db.get_value("Inventory Level", transit_bin, "actual_qty"), delivered_qty)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"over_delivery_receipt_allowance": 50})
 	def test_internal_transfer_over_receipt_takes_its_own_stock_qty_out_of_transit(self):
@@ -4491,7 +4495,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		self.assertEqual(
 			frappe.db.get_value(
-				"Bin", {"warehouse": transit_warehouse, "item_code": item_doc.name}, "actual_qty"
+				"Inventory Level", {"warehouse": transit_warehouse, "item_code": item_doc.name}, "actual_qty"
 			),
 			10,
 		)
@@ -4647,7 +4651,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pr.cancel()
 		self.assertEqual(
 			frappe.db.get_value(
-				"Bin", {"warehouse": transit_warehouse, "item_code": item_doc.name}, "actual_qty"
+				"Inventory Level", {"warehouse": transit_warehouse, "item_code": item_doc.name}, "actual_qty"
 			),
 			10,
 		)
@@ -6482,7 +6486,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(ste7.items[0].valuation_rate, 275.00)
 
 		available_qty = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": item_code, "warehouse": warehouse},
 			"actual_qty",
 		)
@@ -9024,7 +9028,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 				self.assertFalse(get_gl_entries(pr.doctype, pr.name, skip_cancelled=True))
 				self.assertEqual(
 					frappe.db.get_value(
-						"Bin",
+						"Inventory Level",
 						{"item_code": item.name, "warehouse": rej_warehouse},
 						["actual_qty", "stock_value"],
 					),
@@ -11386,7 +11390,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		bin_value = {
 			warehouse: frappe.db.get_value(
-				"Bin", {"item_code": item_code, "warehouse": warehouse}, "stock_value"
+				"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "stock_value"
 			)
 			for warehouse in (transit_warehouse, "Finished Goods - TCP1")
 		}
@@ -11464,7 +11468,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			pr.submit()
 
 		transit = {"item_code": item, "warehouse": "Work In Progress - TCP1"}
-		self.assertEqual(frappe.db.get_value("Bin", transit, ["actual_qty", "stock_value"]), (0.0, 0.0))
+		self.assertEqual(
+			frappe.db.get_value("Inventory Level", transit, ["actual_qty", "stock_value"]), (0.0, 0.0)
+		)
 
 
 def create_asset_category_for_pr_test():

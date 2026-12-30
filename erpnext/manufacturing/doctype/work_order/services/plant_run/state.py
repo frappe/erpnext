@@ -357,7 +357,7 @@ def get_stock(warehouses):
 		return {}
 
 	bins = frappe.get_all(
-		"Bin",
+		"Inventory Level",
 		filters={"warehouse": ("in", warehouses), "actual_qty": ("!=", 0)},
 		fields=["item_code", "warehouse", "actual_qty"],
 	)

@@ -30,8 +30,8 @@ from frappe.utils import (
 )
 
 import erpnext
-from erpnext.stock.doctype.bin.bin import update_bin_columns, update_qty_from_sle
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
+from erpnext.stock.doctype.inventory_level.inventory_level import update_bin_columns, update_qty_from_sle
 from erpnext.stock.doctype.serial_and_batch_bundle.services.valuation import save_entry_rates
 from erpnext.stock.doctype.stock_entry.services.carried_cost import CarriedCost, get_carrying_entries
 from erpnext.stock.utils import (
@@ -311,7 +311,7 @@ def make_sl_entries(
 			is_stock_item = frappe.get_cached_value("Item", args.get("item_code"), "is_stock_item")
 			if is_stock_item:
 				bin_name = get_or_make_bin(args.get("item_code"), args.get("warehouse"))
-				args.reserved_stock = flt(frappe.db.get_value("Bin", bin_name, "reserved_stock"))
+				args.reserved_stock = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_stock"))
 				repost_current_voucher(
 					args, allow_negative_stock, via_landed_cost_voucher, cancelled=cancelled
 				)
@@ -2801,7 +2801,7 @@ class update_entries_after:
 		):
 			return
 
-		bin_name = frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse})
+		bin_name = frappe.db.get_value("Inventory Level", {"item_code": item_code, "warehouse": warehouse})
 		if not bin_name:
 			return
 

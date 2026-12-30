@@ -103,7 +103,7 @@ class Warehouse(NestedSet):
 			return
 
 		if item_code := frappe.db.get_value(
-			"Bin", {"warehouse": self.name, "actual_qty": ("!=", 0)}, "item_code"
+			"Inventory Level", {"warehouse": self.name, "actual_qty": ("!=", 0)}, "item_code"
 		):
 			throw(
 				_("Warehouse {0} cannot be disabled as stock exists for Item {1}").format(
@@ -129,7 +129,7 @@ class Warehouse(NestedSet):
 		if self.is_new() or not self.has_value_changed("company"):
 			return
 
-		if self.check_if_sle_exists() or frappe.db.exists("Bin", {"warehouse": self.name}):
+		if self.check_if_sle_exists() or frappe.db.exists("Inventory Level", {"warehouse": self.name}):
 			throw(
 				_("Company cannot be changed for Warehouse {0} as it has stock transactions").format(
 					frappe.bold(self.name)
@@ -236,7 +236,7 @@ class Warehouse(NestedSet):
 		if self.check_if_child_exists():
 			throw(_("Child warehouse exists for this warehouse. You can not delete this warehouse."))
 
-		frappe.db.delete("Bin", filters={"warehouse": self.name})
+		frappe.db.delete("Inventory Level", filters={"warehouse": self.name})
 		self.update_nsm_model()
 		self.unlink_from_items()
 
@@ -249,7 +249,9 @@ class Warehouse(NestedSet):
 			"projected_qty",
 			"planned_qty",
 		)
-		for d in frappe.get_all("Bin", fields=["item_code", *qty_fields], filters={"warehouse": self.name}):
+		for d in frappe.get_all(
+			"Inventory Level", fields=["item_code", *qty_fields], filters={"warehouse": self.name}
+		):
 			if any(d.get(field) for field in qty_fields):
 				return d
 

@@ -172,7 +172,7 @@ def set_differences(row, tolerance: float) -> None:
 
 
 def get_item_warehouses(filters) -> list[dict]:
-	bin = frappe.qb.DocType("Bin")
+	bin = frappe.qb.DocType("Inventory Level")
 	item = frappe.qb.DocType("Item")
 	warehouse = frappe.qb.DocType("Warehouse")
 

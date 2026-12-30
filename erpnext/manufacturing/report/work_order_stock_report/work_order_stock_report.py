@@ -190,7 +190,7 @@ def get_stock(items_by_order, filter_warehouses, source_warehouses):
 
 	stock = {}
 	for d in frappe.get_all(
-		"Bin",
+		"Inventory Level",
 		filters={
 			"item_code": ["in", list({row.item_code for row in rows})],
 			"warehouse": ["in", list(warehouses)],

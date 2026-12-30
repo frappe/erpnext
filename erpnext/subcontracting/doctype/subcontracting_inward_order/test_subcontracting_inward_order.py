@@ -1356,12 +1356,13 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		basic_rm = next(row for row in scio.received_items if row.rm_item_code == "Basic RM")
 		bins = {
 			rm.rm_item_code: frappe.db.get_value(
-				"Bin", {"item_code": rm.rm_item_code, "warehouse": rm.warehouse}
+				"Inventory Level", {"item_code": rm.rm_item_code, "warehouse": rm.warehouse}
 			)
 			for rm in scio.received_items
 		}
 		reserved_stock = {
-			item: frappe.db.get_value("Bin", name, "reserved_stock") for item, name in bins.items()
+			item: frappe.db.get_value("Inventory Level", name, "reserved_stock")
+			for item, name in bins.items()
 		}
 		wo = frappe.get_doc("Work Order", scio.make_work_order()[0])
 		wo.skip_transfer = 1
@@ -1386,7 +1387,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		self.assertEqual(reserved_qty[basic_rm.name], 5)
 		for rm in scio.received_items:
 			self.assertEqual(
-				frappe.db.get_value("Bin", bins[rm.rm_item_code], "reserved_stock"),
+				frappe.db.get_value("Inventory Level", bins[rm.rm_item_code], "reserved_stock"),
 				reserved_stock[rm.rm_item_code],
 			)
 

@@ -222,7 +222,7 @@ class TestQueries(ERPNextTestSuite):
 	def test_warehouse_query(self):
 		query = add_default_params(queries.warehouse_query, "Account")
 
-		wh = query(filters=[["Bin", "item_code", "=", "_Test Item"]])
+		wh = query(filters=[["Inventory Level", "item_code", "=", "_Test Item"]])
 		self.assertGreaterEqual(len(wh), 1)
 
 	def test_warehouse_query_shows_stock_only_with_bin_permission(self):
@@ -234,7 +234,11 @@ class TestQueries(ERPNextTestSuite):
 		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=10)
 
 		with self.set_user(stock_user.name):
-			rows = dict(query(txt="_Test Warehouse", filters=[["Bin", "item_code", "=", item]], page_len=500))
+			rows = dict(
+				query(
+					txt="_Test Warehouse", filters=[["Inventory Level", "item_code", "=", item]], page_len=500
+				)
+			)
 			self.assertTrue(rows["_Test Warehouse - _TC"].startswith("Actual Qty : 5"))
 			self.assertIsNone(rows["_Test Warehouse 1 - _TC"])
 
@@ -260,7 +264,7 @@ class TestQueries(ERPNextTestSuite):
 						doctype="Warehouse",
 						txt="_Test Warehouse",
 						query="erpnext.controllers.queries.warehouse_query",
-						filters=[["Bin", "item_code", "=", item]],
+						filters=[["Inventory Level", "item_code", "=", item]],
 						page_length=500,
 						reference_doctype="Material Request",
 						link_fieldname="set_from_warehouse",

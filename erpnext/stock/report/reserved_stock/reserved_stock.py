@@ -92,7 +92,7 @@ def set_available_qty(data):
 	if not data:
 		return
 
-	bin = frappe.qb.DocType("Bin")
+	bin = frappe.qb.DocType("Inventory Level")
 	free_qty = {
 		(item_code, warehouse): flt(actual_qty) - flt(reserved_stock)
 		for item_code, warehouse, actual_qty, reserved_stock in (

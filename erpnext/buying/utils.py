@@ -84,7 +84,7 @@ def validate_duplicate_items(doc) -> None:
 
 def get_projected_qty(rows) -> dict:
 	bins = frappe.get_all(
-		"Bin",
+		"Inventory Level",
 		filters={
 			"item_code": ["in", {d.item_code for d in rows}],
 			"warehouse": ["in", {d.warehouse for d in rows if d.warehouse}],

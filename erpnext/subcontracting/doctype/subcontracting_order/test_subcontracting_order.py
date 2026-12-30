@@ -405,7 +405,9 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		make_stock_entry(item_code=raw_material, qty=7, target="_Test Warehouse 1 - _TC", basic_rate=100)
 		scr.get_current_stock()
 		expected = frappe.db.get_value(
-			"Bin", {"item_code": raw_material, "warehouse": "_Test Warehouse 1 - _TC"}, "actual_qty"
+			"Inventory Level",
+			{"item_code": raw_material, "warehouse": "_Test Warehouse 1 - _TC"},
+			"actual_qty",
 		)
 		self.assertEqual(scr.supplied_items[0].current_stock, expected)
 
@@ -641,7 +643,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		)
 
 		bin_before_sco = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname=["reserved_qty_for_sub_contract", "projected_qty", "modified"],
 			as_dict=1,
@@ -661,7 +663,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		sco = get_subcontracting_order(service_items=service_items)
 
 		bin_after_sco = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname=["reserved_qty_for_sub_contract", "projected_qty", "modified"],
 			as_dict=1,
@@ -706,7 +708,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		ste.submit()
 
 		bin_after_rm_transfer = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname="reserved_qty_for_sub_contract",
 			as_dict=1,
@@ -721,7 +723,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		# Cancel Stock Entry(Send to Subcontractor)
 		ste.cancel()
 		bin_after_cancel_ste = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname="reserved_qty_for_sub_contract",
 			as_dict=1,
@@ -737,7 +739,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		sco.reload()
 		sco.cancel()
 		bin_after_cancel_sco = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname="reserved_qty_for_sub_contract",
 			as_dict=1,
@@ -1214,7 +1216,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		)
 
 		bin_before_sco = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname="reserved_qty_for_sub_contract",
 			as_dict=1,
@@ -1255,7 +1257,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		self.assertEqual(open_sco.status, "Open")
 
 		bin_before_close = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname=["reserved_qty_for_sub_contract", "projected_qty"],
 			as_dict=1,
@@ -1272,7 +1274,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		self.assertEqual(sco.status, "Closed")
 
 		bin_after_close = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname=["reserved_qty_for_sub_contract", "projected_qty"],
 			as_dict=1,
@@ -1984,7 +1986,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		]
 
 		ordered_qty = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "Subcontracted Item SA8"},
 			fieldname="ordered_qty",
 		)
@@ -1994,7 +1996,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		sco.reload()
 
 		new_ordered_qty = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "Subcontracted Item SA8"},
 			fieldname="ordered_qty",
 		)
@@ -2014,7 +2016,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		scr.submit()
 
 		new_ordered_qty = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "Subcontracted Item SA8"},
 			fieldname="ordered_qty",
 		)
@@ -2025,7 +2027,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		scr.cancel()
 
 		new_ordered_qty = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "Subcontracted Item SA8"},
 			fieldname="ordered_qty",
 		)
@@ -2036,7 +2038,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		from erpnext.stock.doctype.material_request.test_material_request import make_material_request
 
 		requested_qty = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "Subcontracted Item SA8"},
 			fieldname="indented_qty",
 		)
@@ -2051,7 +2053,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		self.assertEqual(mr.docstatus, 1)
 
 		new_requested_qty = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "Subcontracted Item SA8"},
 			fieldname="indented_qty",
 		)
@@ -2069,7 +2071,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		self.assertTrue(sco.items[0].material_request_item)
 
 		new_requested_qty = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "Subcontracted Item SA8"},
 			fieldname="indented_qty",
 		)
@@ -3168,7 +3170,9 @@ def get_supplier_warehouse_reservations(sco):
 
 def get_reserved_stock(item_code, warehouses):
 	return [
-		frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "reserved_stock")
+		frappe.db.get_value(
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "reserved_stock"
+		)
 		for warehouse in warehouses
 	]
 

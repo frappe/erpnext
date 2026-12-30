@@ -1575,7 +1575,7 @@ def get_valuation_rate(data):
 
 	valuation_rate = _get_avg_valuation_rate_from_bins(item_code, company, data)
 
-	# None: no Bin, e.g. a source warehouse that never held the item
+	# None: no Inventory Level, e.g. a source warehouse that never held the item
 	if flt(valuation_rate) <= 0:
 		valuation_rate = _get_last_valuation_rate_from_sle(item_code, company)
 
@@ -1588,7 +1588,7 @@ def get_valuation_rate(data):
 def _get_avg_valuation_rate_from_bins(item_code, company, data):
 	from pypika import Case
 
-	bin_table = frappe.qb.DocType("Bin")
+	bin_table = frappe.qb.DocType("Inventory Level")
 	wh_table = frappe.qb.DocType("Warehouse")
 	item_valuation = (
 		frappe.qb.from_(bin_table)

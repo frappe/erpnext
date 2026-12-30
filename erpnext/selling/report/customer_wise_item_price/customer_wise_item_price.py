@@ -97,11 +97,11 @@ def get_item_selling_rate(item, customer, price_lists):
 
 def get_item_stock_map():
 	bin_filters = []
-	if condition := get_allowed_warehouses_condition(frappe.qb.DocType("Bin").warehouse):
+	if condition := get_allowed_warehouses_condition(frappe.qb.DocType("Inventory Level").warehouse):
 		bin_filters.append(condition)
 
 	item_stock = frappe.get_all(
-		"Bin",
+		"Inventory Level",
 		fields=["item_code", {"SUM": "actual_qty", "as": "available"}],
 		filters=bin_filters,
 		group_by="item_code",

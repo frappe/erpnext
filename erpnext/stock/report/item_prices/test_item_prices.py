@@ -87,7 +87,7 @@ class TestItemPrices(ERPNextTestSuite):
 		self.assertEqual(self.cell(columns, row, "Last Purchase Rate"), 500)
 
 	def test_valuation_rate_from_stock(self):
-		"""The Bin valuation rate shows in the Valuation Rate column."""
+		"""The Inventory Level valuation rate shows in the Valuation Rate column."""
 		# a fresh item has no other committed bins, so its average valuation is exactly this receipt's rate
 		item = make_item(properties={"is_stock_item": 1}).name
 		make_stock_entry(

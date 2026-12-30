@@ -715,7 +715,7 @@ class Item(Document):
 		).run()
 
 	def on_trash(self):
-		frappe.db.delete("Bin", {"item_code": self.name})
+		frappe.db.delete("Inventory Level", {"item_code": self.name})
 		frappe.db.delete("Item Price", {"item_code": self.name})
 		for variant_of in frappe.get_all("Item", filters={"variant_of": self.name}):
 			frappe.delete_doc("Item", variant_of.name)
@@ -757,12 +757,16 @@ class Item(Document):
 
 	def delete_old_bins(self, old_name, new_name=None):
 		if not new_name:
-			frappe.db.delete("Bin", {"item_code": old_name})
+			frappe.db.delete("Inventory Level", {"item_code": old_name})
 			return
 
-		target_warehouses = frappe.get_all("Bin", filters={"item_code": new_name}, pluck="warehouse")
+		target_warehouses = frappe.get_all(
+			"Inventory Level", filters={"item_code": new_name}, pluck="warehouse"
+		)
 		if target_warehouses:
-			frappe.db.delete("Bin", {"item_code": old_name, "warehouse": ("in", target_warehouses)})
+			frappe.db.delete(
+				"Inventory Level", {"item_code": old_name, "warehouse": ("in", target_warehouses)}
+			)
 
 	def validate_duplicate_item_in_stock_reconciliation(self, old_name, new_name):
 		sri = frappe.qb.DocType("Stock Reconciliation Item")
@@ -874,10 +878,12 @@ class Item(Document):
 			distinct=True,
 		)
 
-		bin_warehouses = set(frappe.get_all("Bin", filters={"item_code": new_name}, pluck="warehouse"))
+		bin_warehouses = set(
+			frappe.get_all("Inventory Level", filters={"item_code": new_name}, pluck="warehouse")
+		)
 
 		# Delete all existing bins to avoid duplicate bins for the same item and warehouse
-		frappe.db.delete("Bin", {"item_code": new_name})
+		frappe.db.delete("Inventory Level", {"item_code": new_name})
 
 		for warehouse in repost_stock_for_warehouses:
 			repost_stock(new_name, warehouse)
@@ -1300,7 +1306,7 @@ class Item(Document):
 			self.validate_no_open_quantity_in_bin()
 
 	def validate_no_open_quantity_in_bin(self):
-		bin_table = frappe.qb.DocType("Bin")
+		bin_table = frappe.qb.DocType("Inventory Level")
 		quantity_fields = (
 			"reserved_qty",
 			"ordered_qty",
@@ -1322,7 +1328,7 @@ class Item(Document):
 		if not open_bin:
 			return
 
-		bin_meta = frappe.get_meta("Bin")
+		bin_meta = frappe.get_meta("Inventory Level")
 		open_quantities = ", ".join(
 			f"{_(bin_meta.get_label(field))}: {frappe.format(open_bin[0][field], {'fieldtype': 'Float'})}"
 			for field in quantity_fields
@@ -1644,7 +1650,7 @@ def get_purchase_voucher_details(doctype, item_code, document_name=None):
 def rebuild_bin_reservations(item_code, warehouse):
 	from erpnext.stock.utils import get_or_make_bin
 
-	bin_doc = frappe.get_doc("Bin", get_or_make_bin(item_code, warehouse))
+	bin_doc = frappe.get_doc("Inventory Level", get_or_make_bin(item_code, warehouse))
 	bin_doc.update_reserved_qty_for_sub_contracting()
 	bin_doc.update_reserved_stock()
 	bin_doc.update_reserved_qty_for_production()
@@ -1665,7 +1671,7 @@ def check_stock_uom_with_bin(item, stock_uom):
 			)
 
 	bin_list = frappe.get_all(
-		"Bin",
+		"Inventory Level",
 		filters={"item_code": item, "stock_uom": ["!=", stock_uom]},
 		or_filters=[
 			["reserved_qty", ">", 0],
@@ -1688,8 +1694,8 @@ def check_stock_uom_with_bin(item, stock_uom):
 			).format(item)
 		)
 
-	# No SLE or documents against item. Bin UOM can be changed safely.
-	bin_dt = frappe.qb.DocType("Bin")
+	# No SLE or documents against item. Inventory Level UOM can be changed safely.
+	bin_dt = frappe.qb.DocType("Inventory Level")
 	frappe.qb.update(bin_dt).set(bin_dt.stock_uom, stock_uom).where(bin_dt.item_code == item).run()
 
 

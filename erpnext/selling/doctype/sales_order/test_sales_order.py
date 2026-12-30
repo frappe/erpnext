@@ -480,7 +480,9 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		def reserved_qty():
 			return frappe.db.get_value(
-				"Bin", {"item_code": component, "warehouse": "_Test Warehouse - _TC"}, "reserved_qty"
+				"Inventory Level",
+				{"item_code": component, "warehouse": "_Test Warehouse - _TC"},
+				"reserved_qty",
 			)
 
 		self.assertEqual(reserved_qty(), 10)
@@ -500,7 +502,9 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		def reserved_qty():
 			return frappe.db.get_value(
-				"Bin", {"item_code": component, "warehouse": "_Test Warehouse - _TC"}, "reserved_qty"
+				"Inventory Level",
+				{"item_code": component, "warehouse": "_Test Warehouse - _TC"},
+				"reserved_qty",
 			)
 
 		self.assertEqual(reserved_qty(), 10)
@@ -2012,7 +2016,7 @@ class TestSalesOrder(ERPNextTestSuite):
 		make_stock_entry(item="_Packed Item New 1", target="_Test Warehouse - _TC", qty=120, rate=100)
 
 		bin_details = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": "_Packed Item New 1", "warehouse": "_Test Warehouse - _TC"},
 			["actual_qty", "projected_qty", "ordered_qty"],
 			as_dict=1,
@@ -2446,7 +2450,7 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		# test ordered_qty and reserved_qty for drop ship item
 		bin_po_item = frappe.get_all(
-			"Bin",
+			"Inventory Level",
 			filters={"item_code": po_item.item_code, "warehouse": "_Test Warehouse - _TC"},
 			fields=["ordered_qty", "reserved_qty"],
 		)
@@ -2474,7 +2478,7 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		# test ordered_qty and reserved_qty for drop ship item after closing so
 		bin_po_item = frappe.get_all(
-			"Bin",
+			"Inventory Level",
 			filters={"item_code": po_item.item_code, "warehouse": "_Test Warehouse - _TC"},
 			fields=["ordered_qty", "reserved_qty"],
 		)
@@ -2894,7 +2898,7 @@ class TestSalesOrder(ERPNextTestSuite):
 
 	def test_reserved_qty_for_closing_so(self):
 		bin = frappe.get_all(
-			"Bin",
+			"Inventory Level",
 			filters={"item_code": "_Test Item", "warehouse": "_Test Warehouse - _TC"},
 			fields=["reserved_qty"],
 		)
@@ -5140,7 +5144,7 @@ class TestSalesOrder(ERPNextTestSuite):
 		make_delivery_note(so.name).submit()
 
 		reserved_qty = frappe.db.get_value(
-			"Bin", {"item_code": item_code, "warehouse": "_Test Warehouse - _TC"}, "reserved_qty"
+			"Inventory Level", {"item_code": item_code, "warehouse": "_Test Warehouse - _TC"}, "reserved_qty"
 		)
 		self.assertEqual(reserved_qty, 5)
 
@@ -5238,7 +5242,11 @@ def create_dn_against_so(so, delivered_qty=0, do_not_submit=False):
 
 
 def get_reserved_qty(item_code="_Test Item", warehouse="_Test Warehouse - _TC"):
-	return flt(frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "reserved_qty"))
+	return flt(
+		frappe.db.get_value(
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "reserved_qty"
+		)
+	)
 
 
 def make_sales_order_workflow():

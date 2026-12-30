@@ -158,7 +158,7 @@ class TestItem(ERPNextTestSuite):
 	def make_bin(self, records):
 		for x in records:
 			x = frappe._dict(x)
-			bin = qb.DocType("Bin")
+			bin = qb.DocType("Inventory Level")
 			filters = {
 				"item_code": x.get("item_code"),
 				"warehouse": x.get("warehouse"),
@@ -167,7 +167,7 @@ class TestItem(ERPNextTestSuite):
 				"ordered_qty": x.get("ordered_qty"),
 				"projected_qty": x.get("projected_qty"),
 			}
-			if not frappe.db.exists("Bin", filters):
+			if not frappe.db.exists("Inventory Level", filters):
 				qb.from_(bin).delete().where(
 					bin.item_code.eq(x.item_code) & bin.warehouse.eq(x.warehouse)
 				).run()
@@ -201,7 +201,7 @@ class TestItem(ERPNextTestSuite):
 		self.make_bin(
 			[
 				{
-					"doctype": "Bin",
+					"doctype": "Inventory Level",
 					"item_code": "_Test Item",
 					"warehouse": "_Test Warehouse - _TC",
 					"reserved_qty": 1,
@@ -1220,9 +1220,11 @@ class TestItem(ERPNextTestSuite):
 
 		self.assertFalse(frappe.db.exists("Item", old))
 
-		self.assertTrue(frappe.db.get_value("Bin", {"item_code": new, "warehouse": "_Test Warehouse - _TC"}))
 		self.assertTrue(
-			frappe.db.get_value("Bin", {"item_code": new, "warehouse": "_Test Warehouse 1 - _TC"})
+			frappe.db.get_value("Inventory Level", {"item_code": new, "warehouse": "_Test Warehouse - _TC"})
+		)
+		self.assertTrue(
+			frappe.db.get_value("Inventory Level", {"item_code": new, "warehouse": "_Test Warehouse 1 - _TC"})
 		)
 
 	def test_item_merging_with_product_bundle(self):
@@ -1592,7 +1594,9 @@ class TestItem(ERPNextTestSuite):
 		item.stock_uom = "Gram"
 		item.save()
 
-		self.assertEqual(frappe.db.get_value("Bin", {"item_code": item.name}, "stock_uom"), "Gram")
+		self.assertEqual(
+			frappe.db.get_value("Inventory Level", {"item_code": item.name}, "stock_uom"), "Gram"
+		)
 
 	def test_erasure_of_old_conversions(self):
 		item = create_item("_item change uom")

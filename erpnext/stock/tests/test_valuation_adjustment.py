@@ -452,14 +452,16 @@ class TestFixingWrongLedgers(ValuationFixTestCase):
 		item = self.make_wrong_balance_qty()
 		self.fix_by_repost(item)
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"), 6
+			frappe.db.get_value("Inventory Level", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"),
+			6,
 		)
 
 	def test_wrong_balance_qty_fixed_by_adjustment_entry(self):
 		item = self.make_wrong_balance_qty()
 		self.fix_by_adjustment_entry(item)
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"), 6
+			frappe.db.get_value("Inventory Level", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"),
+			6,
 		)
 
 	def test_batch_issued_at_wrong_value_fixed_by_repost(self):
@@ -587,7 +589,8 @@ class TestFixingWrongLedgers(ValuationFixTestCase):
 
 		self.assertEqual([(row.qty, row.valuation_rate) for row in adjustment.items], [(2, 100)])
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"), 2
+			frappe.db.get_value("Inventory Level", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"),
+			2,
 		)
 
 	def test_standard_cost_balance_qty_wrong_fixed_by_repost(self):
@@ -600,7 +603,8 @@ class TestFixingWrongLedgers(ValuationFixTestCase):
 		# the stock is counted back in at the standard rate on the date
 		self.assertEqual([(row.qty, row.valuation_rate) for row in adjustment.items], [(6, 100)])
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"), 5
+			frappe.db.get_value("Inventory Level", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"),
+			5,
 		)
 
 	def test_standard_cost_serial_no_issued_at_wrong_value_fixed_by_repost(self):

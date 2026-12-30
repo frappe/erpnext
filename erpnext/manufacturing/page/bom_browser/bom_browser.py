@@ -152,7 +152,7 @@ class BOMTree:
 
 	def get_stock(self) -> dict | None:
 		"""Actual qty in the stock UOM, summed over the warehouses of the BOM's company."""
-		if not frappe.has_permission("Bin", "read"):
+		if not frappe.has_permission("Inventory Level", "read"):
 			return None
 
 		item_codes = {row.item_code for rows in self.rows.values() for row in rows}
@@ -165,7 +165,7 @@ class BOMTree:
 
 		# ignore_permissions=False, so User Permissions on Warehouse apply to the totals
 		query = frappe.qb.get_query(
-			"Bin",
+			"Inventory Level",
 			fields=["item_code", {"SUM": "actual_qty", "as": "actual_qty"}],
 			filters={"item_code": ["in", list(item_codes)], "warehouse": ["in", warehouses]},
 			group_by="item_code",

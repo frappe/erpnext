@@ -76,7 +76,7 @@ class TestStockLedgerEntriesOfCancelledVouchers(ERPNextTestSuite):
 		frappe.db.set_value(
 			"Stock Ledger Entry", future_sle, {"qty_after_transaction": 18, "stock_value": 2300}
 		)
-		frappe.db.set_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty", 18)
+		frappe.db.set_value("Inventory Level", {"item_code": item, "warehouse": warehouse}, "actual_qty", 18)
 
 		rows = [d for d in self.run_report() if d.voucher_no == entry.name]
 		self.assertEqual([d.name for d in rows], [sle])
@@ -94,7 +94,8 @@ class TestStockLedgerEntriesOfCancelledVouchers(ERPNextTestSuite):
 			(13, 1300),
 		)
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"), 13
+			frappe.db.get_value("Inventory Level", {"item_code": item, "warehouse": warehouse}, "actual_qty"),
+			13,
 		)
 
 	def test_fix_requires_stock_manager(self):

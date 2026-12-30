@@ -1918,7 +1918,7 @@ class SubcontractingController(StockController):
 		validate_warehouse_company(self.supplier_warehouse, self.company)
 		actual_qty = dict(
 			frappe.get_all(
-				"Bin",
+				"Inventory Level",
 				filters={
 					"item_code": ["in", [item.rm_item_code for item in self.supplied_items]],
 					"warehouse": self.supplier_warehouse,

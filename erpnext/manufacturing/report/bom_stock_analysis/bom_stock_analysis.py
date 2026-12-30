@@ -215,7 +215,7 @@ def batch_fetch_purchase_rates(bom_data):
 
 def get_stock_qty_by_item(filters):
 	"""One row per item_code, so joining it to BOM Item cannot multiply either side's sum."""
-	bin = frappe.qb.DocType("Bin")
+	bin = frappe.qb.DocType("Inventory Level")
 
 	query = (
 		frappe.qb.from_(bin)

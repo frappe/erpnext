@@ -1234,7 +1234,10 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		]
 
 		bin = frappe.db.get_value(
-			"Bin", {"item_code": item, "warehouse": warehouse}, ["actual_qty", "stock_value"], as_dict=True
+			"Inventory Level",
+			{"item_code": item, "warehouse": warehouse},
+			["actual_qty", "stock_value"],
+			as_dict=True,
 		)
 		self.assertEqual((bin.actual_qty, bin.stock_value), (8, 44))
 		self.assertFalse(
@@ -1839,7 +1842,12 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 
 		self.assertEqual([flt(b) for b in balances], [123.0, 623.0, 1123.0, 623.0, 615.0])
 		self.assertEqual(
-			flt(frappe.db.get_value("Bin", {"item_code": fg, "warehouse": warehouse}, "actual_qty")), 615.0
+			flt(
+				frappe.db.get_value(
+					"Inventory Level", {"item_code": fg, "warehouse": warehouse}, "actual_qty"
+				)
+			),
+			615.0,
 		)
 
 	def test_previous_sle_includes_backdated_entry_created_later(self):
@@ -2257,7 +2265,10 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 
 		self.assertEqual(receipt.name, failed.name)
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item_b, "warehouse": warehouse}, "actual_qty"), 5
+			frappe.db.get_value(
+				"Inventory Level", {"item_code": item_b, "warehouse": warehouse}, "actual_qty"
+			),
+			5,
 		)
 
 	@patch.dict(frappe.flags, {"dont_execute_stock_reposts": True})

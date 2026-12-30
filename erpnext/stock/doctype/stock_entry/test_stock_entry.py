@@ -300,7 +300,9 @@ class TestStockEntry(ERPNextTestSuite):
 		variant = frappe.get_doc("Item", item_code)
 
 		projected_qty, actual_qty = frappe.db.get_value(
-			"Bin", {"item_code": item_code, "warehouse": warehouse}, ["projected_qty", "actual_qty"]
+			"Inventory Level",
+			{"item_code": item_code, "warehouse": warehouse},
+			["projected_qty", "actual_qty"],
 		) or [0, 0]
 
 		# stock entry reqd for auto-reorder
@@ -309,7 +311,10 @@ class TestStockEntry(ERPNextTestSuite):
 		)
 
 		projected_qty = (
-			frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "projected_qty") or 0
+			frappe.db.get_value(
+				"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "projected_qty"
+			)
+			or 0
 		)
 
 		frappe.db.set_single_value("Stock Settings", "auto_indent", 1)
