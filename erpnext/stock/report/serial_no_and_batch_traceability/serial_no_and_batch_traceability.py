@@ -341,7 +341,7 @@ class ReportData:
 				details for node_key, details in sabb_data.raw_materials.items() if node_key[:4] == key
 			]
 		else:
-			sources = self.get_component_sources(value)
+			sources = self.get_component_sources(value, "serial_no" if material.serial_no else "batch_no")
 			for idx, details in enumerate(sources):
 				sabb_data.raw_materials[key if idx == 0 else (*key, details.reference_name)] = details
 
@@ -350,28 +350,31 @@ class ReportData:
 			share = abs(flt(details.qty)) / produced_qty if produced_qty else 1 / len(sources)
 			self.set_backward_data(details, flt(material.qty) * share)
 
-	def get_component_sources(self, value):
+	def get_component_sources(self, value, value_field):
 		"""Vouchers that made the component, else the one it first came in with, except those being traced."""
-		if value not in self.component_sources:
-			self.component_sources[value] = self.load_component_sources(value)
+		key = (value_field, value)
+		if key not in self.component_sources:
+			self.component_sources[key] = self.load_component_sources(value, value_field)
 
-		made, original = self.component_sources[value]
+		made, original = self.component_sources[key]
 		sources = [source for source in made if source.reference_name not in self.backward_trace_path] or [
 			source for source in original if source.reference_name not in self.backward_trace_path
 		]
 		# callers change the sources they get
 		return [frappe._dict(source) for source in sources]
 
-	def load_component_sources(self, value):
-		details = self.get_serial_no_batches(value)
+	def load_component_sources(self, value, value_field):
+		# the masters and production entries are those of the traced type: a serial no and a batch can share a name
+		is_traced_type = value_field == ("serial_no" if self.doctype_name == "Serial No" else "batch_no")
+		details = self.get_serial_no_batches(value) if is_traced_type else None
 		if not details:
-			inward_data = self.get_sabb_entries(value, "Inward")
+			inward_data = self.get_sabb_entries(value, "Inward", value_field)
 			details = inward_data[-1] if inward_data else None
 
 		if not details:
 			return [], []
 
-		made = self.split_by_production_entries([details])
+		made = self.split_by_production_entries([details]) if is_traced_type else [details]
 		original = [] if details in made else [details]
 		for source in [*made, *original]:
 			source.update(self.get_data_from_sabb(source))
