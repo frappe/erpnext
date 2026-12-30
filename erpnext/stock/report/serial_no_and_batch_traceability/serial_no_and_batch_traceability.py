@@ -748,11 +748,13 @@ class ReportData:
 		covered_qty = {run: sum(entries.values()) for run, entries in covered.items()}
 		order = frappe.get_lazy_doc("Work Order", work_order)
 		still_to_make = max(order.target_qty - flt(order.produced_qty) - flt(order.process_loss_qty), 0)
+		precision = frappe.get_precision("Serial and Batch Entry", "qty")
 		for material in materials:
 			run_qty = produced[starts[material.entry_datetime]]
 			# entries of several stages can cover the same goods, so no more than are still to be made
 			material.fg_completed_qty = max(min(covered_qty[material.run], run_qty + still_to_make), run_qty)
-			material.is_estimated = makes_other_goods[starts[material.entry_datetime]]
+			is_left_over = flt(material.fg_completed_qty, precision) > flt(run_qty, precision)
+			material.is_estimated = makes_other_goods[starts[material.entry_datetime]] or is_left_over
 
 		return materials
 
