@@ -203,7 +203,7 @@ class BundleValidation:
 
 			# a batch split between finished goods has one entry per finished good
 			if row.batch_no and not row.serial_no:
-				batch_nos.append((row.batch_no, row.fg_serial_no, row.fg_batch_no))
+				batch_nos.append((row.batch_no, row.fg_serial_no or None, row.fg_batch_no or None))
 
 		if serial_nos:
 			for key, value in collections.Counter(serial_nos).items():
