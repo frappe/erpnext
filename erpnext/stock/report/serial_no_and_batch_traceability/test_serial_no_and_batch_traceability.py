@@ -2069,6 +2069,31 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		self.assertEqual([row["batch_no"] for row in rows if row["indent"] == 1], [raw_batch])
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	def test_batch_traces_to_supplied_items_mapped_to_its_serial_nos(self):
+		raw = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRBR-.#####"}
+		).name
+		finished_good = self.make_subcontracted_batch_item("TRBF", raw)
+		frappe.db.set_value("Item", finished_good, {"has_serial_no": 1, "serial_no_series": "TRBS-.#####"})
+		receipt = self.make_receipt(finished_good, raw)
+		receipt.submit()
+		receipt.reload()
+		fg_batch = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		entries = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": receipt.supplied_items[0].serial_and_batch_bundle},
+			fields=["serial_no", "fg_serial_no"],
+		)
+		self.assertTrue(all(entry.fg_serial_no for entry in entries))
+
+		rows = self.run_report(batches=[fg_batch], traceability_direction="Backward")
+		self.assertCountEqual(
+			[(row["serial_no"], bool(row["is_estimated"])) for row in rows if row.get("indent") == 1],
+			[(entry.serial_no, False) for entry in entries],
+		)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
 	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
 	def test_mapped_supplied_serial_nos_trace_to_their_finished_good_batch(self):
 		raw = make_item(
