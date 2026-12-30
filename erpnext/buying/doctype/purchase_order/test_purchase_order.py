@@ -184,6 +184,58 @@ class TestPurchaseOrder(ERPNextTestSuite):
 		frappe.db.set_value("Item", "_Test Item", "over_billing_allowance", 0)
 		frappe.db.set_single_value("Accounts Settings", "over_billing_allowance", 0)
 
+	def test_stock_qty_is_editable_in_update_items_only_with_the_setting(self):
+		po = create_purchase_order()
+		for enabled in (0, 1):
+			with change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_purchase": enabled}):
+				po.run_method("onload")
+				self.assertEqual(po.get_onload("can_edit_stock_qty"), enabled)
+
+	@change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_purchase": 1})
+	def test_update_items_keeps_stock_qty_when_conversion_factor_follows_qty(self):
+		po = make_purchase_order_for_weighed_item()
+		update_qty_and_conversion_factor(po, 174.6, 0.051546392)
+
+		self.assertEqual(po.items[0].qty, 174.6)
+		self.assertEqual(po.items[0].conversion_factor, 0.051546392)
+		self.assertEqual(po.items[0].stock_qty, 9)
+		self.assertEqual(po.items[0].amount, 34920)
+		self.assertEqual(get_ordered_qty(po.items[0].item_code), 9)
+
+	@change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_purchase": 1})
+	def test_update_items_keeps_stock_qty_of_a_partly_received_row(self):
+		po = make_purchase_order_for_weighed_item()
+		receive_weighed_item(po, 39.6, 0.050505051)
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"less than received quantity",
+			update_qty_and_conversion_factor,
+			po,
+			39,
+			0.230769231,
+		)
+
+		update_qty_and_conversion_factor(po, 174.6, 0.051546392)
+		self.assertEqual(po.items[0].stock_qty, 9)
+
+		receive_weighed_item(po, 135, 0.051851852)
+		po.reload()
+		self.assertEqual(po.per_received, 100)
+		self.assertEqual(get_ordered_qty(po.items[0].item_code), 0)
+
+	@change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_purchase": 0})
+	def test_update_items_keeps_conversion_factor_of_a_partly_received_row_without_the_setting(self):
+		po = make_purchase_order_for_weighed_item()
+		receive_weighed_item(po, 39.6, 0.050505051)
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Cannot change the UOM or conversion factor",
+			update_qty_and_conversion_factor,
+			po,
+			174.6,
+			0.051546392,
+		)
+
 	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_purchase": 1})
 	def test_orders_for_parts_of_a_material_request_add_up_to_its_stock_qty(self):
 		item = make_item_with_fractional_box()
@@ -3198,6 +3250,41 @@ def receive_material_request_in_parts():
 
 	mr.reload()
 	return mr
+
+
+def make_purchase_order_for_weighed_item():
+	item = make_item(
+		properties={
+			"is_stock_item": 1,
+			"stock_uom": "Nos",
+			"uoms": [{"uom": "Kg", "conversion_factor": 0.050505051}],
+		}
+	).name
+	po = create_purchase_order(item_code=item, qty=178.2, rate=200, do_not_save=True)
+	po.items[0].uom = "Kg"
+	po.items[0].conversion_factor = 0.050505051
+	po.insert()
+	return po.submit()
+
+
+def receive_weighed_item(po, qty, conversion_factor):
+	receipt = make_purchase_receipt(po.name)
+	receipt.items[0].update({"qty": qty, "received_qty": qty, "conversion_factor": conversion_factor})
+	return receipt.insert().submit()
+
+
+def update_qty_and_conversion_factor(po, qty, conversion_factor):
+	row = po.items[0]
+	trans_item = {
+		"docname": row.name,
+		"item_code": row.item_code,
+		"uom": row.uom,
+		"qty": qty,
+		"rate": row.rate,
+		"conversion_factor": conversion_factor,
+	}
+	update_child_qty_rate("Purchase Order", json.dumps([trans_item]), po.name)
+	po.reload()
 
 
 def make_item_with_fractional_box(uom="Box"):

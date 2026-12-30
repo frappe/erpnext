@@ -208,6 +208,10 @@ class PurchaseOrder(BuyingController):
 
 	def onload(self):
 		self.set_onload("can_update_items", self.can_update_items())
+		self.set_onload(
+			"can_edit_stock_qty",
+			frappe.get_single_value("Stock Settings", "allow_to_edit_stock_uom_qty_for_purchase"),
+		)
 
 	def before_validate(self):
 		sync_service_and_finished_good_qty(self)

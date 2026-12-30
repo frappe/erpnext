@@ -767,6 +767,22 @@ erpnext.utils.update_child_items = function (opts) {
 	const child_meta = frappe.get_meta(`${frm.doc.doctype} Item`);
 	const has_reserved_stock = opts.has_reserved_stock ? true : false;
 	const get_precision = (fieldname) => child_meta.fields.find((f) => f.fieldname == fieldname).precision;
+	const can_edit_stock_qty = Boolean(opts.can_edit_stock_qty);
+	const round_field = (fieldname, value) =>
+		flt(value, frappe.meta.get_field_precision(child_meta.fields.find((f) => f.fieldname == fieldname)));
+	const set_stock_qty = (row) => {
+		row.stock_qty = round_field("stock_qty", flt(row.qty) * flt(row.conversion_factor));
+	};
+	const set_conversion_factor = (row) => {
+		row.conversion_factor = round_field("conversion_factor", flt(row.stock_qty) / flt(row.qty));
+	};
+	const on_row_change = (update_row) =>
+		can_edit_stock_qty
+			? function () {
+					update_row(this.doc);
+					dialog.fields_dict.trans_items.grid.refresh();
+			  }
+			: undefined;
 	const get_item_details = (item_code, row) =>
 		frm.call({
 			method: "erpnext.stock.get_item_details.get_item_details",
@@ -815,6 +831,8 @@ erpnext.utils.update_child_items = function (opts) {
 			qty: d.qty,
 			rate: d.rate,
 			uom: d.uom,
+			stock_uom: d.stock_uom,
+			stock_qty: d.stock_qty,
 			warehouse: d.warehouse,
 			fg_item: d.fg_item,
 			fg_item_qty: d.fg_item_qty,
@@ -874,6 +892,7 @@ erpnext.utils.update_child_items = function (opts) {
 							qty,
 							price_list_rate,
 							uom,
+							stock_uom,
 							conversion_factor,
 							item_name,
 							bom_no,
@@ -887,6 +906,7 @@ erpnext.utils.update_child_items = function (opts) {
 							Object.assign(row, {
 								conversion_factor: me.doc.conversion_factor || conversion_factor,
 								uom: me.doc.uom || uom,
+								stock_uom: stock_uom,
 								qty: me.doc.qty || qty,
 								rate: me.doc.rate || price_list_rate,
 								price_list_rate: price_list_rate,
@@ -895,6 +915,7 @@ erpnext.utils.update_child_items = function (opts) {
 								description: me.doc.description || description,
 								warehouse: warehouse,
 							});
+							if (can_edit_stock_qty) set_stock_qty(row);
 							dialog.fields_dict.trans_items.grid.refresh();
 						}
 					}
@@ -935,6 +956,7 @@ erpnext.utils.update_child_items = function (opts) {
 							dialog.fields_dict.trans_items.df.data.some((doc) => {
 								if (doc.name == name) {
 									doc.conversion_factor = r.message.conversion_factor;
+									if (can_edit_stock_qty) set_stock_qty(doc);
 									dialog.fields_dict.trans_items.grid.refresh();
 									return true;
 								}
@@ -958,6 +980,11 @@ erpnext.utils.update_child_items = function (opts) {
 			in_list_view: 1,
 			label: __("Qty"),
 			precision: get_precision("qty"),
+			onchange: on_row_change((row) => {
+				const keeps_stock_qty = row.docname && row.uom != row.stock_uom;
+				if (!keeps_stock_qty) set_stock_qty(row);
+				else if (flt(row.qty) && flt(row.stock_qty)) set_conversion_factor(row);
+			}),
 		},
 		{
 			fieldtype: "Currency",
@@ -991,6 +1018,22 @@ erpnext.utils.update_child_items = function (opts) {
 			fieldname: "conversion_factor",
 			label: __("Conversion Factor"),
 			precision: get_precision("conversion_factor"),
+			onchange: on_row_change(set_stock_qty),
+		});
+	}
+
+	if (can_edit_stock_qty) {
+		fields.splice(fields.findIndex((f) => f.fieldname == "qty") + 1, 0, {
+			fieldtype: "Float",
+			fieldname: "stock_qty",
+			in_list_view: 1,
+			label: __("Qty in Stock UOM"),
+			precision: get_precision("stock_qty"),
+			read_only_depends_on: "eval:doc.uom == doc.stock_uom",
+			onchange: on_row_change((row) => {
+				if (flt(row.qty) && flt(row.stock_qty)) set_conversion_factor(row);
+				else set_stock_qty(row);
+			}),
 		});
 	}
 
