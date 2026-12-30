@@ -707,7 +707,7 @@ def validate_split_batches(doc, entries_by_fg_target, draft_only, skip=()):
 		if key in seen:
 			frappe.throw(
 				_("Batch {0} is split between finished goods, so map each part to a different one").format(
-					frappe.bold(row.batch_no)
+					frappe.bold(SerialBatchIdentity("Batch").get_label(row.batch_no))
 				)
 			)
 
@@ -739,7 +739,7 @@ def get_split_parts(doc, row, splits, fg_targets, is_submitted, labels=None):
 	):
 		frappe.throw(
 			_("The split quantities of batch {0} must add up to {1}").format(
-				frappe.bold(row.batch_no), abs(flt(row.qty))
+				frappe.bold(SerialBatchIdentity("Batch").get_label(row.batch_no)), abs(flt(row.qty))
 			)
 		)
 
