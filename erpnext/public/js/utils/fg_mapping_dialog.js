@@ -191,10 +191,10 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 			const rows_by_item = {};
 			const all_rows = [...mapped_rows, ...grid.df.data];
 			const is_other_part_mapped = (row, label) =>
+				!row.serial_no &&
 				all_rows.some(
 					(other) =>
 						other !== row &&
-						!row.serial_no &&
 						other.parent === row.parent &&
 						other.batch_no === row.batch_no &&
 						other.fg_value === label
