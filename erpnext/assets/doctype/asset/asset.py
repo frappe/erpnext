@@ -1582,17 +1582,11 @@ def update_existing_asset(asset, remaining_qty, new_asset):
 		asset.gross_purchase_amount - new_asset.gross_purchase_amount,
 		asset.precision("gross_purchase_amount"),
 	)
-	opening_accumulated_depreciation = flt(
-		(asset.opening_accumulated_depreciation * remaining_qty) / asset.asset_quantity
+	opening_accumulated_depreciation = get_remaining_amount(
+		asset, new_asset, "opening_accumulated_depreciation"
 	)
-	value_after_depreciation = flt(
-		(asset.value_after_depreciation * remaining_qty) / asset.asset_quantity,
-		asset.precision("gross_purchase_amount"),
-	)
-	value_adjustment_amount = flt(
-		(flt(asset.value_adjustment_amount) * remaining_qty) / asset.asset_quantity,
-		asset.precision("gross_purchase_amount"),
-	)
+	value_after_depreciation = get_remaining_amount(asset, new_asset, "value_after_depreciation")
+	value_adjustment_amount = get_remaining_amount(asset, new_asset, "value_adjustment_amount")
 
 	remaining_additional_asset_cost = flt(
 		asset.additional_asset_cost - new_asset.additional_asset_cost,
@@ -1618,13 +1612,10 @@ def update_existing_asset(asset, remaining_qty, new_asset):
 		_("Asset updated after being split into Asset {0}").format(get_link_to_form("Asset", new_asset.name)),
 	)
 
-	for row in asset.get("finance_books"):
-		value_after_depreciation = flt(
-			(row.value_after_depreciation * remaining_qty) / asset.asset_quantity,
-			row.precision("value_after_depreciation"),
-		)
-		expected_value_after_useful_life = flt(
-			(row.expected_value_after_useful_life * remaining_qty) / asset.asset_quantity
+	for row, split_row in zip(asset.get("finance_books"), new_asset.get("finance_books"), strict=True):
+		value_after_depreciation = get_remaining_amount(row, split_row, "value_after_depreciation")
+		expected_value_after_useful_life = get_remaining_amount(
+			row, split_row, "expected_value_after_useful_life"
 		)
 		frappe.db.set_value(
 			"Asset Finance Book", row.name, "value_after_depreciation", value_after_depreciation
@@ -1639,7 +1630,7 @@ def update_existing_asset(asset, remaining_qty, new_asset):
 			"Asset Finance Book",
 			row.name,
 			"value_adjustment_amount",
-			flt((flt(row.value_adjustment_amount) * remaining_qty) / asset.asset_quantity),
+			get_remaining_amount(row, split_row, "value_adjustment_amount"),
 		)
 
 		current_asset_depr_schedule_doc = get_asset_depr_schedule_doc(asset.name, "Active", row.finance_book)
@@ -1648,13 +1639,11 @@ def update_existing_asset(asset, remaining_qty, new_asset):
 		new_asset_depr_schedule_doc.set_draft_asset_depr_schedule_details(asset, row)
 		new_asset_depr_schedule_doc.opening_accumulated_depreciation = opening_accumulated_depreciation
 
-		accumulated_depreciation = opening_accumulated_depreciation
-
-		for term in new_asset_depr_schedule_doc.get("depreciation_schedule"):
-			depreciation_amount = flt((term.depreciation_amount * remaining_qty) / asset.asset_quantity)
-			term.depreciation_amount = depreciation_amount
-			accumulated_depreciation += depreciation_amount
-			term.accumulated_depreciation_amount = accumulated_depreciation
+		split_schedule_doc = get_asset_depr_schedule_doc(new_asset.name, "Active", row.finance_book)
+		accumulated_amounts = get_remaining_accumulated_amounts(
+			new_asset_depr_schedule_doc, split_schedule_doc
+		)
+		update_depreciation_terms(new_asset_depr_schedule_doc, accumulated_amounts)
 
 		notes = _(
 			"This schedule was created when Asset {0} was updated after being split into new Asset {1}."
@@ -1671,12 +1660,14 @@ def update_existing_asset(asset, remaining_qty, new_asset):
 def create_new_asset_after_split(asset, split_qty):
 	new_asset = frappe.copy_doc(asset)
 	new_asset.flags.is_split_asset = True
+	scaling_factor = flt(split_qty) / flt(asset.asset_quantity)
 	new_gross_purchase_amount = flt(
 		(asset.gross_purchase_amount * split_qty) / asset.asset_quantity,
 		asset.precision("gross_purchase_amount"),
 	)
 	opening_accumulated_depreciation = flt(
-		(asset.opening_accumulated_depreciation * split_qty) / asset.asset_quantity
+		(asset.opening_accumulated_depreciation * split_qty) / asset.asset_quantity,
+		asset.precision("opening_accumulated_depreciation"),
 	)
 
 	new_asset.gross_purchase_amount = new_gross_purchase_amount
@@ -1690,27 +1681,22 @@ def create_new_asset_after_split(asset, split_qty):
 	new_asset.opening_accumulated_depreciation = opening_accumulated_depreciation
 	new_asset.asset_quantity = split_qty
 	new_asset.split_from = asset.name
-	new_asset.value_after_depreciation = flt(
-		(asset.value_after_depreciation * split_qty) / asset.asset_quantity,
-		asset.precision("gross_purchase_amount"),
-	)
 	new_asset.value_adjustment_amount = flt(
 		(flt(asset.value_adjustment_amount) * split_qty) / asset.asset_quantity,
 		asset.precision("gross_purchase_amount"),
 	)
 
 	for row in new_asset.get("finance_books"):
-		row.value_after_depreciation = flt(
-			(row.value_after_depreciation * split_qty) / asset.asset_quantity,
-			row.precision("value_after_depreciation"),
-		)
 		row.expected_value_after_useful_life = flt(
-			(row.expected_value_after_useful_life * split_qty) / asset.asset_quantity
+			(row.expected_value_after_useful_life * split_qty) / asset.asset_quantity,
+			row.precision("expected_value_after_useful_life"),
 		)
 		row.value_adjustment_amount = flt(
-			(flt(row.value_adjustment_amount) * split_qty) / asset.asset_quantity
+			(flt(row.value_adjustment_amount) * split_qty) / asset.asset_quantity,
+			row.precision("value_adjustment_amount"),
 		)
 
+	set_split_values_after_depreciation(new_asset, asset, scaling_factor)
 	new_asset.insert()
 	add_asset_activity(
 		new_asset.name,
@@ -1727,14 +1713,10 @@ def create_new_asset_after_split(asset, split_qty):
 		new_asset_depr_schedule_doc = frappe.copy_doc(current_asset_depr_schedule_doc)
 
 		new_asset_depr_schedule_doc.set_draft_asset_depr_schedule_details(new_asset, row)
-
-		accumulated_depreciation = flt(new_asset_depr_schedule_doc.opening_accumulated_depreciation)
-
-		for term in new_asset_depr_schedule_doc.get("depreciation_schedule"):
-			depreciation_amount = flt((term.depreciation_amount * split_qty) / asset.asset_quantity)
-			term.depreciation_amount = depreciation_amount
-			accumulated_depreciation += depreciation_amount
-			term.accumulated_depreciation_amount = accumulated_depreciation
+		accumulated_amounts = get_split_accumulated_amounts(
+			new_asset_depr_schedule_doc, asset, new_asset, row, scaling_factor
+		)
+		update_depreciation_terms(new_asset_depr_schedule_doc, accumulated_amounts)
 
 		notes = _("This schedule was created when new Asset {0} was split from Asset {1}.").format(
 			get_link_to_form(new_asset.doctype, new_asset.name), get_link_to_form(asset.doctype, asset.name)
@@ -1754,6 +1736,72 @@ def create_new_asset_after_split(asset, split_qty):
 				)
 
 	return new_asset
+
+
+def get_remaining_amount(doc, split_doc, fieldname):
+	# the remaining part takes what the split part did not, so both add up to the original
+	return flt(flt(doc.get(fieldname)) - flt(split_doc.get(fieldname)), doc.precision(fieldname))
+
+
+def set_split_values_after_depreciation(asset_doc, existing_asset, scaling_factor):
+	# scale what was depreciated, not what is left, so the value matches the scaled schedule rows
+	docs = [(asset_doc, existing_asset, existing_asset.default_finance_book)]
+	for row, existing_row in zip(asset_doc.finance_books, existing_asset.finance_books, strict=True):
+		docs.append((row, existing_row, existing_row.finance_book))
+
+	for doc, existing_doc, finance_book in docs:
+		precision = doc.precision("value_after_depreciation")
+		gross_value = get_gross_asset_value(asset_doc, finance_book)
+		depreciated = get_gross_asset_value(existing_asset, finance_book) - flt(
+			existing_doc.value_after_depreciation
+		)
+		doc.value_after_depreciation = flt(
+			gross_value - flt(depreciated * scaling_factor, precision), precision
+		)
+
+
+def get_split_accumulated_amounts(depr_schedule_doc, existing_asset, new_asset, fb_row, scaling_factor):
+	# scale accumulated amounts, not rows, so per-row rounding does not pile up
+	terms = depr_schedule_doc.get("depreciation_schedule")
+	accumulated_amounts = [term.accumulated_depreciation_amount * scaling_factor for term in terms]
+	if not terms or terms[-1].journal_entry:
+		return accumulated_amounts
+
+	# the part's cost and salvage are rounded on their own, so its unbooked last row takes the difference
+	existing_row = existing_asset.finance_books[fb_row.idx - 1]
+	depreciable_value = get_depreciable_value(existing_asset, existing_row)
+	split_depreciable_value = get_depreciable_value(new_asset, fb_row)
+	accumulated_amounts[-1] += split_depreciable_value - depreciable_value * scaling_factor
+	return accumulated_amounts
+
+
+def get_depreciable_value(asset_doc, fb_row):
+	return get_gross_asset_value(asset_doc, fb_row.finance_book) - flt(
+		fb_row.expected_value_after_useful_life
+	)
+
+
+def get_remaining_accumulated_amounts(depr_schedule_doc, split_schedule_doc):
+	# the remaining part keeps what the split part did not take, matching the split JEs
+	return [
+		term.accumulated_depreciation_amount - split_term.accumulated_depreciation_amount
+		for term, split_term in zip(
+			depr_schedule_doc.get("depreciation_schedule"),
+			split_schedule_doc.get("depreciation_schedule"),
+			strict=True,
+		)
+	]
+
+
+def update_depreciation_terms(depr_schedule_doc, accumulated_amounts):
+	previous_accumulated = flt(depr_schedule_doc.opening_accumulated_depreciation)
+	for term, accumulated in zip(
+		depr_schedule_doc.get("depreciation_schedule"), accumulated_amounts, strict=True
+	):
+		precision = term.precision("depreciation_amount")
+		term.accumulated_depreciation_amount = flt(accumulated, precision)
+		term.depreciation_amount = flt(term.accumulated_depreciation_amount - previous_accumulated, precision)
+		previous_accumulated = term.accumulated_depreciation_amount
 
 
 def add_reference_in_jv_on_split(entry_name, new_asset_name, old_asset_name, depreciation_amount):
