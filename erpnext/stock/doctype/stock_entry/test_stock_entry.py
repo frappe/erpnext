@@ -5944,6 +5944,20 @@ class TestStockEntry(ERPNextTestSuite):
 
 		self.assertEqual(self.get_row_bundle(disassembly, made.rm_item, get_batch_from_bundle), rm_y)
 
+	def test_disassembly_skips_entries_already_taken_apart(self):
+		from erpnext.stock.serial_batch_bundle import get_batches_from_bundle
+
+		made = self.make_dated_work_order(4, ((1, 10), (2, 30)))
+		(rm_x, rm_y), fg = made.rm_batches, {made.fg_item: made.fg_batch}
+		first = made.make_entry("Manufacture", 1, -4, {made.rm_item: rm_x, **fg})
+		made.make_entry("Disassemble", 1, -3, fg, source_stock_entry=first.name)
+		# the component given back goes into another finished batch
+		made.make_entry("Manufacture", 1, -2, {made.rm_item: rm_x})
+		made.make_entry("Manufacture", 2, -2, {made.rm_item: rm_y, **fg})
+		disassembly = made.make_entry("Disassemble", 2, -1, fg)
+
+		self.assertEqual(self.get_row_bundle(disassembly, made.rm_item, get_batches_from_bundle), {rm_y: 2})
+
 	def test_disassembly_from_bom_keeps_the_finished_serial_no_entered(self):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 
