@@ -907,6 +907,7 @@ class DisassembleStockEntry(BaseStockEntry):
 		available = dict(materials.batch_details)
 		available_serial_nos = set(materials.serial_nos)
 		batches, serial_nos = defaultdict(float), []
+		source_batches, source_serial_nos = defaultdict(float), set()
 		fg_qty, shared_fg_qty, shared_qty = sum(sources.values()), 0, 0
 		for entry, entry_fg_qty in sources.items():
 			# shares of a running total, so they add up to the row
@@ -915,6 +916,9 @@ class DisassembleStockEntry(BaseStockEntry):
 			shared_qty = flt(shared_qty + qty, precision)
 
 			consumed = get_consumed_material(entry, row.item_code, data)
+			source_serial_nos.update(consumed.serial_nos)
+			for batch_no, consumed_qty in consumed.batch_nos.items():
+				source_batches[batch_no] += consumed_qty
 			entry_batches = {
 				batch_no: min(consumed_qty, available.get(batch_no, 0))
 				for batch_no, consumed_qty in consumed.batch_nos.items()
@@ -922,6 +926,7 @@ class DisassembleStockEntry(BaseStockEntry):
 			for batch_no, batch_qty in self._collect_available_batches(entry_batches, qty).items():
 				batches[batch_no] += batch_qty
 				available[batch_no] = flt(available[batch_no] - batch_qty, precision)
+				source_batches[batch_no] -= batch_qty
 
 			serial_qty = round(int(row.transfer_qty) * shared_fg_qty / fg_qty) - len(serial_nos)
 			taken = [
@@ -931,11 +936,18 @@ class DisassembleStockEntry(BaseStockEntry):
 			]
 			serial_nos += taken[:serial_qty]
 
-		left_qty = flt(row.transfer_qty - sum(batches.values()), precision)
-		for batch_no, batch_qty in self._collect_available_batches(available, left_qty).items():
-			batches[batch_no] += batch_qty
+		# the rest: what is left of these entries before that of others
+		for pool in (source_batches, dict(available)):
+			left_qty = flt(row.transfer_qty - sum(batches.values()), precision)
+			left_batches = {
+				batch_no: min(left, available.get(batch_no, 0)) for batch_no, left in pool.items()
+			}
+			for batch_no, batch_qty in self._collect_available_batches(left_batches, left_qty).items():
+				batches[batch_no] += batch_qty
+				available[batch_no] = flt(available[batch_no] - batch_qty, precision)
 
 		left_serial_nos = [serial_no for serial_no in materials.serial_nos if serial_no not in serial_nos]
+		left_serial_nos.sort(key=lambda serial_no: serial_no not in source_serial_nos)
 		serial_nos += left_serial_nos[: int(row.transfer_qty) - len(serial_nos)]
 
 		self._set_serial_batch_bundle_for_disassembly_row(row, serial_nos, batches)
