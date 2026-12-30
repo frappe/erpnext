@@ -1120,20 +1120,24 @@ class ReportData:
 		"""Manufacture entries that several serial / batch nos of the row's material may have gone into."""
 		inputs = self.get_work_order_inputs(work_order)
 		vouchers = {(good.posting_datetime, True, good.reference_name): () for good in goods}
-		vouchers.update(inputs[self.required_items[row.voucher_detail_no]])
-		targets = {None, *(good.serial_no or good.batch_no for good in goods)}
+		for voucher, materials in inputs[self.required_items[row.voucher_detail_no]].items():
+			_, is_manufacture, _ = voucher
+			if not is_manufacture or voucher in vouchers:
+				vouchers[voucher] = materials
 
+		targets = {None, *(good.serial_no or good.batch_no for good in goods)}
 		# a consumption entry consumes for every Manufacture posted at or after it
 		consumed, shared = set(), set()
 		for voucher in sorted(vouchers):
 			_, is_manufacture, name = voucher
-			used = consumed
-			if len(consumed) < 2:
-				used = consumed | {value for value, target in vouchers[voucher] if target in targets}
+			used = set(consumed) if is_manufacture else consumed
+			for value, target in vouchers[voucher]:
+				if len(used) > 1:
+					break
+				if target in targets:
+					used.add(value)
 
-			if not is_manufacture:
-				consumed = used
-			elif len(used) > 1:
+			if is_manufacture and len(used) > 1:
 				shared.add(name)
 
 		return shared
