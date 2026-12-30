@@ -67,7 +67,8 @@ frappe.query_reports["Serial No and Batch Traceability"] = {
 			const tooltip = __(
 				"Estimated: a raw material is not mapped to its finished good, or only a part of a batch from several sources was used, so this quantity may not be exact"
 			);
-			return `<span class="text-ink-amber-8" title="${frappe.utils.escape_html(tooltip)}">${value}</span>`;
+			const title = frappe.utils.escape_html(tooltip);
+			return `<span class="text-ink-amber-8" title="${title}">${value}</span>`;
 		}
 
 		if (!column.serial_batch || !value) {
