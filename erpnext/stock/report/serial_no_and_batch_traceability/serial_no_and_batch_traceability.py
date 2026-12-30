@@ -445,6 +445,12 @@ class ReportData:
 			# one unit, which came in last with its latest source
 			sources = sources[-1:]
 
+		if before.source_stock_entry:
+			# a Disassemble against a Manufacture entry took apart the goods of that entry
+			sources = [
+				source for source in sources if source.reference_name == before.source_stock_entry
+			] or sources
+
 		# callers change the sources they get
 		return [frappe._dict(source) for source in sources]
 
@@ -912,6 +918,7 @@ class ReportData:
 				stock_entry_detail.parenttype.as_("reference_doctype"),
 				stock_entry.name.as_("reference_name"),
 				stock_entry.purpose,
+				stock_entry.source_stock_entry,
 				stock_entry_detail.is_finished_item,
 				stock_entry_detail.transfer_qty.as_("row_qty"),
 				stock_entry.fg_completed_qty,
