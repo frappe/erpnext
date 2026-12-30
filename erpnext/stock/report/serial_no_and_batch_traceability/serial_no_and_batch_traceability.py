@@ -629,9 +629,10 @@ class ReportData:
 			# secondary items also go out of a Disassemble entry
 			return self.get_disassembled_goods(sabb_data, [row for row in materials if row.is_finished_item])
 
+		good = (sabb_data.item_code, sabb_data.serial_no or sabb_data.batch_no)
 		for material in materials:
 			# every serial no of the entry went into its secondary items
-			is_whole = material.serial_no and sabb_data.item_code not in material.fg_items
+			is_whole = material.serial_no and good not in material.goods
 			material.qty = get_material_qty(
 				material, None if is_whole else sabb_data.qty, self.get_mapped_fg_batch_qty(material)
 			)
@@ -675,11 +676,10 @@ class ReportData:
 			& (stock_entry.name == entry_name)
 		)
 		shared_fields = get_shared_fields(self.get_entry_goods(entry_name)) if materials else set()
-		goods = get_fg_values(entry_name) if materials else []
-		fg_items = {good.item_code for good in goods}
+		goods = {(good.item_code, good.value) for good in get_fg_values(entry_name)} if materials else set()
 		for material in materials:
+			material.goods = goods
 			material.shared_fields = shared_fields
-			material.fg_items = fg_items
 
 		return materials
 
