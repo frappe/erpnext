@@ -5850,6 +5850,100 @@ class TestStockEntry(ERPNextTestSuite):
 			[{"batch_no": self.get_row_bundle(entries[1], rm_item, get_batch_from_bundle), "qty": 1}],
 		)
 
+	def make_dated_work_order(self, qty, receipts):
+		"""A work order whose entries make_entry posts some days ago, all making one batch."""
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+
+		warehouse = "_Test Warehouse - _TC"
+		properties = {"is_stock_item": 1, "has_batch_no": 1, "create_new_batch": 1}
+		rm_item, fg_item = (
+			make_item(properties={**properties, "batch_number_series": f"{prefix}-.#####"}).name
+			for prefix in ("DBRM", "DBFG")
+		)
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=warehouse, rate=100)
+		rm_batches = [
+			get_batch_from_bundle(
+				make_stock_entry(
+					item_code=rm_item,
+					target=warehouse,
+					qty=receipt_qty,
+					basic_rate=rate,
+					posting_date=add_days(today(), -5),
+					posting_time="10:00:00",
+				)
+				.items[0]
+				.serial_and_batch_bundle
+			)
+			for receipt_qty, rate in receipts
+		]
+		fg_batch = (
+			frappe.get_doc({"doctype": "Batch", "item": fg_item, "batch_id": frappe.generate_hash(length=10)})
+			.insert()
+			.name
+		)
+		wo = make_wo_order_test_record(item=fg_item, qty=qty, skip_transfer=1, source_warehouse=warehouse)
+		wo.db_set("creation", add_days(today(), -5))
+
+		def make_entry(purpose, qty, days, batches, source_stock_entry=None):
+			entry = frappe.get_doc(
+				make_wo_stock_entry(wo.name, purpose, qty, source_stock_entry=source_stock_entry)
+			)
+			entry.update(
+				{"set_posting_time": 1, "posting_date": add_days(today(), days), "posting_time": "10:00:00"}
+			)
+			for row in entry.items:
+				if row.item_code in batches:
+					row.update({"use_serial_batch_fields": 1, "batch_no": batches[row.item_code]})
+			return entry.insert().submit()
+
+		return frappe._dict(
+			rm_item=rm_item, fg_item=fg_item, rm_batches=rm_batches, fg_batch=fg_batch, make_entry=make_entry
+		)
+
+	def test_backdated_disassembly_takes_goods_made_before_it_first(self):
+		made = self.make_dated_work_order(3, ((1, 10), (2, 30)))
+		(rm_x, rm_y), fg = made.rm_batches, {made.fg_item: made.fg_batch}
+		made.make_entry("Manufacture", 1, -4, {made.rm_item: rm_x, **fg})
+		later = made.make_entry("Manufacture", 2, -2, {made.rm_item: rm_y, **fg})
+		# the later goods are already taken apart: the earlier one still can be
+		made.make_entry("Disassemble", 2, -1, fg, source_stock_entry=later.name)
+		disassembly = made.make_entry("Disassemble", 1, -3, fg)
+
+		self.assertEqual(self.get_row_bundle(disassembly, made.rm_item, get_batch_from_bundle), rm_x)
+
+	def test_backdated_disassembly_takes_goods_made_at_the_same_time(self):
+		from erpnext.stock.serial_batch_bundle import get_batches_from_bundle
+
+		made = self.make_dated_work_order(4, ((2, 10), (2, 30)))
+		(rm_x, rm_y), fg = made.rm_batches, {made.fg_item: made.fg_batch}
+		made.make_entry("Manufacture", 2, -3, {made.rm_item: rm_x, **fg})
+		made.make_entry("Manufacture", 2, -2, {made.rm_item: rm_y, **fg})
+		disassembly = made.make_entry("Disassemble", 2, -3, fg)
+
+		self.assertEqual(self.get_row_bundle(disassembly, made.rm_item, get_batches_from_bundle), {rm_x: 2})
+
+	def test_backdated_disassembly_of_a_batch_only_a_later_entry_made(self):
+		made = self.make_dated_work_order(2, ((1, 10), (1, 30)))
+		(rm_x, rm_y), fg = made.rm_batches, {made.fg_item: made.fg_batch}
+		first = made.make_entry("Manufacture", 1, -4, {made.rm_item: rm_x})
+		made.make_entry("Manufacture", 1, -2, {made.rm_item: rm_y, **fg})
+		# in stock before the work order made it
+		make_stock_entry(
+			item_code=made.fg_item,
+			target=next(row for row in first.items if row.is_finished_item).t_warehouse,
+			qty=1,
+			basic_rate=100,
+			batch_no=made.fg_batch,
+			use_serial_batch_fields=1,
+			posting_date=add_days(today(), -5),
+			posting_time="10:00:00",
+		)
+		disassembly = made.make_entry("Disassemble", 1, -3, fg)
+
+		self.assertEqual(self.get_row_bundle(disassembly, made.rm_item, get_batch_from_bundle), rm_y)
+
 	def test_disassembly_from_bom_keeps_the_finished_serial_no_entered(self):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 
