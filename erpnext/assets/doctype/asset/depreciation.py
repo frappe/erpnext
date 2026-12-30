@@ -32,6 +32,7 @@ from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_checks_for_pl_and_bs_accounts,
 )
 from erpnext.accounts.doctype.journal_entry.mapper import map_reverse_journal_entry
+from erpnext.accounts.services.gl_validator import can_post_in_frozen_period
 from erpnext.assets.doctype.asset_activity.asset_activity import add_asset_activity
 from erpnext.assets.doctype.asset_category.asset_category import DEPRECIATING_ASSET_STATUSES
 from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_schedule import (
@@ -138,10 +139,7 @@ def get_companies_with_frozen_limits():
 		if not d.accounts_frozen_till_date:
 			continue
 
-		if (
-			d.role_allowed_for_frozen_entries not in frappe.get_roles()
-			and frappe.session.user != "Administrator"
-		):
+		if not can_post_in_frozen_period(d.role_allowed_for_frozen_entries):
 			companies_with_frozen_limits[d.name] = getdate(d.accounts_frozen_till_date)
 	return companies_with_frozen_limits
 
