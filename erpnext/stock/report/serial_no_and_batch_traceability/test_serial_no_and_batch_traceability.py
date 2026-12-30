@@ -16,6 +16,7 @@ from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as 
 from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.serial_and_batch_bundle.services.batch_stock import BatchNegativeStockError
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
 	get_batch_from_bundle,
 	make_serial_batch_bundle,
@@ -2397,6 +2398,21 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			receipt.name,
 			{raw_entry.name: [{"target": batches[0], "qty": 1}, {"target": batches[1], "qty": 1}]},
 		)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_parts_of_a_split_batch_cannot_take_more_than_its_stock(self):
+		raw = self.make_batch_item("TRNR")
+		receipt, _batches, raw_entry = self.make_split_receipt("TRN", raw)
+		make_stock_entry(
+			item_code=raw,
+			from_warehouse=receipt.supplier_warehouse,
+			qty=2,
+			batch_no=raw_entry.batch_no,
+			use_serial_batch_fields=1,
+		)
+
+		# each part of 6 and 4 fits in the 8 left, but not both
+		self.assertRaises(BatchNegativeStockError, receipt.submit)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
 	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
