@@ -19,6 +19,7 @@ from frappe.utils.data import (
 )
 from freezegun import freeze_time
 
+from erpnext.accounts.default_accounts import DEFERRED_REVENUE, get_default_account, set_default_account
 from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from erpnext.accounts.doctype.subscription.subscription import (
@@ -744,14 +745,13 @@ class TestSubscription(ERPNextTestSuite):
 
 	def test_cancellation_invoice_with_deferred_item(self):
 		item_code = "_Test Non Stock Item"
-		account_field = "default_deferred_revenue_account"
-		default_account = frappe.db.get_value("Company", "_Test Company", account_field)
+		default_account = get_default_account("_Test Company", DEFERRED_REVENUE)
 		deferred_account = create_account(
 			account_name="Deferred Revenue",
 			parent_account="Current Liabilities - _TC",
 			company="_Test Company",
 		)
-		frappe.db.set_value("Company", "_Test Company", account_field, deferred_account)
+		set_default_account("_Test Company", DEFERRED_REVENUE, deferred_account)
 		frappe.db.set_value("Item", item_code, "enable_deferred_revenue", 1)
 		try:
 			subscription = create_subscription()
@@ -765,7 +765,7 @@ class TestSubscription(ERPNextTestSuite):
 			)
 		finally:
 			frappe.db.set_value("Item", item_code, "enable_deferred_revenue", 0)
-			frappe.db.set_value("Company", "_Test Company", account_field, default_account)
+			set_default_account("_Test Company", DEFERRED_REVENUE, default_account)
 
 	def test_validate_end_date_with_no_plans_does_not_crash(self):
 		sub = frappe.new_doc("Subscription")
