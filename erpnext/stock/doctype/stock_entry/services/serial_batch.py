@@ -500,7 +500,8 @@ def set_voucher_fg_mapping(voucher_type: str, voucher_no: str, mapping: str | di
 	mapping: {raw material Serial and Batch Entry name: target}, where target is
 	{"fg_field": "fg_serial_no" / "fg_batch_no", "value": ...}, or just the value when it is unambiguous
 	"""
-	doc = get_voucher_for_fg_mapping(voucher_type, voucher_no, "write")
+	# locked, so that a submit meanwhile does not get its mapping overwritten
+	doc = get_voucher_for_fg_mapping(voucher_type, voucher_no, "write", for_update=True)
 	mapping = frappe.parse_json(mapping) or {}
 	if not isinstance(mapping, dict):
 		frappe.throw(_("Mapping must be a dictionary of raw material entries to finished goods"))
@@ -681,11 +682,11 @@ def get_voucher_raw_materials(doc, draft_only=False, for_update=False):
 	return get_raw_material_entries(doc.name, draft_only, for_update)
 
 
-def get_voucher_for_fg_mapping(voucher_type, voucher_no, permission_type):
+def get_voucher_for_fg_mapping(voucher_type, voucher_no, permission_type, for_update=False):
 	if voucher_type not in FG_MAPPING_VOUCHERS:
 		frappe.throw(_("Finished good mapping is not supported for {0}").format(_(voucher_type)))
 
-	doc = frappe.get_doc(voucher_type, voucher_no)
+	doc = frappe.get_doc(voucher_type, voucher_no, for_update=for_update)
 	doc.check_permission(permission_type)
 
 	if voucher_type == "Stock Entry" and doc.purpose not in ("Manufacture", "Repack"):
