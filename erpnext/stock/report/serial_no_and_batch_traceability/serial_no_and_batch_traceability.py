@@ -391,7 +391,7 @@ class ReportData:
 		produced_qty = sum(abs(flt(details.qty)) for details in sources)
 		precision = frappe.get_precision("Serial and Batch Entry", "qty")
 		# entries that made the same serial / batch can't be told apart, unless all of it was used
-		is_shared = len(sources) > 1 and flt(material.qty, precision) < flt(produced_qty, precision)
+		is_shared = len(sources) > 1 and flt(material.qty, precision) != flt(produced_qty, precision)
 		for details in sources:
 			share = abs(flt(details.qty)) / produced_qty if produced_qty else 1 / len(sources)
 			details.is_estimated = material.is_estimated or is_shared
