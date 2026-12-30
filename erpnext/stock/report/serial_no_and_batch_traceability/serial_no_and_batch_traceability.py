@@ -1837,9 +1837,8 @@ def get_shared_goods(goods):
 
 
 def count_values(rows):
-	"""Number of different serial / batch nos in rows."""
-	# a serial no and a batch can share a name
-	return len({(row.serial_no, row.batch_no) for row in rows if row.serial_no or row.batch_no})
+	"""Number of different serial / batch nos in rows; an untracked item counts as one."""
+	return len({(row.item_code, row.serial_no, row.batch_no) for row in rows})
 
 
 def get_required_item(material):
