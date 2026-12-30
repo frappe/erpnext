@@ -2796,7 +2796,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			],
 		)
 
-	def test_backward_trace_of_a_disassembled_part_follows_its_manufacture_entry(self):
+	def test_trace_of_a_disassemble_entry_follows_its_manufacture_entry(self):
 		raw, finished_good = self.make_batch_item("TRSM"), self.make_batch_item("TRSN")
 		raw_batches = [
 			self.get_batch(make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=2, rate=100), 0)
@@ -2828,3 +2828,6 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 				(2, raw_batches[0], frappe.db.get_value("Batch", raw_batches[0], "reference_name"), 1),
 			],
 		)
+		for raw_batch, is_taken_apart in zip(raw_batches, (True, False), strict=True):
+			vouchers = {row[2] for row in self.get_trace(raw, raw_batch, "Forward")}
+			self.assertEqual(disassembly.name in vouchers, is_taken_apart)
