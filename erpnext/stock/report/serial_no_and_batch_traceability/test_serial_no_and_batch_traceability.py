@@ -2146,7 +2146,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			[(1, 0.5, True), (1, 0.5, True)],
 		)
 
-	def make_entry_with_scrap(self, work_order, scrap_item):
+	def make_entry_with_scrap(self, work_order, scrap_item, batch_no=None):
 		entry = frappe.get_doc(make_work_order_entry(work_order.name, "Manufacture", 2))
 		entry.append(
 			"items",
@@ -2160,6 +2160,11 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 				"secondary_item_type": "Scrap",
 			},
 		)
+		if batch_no:
+			for row in entry.items[-2:]:
+				row.update(
+					{"use_serial_batch_fields": 1, "batch_no": batch_no, "t_warehouse": "Stores - _TC"}
+				)
 		entry.insert().submit()
 		return self.get_batch(entry.reload(), -1)
 
@@ -2174,6 +2179,16 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 				self.get_material_shares(item_code=scrap_item, batches=[batch]),
 				[(1, 1, False), (1, 1, False)],
 			)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	def test_backward_trace_of_a_batch_with_its_scrap_shows_one_unit_of_each_mapped_serial_no(self):
+		raw, fg = self.make_rm_item(), self.make_batch_item("TRSM")
+		self.receive(raw, qty=2)
+		batch = frappe.get_doc({"doctype": "Batch", "item": fg, "batch_id": "TRSM-SCRAP"}).insert().name
+		self.make_entry_with_scrap(self.make_work_order(fg, [(raw, 1)], qty=2), fg, batch)
+		self.assertEqual(
+			self.get_material_shares(item_code=fg, batches=[batch]), [(1, 1, False), (1, 1, False)]
+		)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_backward_trace_of_a_scrapped_finished_good_shows_whole_consumed_serial_nos(self):
