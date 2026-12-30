@@ -1221,7 +1221,7 @@ def _build_stock_entry_base_query(se, sed, work_order):
 			sed.item_name,
 			sed.original_item,
 			sed.item_code,
-			sed.qty,
+			sed.transfer_qty.as_("qty"),
 			sed.t_warehouse.as_("warehouse"),
 			sed.s_warehouse.as_("s_warehouse"),
 			sed.description,
