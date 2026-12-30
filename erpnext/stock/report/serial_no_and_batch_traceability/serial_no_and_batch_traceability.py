@@ -149,8 +149,9 @@ class ReportData:
 		if self.filters.get("traceability_direction") in ["Backward", "Both"]:
 			data = self.split_by_production_entries(self.get_serial_no_batches(), self.value_field)
 			if self.value_field == "serial_no":
-				# one unit: the trace of its latest source holds the earlier ones
-				data = {row.serial_no: row for row in data}.values()
+				# one unit: the trace of its last Disassemble holds the earlier ones
+				last = {row.serial_no: row for row in data if row.purpose == "Disassemble"}
+				data = [row for row in data if row.purpose != "Disassemble" or row is last[row.serial_no]]
 
 			source_data = self.prepare_source_data(data)
 
