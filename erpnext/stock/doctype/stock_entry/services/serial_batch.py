@@ -738,6 +738,7 @@ def get_fg_values(stock_entry):
 		.select(
 			sed.name.as_("detail_name"),
 			sed.item_code,
+			sed.stock_uom,
 			sabe.serial_no,
 			sabe.batch_no,
 			sabe.qty,
@@ -754,7 +755,13 @@ def get_fg_values(stock_entry):
 		.orderby(sabe.idx)
 	).run(as_dict=True)
 
-	return group_fg_values(fg_entries)
+	fg_values = group_fg_values(fg_entries)
+	# quantities in different stock UOMs can't be compared, so every finished good gets the same share
+	if len({row.stock_uom for row in fg_entries}) > 1:
+		for row in fg_values:
+			row.qty = 1
+
+	return fg_values
 
 
 def group_fg_values(fg_entries):
