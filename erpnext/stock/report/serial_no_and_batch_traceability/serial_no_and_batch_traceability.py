@@ -376,13 +376,8 @@ class ReportData:
 				details for node_key, details in sabb_data.raw_materials.items() if node_key[:4] == key
 			]
 		else:
-			before = frappe._dict(
-				# a consumption entry takes the material before the finished good is made
-				posting_datetime=material.entry_datetime or sabb_data.posting_datetime,
-				ledger_creation=sabb_data.ledger_creation,
-			)
 			sources = self.get_component_sources(
-				value, "serial_no" if material.serial_no else "batch_no", before
+				value, "serial_no" if material.serial_no else "batch_no", before=material
 			)
 			for idx, details in enumerate(sources):
 				sabb_data.raw_materials[key if idx == 0 else (*key, details.reference_name)] = details
@@ -400,13 +395,29 @@ class ReportData:
 			self.component_sources[key] = self.load_component_sources(value, value_field)
 
 		made, original = self.component_sources[key]
-		sources = [
-			source
-			for source in made
-			if source.reference_name not in self.backward_trace_path and is_posted_before(source, before)
-		] or [source for source in original if source.reference_name not in self.backward_trace_path]
+		sources = (
+			self.get_earlier_sources(made, before)
+			or self.get_earlier_sources(original, before)
+			or self.get_earlier_sources(self.get_first_inward_entry(value, value_field), before)
+			# consumed before any of it was in stock
+			or [source for source in original if source.reference_name not in self.backward_trace_path]
+		)
 		# callers change the sources they get
 		return [frappe._dict(source) for source in sources]
+
+	def get_earlier_sources(self, sources, before):
+		return [
+			source
+			for source in sources
+			if source.reference_name not in self.backward_trace_path and is_posted_before(source, before)
+		]
+
+	def get_first_inward_entry(self, value, value_field):
+		entries = self.get_visible_rows(self.get_sabb_entries(value, "Inward", value_field))[:1]
+		for entry in entries:
+			entry.update(self.get_data_from_sabb(entry))
+
+		return entries
 
 	def load_component_sources(self, value, value_field):
 		# the masters are those of the traced type, and a serial no and a batch can share a name
@@ -643,6 +654,8 @@ class ReportData:
 				sabb_entry.batch_no,
 				sabb_entry.serial_no,
 				sabb_entry.qty.as_("quantity"),
+				sabb_entry.posting_datetime,
+				get_ledger_creation(sabb_entry.parent).as_("ledger_creation"),
 			)
 			.where(supplied_item.parent == receipt_name)
 		)
@@ -776,6 +789,8 @@ class ReportData:
 				sabb_entry.qty.as_("quantity"),
 				sabb_entry.fg_serial_no,
 				sabb_entry.fg_batch_no,
+				sabb_entry.posting_datetime,
+				get_ledger_creation(sabb_entry.parent).as_("ledger_creation"),
 			)
 			.where((stock_entry.docstatus == 1) & condition & (stock_entry_detail.s_warehouse.isnotnull()))
 		)
