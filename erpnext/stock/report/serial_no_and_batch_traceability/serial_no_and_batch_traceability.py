@@ -1103,11 +1103,9 @@ class ReportData:
 
 		batch_details.update(new_goods)
 		# which finished good got which of several consumed serial / batch nos is not recorded
-		is_estimated = (
-			len(keys) > 1 and count_values(self.get_consumed_entries(row, ste.work_order, goods)) > 1
-		)
+		shared = self.get_shared_manufactures(row, ste.work_order, goods) if len(keys) > 1 else ()
 		for key in keys:
-			if is_estimated:
+			if batch_details[key].reference_name in shared:
 				batch_details[key].is_estimated = 1
 			self.add_direct_outward_entry(frappe._dict(row), batch_details[key].raw_materials)
 
@@ -1117,28 +1115,33 @@ class ReportData:
 					value, good.raw_materials, "serial_no" if good.serial_no else "batch_no", after=good
 				)
 
-	def get_consumed_entries(self, row, work_order, goods):
-		"""Entries of the row's material that may have gone into the goods, by a consumption entry or by the
-		Manufacture entries that made them."""
+	def get_shared_manufactures(self, row, work_order, goods):
+		"""Manufacture entries of the goods that several serial / batch nos of the row's material may have gone
+		into, by an earlier consumption entry or by the Manufacture itself."""
 		materials = self.get_work_order_materials(work_order)
 		required_items = {
 			get_required_item(material) for material in materials if material.name == row.voucher_detail_no
 		}
-		manufactures = {good.reference_name for good in goods}
 		values = {good.serial_no or good.batch_no for good in goods}
-		last_made_on = max(good.posting_datetime for good in goods)
-
-		return [
+		materials = [
 			material
 			for material in materials
 			if get_required_item(material) in required_items
-			and (
-				material.entry_datetime <= last_made_on
-				if material.purpose == CONSUMPTION
-				else material.reference_name in manufactures
-			)
 			and (not is_mapped(material) or (material.fg_serial_no or material.fg_batch_no) in values)
 		]
+
+		made_on = {good.reference_name: good.posting_datetime for good in goods}
+		return {
+			manufacture
+			for manufacture, posting_datetime in made_on.items()
+			if count_values(
+				material
+				for material in materials
+				if material.reference_name == manufacture
+				or (material.purpose == CONSUMPTION and material.entry_datetime <= posting_datetime)
+			)
+			> 1
+		}
 
 	def get_work_order_materials(self, work_order):
 		if work_order not in self.work_order_materials:
