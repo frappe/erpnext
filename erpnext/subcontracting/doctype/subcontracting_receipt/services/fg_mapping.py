@@ -38,7 +38,8 @@ def get_receipt_fg_values(receipt):
 		)
 		.where(
 			(item.parent == receipt)
-			& (Coalesce(item.secondary_item_type, "") == "")
+			# only a secondary item refers to its finished good row
+			& (Coalesce(item.reference_name, "") == "")
 			& get_own_bundle_condition(sabb, "Subcontracting Receipt", receipt)
 		)
 		.orderby(item.idx)
