@@ -244,7 +244,8 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 					return;
 				}
 
-				row.qty -= qty;
+				// without the float error of the subtraction
+				row.qty = flt(row.qty - qty, 9);
 				const { entry, item_code, item_name, fg_item_code, batch_no, group } = row;
 				const data = grid.df.data;
 				data.splice(data.indexOf(row) + 1, 0, {
