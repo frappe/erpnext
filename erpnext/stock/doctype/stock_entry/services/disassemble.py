@@ -3,7 +3,7 @@ from math import floor
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import IfNull, Min, NullIf, Sum
+from frappe.query_builder.functions import CombineDatetime, IfNull, Min, NullIf, Sum
 from frappe.utils import cint, flt, format_datetime, get_link_to_form
 
 import erpnext
@@ -828,6 +828,7 @@ class DisassembleStockEntry(BaseStockEntry):
 		available_materials = get_available_materials(self.doc.work_order, self.doc, data)
 		finished_goods_left = {}
 		sources = defaultdict(float)
+		posted_on = get_combine_datetime(self.doc.posting_date, self.doc.posting_time)
 		# finished goods first: their components come back from the Manufacture entries that made them
 		for row in sorted(self.doc.items, key=lambda row: not row.is_finished_item):
 			if row.is_finished_item:
@@ -836,7 +837,9 @@ class DisassembleStockEntry(BaseStockEntry):
 				serial_nos, batches = self._apply_finished_good_bundle(
 					row, available_materials, finished_goods_left[row.item_code]
 				)
-				for entry, qty in get_manufacture_sources(row.item_code, serial_nos, batches, data).items():
+				for entry, qty in get_manufacture_sources(
+					row.item_code, serial_nos, batches, data, posted_on
+				).items():
 					sources[entry] += qty
 				continue
 
@@ -1067,7 +1070,7 @@ def get_serial_nos_in_batches(serial_nos, batches, warehouse) -> list:
 	return picked
 
 
-def get_manufacture_sources(item_code, serial_nos, batches, data) -> dict:
+def get_manufacture_sources(item_code, serial_nos, batches, data, posted_on) -> dict:
 	"""Qty of the finished goods taken apart that each Manufacture entry of the work order made."""
 	made = [
 		row
@@ -1081,13 +1084,17 @@ def get_manufacture_sources(item_code, serial_nos, batches, data) -> dict:
 			sources[row.name] += len(set(serial_nos) & set(row.serial_nos or []))
 	else:
 		for batch_no, qty in batches.items():
-			made_qty = defaultdict(float)
+			made_qty, made_before = defaultdict(float), defaultdict(float)
 			for row in made:
-				made_qty[row.name] += get_batch_qty_of_row(row, batch_no)
-			total = sum(made_qty.values())
-			for entry, entry_qty in made_qty.items():
-				if entry_qty:
-					sources[entry] += qty * entry_qty / total
+				if batch_qty := get_batch_qty_of_row(row, batch_no):
+					made_qty[row.name] += batch_qty
+					if row.posted_on <= posted_on:
+						made_before[row.name] += batch_qty
+			# entries posted after a backdated disassembly only cover what the earlier ones cannot
+			shared_by = made_before or made_qty
+			total = sum(shared_by.values())
+			for entry, entry_qty in shared_by.items():
+				sources[entry] += qty * entry_qty / total
 
 	return {entry: qty for entry, qty in sources.items() if qty}
 
@@ -1236,6 +1243,7 @@ def _build_stock_entry_base_query(se, sed, work_order):
 			sed.serial_no,
 			se.purpose,
 			se.name,
+			CombineDatetime(se.posting_date, se.posting_time).as_("posted_on"),
 		)
 		.where((se.name == sed.parent) & (se.work_order == work_order) & (se.docstatus == 1))
 		.orderby(se.creation, sed.item_code, sed.idx)
