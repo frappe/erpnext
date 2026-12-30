@@ -441,15 +441,15 @@ class ReportData:
 			# consumed before any of it was in stock
 			or [source for source in original if source.reference_name not in self.backward_trace_path]
 		)
-		if value_field == "serial_no":
-			# one unit, which came in last with its latest source
-			sources = sources[-1:]
-
 		if before.source_stock_entry:
 			# a Disassemble against a Manufacture entry took apart the goods of that entry
 			sources = [
 				source for source in sources if source.reference_name == before.source_stock_entry
 			] or sources
+
+		if value_field == "serial_no":
+			# one unit, which came in last with its latest source
+			sources = sources[-1:]
 
 		# callers change the sources they get
 		return [frappe._dict(source) for source in sources]
@@ -984,7 +984,8 @@ class ReportData:
 				elif ste.purpose in ("Manufacture", "Repack"):
 					self.process_manufacture_or_repack_entry(row, sabb_data, ste)
 				elif ste.purpose == "Disassemble" and self.is_taken_apart(row):
-					self.add_goods(row, sabb_data, self.get_disassembled_parts(row.reference_name))
+					if not self.is_made_by_another_entry(after, ste):
+						self.add_goods(row, sabb_data, self.get_disassembled_parts(row.reference_name))
 				elif ste.purpose not in TRANSFER_PURPOSES or row.voucher_detail_no in untargeted_rows:
 					# issued, sent to a customer, a secondary item given up by a Disassemble or moved to no warehouse
 					self.add_direct_outward_entry(row, sabb_data)
@@ -999,7 +1000,9 @@ class ReportData:
 		return {
 			d.name: d
 			for d in frappe.get_all(
-				"Stock Entry", filters={"name": ("in", list(names))}, fields=["name", "purpose", "work_order"]
+				"Stock Entry",
+				filters={"name": ("in", list(names))},
+				fields=["name", "purpose", "work_order", "source_stock_entry"],
 			)
 		}
 
@@ -1240,6 +1243,13 @@ class ReportData:
 
 		for good in goods:
 			self.receipt_goods[good.main_row or good.name].append(good)
+
+	def is_made_by_another_entry(self, good, disassembly):
+		"""Whether the traced good was made by another entry than the one the Disassemble was made against."""
+		if not good or not disassembly.source_stock_entry or good.reference_name in self.disassembled_parts:
+			return False
+
+		return good.reference_name != disassembly.source_stock_entry
 
 	def is_taken_apart(self, row):
 		"""Whether the outward row is a finished good its Disassemble entry took apart."""
