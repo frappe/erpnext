@@ -1094,7 +1094,7 @@ def get_consumed_material(entry, item_code, data) -> frappe._dict:
 
 def get_rows_once(data):
 	"""The rows, but one of the rows of an entry, item and warehouse with a bundle: each of them has the
-	serial and batch nos of all of them."""
+	serial and batch nos of all of them, so the batch no entered on one of them does not count."""
 	seen = set()
 	for row in data:
 		if row.serial_and_batch_bundle:
@@ -1102,6 +1102,7 @@ def get_rows_once(data):
 			if key in seen:
 				continue
 			seen.add(key)
+			row = frappe._dict(row, batch_no=None)
 		yield row
 
 
