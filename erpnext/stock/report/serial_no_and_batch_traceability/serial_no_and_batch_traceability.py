@@ -269,6 +269,7 @@ class ReportData:
 				sabb.voucher_type.as_("reference_doctype"),
 				sabb.voucher_no.as_("reference_name"),
 				stock_entry.purpose,
+				get_ledger_creation(sabb.name).as_("ledger_creation"),
 			)
 			.where(
 				(sabb.type_of_transaction == "Inward")
@@ -282,6 +283,7 @@ class ReportData:
 				& (sabe[value_field].isin(values))
 			)
 			.orderby(sabb.posting_datetime)
+			.orderby(Field("ledger_creation"))
 		)
 
 		if condition := get_allowed_companies_condition(sabb.company, "Serial and Batch Bundle"):
