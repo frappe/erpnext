@@ -5528,12 +5528,18 @@ class TestStockEntry(ERPNextTestSuite):
 				self.assertEqual(get_batch_qty(batch_no, warehouse, rm_item), 5)
 
 	def make_disassembly_work_order(
-		self, fg_properties, qty_per_entry=(2, 2), one_fg_batch=False, fg_warehouses=None
+		self,
+		fg_properties,
+		qty_per_entry=(2, 2),
+		one_fg_batch=False,
+		fg_warehouses=None,
+		secondary_item=None,
 	):
 		"""Work order whose Manufacture entries each consume their own batch of the raw material.
 
 		one_fg_batch: every Manufacture entry makes the finished good in the first one's batch
 		fg_warehouses: the warehouse each Manufacture entry makes the finished good in
+		secondary_item: scrap made with the finished good
 		"""
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
@@ -5549,7 +5555,13 @@ class TestStockEntry(ERPNextTestSuite):
 			}
 		).name
 		fg_item = make_item(properties={"is_stock_item": 1, **fg_properties}).name
-		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=warehouse, rate=100)
+		make_bom(
+			item=fg_item,
+			raw_materials=[rm_item],
+			source_warehouse=warehouse,
+			rate=100,
+			scrap_items=[secondary_item] if secondary_item else None,
+		)
 		wo = make_wo_order_test_record(
 			item=fg_item, qty=sum(qty_per_entry), skip_transfer=1, source_warehouse=warehouse
 		)
@@ -5642,6 +5654,78 @@ class TestStockEntry(ERPNextTestSuite):
 			frappe.get_doc(
 				make_wo_stock_entry(wo.name, "Disassemble", 2, source_stock_entry=entries[0].name)
 			).insert().submit()
+
+	def test_source_reversal_takes_the_secondary_items_of_its_own_entry(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+
+		scrap_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "DFSC-.#####",
+				"stock_uom": "Kg",
+			}
+		).name
+		wo, _rm_item, _fg_item, entries = self.make_disassembly_work_order(
+			{}, qty_per_entry=(10, 10), secondary_item=scrap_item
+		)
+
+		disassembly = frappe.get_doc(
+			make_wo_stock_entry(wo.name, "Disassemble", 10, source_stock_entry=entries[1].name)
+		)
+		disassembly.insert().submit()
+
+		self.assertEqual(
+			self.get_row_bundle(disassembly, scrap_item, get_batch_from_bundle),
+			self.get_row_bundle(entries[1], scrap_item, get_batch_from_bundle),
+		)
+
+	def test_source_reversal_refused_once_the_work_order_gave_back_its_components(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+
+		# the finished good is not tracked: the work order gives back the oldest components
+		wo, rm_item, _fg_item, entries = self.make_disassembly_work_order({})
+		first = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 2)).insert()
+		first.submit()
+		self.assertEqual(
+			self.get_row_bundle(first, rm_item, get_batch_from_bundle),
+			self.get_row_bundle(entries[0], rm_item, get_batch_from_bundle),
+		)
+
+		disassembly = frappe.get_doc(
+			make_wo_stock_entry(wo.name, "Disassemble", 2, source_stock_entry=entries[0].name)
+		).insert()
+		self.assertRaisesRegex(frappe.ValidationError, "left to take apart", disassembly.submit)
+
+	def test_disassembly_counts_every_batch_entered_on_an_earlier_one(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+
+		wo, _rm_item, fg_item, entries = self.make_disassembly_work_order(
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DFTR-.#####"}
+		)
+		batches = [self.get_row_bundle(entry, fg_item, get_batch_from_bundle) for entry in entries]
+		first = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 3))
+		fg_row = next(row for row in first.items if row.item_code == fg_item)
+		fg_row.update({"qty": 1, "use_serial_batch_fields": 1, "batch_no": batches[0]})
+		first.append("items", dict(fg_row.as_dict(no_default_fields=True), qty=2, batch_no=batches[1]))
+		first.insert().submit()
+
+		# more of the batch in stock, but the work order has none of it left
+		make_stock_entry(
+			item_code=fg_item,
+			target=wo.fg_warehouse,
+			qty=1,
+			basic_rate=100,
+			batch_no=batches[1],
+			use_serial_batch_fields=1,
+		)
+		disassembly = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 1))
+		fg_row = next(row for row in disassembly.items if row.item_code == fg_item)
+		fg_row.update({"use_serial_batch_fields": 1, "batch_no": batches[1]})
+		disassembly.insert()
+
+		self.assertRaisesRegex(frappe.ValidationError, "left to take apart", disassembly.submit)
 
 	def test_disassembly_refuses_a_finished_good_the_work_order_did_not_make(self):
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
