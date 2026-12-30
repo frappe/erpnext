@@ -2087,6 +2087,39 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			sorted([(rm_item, False), (batch_rm_item, True)]),
 		)
 
+	def get_material_shares(self, **filters):
+		rows = self.run_report(traceability_direction="Backward", **filters)
+		return [(row["indent"], row["qty"], bool(row["is_estimated"])) for row in rows if row.get("indent")]
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	def test_backward_trace_shares_unmapped_serial_nos_between_finished_goods(self):
+		raw, fg = self.make_rm_item(), self.make_fg_item()
+		self.receive(raw, qty=2)
+		output = self.make_work_order_entry(self.make_work_order(fg, [(raw, 1)], qty=2), "Manufacture", 2)
+
+		self.assertEqual(
+			self.get_material_shares(item_code=fg, serial_nos=[get_fg_values(output.name)[0].value]),
+			[(1, 0.5, True), (1, 0.5, True)],
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	def test_backward_trace_shares_the_serial_nos_of_a_partly_used_batch(self):
+		raw, middle, fg = self.make_rm_item(), self.make_batch_item("TRSP"), self.make_batch_item("TRSF")
+		self.receive(raw, qty=2)
+		output = self.make_work_order_entry(self.make_work_order(middle, [(raw, 1)], qty=2), "Manufacture", 2)
+		middle_batch = self.get_fg_batch(output)
+		repack = self.make_batch_repack(
+			(middle, middle_batch, 1), (fg, None, 1), 1, source=output.items[-1].t_warehouse
+		)
+
+		self.assertEqual(
+			self.get_material_shares(item_code=middle, batches=[middle_batch]), [(1, 1, False), (1, 1, False)]
+		)
+		self.assertEqual(
+			self.get_material_shares(item_code=fg, batches=[self.get_batch(repack, 1)]),
+			[(1, 1, False), (2, 0.5, True), (2, 0.5, True)],
+		)
+
 	def test_estimate_carries_down_to_earlier_materials(self):
 		raw, middle, finished_good = (self.make_batch_item(prefix) for prefix in ("TRER", "TREM", "TREF"))
 		raw_batch = self.get_batch(
