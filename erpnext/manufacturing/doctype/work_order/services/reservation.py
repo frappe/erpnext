@@ -10,6 +10,7 @@ work_order.py re-exports them to preserve whitelist dotted-paths and imports.
 """
 
 from collections import defaultdict
+from functools import cached_property
 
 import frappe
 from frappe import _
@@ -132,7 +133,28 @@ class WorkOrderStockReservation:
 			"warehouse": row.source_warehouse,
 		}
 		for name in self.get_reservations_to_update(filters, "transferred_qty"):
+			if name in self.reservations_made_by_transfer:
+				self._clear_transferred_qty(name)
+				continue
+
 			transferred_qty = self._apply_transferred_qty(name, transferred_qty, row_wise_serial_batch)
+
+	@cached_property
+	def reservations_made_by_transfer(self) -> set[str]:
+		sre = frappe.qb.DocType("Stock Reservation Entry")
+		stock_entry = frappe.qb.DocType("Stock Entry")
+		return set(
+			frappe.qb.from_(sre)
+			.inner_join(stock_entry)
+			.on((sre.from_voucher_type == "Stock Entry") & (sre.from_voucher_no == stock_entry.name))
+			.select(sre.name)
+			.where(
+				(sre.voucher_type == "Work Order")
+				& (sre.voucher_no == self.doc.name)
+				& (stock_entry.purpose == "Material Transfer for Manufacture")
+			)
+			.run(pluck=True)
+		)
 
 	def get_reservations_to_update(self, filters: dict, field: str) -> list[str]:
 		"""Submitted reservations; on a closed Work Order also the cancelled ones that still hold `field`.
@@ -173,6 +195,19 @@ class WorkOrderStockReservation:
 		# a serial and batch reservation keeps only what it matched
 		return flt(transferred_qty - doc.transferred_qty, doc.precision("transferred_qty"))
 
+	def _clear_transferred_qty(self, name):
+		doc = frappe.get_doc("Stock Reservation Entry", name)
+		if doc.docstatus != 1 or not doc.transferred_qty:
+			return
+
+		if (doc.item_code, doc.warehouse) in self._subcontract_transferred_qty_by_item():
+			return
+
+		doc.db_set("transferred_qty", 0, update_modified=False)
+		doc.update_status()
+		doc.update_reserved_stock_in_bin()
+		doc.update_reserved_qty_in_voucher()
+
 	@staticmethod
 	def _split_transferred_qty(doc, transferred_qty):
 		qty_to_update = min(flt(transferred_qty), flt(doc.reserved_qty - doc.consumed_qty))
@@ -202,7 +237,8 @@ class WorkOrderStockReservation:
 			filters["from_voucher_no"] = ("is", "set")
 
 		row_wise_serial_batch = get_row_wise_serial_batch(self.doc.name, CONSUMPTION_PURPOSES)
-		for name in self.get_reservations_to_update(filters, "consumed_qty"):
+		names = self.get_reservations_to_update(filters, "consumed_qty")
+		for name in sorted(names, key=lambda name: name not in self.reservations_made_by_transfer):
 			consumed_qty = self._apply_consumed_qty(name, consumed_qty, row_wise_serial_batch)
 
 	@staticmethod
