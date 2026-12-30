@@ -796,7 +796,7 @@ class ReportData:
 		)
 
 	def set_forward_data(self, value, sabb_data, value_field=None, after=None):
-		path_key = (value_field, value, after.reference_name if after else None)
+		path_key = (value_field, value)
 		if path_key in self.forward_trace_path:
 			return
 
@@ -920,7 +920,7 @@ class ReportData:
 		for good in new_goods.values():
 			if value := good.serial_no or good.batch_no:
 				self.set_forward_data(
-					value, good.raw_materials, "serial_no" if good.serial_no else "batch_no"
+					value, good.raw_materials, "serial_no" if good.serial_no else "batch_no", after=good
 				)
 
 	def get_work_order_finished_goods(self, work_order):
@@ -952,6 +952,7 @@ class ReportData:
 				stock_entry_detail.parent.as_("reference_name"),
 				stock_entry_detail.t_warehouse.as_("warehouse"),
 				posting_datetime.as_("posting_datetime"),
+				get_ledger_creation(sabe.parent).as_("ledger_creation"),
 				stock_entry.process_loss_qty,
 			)
 			.where(
@@ -1219,10 +1220,12 @@ class ReportData:
 				)
 				batch_details[key] = fg_item
 				if serial_no or batch_no:
+					fg_item.ledger_creation = get_ledger_creation(fg_item.serial_and_batch_bundle).run()[0][0]
 					self.set_forward_data(
 						serial_no or batch_no,
 						fg_item.raw_materials,
 						"serial_no" if serial_no else "batch_no",
+						after=fg_item,
 					)
 			else:
 				batch_details[key].raw_materials[
