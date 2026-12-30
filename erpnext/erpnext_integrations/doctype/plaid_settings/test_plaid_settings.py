@@ -161,6 +161,23 @@ class TestPlaidSettings(ERPNextTestSuite):
 		self.assertCountEqual(imported, ["plaid-sync-test-0", "plaid-sync-test-1"])
 		log_error.assert_called_once()
 
+	def test_sync_imports_transaction_ids_that_differ_only_in_case(self):
+		bank_account = link_test_bank_account("plaid-case-test")
+		transaction_ids = ["plaid-case-test-a", "plaid-case-test-A"]
+		rows = [
+			make_plaid_transaction("plaid-case-test", transaction_id, "INR")
+			for transaction_id in transaction_ids
+		]
+
+		for _sync in range(2):
+			with patch(f"{PLAID_SETTINGS}.get_transactions", return_value=rows):
+				sync_transactions("Citi", bank_account)
+
+			imported = frappe.get_all(
+				"Bank Transaction", {"bank_account": bank_account}, pluck="transaction_id"
+			)
+			self.assertCountEqual(imported, transaction_ids)
+
 	def test_linking_does_not_take_over_a_party_bank_account(self):
 		if not frappe.db.exists("Bank", "Citi"):
 			frappe.get_doc({"doctype": "Bank", "bank_name": "Citi"}).insert()
