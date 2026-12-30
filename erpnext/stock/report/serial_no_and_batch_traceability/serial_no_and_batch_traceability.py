@@ -637,7 +637,9 @@ class ReportData:
 			if part.item_code == sabb_data.item_code
 		]
 		# which units of the finished goods gave which part is not recorded
-		is_estimated = len(parts) > 1 or len({good.serial_no or good.batch_no for good in goods}) > 1
+		is_estimated = any(
+			len({row.serial_no or row.batch_no for row in rows}) > 1 for rows in (parts, goods)
+		)
 		for good in goods:
 			good.fg_completed_qty = sum(abs(flt(part.qty)) for part in parts)
 			good.qty = get_material_qty(good, sabb_data.qty)
