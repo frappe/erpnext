@@ -2838,3 +2838,29 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		for raw_batch, is_taken_apart in zip(raw_batches, (True, False), strict=True):
 			vouchers = {row[2] for row in self.get_trace(raw, raw_batch, "Forward")}
 			self.assertEqual(disassembly.name in vouchers, is_taken_apart)
+
+	def test_trace_of_a_finished_good_given_back_and_taken_apart_again(self):
+		raw, part, finished_good = (
+			self.make_batch_item("TRGR"),
+			self.make_serial_item("TRGP"),
+			self.make_batch_item("TRGF"),
+		)
+		receipt = make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=1, rate=100)
+		part_order = self.make_work_order(part, [(raw, 1)], qty=1)
+		part_order.db_set("fg_warehouse", "Stores - _TC")
+		order = self.make_work_order(finished_good, [(part, 1)], qty=1)
+		entries = [
+			receipt,
+			self.make_work_order_entry(part_order, "Manufacture", 1),
+			self.make_work_order_entry(order, "Manufacture", 1),
+			self.make_work_order_entry(order, "Disassemble", 1),
+			self.make_work_order_entry(part_order, "Disassemble", 1),
+		]
+
+		self.assertEqual(
+			[(row[0], row[2]) for row in self.get_trace(raw, self.get_batch(receipt, 0), "Backward")],
+			[
+				(0, receipt.name),
+				*((depth, entry.name) for depth, entry in enumerate(reversed(entries))),
+			],
+		)
