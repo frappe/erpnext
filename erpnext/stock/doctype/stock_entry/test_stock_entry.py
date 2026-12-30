@@ -5633,6 +5633,29 @@ class TestStockEntry(ERPNextTestSuite):
 			self.get_row_bundle(entries[1], rm_item, get_batch_from_bundle),
 		)
 
+	def test_disassembly_leaves_the_batch_picked_on_a_later_row(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.stock.serial_batch_bundle import get_batches_from_bundle
+
+		wo, _rm_item, fg_item, entries = self.make_disassembly_work_order(
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DFLR-.#####"}
+		)
+		first, later = (self.get_row_bundle(entry, fg_item, get_batch_from_bundle) for entry in entries)
+
+		disassembly = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 3))
+		oldest_row = next(row for row in disassembly.items if row.item_code == fg_item)
+		oldest_row.qty = 2
+		picked_row = disassembly.append("items", frappe.copy_doc(oldest_row).as_dict())
+		picked_row.update({"idx": None, "qty": 1, "use_serial_batch_fields": 1, "batch_no": first})
+		disassembly.insert().submit()
+
+		batches = [
+			dict(get_batches_from_bundle(row.serial_and_batch_bundle))
+			for row in disassembly.items
+			if row.item_code == fg_item
+		]
+		self.assertEqual(batches, [{first: -1, later: -1}, {first: -1}])
+
 	def test_source_availability_counts_work_order_disassembly(self):
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
 		from erpnext.manufacturing.doctype.work_order.work_order import get_disassembly_available_qty
