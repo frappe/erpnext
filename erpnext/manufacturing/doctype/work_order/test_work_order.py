@@ -59,6 +59,7 @@ from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.doctype.stock_entry import test_stock_entry
 from erpnext.stock.doctype.stock_entry.stock_entry import get_pending_fg_qty
 from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+from erpnext.stock.stock_ledger import NegativeStockError
 from erpnext.stock.utils import get_bin
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -9081,6 +9082,35 @@ class TestWorkOrder(ERPNextTestSuite):
 		"Stock Settings",
 		{"enable_stock_reservation": 1, "allow_partial_reservation": 1, "allow_negative_stock": 0},
 	)
+	def test_released_transfer_reservation_leaves_stock_reserved_by_another_work_order(self):
+		for other_qty, sent_qty in ((4, 0), (2, 0), (4, 2)):
+			with self.subTest(other_qty=other_qty, sent_qty=sent_qty):
+				wo, rm_item = make_one_warehouse_work_order(10, 10, 6, received_qty=4)
+				transfer = frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 10))
+				transfer.submit()
+				reservation = frappe.get_doc("Stock Reservation Entry", {"from_voucher_no": transfer.name})
+				reservation.db_set("transferred_qty", 4)
+				reservation.update_reserved_stock_in_bin()
+				other = make_review_work_order(
+					wo.production_item, wo.bom_no, other_qty, reserve_stock=1, wip_warehouse=wo.wip_warehouse
+				)
+
+				sent = {(rm_item, wo.wip_warehouse): sent_qty} if sent_qty else {}
+				with patch.object(WorkOrder, "_subcontract_transferred_qty_by_item", side_effect=sent.copy):
+					frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 1)).submit()
+
+				reservation.reload()
+				self.assertEqual(reservation.transferred_qty, other_qty)
+				self.assertEqual(reservation.consumed_qty, 1)
+				self.assertEqual(get_open_reserved_qty(other, rm_item), other_qty)
+				self.assertEqual(get_bin(rm_item, wo.wip_warehouse).reserved_stock, 9)
+				with self.assertRaises(NegativeStockError):
+					frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 9)).submit()
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{"enable_stock_reservation": 1, "allow_partial_reservation": 1, "allow_negative_stock": 0},
+	)
 	def test_material_sent_to_subcontractor_stays_released_on_next_entry(self):
 		wo, rm_item = make_one_warehouse_work_order(10, 10, 6)
 		transfer = frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 10))
@@ -11846,14 +11876,16 @@ def make_transfer_based_work_order(components, process_loss_percentage=0):
 	return work_order, raw_materials
 
 
-def make_one_warehouse_work_order(qty, required_qty, stock_qty):
+def make_one_warehouse_work_order(qty, required_qty, stock_qty, received_qty=None):
 	warehouse = "_Test Warehouse - _TC"
 	rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100, "stock_uom": "Kg"}).name
 	fg_item = make_item(properties={"is_stock_item": 1}).name
 	bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": required_qty}], quantity=qty)
 	test_stock_entry.make_stock_entry(item_code=rm_item, target=warehouse, qty=stock_qty, basic_rate=100)
 	wo = make_review_work_order(fg_item, bom.name, qty, reserve_stock=1, wip_warehouse=warehouse)
-	test_stock_entry.make_stock_entry(item_code=rm_item, target=warehouse, qty=required_qty, basic_rate=100)
+	test_stock_entry.make_stock_entry(
+		item_code=rm_item, target=warehouse, qty=received_qty or required_qty, basic_rate=100
+	)
 	return wo, rm_item
 
 
