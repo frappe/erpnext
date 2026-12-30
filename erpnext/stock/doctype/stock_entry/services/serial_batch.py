@@ -506,7 +506,9 @@ def set_voucher_fg_mapping(voucher_type: str, voucher_no: str, mapping: str | di
 	if not isinstance(mapping, dict):
 		frappe.throw(_("Mapping must be a dictionary of raw material entries to finished goods"))
 
-	fg_targets = get_fg_targets_by_group(get_voucher_fg_values(doc))
+	fg_values = get_voucher_fg_values(doc)
+	fg_targets = get_fg_targets_by_group(fg_values)
+	labels = {row.value: row.label for row in fg_values}
 	if not fg_targets:
 		frappe.throw(_("{0} has no serial / batch tracked finished good").format(doc.name))
 
@@ -530,7 +532,7 @@ def set_voucher_fg_mapping(voucher_type: str, voucher_no: str, mapping: str | di
 			)
 
 		# a supplied material of a subcontracting receipt goes into the finished goods of its own row
-		fg_target = get_fg_target(target, fg_targets.get(row.group, ()), doc.name)
+		fg_target = get_fg_target(target, fg_targets.get(row.group, ()), doc.name, labels)
 		if is_submitted:
 			if row.fg_serial_no or row.fg_batch_no:
 				frappe.throw(
@@ -622,8 +624,11 @@ def set_fg_mapping_on_submit(doc):
 		(frappe.qb.update(sabe).set(sabe[fg_field], fg_value).where(sabe.name.isin(entry_names))).run()
 
 
-def get_fg_target(target, fg_targets, stock_entry):
-	"""Resolve a mapping target to (fg_field, value); (None, None) clears the mapping."""
+def get_fg_target(target, fg_targets, stock_entry, labels=None):
+	"""Resolve a mapping target to (fg_field, value); (None, None) clears the mapping.
+
+	labels: serial / batch numbers of the voucher's finished goods, to name one of another row
+	"""
 	if isinstance(target, dict):
 		fg_field, value = target.get("fg_field"), target.get("value")
 	else:
@@ -634,10 +639,10 @@ def get_fg_target(target, fg_targets, stock_entry):
 
 	matches = [(field, val) for field, val in fg_targets if val == value and fg_field in (None, field)]
 	if not matches:
-		doctype = "Batch" if fg_field == "fg_batch_no" else "Serial No"
+		number = (labels or {}).get(cstr(value), value)
 		frappe.throw(
 			_("{0} is not a finished good serial / batch this raw material can be mapped to in {1}").format(
-				frappe.bold(SerialBatchIdentity(doctype).get_label(cstr(value))), stock_entry
+				frappe.bold(escape_html(cstr(number))), stock_entry
 			)
 		)
 
