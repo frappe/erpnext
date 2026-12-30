@@ -610,14 +610,12 @@ class ReportData:
 		]
 		for material in materials:
 			row = rows[material.receipt_row]
+			# traced by batch, a material mapped to a serial no of the batch went into the batch
+			if material.fg_serial_no and not sabb_data.serial_no and material.fg_serial_no in row.serial_nos:
+				material.fg_serial_no, material.fg_batch_no = None, sabb_data.batch_no
 			# a secondary item comes from every supplied item of its row, whichever finished good it maps to
 			if row.is_secondary and not is_mapped_to(material, sabb_data):
 				material.fg_serial_no = material.fg_batch_no = None
-			# traced by batch, a material mapped to a serial no of the batch went into the batch
-			elif (
-				material.fg_serial_no and not sabb_data.serial_no and material.fg_serial_no in row.serial_nos
-			):
-				material.fg_serial_no, material.fg_batch_no = None, sabb_data.batch_no
 
 			material.fg_completed_qty = row.received_qty
 			material.qty = get_material_qty(
