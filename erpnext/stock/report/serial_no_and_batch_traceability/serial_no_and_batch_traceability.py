@@ -1838,7 +1838,8 @@ def get_shared_goods(goods):
 
 def count_values(rows):
 	"""Number of different serial / batch nos in rows."""
-	return len({row.serial_no or row.batch_no for row in rows if row.serial_no or row.batch_no})
+	# a serial no and a batch can share a name
+	return len({(row.serial_no, row.batch_no) for row in rows if row.serial_no or row.batch_no})
 
 
 def get_required_item(material):
