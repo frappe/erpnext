@@ -152,12 +152,13 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 				(rows_by_entry[row.entry] ||= []).push(row);
 			});
 
-			// a split batch sends each part with its quantity
+			// a split batch sends each part with its quantity; the quantity of the others shows a batch split
+			// by someone else meanwhile
 			const mapping = {};
 			Object.entries(rows_by_entry).forEach(([entry, rows]) => {
 				mapping[entry] =
 					rows.length === 1
-						? targets[rows[0].fg_value] || null
+						? { ...targets[rows[0].fg_value], qty: rows[0].qty }
 						: rows.map((row) => ({ target: targets[row.fg_value] || null, qty: row.qty }));
 			});
 

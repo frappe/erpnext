@@ -500,6 +500,7 @@ def set_voucher_fg_mapping(voucher_type: str, voucher_no: str, mapping: str | di
 
 	mapping: {raw material Serial and Batch Entry name: target}, where target is
 	{"fg_field": "fg_serial_no" / "fg_batch_no", "value": ...}, or just the value when it is unambiguous
+	A "qty" in the target is the entry qty the caller saw, to refuse a batch split meanwhile.
 	"""
 	# locked, so that a submit meanwhile does not get its mapping overwritten
 	doc = get_voucher_for_fg_mapping(voucher_type, voucher_no, "write", for_update=True)
@@ -537,6 +538,7 @@ def set_voucher_fg_mapping(voucher_type: str, voucher_no: str, mapping: str | di
 			splits[entry_name] = target
 			continue
 
+		validate_entry_qty(row, target)
 		# a supplied material of a subcontracting receipt goes into the finished goods of its own row
 		fg_target = get_fg_target(target, fg_targets.get(row.group, ()), doc.name, labels)
 		if is_submitted:
@@ -687,6 +689,19 @@ def get_fg_shares(fg_targets, count):
 	total_qty = sum(fg_targets.values())
 	# rounded to 9 decimals first, so that a float error does not add a serial no
 	return {target: ceil(flt(count * qty / total_qty, 9)) for target, qty in fg_targets.items()}
+
+
+def validate_entry_qty(row, target):
+	if not isinstance(target, dict) or "qty" not in target:
+		return
+
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	if flt(target["qty"], precision) != flt(abs(row.qty), precision):
+		frappe.throw(
+			_("The quantity of batch {0} has changed. Open the mapping again.").format(
+				frappe.bold(SerialBatchIdentity("Batch").get_label(row.batch_no))
+			)
+		)
 
 
 def validate_split_batches(raw_materials, entries_by_fg_target, skip=()):
