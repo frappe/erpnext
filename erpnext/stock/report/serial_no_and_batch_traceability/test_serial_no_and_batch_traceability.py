@@ -1457,6 +1457,24 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 				self.get_backward_materials(finished_good, fg_batch), [(first, 0.5), (second, 0.5), *later]
 			)
 
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_backward_trace_of_a_batch_named_like_a_consumed_serial_no(self):
+		raw, finished_good = self.make_rm_item(), self.make_batch_item("TRSM")
+		receipt = make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=1, rate=100)
+		serial_no = frappe.db.get_value(
+			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "serial_no"
+		)
+		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=1)
+		self.make_work_order_entry(work_order, "Material Consumption for Manufacture", 1)
+		fg_batch = self.get_fg_batch(self.make_work_order_entry(work_order, "Manufacture", 1))
+		frappe.rename_doc("Batch", fg_batch, serial_no, force=True)
+
+		rows = self.get_traced_rows(finished_good, serial_no, "Backward")
+		self.assertEqual(
+			[(row["serial_no"], row["reference_name"]) for row in rows if row["indent"] == 1],
+			[(serial_no, receipt.name)],
+		)
+
 	def test_backward_trace_counts_consumption_of_every_skipped_operation(self):
 		raw, paint, finished_good = (self.make_batch_item(prefix) for prefix in ("TRSA", "TRSB", "TRSC"))
 		raw_batch = self.get_batch(
