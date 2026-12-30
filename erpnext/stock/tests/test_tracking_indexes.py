@@ -14,6 +14,10 @@ SERIAL_INDEX = ["serial_no", "posting_datetime"]
 
 
 class TestTrackingIndexes(ERPNextTestSuite):
+	def setUp(self):
+		"""Dropping a real index commits the test transaction."""
+		self.drop_index = self.enterContext(patch.object(tracking_indexes, "drop_index_if_exists"))
+
 	def get_added_indexes(self, serial_no, batch, rack_and_bin=0, existing=()):
 		"""Adding a real index commits the test transaction."""
 		frappe.db.set_single_value(
@@ -35,9 +39,37 @@ class TestTrackingIndexes(ERPNextTestSuite):
 			self.get_added_indexes(serial_no=0, batch=1), [("Inventory Bundle Entry", BATCH_INDEX, None)]
 		)
 
-	def test_location_indexes_are_added_when_rack_and_bin_is_enabled(self):
-		names = [index[2] for index in self.get_added_indexes(serial_no=0, batch=0, rack_and_bin=1)]
-		self.assertEqual(names, ["item_location_qty_index", "location_item_qty_index"])
+	def test_location_indexes_follow_serial_no_and_batch(self):
+		without_batch = ["item_location_qty_index", "location_item_qty_index"]
+		with_batch = ["item_location_batch_qty_index", "location_item_batch_qty_index"]
+		serial_no = ["serial_no_location_qty_index"]
+		for has_serial_no, has_batch, expected in (
+			(0, 0, without_batch),
+			(1, 0, without_batch + serial_no),
+			(0, 1, with_batch),
+			(1, 1, with_batch + serial_no),
+		):
+			with self.subTest(serial_no=has_serial_no, batch=has_batch):
+				indexes = self.get_added_indexes(has_serial_no, has_batch, rack_and_bin=1)
+				self.assertEqual([index[2] for index in indexes if index[2]], expected)
+				for _doctype, fields, index_name in indexes:
+					if index_name:
+						self.assertEqual("batch_no" in fields, index_name in with_batch)
+						self.assertEqual("serial_no" in fields, index_name in serial_no)
+
+	def test_index_with_batch_replaces_the_index_without_it(self):
+		self.get_added_indexes(serial_no=0, batch=1, rack_and_bin=1)
+
+		self.assertEqual(
+			[call.args[1] for call in self.drop_index.call_args_list],
+			["item_location_qty_index", "location_item_qty_index"],
+		)
+
+	def test_index_without_batch_is_not_added_next_to_the_index_with_it(self):
+		existing = ["item_location_batch_qty_index", "location_item_batch_qty_index"]
+		settings = {"enable_rack_and_bin": 1}
+		with patch.object(tracking_indexes, "has_index", lambda doctype, fields, name: name in existing):
+			self.assertEqual(tracking_indexes.get_missing_indexes(settings), [])
 
 	def test_no_index_is_added_when_tracking_is_disabled(self):
 		self.assertEqual(self.get_added_indexes(serial_no=0, batch=0), [])

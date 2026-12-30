@@ -68,9 +68,11 @@ def get_location_balances(filters, locations):
 		names = frappe.get_all("Inventory Location", filters={"warehouse": ("in", warehouses)}, pluck="name")
 
 	entry = frappe.qb.DocType("Inventory Bundle Entry")
-	query = get_location_qty_query("inventory_location", "item_code", "warehouse", "batch_no").where(
-		entry.inventory_location.isin(names)
-	)
+	fields = ["inventory_location", "item_code", "warehouse"]
+	if frappe.db.exists("Item", {"has_batch_no": 1}):
+		fields.insert(2, "batch_no")
+
+	query = get_location_qty_query(*fields).where(entry.inventory_location.isin(names))
 	if filters.item_code:
 		query = query.where(entry.item_code == filters.item_code)
 

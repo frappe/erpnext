@@ -9,7 +9,7 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import create_batch, flt, get_link_to_form
 
 from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batch_nos
-from erpnext.stock.serial_batch_bundle.tracking_indexes import ITEM_LOCATION_INDEX, has_index
+from erpnext.stock.serial_batch_bundle.tracking_indexes import get_item_location_index
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 
 ENTRY = "Inventory Bundle Entry"
@@ -45,12 +45,16 @@ class LocationBalance:
 	def get_balances(self):
 		entry = frappe.qb.DocType(ENTRY)
 		items, warehouses = map(set, zip(*self.item_warehouses, strict=True))
-		query = get_location_qty_query("item_code", "warehouse", "inventory_location", "batch_no").where(
+		fields = ["item_code", "warehouse", "inventory_location"]
+		if any(frappe.get_cached_value("Item", item_code, "has_batch_no") for item_code in items):
+			fields.append("batch_no")
+
+		query = get_location_qty_query(*fields).where(
 			entry.item_code.isin(sorted(items)) & entry.warehouse.isin(sorted(warehouses))
 		)
 		# the optimizer can prefer the batch index, which is far slower for an item with many movements
-		if frappe.db.db_type == "mariadb" and has_index(ENTRY, None, ITEM_LOCATION_INDEX):
-			query = query.force_index(ITEM_LOCATION_INDEX)
+		if frappe.db.db_type == "mariadb" and (index_name := get_item_location_index()):
+			query = query.force_index(index_name)
 
 		rows = run_with_lock(query)
 		for row in rows:
@@ -198,7 +202,11 @@ def validate_mixed_stock(locations):
 
 	items, batches = defaultdict(set), defaultdict(set)
 	entry = frappe.qb.DocType(ENTRY)
-	query = get_location_qty_query("inventory_location", "item_code", "batch_no").where(
+	fields = ["inventory_location", "item_code"]
+	if any(not rule.allow_mixed_batches for rule in rules):
+		fields.append("batch_no")
+
+	query = get_location_qty_query(*fields).where(
 		entry.inventory_location.isin([rule.name for rule in rules])
 	)
 	precision = frappe.get_precision(ENTRY, "qty")
