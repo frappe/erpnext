@@ -2,7 +2,7 @@
 # See license.txt
 
 import frappe
-from frappe.utils import add_days, today
+from frappe.utils import add_days, flt, today
 
 from erpnext.controllers.tests.test_subcontracting_controller import (
 	get_rm_items,
@@ -2704,3 +2704,73 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 
 		rows = self.get_traced_rows(scrap, self.get_item_batch(disassembly, scrap), "Forward")
 		self.assertEqual([(row["indent"], row["reference_name"]) for row in rows], [(0, disassembly.name)])
+
+	def make_reused_part(self, part, finished_good, cycles):
+		"""Take the finished good apart after each Manufacture entry but the last, which uses the part again."""
+		receipt = make_stock_entry(item_code=part, to_warehouse="Stores - _TC", qty=5, rate=100)
+		work_order = self.make_work_order(finished_good, [(part, 1)], qty=cycles + 1)
+		entries = [receipt]
+		for _ in range(cycles):
+			entries.append(self.make_work_order_entry(work_order, "Manufacture", 1))
+			entries.append(self.make_work_order_entry(work_order, "Disassemble", 1))
+		return [*entries, self.make_work_order_entry(work_order, "Manufacture", 1)]
+
+	def test_trace_of_a_part_disassembled_many_times_does_not_repeat_itself(self):
+		raw, finished_good = self.make_batch_item("TRCR"), self.make_batch_item("TRCF")
+		entries = self.make_reused_part(raw, finished_good, cycles=4)
+		raw_batch = self.get_batch(entries[0], 0)
+
+		backward = self.get_trace(raw, raw_batch, "Backward")
+		self.assertEqual(
+			[(depth, name) for depth, _batch, name, _qty in backward],
+			[
+				(0, entries[0].name),
+				*[
+					row
+					for idx in (1, 3, 5, 7)
+					for row in (
+						(0, entries[idx + 1].name),
+						(1, entries[idx].name),
+						(2, entries[0].name),
+					)
+				],
+			],
+		)
+		# below the first Disassemble, the batch is not followed again after each later one
+		forward = self.get_trace(raw, raw_batch, "Forward")
+		self.assertEqual(max(depth for depth, *_row in forward), 4)
+
+	def make_serial_item(self, prefix):
+		return make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": f"{prefix}-.#####"}
+		).name
+
+	def trace_last_finished_serial_no(self, finished_good, entries):
+		serial_no = frappe.db.get_value(
+			"Serial and Batch Entry",
+			{"voucher_no": entries[-1].name, "item_code": finished_good},
+			"serial_no",
+		)
+		rows = self.run_report(
+			item_code=finished_good, serial_nos=[serial_no], traceability_direction="Backward"
+		)
+		return [(row["indent"], row["reference_name"], flt(row["qty"], 2)) for row in rows]
+
+	def test_backward_trace_of_a_reused_serial_no_follows_its_last_disassemble(self):
+		part, finished_good = self.make_serial_item("TRSP"), self.make_serial_item("TRSF")
+		entries = self.make_reused_part(part, finished_good, cycles=2)
+
+		self.assertEqual(
+			self.trace_last_finished_serial_no(finished_good, entries),
+			[(depth, entry.name, 1) for depth, entry in enumerate(reversed(entries))],
+		)
+
+	def test_backward_trace_of_a_reused_batch_in_a_serialized_finished_good_shows_its_receipt(self):
+		part, finished_good = self.make_batch_item("TRBP"), self.make_serial_item("TRBF")
+		entries = self.make_reused_part(part, finished_good, cycles=1)
+		receipt, _production, disassembly, _last_production = entries
+
+		self.assertEqual(
+			[row for row in self.trace_last_finished_serial_no(finished_good, entries) if row[0] == 1],
+			[(1, receipt.name, 0.83), (1, disassembly.name, 0.17)],
+		)
