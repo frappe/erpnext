@@ -88,6 +88,17 @@ def get_ledger_creation(bundle):
 	)
 
 
+def is_posted_before(source, before):
+	if not (source.posting_datetime and before.posting_datetime):
+		return True
+
+	is_same_time = source.posting_datetime == before.posting_datetime
+	if is_same_time and source.ledger_creation and before.ledger_creation:
+		return source.ledger_creation < before.ledger_creation
+
+	return source.posting_datetime <= before.posting_datetime
+
+
 class ReportData:
 	def __init__(self, filters):
 		self.filters = filters
@@ -293,6 +304,7 @@ class ReportData:
 				sabb_entry.qty,
 				sabb_entry.warehouse,
 				sabb_entry.posting_datetime,
+				get_ledger_creation(sabb.name).as_("ledger_creation"),
 			)
 			.where(
 				(sabb.voucher_type == row.reference_doctype)
@@ -364,7 +376,14 @@ class ReportData:
 				details for node_key, details in sabb_data.raw_materials.items() if node_key[:4] == key
 			]
 		else:
-			sources = self.get_component_sources(value, "serial_no" if material.serial_no else "batch_no")
+			before = frappe._dict(
+				# a consumption entry takes the material before the finished good is made
+				posting_datetime=material.entry_datetime or sabb_data.posting_datetime,
+				ledger_creation=sabb_data.ledger_creation,
+			)
+			sources = self.get_component_sources(
+				value, "serial_no" if material.serial_no else "batch_no", before
+			)
 			for idx, details in enumerate(sources):
 				sabb_data.raw_materials[key if idx == 0 else (*key, details.reference_name)] = details
 
@@ -373,16 +392,19 @@ class ReportData:
 			share = abs(flt(details.qty)) / produced_qty if produced_qty else 1 / len(sources)
 			self.set_backward_data(details, flt(material.qty) * share)
 
-	def get_component_sources(self, value, value_field):
-		"""Vouchers that made the component, else the one it first came in with, except those being traced."""
+	def get_component_sources(self, value, value_field, before):
+		"""Vouchers that made the component before it was consumed, else the one it first came in with, except
+		those being traced."""
 		key = (value_field, value)
 		if key not in self.component_sources:
 			self.component_sources[key] = self.load_component_sources(value, value_field)
 
 		made, original = self.component_sources[key]
-		sources = [source for source in made if source.reference_name not in self.backward_trace_path] or [
-			source for source in original if source.reference_name not in self.backward_trace_path
-		]
+		sources = [
+			source
+			for source in made
+			if source.reference_name not in self.backward_trace_path and is_posted_before(source, before)
+		] or [source for source in original if source.reference_name not in self.backward_trace_path]
 		# callers change the sources they get
 		return [frappe._dict(source) for source in sources]
 
@@ -397,8 +419,8 @@ class ReportData:
 			return [], []
 
 		made = self.split_by_production_entries([details], value_field)
-		original = [] if details in made else [details]
-		for source in [*made, *original]:
+		original = [source for source in made if source == details] or [details]
+		for source in made if details in made else [*made, details]:
 			source.update(self.get_data_from_sabb(source))
 
 		return made, original
