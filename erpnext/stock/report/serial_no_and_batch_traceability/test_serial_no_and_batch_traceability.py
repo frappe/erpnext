@@ -2186,6 +2186,36 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			self.get_material_shares(item_code=fg, batches=[batch]), [(1, 1, False), (1, 1, False)]
 		)
 
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_backward_trace_of_a_subcontracting_receipt_shares_serial_nos_with_finished_goods_only(self):
+		raw, scrap = self.make_rm_item(), self.make_serial_item("TRSCS")
+		finished_good = self.make_subcontracted_batch_item("TRSCF", raw, scrap_item=scrap)
+		receipt = self.make_receipt(finished_good, raw, quantities=(2,))
+		receipt.save()
+		receipt.get_secondary_items()
+		fg_batch = self.receive_in_batches(receipt, "TRSCF", [1, 1])[0]
+		receipt.submit()
+		receipt.reload()
+
+		self.assertEqual(
+			self.get_material_shares(item_code=finished_good, batches=[fg_batch]),
+			[(1, 0.5, True), (1, 0.5, True)],
+		)
+		# both raw serial nos went into the run each scrap unit came from
+		scrap_row = next(row for row in receipt.items if row.item_code == scrap)
+		scrap_serial = frappe.db.get_value(
+			"Serial and Batch Entry", {"parent": scrap_row.serial_and_batch_bundle}, "serial_no"
+		)
+		self.assertEqual(
+			[
+				qty
+				for _indent, qty, _is_estimated in self.get_material_shares(
+					item_code=scrap, serial_nos=[scrap_serial]
+				)
+			],
+			[1, 1],
+		)
+
 	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
 	def test_backward_trace_of_mapped_parts_of_a_serial_no_is_exact(self):
 		raw, fg = self.make_rm_item(), self.make_fg_item()
