@@ -38,6 +38,8 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 		labels[`${row.fg_field}:${row.value}`] = label;
 	});
 	const get_label = (fg_field, value) => labels[`${fg_field}:${value}`] || "";
+	const get_mapped_label = (row) =>
+		get_label("fg_serial_no", row.fg_serial_no) || get_label("fg_batch_no", row.fg_batch_no);
 	const fg_values = Object.keys(targets);
 
 	if (is_submitted && fg_values.length && mapping.raw_materials.length && !raw_materials.length) {
@@ -77,11 +79,7 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 					...row,
 					entry: row.name,
 					qty: Math.abs(row.qty),
-					fg_value: row.fg_serial_no
-						? get_label("fg_serial_no", row.fg_serial_no)
-						: row.fg_batch_no
-						? get_label("fg_batch_no", row.fg_batch_no)
-						: "",
+					fg_value: get_mapped_label(row),
 				})),
 				fields: [
 					{ fieldtype: "Data", fieldname: "entry", hidden: 1 },
@@ -155,30 +153,44 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 		secondary_action: () => {
 			const grid = dialog.fields_dict.raw_materials.grid;
 			// a subcontracting receipt's supplied item only goes into the finished goods of its own row
-			const get_group_values = (group) =>
+			const get_group_goods = (group) =>
 				fg_rows
 					.filter((row) => (row.group || null) === (group || null))
-					.map((row) => get_label(row.fg_field, row.value));
+					.map((row) => ({ label: get_label(row.fg_field, row.value), qty: row.qty }));
+
+			// raw materials mapped before submit are not in the dialog, but count towards the shares
+			const mapped_rows = mapping.raw_materials
+				.filter((row) => !raw_materials.includes(row))
+				.map((row) => ({ ...row, fg_value: get_mapped_label(row) }));
 
 			const rows_by_item = {};
-			grid.df.data.forEach((row) => {
-				const group_values = get_group_values(row.group);
+			[...mapped_rows, ...grid.df.data].forEach((row) => {
+				const group_goods = get_group_goods(row.group);
 				// a single finished good serial / batch takes every raw material
-				if (group_values.length === 1) {
-					row.fg_value = group_values[0];
+				if (group_goods.length === 1) {
+					row.fg_value = group_goods[0].label;
 				} else if (row.serial_no) {
 					(rows_by_item[`${row.group || ""}:${row.item_code}`] ||= []).push(row);
 				}
 			});
 
-			// split each item's serial nos evenly across the finished goods, in order
+			// share the serial nos not mapped yet by the qty of each finished good, in order, like
+			// get_fg_shares does on submit
 			Object.values(rows_by_item).forEach((rows) => {
-				const group_values = get_group_values(rows[0].group);
-				if (rows.length % group_values.length) return;
+				const group_goods = get_group_goods(rows[0].group);
+				const total_qty = group_goods.reduce((total, good) => total + good.qty, 0);
+				const counts = {};
+				rows.forEach((row) => (counts[row.fg_value] = (counts[row.fg_value] || 0) + 1));
 
-				const per_fg = rows.length / group_values.length;
-				rows.forEach((row, idx) => {
-					row.fg_value = group_values[Math.floor(idx / per_fg)];
+				rows.filter((row) => !row.fg_value).forEach((row) => {
+					const good = group_goods.find(
+						({ label, qty }) =>
+							(counts[label] || 0) < Math.ceil(flt((rows.length * qty) / total_qty, 9))
+					);
+					if (!good) return;
+
+					row.fg_value = good.label;
+					counts[good.label] = (counts[good.label] || 0) + 1;
 				});
 			});
 

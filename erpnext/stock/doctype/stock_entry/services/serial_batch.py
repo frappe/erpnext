@@ -1,4 +1,5 @@
 from collections import defaultdict
+from math import ceil
 
 import frappe
 from frappe import _
@@ -566,9 +567,9 @@ def set_voucher_fg_mapping(voucher_type: str, voucher_no: str, mapping: str | di
 def set_fg_mapping_on_submit(doc):
 	"""Check the draft mapping and map the remaining raw materials to finished goods, in order.
 
-	Serialized raw materials are spread evenly across the finished goods. A batch raw material is only
-	mapped when there is a single finished good, otherwise it stays linked to all of them. The order based
-	mapping can be turned off in Stock Settings; the mapping entered in draft is always kept.
+	Serialized raw materials are shared by the qty of each finished good serial / batch. A batch raw material
+	is only mapped when there is a single finished good, otherwise it stays linked to all of them. The order
+	based mapping can be turned off in Stock Settings; the mapping entered in draft is always kept.
 	"""
 	if doc.doctype == "Stock Entry" and doc.purpose not in ("Manufacture", "Repack"):
 		return
@@ -583,7 +584,7 @@ def set_fg_mapping_on_submit(doc):
 
 	rows_by_item = defaultdict(list)
 	for row in raw_materials:
-		fg_targets = fg_targets_by_group.get(row.group, [])
+		fg_targets = fg_targets_by_group.get(row.group, {})
 		target = ("fg_serial_no", row.fg_serial_no) if row.fg_serial_no else ("fg_batch_no", row.fg_batch_no)
 		if target[1] and target not in fg_targets:
 			frappe.throw(
@@ -604,7 +605,7 @@ def set_fg_mapping_on_submit(doc):
 		if not fg_targets:
 			continue
 
-		per_fg = -(-len(rows) // len(fg_targets))
+		shares = get_fg_shares(fg_targets, len(rows))
 		mapped_count = defaultdict(int)
 		for row in rows:
 			if row.fg_target:
@@ -614,7 +615,7 @@ def set_fg_mapping_on_submit(doc):
 			if row.fg_target or (len(fg_targets) > 1 and not row.serial_no):
 				continue
 
-			target = next((t for t in fg_targets if mapped_count[t] < per_fg), None)
+			target = next((t for t in fg_targets if mapped_count[t] < shares[t]), None)
 			if target:
 				mapped_count[target] += 1
 				entries_by_fg_target[target].append(row.name)
@@ -656,11 +657,20 @@ def get_fg_target(target, fg_targets, stock_entry, labels=None):
 	return matches[0]
 
 
+def get_fg_shares(fg_targets, count):
+	"""How many of count serial nos each finished good can take: its share by qty, rounded up so that every
+	serial no gets one. Auto Assign in fg_mapping_dialog.js follows the same rule."""
+	total_qty = sum(fg_targets.values())
+	# rounded to 9 decimals first, so that a float error does not add a serial no
+	return {target: ceil(flt(count * qty / total_qty, 9)) for target, qty in fg_targets.items()}
+
+
 def get_fg_targets_by_group(fg_values):
-	"""Finished good targets, in order, per group: a subcontracting receipt row, or the whole stock entry."""
-	fg_targets = defaultdict(list)
+	"""Finished good targets with their qty, in order, per group: a subcontracting receipt row, or the whole
+	stock entry."""
+	fg_targets = defaultdict(dict)
 	for row in fg_values:
-		fg_targets[row.group].append((row.fg_field, row.value))
+		fg_targets[row.group][(row.fg_field, row.value)] = row.qty
 
 	return fg_targets
 
@@ -730,6 +740,7 @@ def get_fg_values(stock_entry):
 			sed.item_code,
 			sabe.serial_no,
 			sabe.batch_no,
+			sabe.qty,
 			serial_no.serial_no.as_("serial_no_label"),
 			batch.batch_id.as_("batch_no_label"),
 		)
@@ -762,8 +773,15 @@ def group_fg_values(fg_entries):
 		key = (fg_field, value, row.group)
 		if value and key not in fg_values:
 			fg_values[key] = frappe._dict(
-				value=value, label=label or value, fg_field=fg_field, item_code=row.item_code, group=row.group
+				value=value,
+				label=label or value,
+				fg_field=fg_field,
+				item_code=row.item_code,
+				group=row.group,
+				qty=0,
 			)
+		if value:
+			fg_values[key].qty += abs(flt(row.qty))
 
 	return list(fg_values.values())
 

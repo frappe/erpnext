@@ -59,6 +59,7 @@ def get_bundle_entries(bundles, receipt):
 			sabb.name.as_("bundle"),
 			sabe.serial_no,
 			sabe.batch_no,
+			sabe.qty,
 			serial_no.serial_no.as_("serial_no_label"),
 			batch.batch_id.as_("batch_no_label"),
 		)
