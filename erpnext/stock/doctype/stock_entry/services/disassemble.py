@@ -1084,12 +1084,12 @@ def get_manufacture_sources(item_code, serial_nos, batches, data, posted_on) -> 
 			sources[row.name] += len(set(serial_nos) & set(row.serial_nos or []))
 	else:
 		for batch_no, qty in batches.items():
-			made_qty, made_before = defaultdict(float), defaultdict(float)
-			for row in made:
-				if batch_qty := get_batch_qty_of_row(row, batch_no):
-					made_qty[row.name] += batch_qty
-					if row.posted_on <= posted_on:
-						made_before[row.name] += batch_qty
+			made_qty = get_made_batch_qty(item_code, batch_no, data)
+			made_before = {
+				row.name: made_qty[row.name]
+				for row in made
+				if row.name in made_qty and row.posted_on <= posted_on
+			}
 			# entries posted after a backdated disassembly only cover what the earlier ones cannot
 			shared_by = made_before or made_qty
 			total = sum(shared_by.values())
@@ -1097,6 +1097,21 @@ def get_manufacture_sources(item_code, serial_nos, batches, data, posted_on) -> 
 				sources[entry] += qty * entry_qty / total
 
 	return {entry: qty for entry, qty in sources.items() if qty}
+
+
+def get_made_batch_qty(item_code, batch_no, data) -> dict:
+	"""Qty of the batch that each Manufacture entry made, less what disassemblies of that entry took apart."""
+	made_qty = defaultdict(float)
+	for row in get_rows_once(data):
+		if row.item_code != item_code:
+			continue
+		if row.purpose == "Manufacture" and not row.s_warehouse:
+			made_qty[row.name] += get_batch_qty_of_row(row, batch_no)
+		elif row.purpose == "Disassemble" and row.s_warehouse and row.source_stock_entry:
+			made_qty[row.source_stock_entry] -= get_batch_qty_of_row(row, batch_no)
+
+	precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+	return {entry: qty for entry, qty in made_qty.items() if flt(qty, precision) > 0}
 
 
 def get_consumed_material(entry, item_code, data) -> frappe._dict:
@@ -1243,6 +1258,7 @@ def _build_stock_entry_base_query(se, sed, work_order):
 			sed.serial_no,
 			se.purpose,
 			se.name,
+			se.source_stock_entry,
 			CombineDatetime(se.posting_date, se.posting_time).as_("posted_on"),
 		)
 		.where((se.name == sed.parent) & (se.work_order == work_order) & (se.docstatus == 1))
