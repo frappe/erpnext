@@ -613,6 +613,11 @@ class ReportData:
 			# a secondary item comes from every supplied item of its row, whichever finished good it maps to
 			if row.is_secondary:
 				material.fg_serial_no = material.fg_batch_no = None
+			# traced by batch, a material mapped to a serial no of the batch went into the batch
+			elif (
+				material.fg_serial_no and not sabb_data.serial_no and material.fg_serial_no in row.serial_nos
+			):
+				material.fg_serial_no, material.fg_batch_no = None, sabb_data.batch_no
 
 			material.fg_completed_qty = row.received_qty
 			material.qty = get_material_qty(
@@ -632,9 +637,13 @@ class ReportData:
 			# a secondary item comes from the supplied items of its finished good row
 			main_row = entry.reference_name or entry.name
 			row = rows.setdefault(
-				main_row, frappe._dict(made_qty=0, received_qty=0, is_secondary=bool(entry.reference_name))
+				main_row,
+				frappe._dict(
+					made_qty=0, received_qty=0, serial_nos=set(), is_secondary=bool(entry.reference_name)
+				),
 			)
 			row.made_qty += abs(flt(entry.made_qty))
+			row.serial_nos.add(entry.serial_no)
 			# a receipt row comes once for each of its accepted and rejected entries
 			if entry.name not in counted:
 				counted.add(entry.name)
