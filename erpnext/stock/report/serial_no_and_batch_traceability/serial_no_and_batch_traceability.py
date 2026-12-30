@@ -434,6 +434,10 @@ class ReportData:
 			# consumed before any of it was in stock
 			or [source for source in original if source.reference_name not in self.backward_trace_path]
 		)
+		if value_field == "serial_no":
+			# one unit, which came in last with its latest source
+			sources = sources[-1:]
+
 		# callers change the sources they get
 		return [frappe._dict(source) for source in sources]
 
@@ -458,7 +462,7 @@ class ReportData:
 		details = self.get_serial_no_batches(value) if value_field == self.value_field else None
 		if not details:
 			inward_data = self.get_inward_entries(value, value_field)
-			details = frappe._dict(inward_data[-1]) if inward_data else None
+			details = frappe._dict(inward_data[0]) if inward_data else None
 
 		if not details:
 			return [], []
