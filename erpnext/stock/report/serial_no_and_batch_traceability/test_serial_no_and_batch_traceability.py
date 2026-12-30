@@ -2120,6 +2120,46 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			[(1, 1, False), (2, 0.5, True), (2, 0.5, True)],
 		)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	def test_backward_trace_of_a_secondary_item_shows_whole_serial_nos(self):
+		raw, by_product = self.make_rm_item(), self.make_batch_item("TRSB")
+		self.receive(raw, qty=2)
+		order = self.make_work_order(self.make_batch_item("TRSG"), [(raw, 1)], qty=2)
+		entry = frappe.get_doc(make_work_order_entry(order.name, "Manufacture", 2))
+		entry.append(
+			"items",
+			{
+				"item_code": by_product,
+				"t_warehouse": "Stores - _TC",
+				"qty": 1,
+				"uom": "Nos",
+				"stock_uom": "Nos",
+				"conversion_factor": 1,
+				"secondary_item_type": "By-Product",
+			},
+		)
+		entry.insert().submit()
+
+		self.assertEqual(
+			self.get_material_shares(item_code=by_product, batches=[self.get_item_batch(entry, by_product)]),
+			[(1, 1, False), (1, 1, False)],
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	def test_backward_trace_of_mapped_parts_of_a_serial_no_is_exact(self):
+		raw, fg = self.make_rm_item(), self.make_fg_item()
+		self.receive(raw, qty=2)
+		order = self.make_work_order(fg, [(raw, 2)], qty=1)
+		self.make_work_order_entry(order, "Manufacture", 1)
+		disassembly = self.make_work_order_entry(order, "Disassemble", 1)
+		part = get_raw_material_entries(disassembly.name, is_disassembly=True)[0]
+
+		# half of the finished good, and half of each serial no it was made from
+		self.assertEqual(
+			self.get_material_shares(item_code=raw, serial_nos=[part.serial_no]),
+			[(1, 0.5, False), (2, 0.5, False), (2, 0.5, False)],
+		)
+
 	def test_estimate_carries_down_to_earlier_materials(self):
 		raw, middle, finished_good = (self.make_batch_item(prefix) for prefix in ("TRER", "TREM", "TREF"))
 		raw_batch = self.get_batch(
