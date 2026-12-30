@@ -951,9 +951,8 @@ class ReportData:
 		)
 
 	def set_forward_data(self, value, sabb_data, value_field=None, after=None):
-		# a Disassemble gives back a part that went out before, so the part is followed once more after it
-		is_given_back = bool(after) and after.reference_name in self.disassembled_parts
-		path_key = (value_field, value, is_given_back)
+		path_key = (value_field, value)
+		# the level above that follows it already lists every later movement, also of a part given back
 		if path_key in self.forward_trace_path:
 			return
 
