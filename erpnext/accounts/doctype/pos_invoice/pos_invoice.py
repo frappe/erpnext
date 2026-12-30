@@ -31,6 +31,7 @@ from erpnext.controllers.sales_and_purchase_return import get_sales_invoice_item
 from erpnext.selling.doctype.product_bundle.product_bundle import get_active_product_bundle
 from erpnext.stock.serial_batch_bundle import get_serial_batch_list_from_item
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+from erpnext.stock.services.inventory_location_service import is_rack_and_bin_enabled
 from erpnext.stock.stock_ledger import is_negative_stock_allowed
 from erpnext.stock.utils import get_bin_qty_map
 from erpnext.utilities import payment_app_import_guard
@@ -241,6 +242,7 @@ class POSInvoice(SalesInvoice):
 		self.validate_dropship_item()
 		self.validate_serialised_or_batched_item()
 		self.validate_stock_availablility()
+		self.validate_no_inventory_locations()
 		self.validate_return_items_qty()
 		self.set_status()
 		self.validate_pos()
@@ -421,6 +423,22 @@ class POSInvoice(SalesInvoice):
 					return frappe.throw(
 						_("Payment related to {0} is not completed").format(pay.mode_of_payment)
 					)
+
+	def validate_no_inventory_locations(self):
+		"""A POS Invoice posts its stock later, when it is consolidated, and cannot ask for a location then."""
+		if not is_rack_and_bin_enabled():
+			return
+
+		warehouses = {row.warehouse for row in self.items + (self.get("packed_items") or []) if row.warehouse}
+		warehouse = frappe.db.get_value(
+			"Inventory Location", {"warehouse": ("in", list(warehouses))}, "warehouse"
+		)
+		if warehouse:
+			frappe.throw(
+				_("Warehouse {0} has Inventory Locations. Select a warehouse without them for POS.").format(
+					frappe.bold(warehouse)
+				)
+			)
 
 	def validate_stock_availablility(self):
 		if self.is_return or frappe.get_cached_doc("Stock Settings").allow_negative_stock:

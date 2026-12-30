@@ -154,7 +154,7 @@ function configure_naming_series(frm, doctype, fieldname) {
 	});
 }
 
-const TRACKING_SETTINGS = ["enable_serial_no", "enable_batch"];
+const TRACKING_SETTINGS = ["enable_serial_no", "enable_batch", "enable_rack_and_bin"];
 
 function get_changed_tracking_settings(frm) {
 	return TRACKING_SETTINGS.filter((field) => cint(frappe.user_defaults?.[field]) !== cint(frm.doc[field]));
@@ -168,7 +168,7 @@ function confirm_tracking_settings(frm) {
 	return new Promise((resolve) => {
 		frappe.confirm(
 			__(
-				"You are turning on {0}. The database indexes it needs will be added in a background job if they do not exist yet. This can take several minutes on a large site. Do you want to continue?",
+				"You are about to turn on: {0}. Missing database indexes will be added in a background job, which can take several minutes on a large site. Do you want to continue?",
 				[frappe.utils.comma_and(labels)]
 			),
 			resolve,

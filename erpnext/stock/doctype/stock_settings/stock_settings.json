@@ -41,6 +41,7 @@
   "validate_material_transfer_warehouses",
   "serial_and_batch_item_settings_tab",
   "enable_serial_no",
+  "enable_rack_and_bin",
   "column_break_enable_batch",
   "enable_batch",
   "section_break_7",
@@ -313,7 +314,7 @@
   {
    "fieldname": "serial_and_batch_item_settings_tab",
    "fieldtype": "Tab Break",
-   "label": "Serial & Batch Item"
+   "label": "Inventory Tracking"
   },
   {
    "fieldname": "price_list_defaults_section",
@@ -521,6 +522,13 @@
    "label": "Enable Serial No"
   },
   {
+   "default": "0",
+   "description": "Record the quantity in each Inventory Location of a warehouse.",
+   "fieldname": "enable_rack_and_bin",
+   "fieldtype": "Check",
+   "label": "Enable Rack and Bin"
+  },
+  {
    "fieldname": "column_break_enable_batch",
    "fieldtype": "Column Break"
   },
@@ -618,7 +626,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-30 19:00:00.000000",
+ "modified": "2026-12-30 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Settings",

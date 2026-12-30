@@ -1199,6 +1199,7 @@ def get_doctypes_to_be_ignored():
 		"Cost Center Allocation",
 		"Warehouse",
 		"Inventory Level",
+		"Inventory Location",
 		"Budget",
 		"Party Account",
 		"Employee",

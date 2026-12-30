@@ -73,6 +73,7 @@
   "weight_uom",
   "warehouse_and_reference",
   "warehouse",
+  "inventory_location",
   "target_warehouse",
   "quality_inspection",
   "col_break4",
@@ -518,6 +519,16 @@
    "print_hide": 1,
    "print_width": "100px",
    "width": "100px"
+  },
+  {
+   "depends_on": "eval:cint(frappe.user_defaults?.enable_rack_and_bin)",
+   "fieldname": "inventory_location",
+   "fieldtype": "Link",
+   "label": "Inventory Location",
+   "link_filters": "[[\"Inventory Location\", \"warehouse\", \"=\", \"eval:doc.warehouse\"], [\"Inventory Location\", \"disabled\", \"=\", 0]]",
+   "no_copy": 1,
+   "options": "Inventory Location",
+   "print_hide": 1
   },
   {
    "depends_on": "eval:parent.is_internal_customer || doc.target_warehouse",
@@ -1007,7 +1018,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-30 18:00:00.000000",
+ "modified": "2026-12-30 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Delivery Note Item",

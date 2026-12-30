@@ -54,7 +54,9 @@ class InventoryBundle(Document):
 		returned_against: DF.Data | None
 		total_amount: DF.Float
 		total_qty: DF.Float
-		type_of_transaction: DF.Literal["", "Inward", "Outward", "Maintenance", "Asset Repair"]
+		type_of_transaction: DF.Literal[
+			"", "Inward", "Outward", "Maintenance", "Asset Repair", "Location Move"
+		]
 		voucher_detail_no: DF.Data | None
 		voucher_no: DF.DynamicLink | None
 		voucher_type: DF.Link
@@ -85,6 +87,11 @@ class InventoryBundle(Document):
 			set_rates(self.name, rows)
 
 		return rows
+
+	def before_insert(self):
+		# a location is written when the stock ledger is posted, a copied bundle must not keep it
+		for row in self.entries:
+			row.inventory_location = None
 
 	def validate(self):
 		validation = BundleValidation(self)

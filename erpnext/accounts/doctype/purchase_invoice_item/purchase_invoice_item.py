@@ -84,6 +84,7 @@ class PurchaseInvoiceItem(Document):
 		sales_incoming_rate: DF.Currency
 		sales_invoice_item: DF.Data | None
 		inventory_bundle: DF.Link | None
+		inventory_location: DF.Link | None
 		serial_no: DF.Text | None
 		service_end_date: DF.Date | None
 		service_start_date: DF.Date | None

@@ -5,6 +5,7 @@ from frappe import _
 from frappe.query_builder.functions import Sum
 from frappe.utils import cint, cstr, flt, format_datetime, get_link_to_form
 
+from erpnext.stock.services.inventory_location_service import is_location_move
 from erpnext.stock.utils import get_combine_datetime
 
 from .manufacturing import _check_bom_component_qty, get_bom_items
@@ -83,6 +84,7 @@ class BaseMaterialTransferStockEntry(BaseStockEntry):
 		Raises: frappe.ValidationError: If warehouses are same and no inventory dimensions differ
 		"""
 
+		self.validate_location_moves()
 		if not frappe.get_single_value("Stock Settings", "validate_material_transfer_warehouses"):
 			return
 
@@ -90,7 +92,7 @@ class BaseMaterialTransferStockEntry(BaseStockEntry):
 
 		inventory_dimensions = get_inventory_dimensions()
 		for item in self.doc.items:
-			if cstr(item.s_warehouse) == cstr(item.t_warehouse):
+			if cstr(item.s_warehouse) == cstr(item.t_warehouse) and not is_location_move(item):
 				if not inventory_dimensions:
 					frappe.throw(
 						_(
@@ -120,6 +122,22 @@ class BaseMaterialTransferStockEntry(BaseStockEntry):
 							).format(item.idx),
 							title=_("Invalid Source and Target Warehouse"),
 						)
+
+	def validate_location_moves(self):
+		for item in self.doc.items:
+			if not is_location_move(item):
+				continue
+
+			if item.inventory_location == item.to_inventory_location:
+				frappe.throw(
+					_("Row #{0}: Source and Target Inventory Location cannot be the same.").format(item.idx)
+				)
+			if self.doc.additional_costs:
+				frappe.throw(
+					_(
+						"Row #{0}: Additional Costs cannot be added to a transfer within one warehouse, because it does not change the stock value."
+					).format(item.idx)
+				)
 
 	def validate_posting_datetime_with_outgoing_entry(self):
 		"""The stock-in takes the cost of the outgoing entry, so it cannot be posted before it."""

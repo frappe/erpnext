@@ -12,8 +12,10 @@
   "has_item_scanned",
   "section_break_2",
   "s_warehouse",
+  "inventory_location",
   "col_break1",
   "t_warehouse",
+  "to_inventory_location",
   "sec_break1",
   "item_code",
   "item_name",
@@ -110,6 +112,16 @@
    "read_only_depends_on": "eval:in_list([\"Subcontracting Delivery\", \"Return Raw Material to Customer\"], parent.purpose)"
   },
   {
+   "depends_on": "eval:cint(frappe.user_defaults?.enable_rack_and_bin)",
+   "fieldname": "inventory_location",
+   "fieldtype": "Link",
+   "label": "Source Inventory Location",
+   "link_filters": "[[\"Inventory Location\", \"warehouse\", \"=\", \"eval:doc.s_warehouse\"], [\"Inventory Location\", \"disabled\", \"=\", 0]]",
+   "no_copy": 1,
+   "options": "Inventory Location",
+   "print_hide": 1
+  },
+  {
    "fieldname": "col_break1",
    "fieldtype": "Column Break"
   },
@@ -122,6 +134,16 @@
    "oldfieldtype": "Link",
    "options": "Warehouse",
    "read_only_depends_on": "eval:parent.purpose === \"Receive from Customer\""
+  },
+  {
+   "depends_on": "eval:cint(frappe.user_defaults?.enable_rack_and_bin)",
+   "fieldname": "to_inventory_location",
+   "fieldtype": "Link",
+   "label": "Target Inventory Location",
+   "link_filters": "[[\"Inventory Location\", \"warehouse\", \"=\", \"eval:doc.t_warehouse\"], [\"Inventory Location\", \"disabled\", \"=\", 0]]",
+   "no_copy": 1,
+   "options": "Inventory Location",
+   "print_hide": 1
   },
   {
    "fieldname": "sec_break1",
@@ -705,7 +727,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-30 18:00:00.000000",
+ "modified": "2026-12-30 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Entry Detail",

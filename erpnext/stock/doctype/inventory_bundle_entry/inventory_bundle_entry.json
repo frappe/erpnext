@@ -11,6 +11,7 @@
   "column_break_2",
   "qty",
   "warehouse",
+  "inventory_location",
   "delivered_qty",
   "finished_good_section",
   "fg_serial_no",
@@ -65,6 +66,15 @@
    "in_list_view": 1,
    "label": "Warehouse",
    "options": "Warehouse"
+  },
+  {
+   "fieldname": "inventory_location",
+   "fieldtype": "Link",
+   "label": "Inventory Location",
+   "no_copy": 1,
+   "options": "Inventory Location",
+   "read_only": 1,
+   "depends_on": "inventory_location"
   },
   {
    "fieldname": "column_break_2",

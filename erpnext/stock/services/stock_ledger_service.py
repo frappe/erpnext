@@ -16,6 +16,7 @@ from erpnext.accounts.utils import get_fiscal_year
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 	get_evaluated_inventory_dimension,
 )
+from erpnext.stock.services.inventory_location_service import get_row_location
 
 
 class StockLedgerService:
@@ -101,6 +102,7 @@ class StockLedgerService:
 		)
 
 		sl_dict.update(args)
+		sl_dict.inventory_location = get_row_location(self.doc.doctype, d, sl_dict)
 		self.update_inventory_dimensions(d, sl_dict)
 
 		if self.doc.docstatus == 2:

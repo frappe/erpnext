@@ -53,6 +53,7 @@ class StockSettings(Document):
 		do_not_update_serial_batch_on_creation_of_auto_bundle: DF.Check
 		do_not_use_batchwise_valuation: DF.Check
 		enable_batch: DF.Check
+		enable_rack_and_bin: DF.Check
 		enable_serial_no: DF.Check
 		enable_stock_reservation: DF.Check
 		item_group: DF.Link | None
@@ -89,6 +90,7 @@ class StockSettings(Document):
 			"use_serial_batch_fields",
 			"enable_serial_no",
 			"enable_batch",
+			"enable_rack_and_bin",
 			"set_serial_and_batch_bundle_naming_based_on_naming_series",
 		]:
 			value = self.get(key)
@@ -98,6 +100,7 @@ class StockSettings(Document):
 		self.update_barcode_field_visibility()
 
 		self.validate_serial_and_batch_no_settings()
+		self.validate_rack_and_bin_setting()
 		self.cant_change_valuation_method()
 		self.validate_clean_description_html()
 		self.validate_pending_reposts()
@@ -166,6 +169,20 @@ class StockSettings(Document):
 	def validate_serial_and_batch_no_settings(self):
 		self.validate_tracking_is_unused("enable_serial_no", "has_serial_no")
 		self.validate_tracking_is_unused("enable_batch", "has_batch_no")
+
+	def validate_rack_and_bin_setting(self):
+		if self.enable_rack_and_bin or not self.has_value_changed("enable_rack_and_bin"):
+			return
+
+		if frappe.db.exists(
+			"Inventory Bundle Entry",
+			{"inventory_location": ("is", "set"), "docstatus": 1, "is_cancelled": 0},
+		):
+			frappe.throw(
+				_(
+					"Cannot disable {0}, as there are submitted transactions with an Inventory Location."
+				).format(frappe.bold(self.meta.get_label("enable_rack_and_bin")))
+			)
 
 	def validate_tracking_is_unused(self, setting, item_field):
 		doc_before_save = self.get_doc_before_save()

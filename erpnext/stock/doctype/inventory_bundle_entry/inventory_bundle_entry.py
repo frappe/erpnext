@@ -31,6 +31,7 @@ class InventoryBundleEntry(Document):
 		fg_batch_no: DF.Link | None
 		fg_serial_no: DF.Link | None
 		incoming_rate: DF.Float
+		inventory_location: DF.Link | None
 		is_cancelled: DF.Check
 		is_outward: DF.Check
 		item_code: DF.Link | None
