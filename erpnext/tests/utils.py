@@ -263,6 +263,7 @@ class BootStrapTestData:
 		stock_settings.update_price_list_based_on = "Rate"
 		stock_settings.enable_serial_no = 1
 		stock_settings.enable_batch = 1
+		stock_settings.enable_inventory_dimensions = 1
 		stock_settings.save()
 
 	def update_manufacturing_settings(self):

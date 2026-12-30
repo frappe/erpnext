@@ -615,3 +615,4 @@ erpnext.patches.v17_0.unflag_unpacked_product_bundle_rows
 erpnext.patches.v16_0.backfill_under_withheld_purchase_invoices
 erpnext.patches.v17_0.move_company_default_accounts_to_child_table
 erpnext.patches.v17_0.split_serial_and_batch_setting
+erpnext.patches.v17_0.enable_inventory_dimensions

@@ -304,6 +304,31 @@ class TestStockSettings(ERPNextTestSuite):
 
 		self.assertRaises(frappe.ValidationError, stock_entry.insert)
 
+	def test_inventory_dimensions_setting(self):
+		from erpnext.patches.v17_0.enable_inventory_dimensions import execute
+
+		# other tests commit dimensions
+		frappe.db.delete("Inventory Dimension")
+		settings = frappe.get_doc("Stock Settings")
+		settings.enable_inventory_dimensions = 0
+		settings.save()
+		dimension = frappe.new_doc(
+			"Inventory Dimension",
+			dimension_name="Setting Project",
+			reference_document="Project",
+			apply_to_all_doctypes=1,
+		)
+		self.assertRaises(frappe.ValidationError, dimension.insert)
+
+		# custom fields commit the transaction, so the dimension is written without its controller
+		dimension.name = "Setting Project"
+		dimension.db_insert()
+		execute()
+		settings.reload()
+		self.assertTrue(settings.enable_inventory_dimensions)
+		settings.enable_inventory_dimensions = 0
+		self.assertRaises(frappe.ValidationError, settings.save)
+
 	def test_boolean_check_value_is_stored_as_1(self):
 		settings = frappe.get_single("Stock Settings")
 		settings.use_serial_batch_fields = True

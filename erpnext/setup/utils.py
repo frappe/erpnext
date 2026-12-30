@@ -258,7 +258,9 @@ def set_defaults_for_tests():
 		frappe.db.set_default(key, value)
 	frappe.db.set_single_value("Stock Settings", "auto_insert_price_list_rate_if_missing", 0)
 
-	frappe.db.set_single_value("Stock Settings", {"enable_serial_no": 1, "enable_batch": 1})
+	frappe.db.set_single_value(
+		"Stock Settings", {"enable_serial_no": 1, "enable_batch": 1, "enable_inventory_dimensions": 1}
+	)
 
 
 def insert_record(records):

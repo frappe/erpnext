@@ -53,6 +53,7 @@ class StockSettings(Document):
 		do_not_update_serial_batch_on_creation_of_auto_bundle: DF.Check
 		do_not_use_batchwise_valuation: DF.Check
 		enable_batch: DF.Check
+		enable_inventory_dimensions: DF.Check
 		enable_rack_and_bin: DF.Check
 		enable_serial_no: DF.Check
 		enable_stock_reservation: DF.Check
@@ -91,6 +92,7 @@ class StockSettings(Document):
 			"enable_serial_no",
 			"enable_batch",
 			"enable_rack_and_bin",
+			"enable_inventory_dimensions",
 			"set_serial_and_batch_bundle_naming_based_on_naming_series",
 		]:
 			value = self.get(key)
@@ -101,6 +103,7 @@ class StockSettings(Document):
 
 		self.validate_serial_and_batch_no_settings()
 		self.validate_rack_and_bin_setting()
+		self.validate_inventory_dimensions_setting()
 		self.cant_change_valuation_method()
 		self.validate_clean_description_html()
 		self.validate_pending_reposts()
@@ -182,6 +185,17 @@ class StockSettings(Document):
 				_(
 					"Cannot disable {0}, as there are submitted transactions with an Inventory Location."
 				).format(frappe.bold(self.meta.get_label("enable_rack_and_bin")))
+			)
+
+	def validate_inventory_dimensions_setting(self):
+		if self.enable_inventory_dimensions or not self.has_value_changed("enable_inventory_dimensions"):
+			return
+
+		if frappe.get_all("Inventory Dimension", limit=1):
+			frappe.throw(
+				_("Cannot disable {0}, as there are Inventory Dimensions. Delete them first.").format(
+					frappe.bold(self.meta.get_label("enable_inventory_dimensions"))
+				)
 			)
 
 	def validate_tracking_is_unused(self, setting, item_field):

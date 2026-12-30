@@ -8,6 +8,7 @@ from frappe import _, bold, scrub
 from frappe.custom.doctype.property_setter.property_setter import delete_property_setter
 from frappe.model.base_document import BaseDocument
 from frappe.model.document import Document
+from frappe.utils import get_link_to_form
 from frappe.utils.caching import request_cache
 
 # Invoices move stock only when Update Stock is checked
@@ -61,6 +62,14 @@ class InventoryDimension(Document):
 		return frappe.get_all(
 			"Stock Ledger Entry", filters={self.target_fieldname: ("is", "set"), "is_cancelled": 0}, limit=1
 		)
+
+	def before_insert(self):
+		if not frappe.get_single_value("Stock Settings", "enable_inventory_dimensions"):
+			frappe.throw(
+				_("Enable Inventory Dimensions in {0} first.").format(
+					get_link_to_form("Stock Settings", "Stock Settings")
+				)
+			)
 
 	def validate(self):
 		self.validate_reference_document()

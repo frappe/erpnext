@@ -44,6 +44,7 @@
   "enable_rack_and_bin",
   "column_break_enable_batch",
   "enable_batch",
+  "enable_inventory_dimensions",
   "section_break_7",
   "pick_serial_and_batch_based_on",
   "allow_existing_serial_no",
@@ -539,6 +540,13 @@
    "label": "Enable Batch"
   },
   {
+   "default": "0",
+   "description": "Track stock by your own fields, for example project or colour.",
+   "fieldname": "enable_inventory_dimensions",
+   "fieldtype": "Check",
+   "label": "Enable Inventory Dimensions"
+  },
+  {
    "fieldname": "internal_transfer_rules_section",
    "fieldtype": "Section Break",
    "label": "Internal Transfer Rules"
@@ -626,7 +634,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-30 20:00:00.000000",
+ "modified": "2026-12-30 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Settings",
