@@ -2641,7 +2641,11 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 		backward = self.get_trace(raw, raw_batch, "Backward")
 		self.assertIn((0, raw_batch, disassembly.name, 2), backward)
-		self.assertIn((2, raw_batch, issue.name, -1), self.get_trace(raw, raw_batch, "Forward"))
+		# listed once for the traced batch, not again below the Disassemble
+		self.assertEqual(
+			[row for row in self.get_trace(raw, raw_batch, "Forward") if row[2] == issue.name],
+			[(0, raw_batch, issue.name, -1)],
+		)
 
 		# the part given back keeps its batch, whose consumption in the Manufacture entry is left out
 		self.assertEqual(
@@ -2736,9 +2740,12 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 				],
 			],
 		)
-		# below the first Disassemble, the batch is not followed again after each later one
 		forward = self.get_trace(raw, raw_batch, "Forward")
-		self.assertEqual(max(depth for depth, *_row in forward), 4)
+		self.assertEqual(
+			[name for depth, _batch, name, _qty in forward if depth == 0],
+			[entry.name for entry in entries[1::2]],
+		)
+		self.assertEqual(max(depth for depth, *_row in forward), 2)
 
 	def make_serial_item(self, prefix):
 		return make_item(
