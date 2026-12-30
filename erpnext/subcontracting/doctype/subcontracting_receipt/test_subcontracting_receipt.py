@@ -6565,8 +6565,8 @@ def get_batch_rates(scr_name):
 	)
 	return dict(
 		frappe.get_all(
-			"Inventory Bundle Entry",
-			filters={"parent": ("in", bundles)},
+			"Serial and Batch Valuation",
+			filters={"inventory_bundle": ("in", bundles)},
 			fields=["batch_no", "incoming_rate"],
 			as_list=True,
 		)

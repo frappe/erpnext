@@ -28,6 +28,7 @@ from erpnext.stock.serial_batch_bundle.availability.serial_nos import (
 	get_available_serial_nos,
 	get_serial_nos_based_on_posting_date,
 )
+from erpnext.stock.serial_batch_bundle.entry_valuation import update_valuation
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import (
 	_get_incoming_rate,
@@ -749,12 +750,11 @@ class StockReconciliation(StockController):
 			if abs(batch.qty) == abs(item.qty):
 				return
 
-			update_values = {
-				"qty": item.qty,
-				"stock_value_difference": flt(item.valuation_rate) * flt(item.qty),
-			}
-
-			frappe.db.set_value("Inventory Bundle Entry", batch.name, update_values)
+			frappe.db.set_value("Inventory Bundle Entry", batch.name, "qty", item.qty)
+			update_valuation(
+				[batch.name],
+				{"qty": item.qty, "stock_value_difference": flt(item.valuation_rate) * flt(item.qty)},
+			)
 
 	def remove_items_with_no_change(self):
 		"""Remove items if qty or rate is not changed"""

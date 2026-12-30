@@ -935,8 +935,8 @@ class TestStockEntry(ERPNextTestSuite):
 		transfer = self.make_auto_picked_batch_transfer()
 		bundle = self.get_inward_transfer_leg(transfer).inventory_bundle
 		frappe.db.set_value(
-			"Inventory Bundle Entry",
-			{"parent": bundle},
+			"Serial and Batch Valuation",
+			{"inventory_bundle": bundle},
 			{"incoming_rate": 160, "stock_value_difference": 160},
 		)
 
@@ -1186,7 +1186,10 @@ class TestStockEntry(ERPNextTestSuite):
 
 	def get_batch_rates(self, bundle):
 		return frappe.get_all(
-			"Inventory Bundle Entry", filters={"parent": bundle}, pluck="incoming_rate", order_by="idx"
+			"Serial and Batch Valuation",
+			filters={"inventory_bundle": bundle},
+			pluck="incoming_rate",
+			order_by="idx",
 		)
 
 	def test_repack_multiple_fg(self):

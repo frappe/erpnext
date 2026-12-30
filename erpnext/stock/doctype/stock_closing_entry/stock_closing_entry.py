@@ -489,7 +489,7 @@ class StockClosing:
 	def get_value_difference(self, row, dimension_fields, key, counted_sles):
 		"""Value `row` contributes to `key`.
 
-		The Inventory Bundle Entry join fans a batched Stock Ledger Entry out into one row per batch,
+		The Serial and Batch Valuation join fans a batched Stock Ledger Entry out into one row per batch,
 		so batch and inventory dimension keys are built from those per-batch values. The item +
 		warehouse total instead stays on the Stock Ledger Entry's own `stock_value_difference`, which
 		is the basis an `is_adjustment_entry` write-off is computed against (see
@@ -637,9 +637,9 @@ class StockClosing:
 					query = query.where(table[key] == value)
 
 		if doctype == "Stock Ledger Entry":
-			sabb_table = frappe.qb.DocType("Inventory Bundle Entry")
+			sabb_table = frappe.qb.DocType("Serial and Batch Valuation")
 			query = query.left_join(sabb_table).on(
-				(sabb_table.parent == table.inventory_bundle) & (table.has_batch_no == 1)
+				(sabb_table.inventory_bundle == table.inventory_bundle) & (table.has_batch_no == 1)
 			)
 			query = query.select(sabb_table.batch_no.as_("sabb_batch_no"))
 			query = query.select(sabb_table.qty.as_("sabb_qty"))

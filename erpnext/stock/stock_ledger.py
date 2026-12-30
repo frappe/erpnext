@@ -30,10 +30,10 @@ from frappe.utils import (
 )
 
 import erpnext
-from erpnext.stock.doctype.inventory_bundle.services.valuation import save_entry_rates
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.inventory_level.inventory_level import update_bin_columns, update_qty_from_sle
 from erpnext.stock.doctype.stock_entry.services.carried_cost import CarriedCost, get_carrying_entries
+from erpnext.stock.serial_batch_bundle.entry_valuation import save_rates
 from erpnext.stock.utils import (
 	_get_stock_balance,
 	get_combine_datetime,
@@ -1884,8 +1884,8 @@ class update_entries_after:
 			doc.calculate_qty_and_amount(save=True)
 
 		if stock_queue := frappe.get_all(
-			"Inventory Bundle Entry",
-			filters={"parent": sle.inventory_bundle, "stock_queue": ("is", "set")},
+			"Serial and Batch Valuation",
+			filters={"inventory_bundle": sle.inventory_bundle, "stock_queue": ("is", "set")},
 			pluck="stock_queue",
 			order_by="idx desc",
 			limit=1,
@@ -1966,7 +1966,7 @@ class update_entries_after:
 
 			entry_updates[d.name] = values_to_update
 
-		frappe.db.bulk_update("Inventory Bundle Entry", entry_updates, update_modified=False)
+		frappe.db.bulk_update("Serial and Batch Valuation", entry_updates, update_modified=False)
 
 		if total_qty:
 			avg_rate = tot_amt / total_qty
@@ -2099,7 +2099,7 @@ class update_entries_after:
 		for entry in changed:
 			entry.incoming_rate, entry.stock_value_difference = rate, flt(entry.qty) * rate
 
-		save_entry_rates(changed)
+		save_rates(changed)
 
 		bundle.calculate_qty_and_amount(save=True)
 
@@ -3764,8 +3764,8 @@ def get_stock_value_difference(
 @frappe.request_cache
 def get_serial_from_sabb(inventory_bundle):
 	return frappe.get_all(
-		"Inventory Bundle Entry",
-		filters={"parent": inventory_bundle},
+		"Serial and Batch Valuation",
+		filters={"inventory_bundle": inventory_bundle},
 		fields=["serial_no", "batch_no", "name", "qty", "incoming_rate"],
 		order_by="idx",
 	)

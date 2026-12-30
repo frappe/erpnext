@@ -104,7 +104,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 				"Inventory Bundle Entry", {"parent": bundle}, ["name", "qty"], as_dict=True
 			)
 			frappe.db.set_value(
-				"Inventory Bundle Entry",
+				"Serial and Batch Valuation",
 				entry.name,
 				{"stock_value_difference": bundle_value, "incoming_rate": abs(bundle_value / entry.qty)},
 				update_modified=False,

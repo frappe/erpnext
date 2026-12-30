@@ -19,7 +19,6 @@
   "section_break_6",
   "incoming_rate",
   "column_break_8",
-  "outgoing_rate",
   "stock_value_difference",
   "is_outward",
   "stock_queue",
@@ -80,17 +79,8 @@
   {
    "fieldname": "incoming_rate",
    "fieldtype": "Float",
+   "is_virtual": 1,
    "label": "Valuation Rate",
-   "no_copy": 1,
-   "non_negative": 1,
-   "read_only": 1,
-   "read_only_depends_on": "eval:parent.type_of_transaction == \"Outward\""
-  },
-  {
-   "fieldname": "outgoing_rate",
-   "fieldtype": "Float",
-   "hidden": 1,
-   "label": "Outgoing Rate",
    "no_copy": 1,
    "read_only": 1
   },
@@ -101,6 +91,7 @@
   {
    "fieldname": "stock_value_difference",
    "fieldtype": "Float",
+   "is_virtual": 1,
    "label": "Change in Stock Value",
    "no_copy": 1,
    "read_only": 1
@@ -116,6 +107,7 @@
   {
    "fieldname": "stock_queue",
    "fieldtype": "Small Text",
+   "is_virtual": 1,
    "label": "FIFO Stock Queue (qty, rate)",
    "read_only": 1
   },
@@ -236,7 +228,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-30 18:00:00.000000",
+ "modified": "2026-12-30 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Inventory Bundle Entry",

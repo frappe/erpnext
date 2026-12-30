@@ -373,7 +373,7 @@ class SubcontractingController(StockController):
 		receipt = frappe.qb.DocType("Subcontracting Receipt")
 		item = frappe.qb.DocType("Subcontracting Receipt Item")
 		supplied_item = frappe.qb.DocType("Subcontracting Receipt Supplied Item")
-		entry = frappe.qb.DocType("Inventory Bundle Entry")
+		entry = frappe.qb.DocType("Serial and Batch Valuation")
 		serial = frappe.qb.DocType("Serial No")
 		rows = (
 			frappe.qb.from_(supplied_item)
@@ -382,7 +382,7 @@ class SubcontractingController(StockController):
 			.join(item)
 			.on(item.name == supplied_item.reference_name)
 			.join(entry)
-			.on(entry.parent == supplied_item.inventory_bundle)
+			.on(entry.inventory_bundle == supplied_item.inventory_bundle)
 			.left_join(serial)
 			.on(serial.name == entry.serial_no)
 			.select(

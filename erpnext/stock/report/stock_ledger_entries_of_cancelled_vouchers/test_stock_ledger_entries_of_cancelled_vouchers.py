@@ -10,6 +10,7 @@ from erpnext.stock.report.stock_ledger_entries_of_cancelled_vouchers.stock_ledge
 	execute,
 	fix_uncancelled_entries,
 )
+from erpnext.stock.serial_batch_bundle.entry_valuation import update_bundle_entries
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -40,7 +41,7 @@ class TestStockLedgerEntriesOfCancelledVouchers(ERPNextTestSuite):
 		# simulate a repost that wrote back the in-memory (uncancelled) state after the cancel
 		frappe.db.set_value("Stock Ledger Entry", sle, "is_cancelled", 0)
 		frappe.db.set_value("Inventory Bundle", bundle, {"is_cancelled": 0, "docstatus": 1})
-		frappe.db.set_value("Inventory Bundle Entry", {"parent": bundle}, {"is_cancelled": 0, "docstatus": 1})
+		update_bundle_entries([bundle], {"is_cancelled": 0, "docstatus": 1})
 
 		rows = [d for d in self.run_report() if d.voucher_no == entry.name]
 		self.assertEqual([(d.name, d.inventory_bundle) for d in rows], [(sle, bundle)])
@@ -54,6 +55,11 @@ class TestStockLedgerEntriesOfCancelledVouchers(ERPNextTestSuite):
 		)
 		self.assertFalse(
 			frappe.db.exists("Inventory Bundle Entry", {"parent": bundle, "docstatus": ["!=", 2]})
+		)
+		self.assertFalse(
+			frappe.db.exists(
+				"Serial and Batch Valuation", {"inventory_bundle": bundle, "docstatus": ["!=", 2]}
+			)
 		)
 
 	def test_fix_reposts_future_entries(self):

@@ -18,6 +18,12 @@ from erpnext.stock.doctype.inventory_bundle.services.validation import BundleVal
 from erpnext.stock.doctype.inventory_bundle.services.valuation import BundleValuation
 from erpnext.stock.doctype.inventory_bundle.services.voucher_link import BundleVoucherLink
 from erpnext.stock.serial_batch_bundle.bundle_entries import parse_serial_nos
+from erpnext.stock.serial_batch_bundle.entry_valuation import (
+	delete_valuation,
+	save_rates,
+	save_valuation,
+	set_rates,
+)
 
 
 class InventoryBundle(Document):
@@ -73,6 +79,13 @@ class InventoryBundle(Document):
 			except frappe.DuplicateEntryError:
 				self.autoname()
 
+	def _load_child_table_from_db(self, fieldname, child_doctype):
+		rows = super()._load_child_table_from_db(fieldname, child_doctype)
+		if fieldname == "entries" and rows:
+			set_rates(self.name, rows)
+
+		return rows
+
 	def validate(self):
 		validation = BundleValidation(self)
 		validation.validate_allow_to_set_serial_batch()
@@ -121,6 +134,12 @@ class InventoryBundle(Document):
 		self.set_child_details()
 		BundleVoucherLink(self).set_source_document_no()
 
+	def on_update(self):
+		save_valuation(self)
+
+	def before_update_after_submit(self):
+		BundleValidation(self).validate_rates_not_changed()
+
 	def on_submit(self):
 		validation = BundleValidation(self)
 		validation.validate_docstatus()
@@ -137,6 +156,7 @@ class InventoryBundle(Document):
 		self.delink_serial_and_batch_bundle()
 
 	def on_cancel(self):
+		save_valuation(self)
 		BundleValidation(self).validate_voucher_no_docstatus()
 		BundleBatchStock(self).validate_batch_quantity()
 		BundleVoucherLink(self).remove_source_document_no()
@@ -146,6 +166,7 @@ class InventoryBundle(Document):
 		voucher_link = BundleVoucherLink(self)
 		voucher_link.delink_reference_from_voucher()
 		voucher_link.delink_reference_from_batch()
+		delete_valuation([self.name])
 
 	def set_incoming_rate(self, parent=None, row=None, save=False, allow_negative_stock=False, prev_sle=None):
 		if self.type_of_transaction not in ["Inward", "Outward"] or self.voucher_type in [
@@ -241,10 +262,8 @@ class InventoryBundle(Document):
 			row.incoming_rate = valuation_rate
 			row.stock_value_difference = flt(row.qty) * flt(valuation_rate)
 
-			if save:
-				row.db_set(
-					{"incoming_rate": row.incoming_rate, "stock_value_difference": row.stock_value_difference}
-				)
+		if save:
+			save_rates(self.entries)
 
 	def set_is_outward(self):
 		for row in self.entries:

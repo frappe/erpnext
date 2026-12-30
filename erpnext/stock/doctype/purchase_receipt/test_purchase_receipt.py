@@ -8079,8 +8079,8 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		for row in return_entry.items:
 			if row.item_code == batch_item:
 				bundle_data = frappe.get_all(
-					"Inventory Bundle Entry",
-					filters={"parent": row.inventory_bundle},
+					"Serial and Batch Valuation",
+					filters={"inventory_bundle": row.inventory_bundle},
 					pluck="incoming_rate",
 				)
 
@@ -8088,8 +8088,8 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 					self.assertEqual(incoming_rate, 300.00)
 			else:
 				bundle_data = frappe.get_all(
-					"Inventory Bundle Entry",
-					filters={"parent": row.inventory_bundle},
+					"Serial and Batch Valuation",
+					filters={"inventory_bundle": row.inventory_bundle},
 					pluck="incoming_rate",
 				)
 
@@ -8099,8 +8099,8 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		for row in return_entry.items:
 			if row.item_code == batch_item:
 				bundle_data = frappe.get_all(
-					"Inventory Bundle Entry",
-					filters={"parent": row.rejected_inventory_bundle},
+					"Serial and Batch Valuation",
+					filters={"inventory_bundle": row.rejected_inventory_bundle},
 					pluck="incoming_rate",
 				)
 
@@ -8108,8 +8108,8 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 					self.assertEqual(incoming_rate, 0)
 			else:
 				bundle_data = frappe.get_all(
-					"Inventory Bundle Entry",
-					filters={"parent": row.rejected_inventory_bundle},
+					"Serial and Batch Valuation",
+					filters={"inventory_bundle": row.rejected_inventory_bundle},
 					pluck="incoming_rate",
 				)
 
@@ -8205,8 +8205,8 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		for row in return_entry.items:
 			if row.item_code == batch_item:
 				bundle_data = frappe.get_all(
-					"Inventory Bundle Entry",
-					filters={"parent": row.inventory_bundle},
+					"Serial and Batch Valuation",
+					filters={"inventory_bundle": row.inventory_bundle},
 					pluck="incoming_rate",
 				)
 
@@ -8214,8 +8214,8 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 					self.assertEqual(incoming_rate, 300.00)
 			else:
 				bundle_data = frappe.get_all(
-					"Inventory Bundle Entry",
-					filters={"parent": row.inventory_bundle},
+					"Serial and Batch Valuation",
+					filters={"inventory_bundle": row.inventory_bundle},
 					pluck="incoming_rate",
 				)
 
@@ -8225,8 +8225,8 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		for row in return_entry.items:
 			if row.item_code == batch_item:
 				bundle_data = frappe.get_all(
-					"Inventory Bundle Entry",
-					filters={"parent": row.rejected_inventory_bundle},
+					"Serial and Batch Valuation",
+					filters={"inventory_bundle": row.rejected_inventory_bundle},
 					pluck="incoming_rate",
 				)
 
@@ -8234,8 +8234,8 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 					self.assertEqual(incoming_rate, 0)
 			else:
 				bundle_data = frappe.get_all(
-					"Inventory Bundle Entry",
-					filters={"parent": row.rejected_inventory_bundle},
+					"Serial and Batch Valuation",
+					filters={"inventory_bundle": row.rejected_inventory_bundle},
 					pluck="incoming_rate",
 				)
 
@@ -9711,7 +9711,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(flt(sle.stock_value, 2), 0.0)
 
 		rate = frappe.db.get_value(
-			"Inventory Bundle Entry", {"parent": sle.inventory_bundle}, "incoming_rate"
+			"Serial and Batch Valuation", {"inventory_bundle": sle.inventory_bundle}, "incoming_rate"
 		)
 		self.assertEqual(flt(rate, 2), 700.0)
 
@@ -11834,8 +11834,8 @@ def get_package_rates(voucher_no, warehouse):
 	return {
 		entry.serial_no or entry.batch_no: entry.incoming_rate
 		for entry in frappe.get_all(
-			"Inventory Bundle Entry",
-			filters={"parent": package},
+			"Serial and Batch Valuation",
+			filters={"inventory_bundle": package},
 			fields=["serial_no", "batch_no", "incoming_rate"],
 		)
 	}

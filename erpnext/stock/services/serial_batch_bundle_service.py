@@ -23,6 +23,7 @@ from erpnext.controllers.sales_and_purchase_return import (
 )
 from erpnext.stock.doctype.inventory_bundle.api import get_type_of_transaction
 from erpnext.stock.serial_batch_bundle import add_picked_batches
+from erpnext.stock.serial_batch_bundle.entry_valuation import update_bundle_entries
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import get_combine_datetime
 
@@ -617,4 +618,4 @@ def cancel_bundles(bundles):
 		return
 
 	frappe.db.set_value("Inventory Bundle", {"name": ("in", bundles)}, {"is_cancelled": 1})
-	frappe.db.set_value("Inventory Bundle Entry", {"parent": ("in", bundles)}, {"is_cancelled": 1})
+	update_bundle_entries(bundles, {"is_cancelled": 1})

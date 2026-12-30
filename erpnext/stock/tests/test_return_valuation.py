@@ -138,6 +138,6 @@ class TestReturnValuation(ERPNextTestSuite):
 
 		sle = self.assertReturnValued(make_return("Delivery Note", delivery.name), 500)
 		rate = frappe.db.get_value(
-			"Inventory Bundle Entry", {"parent": sle.inventory_bundle}, "incoming_rate"
+			"Serial and Batch Valuation", {"inventory_bundle": sle.inventory_bundle}, "incoming_rate"
 		)
 		self.assertEqual(flt(rate, 2), 100)

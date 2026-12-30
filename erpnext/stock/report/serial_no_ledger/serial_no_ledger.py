@@ -194,17 +194,17 @@ def get_parties(stock_ledgers):
 
 def get_serial_nos(filters, serial_bundle_ids):
 	bundle_wise_serial_nos = {}
-	bundle_filters = {"parent": ["in", serial_bundle_ids]}
+	bundle_filters = {"inventory_bundle": ["in", serial_bundle_ids]}
 	if filters.get("serial_no"):
 		bundle_filters["serial_no"] = filters.get("serial_no")
 
 	for d in frappe.get_all(
-		"Inventory Bundle Entry",
-		fields=["serial_no", "parent", "stock_value_difference as valuation_rate"],
+		"Serial and Batch Valuation",
+		fields=["serial_no", "inventory_bundle", "stock_value_difference as valuation_rate"],
 		filters=bundle_filters,
 		order_by="idx asc",
 	):
-		bundle_wise_serial_nos.setdefault(d.parent, []).append(
+		bundle_wise_serial_nos.setdefault(d.inventory_bundle, []).append(
 			{
 				"serial_no": d.serial_no,
 				"valuation_rate": abs(d.valuation_rate),

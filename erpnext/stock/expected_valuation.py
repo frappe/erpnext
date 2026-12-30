@@ -888,12 +888,12 @@ def get_bundle_rows(bundles: set[str]) -> dict[str, list[frappe._dict]]:
 
 	for bundles_to_read in create_batch(list(bundles), 1000):
 		for row in frappe.get_all(
-			"Inventory Bundle Entry",
-			filters={"parent": ("in", bundles_to_read)},
-			fields=["parent", "serial_no", "batch_no", "qty", "incoming_rate"],
-			order_by="parent asc, idx asc",
+			"Serial and Batch Valuation",
+			filters={"inventory_bundle": ("in", bundles_to_read)},
+			fields=["inventory_bundle", "serial_no", "batch_no", "qty", "incoming_rate"],
+			order_by="inventory_bundle asc, idx asc",
 		):
-			rows_by_bundle.setdefault(row.parent, []).append(row)
+			rows_by_bundle.setdefault(row.inventory_bundle, []).append(row)
 
 	return rows_by_bundle
 

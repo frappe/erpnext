@@ -52,7 +52,7 @@ class SerialNoValuation(DeprecatedSerialNoValuation):
 			self.calculate_stock_value_from_deprecarated_ledgers()
 
 	def get_serial_no_wise_incoming_rate(self, serial_nos):
-		bundle_child = frappe.qb.DocType("Inventory Bundle Entry")
+		bundle_child = frappe.qb.DocType("Serial and Batch Valuation")
 		posted_before_condition = None
 		if self.sle.posting_datetime:
 			posted_before_condition = get_posted_before_sle_condition(self.sle, bundle_child)
@@ -219,7 +219,7 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 		if not self.batchwise_valuation_batches:
 			return []
 
-		child = frappe.qb.DocType("Inventory Bundle Entry")
+		child = frappe.qb.DocType("Serial and Batch Valuation")
 		conditions = self.get_batch_entry_conditions(child, self.batchwise_valuation_batches)
 
 		if self.stock_closing_from_datetime:
@@ -266,12 +266,12 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 	def get_last_batch_rates(self, batches: list) -> dict:
 		"""Rate of each batch's latest entry in ledger order, to value a batch that has no stock left.
 		Entries with no SLE yet (unconsolidated POS Invoices) fall back to their own creation."""
-		child = frappe.qb.DocType("Inventory Bundle Entry")
+		child = frappe.qb.DocType("Serial and Batch Valuation")
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 		query = (
 			frappe.qb.from_(child)
 			.left_join(sle)
-			.on((sle.inventory_bundle == child.parent) & (sle.is_cancelled == 0))
+			.on((sle.inventory_bundle == child.inventory_bundle) & (sle.is_cancelled == 0))
 			.select(child.batch_no, (child.stock_value_difference / child.qty).as_("rate"))
 			.where(self.get_batch_entry_conditions(child, batches) & (child.qty != 0))
 			.orderby(child.posting_datetime, order=Order.desc)
@@ -381,7 +381,9 @@ def get_posted_before_sle_condition(sle, bundle_child):
 		)
 
 	sle_table = frappe.qb.DocType("Stock Ledger Entry")
-	bundle_sle_exists = (sle_table.inventory_bundle == bundle_child.parent) & (sle_table.is_cancelled == 0)
+	bundle_sle_exists = (sle_table.inventory_bundle == bundle_child.inventory_bundle) & (
+		sle_table.is_cancelled == 0
+	)
 	if sle_creation:
 		bundle_sle_exists &= sle_table.creation < sle_creation
 

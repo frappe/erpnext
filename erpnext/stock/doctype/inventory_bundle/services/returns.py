@@ -10,6 +10,7 @@ from erpnext.stock.doctype.inventory_bundle.services.valuation import BundleValu
 from erpnext.stock.serial_batch_bundle import BatchNoValuation, get_batch_nos, get_batches_from_bundle
 from erpnext.stock.serial_batch_bundle import get_serial_nos as get_serial_nos_from_bundle
 from erpnext.stock.serial_batch_bundle.bundle_entries import parse_serial_nos
+from erpnext.stock.serial_batch_bundle.entry_valuation import save_rates
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.valuation import FIFOValuation, LIFOValuation
 
@@ -117,14 +118,8 @@ class BundleReturn(BundleValuation):
 						stock_queue = stock_queue.state
 					row.stock_queue = json.dumps(stock_queue)
 
-				if save:
-					row.db_set(
-						{
-							"incoming_rate": row.incoming_rate,
-							"stock_value_difference": row.stock_value_difference,
-							"stock_queue": row.get("stock_queue"),
-						}
-					)
+			if save and not skip_rate_update:
+				save_rates(self.doc.entries)
 
 		elif self.doc.type_of_transaction == "Inward":
 			self.set_incoming_rate_for_inward_transaction(row, save, prev_sle=prev_sle)
@@ -195,13 +190,24 @@ class BundleReturn(BundleValuation):
 		if not return_against_voucher_detail_no and self.doc.voucher_type == "Subcontracting Receipt":
 			return self.get_valuation_rate_for_returned_supplied_item(return_against)
 
-		filters = [
-			["Inventory Bundle", "voucher_no", "=", return_against],
-			["Inventory Bundle Entry", "docstatus", "=", 1],
-			["Inventory Bundle", "is_cancelled", "=", 0],
-			["Inventory Bundle", "item_code", "=", self.doc.item_code],
-			["Inventory Bundle", "voucher_detail_no", "=", return_against_voucher_detail_no],
-		]
+		bundle = frappe.qb.DocType("Inventory Bundle")
+		valuation = frappe.qb.DocType("Serial and Batch Valuation")
+		query = (
+			frappe.qb.from_(bundle)
+			.join(valuation)
+			.on(valuation.inventory_bundle == bundle.name)
+			.select(bundle.name, valuation.serial_no, valuation.batch_no)
+			.select(valuation.qty, valuation.incoming_rate)
+			.where(
+				(bundle.voucher_no == return_against)
+				& (bundle.is_cancelled == 0)
+				& (bundle.item_code == self.doc.item_code)
+				& (Coalesce(bundle.voucher_detail_no, "") == (return_against_voucher_detail_no or ""))
+				& (valuation.docstatus == 1)
+			)
+			.orderby(bundle.creation)
+			.orderby(valuation.idx)
+		)
 
 		# Added to handle rejected warehouse case
 		return_warehouse = None
@@ -209,20 +215,9 @@ class BundleReturn(BundleValuation):
 			warehouses = get_warehouses_for_return(self.doc.voucher_type, return_against_voucher_detail_no)
 			if self.doc.warehouse in warehouses:
 				return_warehouse = self.doc.warehouse
-				filters.append(["Inventory Bundle Entry", "warehouse", "=", return_warehouse])
+				query = query.where(valuation.warehouse == return_warehouse)
 
-		bundle_data = frappe.get_all(
-			"Inventory Bundle",
-			fields=[
-				"name",
-				"`tabInventory Bundle Entry`.`serial_no`",
-				"`tabInventory Bundle Entry`.`batch_no`",
-				"`tabInventory Bundle Entry`.`qty`",
-				"`tabInventory Bundle Entry`.`incoming_rate`",
-			],
-			filters=filters,
-			order_by="`tabInventory Bundle`.`creation`, `tabInventory Bundle Entry`.`idx`",
-		)
+		bundle_data = query.run(as_dict=True)
 		if delivered_bundle := self.get_delivered_packed_item_bundle():
 			# the delivered packed row's own rate wins for a batch other packed rows delivered too
 			bundle_data.sort(key=lambda row: row.name == delivered_bundle)
@@ -240,7 +235,7 @@ class BundleReturn(BundleValuation):
 		consumed = frappe.qb.DocType("Subcontracting Receipt Supplied Item").as_("consumed")
 		item = frappe.qb.DocType("Subcontracting Receipt Item")
 		original = frappe.qb.DocType("Subcontracting Receipt Item").as_("original")
-		entry = frappe.qb.DocType("Inventory Bundle Entry")
+		entry = frappe.qb.DocType("Serial and Batch Valuation")
 
 		bundle_data = (
 			frappe.qb.from_(returned)
@@ -251,8 +246,14 @@ class BundleReturn(BundleValuation):
 			.join(consumed)
 			.on((consumed.reference_name == original.name) & (consumed.rm_item_code == returned.rm_item_code))
 			.join(entry)
-			.on(entry.parent == consumed.inventory_bundle)
-			.select(entry.parent.as_("name"), entry.serial_no, entry.batch_no, entry.qty, entry.incoming_rate)
+			.on(entry.inventory_bundle == consumed.inventory_bundle)
+			.select(
+				entry.inventory_bundle.as_("name"),
+				entry.serial_no,
+				entry.batch_no,
+				entry.qty,
+				entry.incoming_rate,
+			)
 			.where(
 				(returned.name == self.doc.voucher_detail_no)
 				& (consumed.parent == return_against)

@@ -35,13 +35,13 @@ def get_bundles(data):
 	bundles = [d.inventory_bundle for d in data if d.inventory_bundle]
 	bundle_dict = frappe._dict()
 	serial_nos_data = frappe.get_all(
-		"Inventory Bundle Entry",
-		fields=["parent", "serial_no", "incoming_rate", "qty"],
-		filters={"parent": ("in", bundles), "serial_no": ("is", "set")},
+		"Serial and Batch Valuation",
+		fields=["inventory_bundle", "serial_no", "incoming_rate", "qty"],
+		filters={"inventory_bundle": ("in", bundles), "serial_no": ("is", "set")},
 	)
 
 	for entry in serial_nos_data:
-		bundle_dict.setdefault(entry.parent, []).append(entry)
+		bundle_dict.setdefault(entry.inventory_bundle, []).append(entry)
 
 	return bundle_dict
 

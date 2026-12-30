@@ -18,6 +18,7 @@ from erpnext.stock.page.valuation_rate_breakdown.valuation_rate_breakdown import
 	repost_from_entry,
 )
 from erpnext.stock.serial_batch_bundle import get_serial_nos_from_bundle
+from erpnext.stock.serial_batch_bundle.entry_valuation import update_bundle_entries
 from erpnext.tests.utils import ERPNextTestSuite
 
 WAREHOUSE = "Stores - _TC"
@@ -468,7 +469,9 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		serial_no = get_serial_nos_from_bundle(receipt.items[0].inventory_bundle)[0]
 		issue = self.issue(item_code, 1, serial_no=[serial_no])
 		bundle = frappe.db.get_value("Stock Ledger Entry", issue, "inventory_bundle")
-		frappe.db.set_value("Inventory Bundle Entry", {"parent": bundle}, "stock_value_difference", 0)
+		frappe.db.set_value(
+			"Serial and Batch Valuation", {"inventory_bundle": bundle}, "stock_value_difference", 0
+		)
 		frappe.db.set_value("Stock Ledger Entry", issue, {"stock_value_difference": 0, "stock_value": 200})
 
 		breakdown = get_stock_breakdown(item_code, WAREHOUSE, issue)
@@ -501,7 +504,7 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 
 	def make_legacy(self, entry, **fields):
 		bundle = frappe.db.get_value("Stock Ledger Entry", entry, "inventory_bundle")
-		frappe.db.set_value("Inventory Bundle Entry", {"parent": bundle}, "is_cancelled", 1)
+		update_bundle_entries([bundle], {"is_cancelled": 1})
 		values = {"inventory_bundle": None, **fields}
 		frappe.db.set_value("Stock Ledger Entry", entry, values, update_modified=False)
 

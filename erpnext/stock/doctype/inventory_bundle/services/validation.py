@@ -10,6 +10,7 @@ from erpnext.stock.doctype.inventory_bundle.services.future_transactions import 
 )
 from erpnext.stock.serial_batch_bundle.availability.reservations import get_serial_no_reservation
 from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_available_serial_nos
+from erpnext.stock.serial_batch_bundle.entry_valuation import RATE_FIELDS
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 
 
@@ -42,6 +43,20 @@ class BundleValidation:
 					),
 					title=_("Serial and Batch No for Item Disabled"),
 				)
+
+	def validate_rates_not_changed(self):
+		"""The framework does not check virtual fields after submit."""
+		saved_entries = {entry.name: entry for entry in self.doc.get_latest().entries}
+		for entry in self.doc.entries:
+			saved = saved_entries.get(entry.name) or {}
+			for fieldname in RATE_FIELDS:
+				if (entry.get(fieldname) or None) != (saved.get(fieldname) or None):
+					frappe.throw(
+						_("Row #{0}: Not allowed to change {1} after submission").format(
+							entry.idx, bold(_(entry.meta.get_label(fieldname)))
+						),
+						frappe.UpdateAfterSubmitError,
+					)
 
 	def validate_voucher_detail_no(self):
 		if self.doc.type_of_transaction not in ["Inward", "Outward"] or self.doc.voucher_type in [

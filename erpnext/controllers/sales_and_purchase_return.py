@@ -1619,24 +1619,18 @@ def get_available_serial_batches(field, doctype, reference_ids, is_rejected=Fals
 
 def get_serial_batches_based_on_bundle(doctype, field, _bundle_ids):
 	available_dict = frappe._dict({})
-	batch_serial_nos = frappe.get_all(
-		"Inventory Bundle",
-		fields=[
-			"`tabInventory Bundle Entry`.`serial_no`",
-			"`tabInventory Bundle Entry`.`batch_no`",
-			"`tabInventory Bundle Entry`.`qty`",
-			"`tabInventory Bundle Entry`.`incoming_rate`",
-			"`tabInventory Bundle`.`voucher_detail_no`",
-			"`tabInventory Bundle`.`voucher_type`",
-			"`tabInventory Bundle`.`voucher_no`",
-			"`tabInventory Bundle`.`item_code`",
-		],
-		filters=[
-			["Inventory Bundle", "name", "in", _bundle_ids],
-			["Inventory Bundle Entry", "docstatus", "=", 1],
-		],
-		order_by="`tabInventory Bundle`.`creation`, `tabInventory Bundle Entry`.`idx`",
-	)
+	bundle = frappe.qb.DocType("Inventory Bundle")
+	valuation = frappe.qb.DocType("Serial and Batch Valuation")
+	batch_serial_nos = (
+		frappe.qb.from_(bundle)
+		.join(valuation)
+		.on(valuation.inventory_bundle == bundle.name)
+		.select(valuation.serial_no, valuation.batch_no, valuation.qty, valuation.incoming_rate)
+		.select(bundle.voucher_detail_no, bundle.voucher_type, bundle.voucher_no, bundle.item_code)
+		.where(bundle.name.isin(_bundle_ids) & (valuation.docstatus == 1))
+		.orderby(bundle.creation)
+		.orderby(valuation.idx)
+	).run(as_dict=True)
 
 	for row in batch_serial_nos:
 		key = row.voucher_detail_no

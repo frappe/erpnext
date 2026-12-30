@@ -5,6 +5,7 @@ import frappe
 from frappe import _
 
 from erpnext.accounts.report.utils import validate_date_range
+from erpnext.stock.serial_batch_bundle.entry_valuation import update_bundle_entries
 from erpnext.stock.stock_ledger import set_as_cancel
 
 
@@ -289,10 +290,7 @@ def cancel_serial_and_batch_bundles(voucher_type, voucher_no):
 		sabb.name.isin(bundles)
 	).run()
 
-	sabb_entry = frappe.qb.DocType("Inventory Bundle Entry")
-	frappe.qb.update(sabb_entry).set(sabb_entry.is_cancelled, 1).set(sabb_entry.docstatus, 2).where(
-		sabb_entry.parent.isin(bundles)
-	).run()
+	update_bundle_entries(bundles, {"is_cancelled": 1, "docstatus": 2})
 
 	# same as InventoryBundle.before_cancel
 	sle = frappe.qb.DocType("Stock Ledger Entry")

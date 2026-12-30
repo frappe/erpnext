@@ -5,6 +5,7 @@ from typing import Any
 
 import frappe
 from frappe import _
+from frappe.utils import create_batch, flt
 from frappe.utils.nestedset import get_descendants_of
 
 from erpnext.accounts.report.utils import get_filter_values, validate_date_range
@@ -25,7 +26,7 @@ def execute(filters=None):
 def get_data(filters):
 	filter_conditions = get_filter_conditions(filters)
 
-	return frappe.get_all(
+	data = frappe.get_all(
 		"Inventory Bundle",
 		fields=[
 			"`tabInventory Bundle`.`voucher_type`",
@@ -38,13 +39,30 @@ def get_data(filters):
 			"`tabInventory Bundle Entry`.`serial_no`",
 			"`tabInventory Bundle Entry`.`batch_no`",
 			"`tabInventory Bundle Entry`.`warehouse`",
-			"`tabInventory Bundle Entry`.`incoming_rate`",
-			"`tabInventory Bundle Entry`.`stock_value_difference`",
+			"`tabInventory Bundle Entry`.`name` as entry",
 			"`tabInventory Bundle Entry`.`qty`",
 		],
 		filters=filter_conditions,
 		order_by="posting_datetime",
 	)
+	set_entry_rates(data)
+	return data
+
+
+def set_entry_rates(data):
+	for rows in create_batch(data, 1000):
+		rates = {
+			rate.name: rate
+			for rate in frappe.get_all(
+				"Serial and Batch Valuation",
+				filters={"name": ("in", [row.entry for row in rows])},
+				fields=["name", "incoming_rate", "stock_value_difference"],
+			)
+		}
+		for row in rows:
+			rate = rates.get(row.pop("entry")) or {}
+			row.incoming_rate = flt(rate.get("incoming_rate"))
+			row.stock_value_difference = flt(rate.get("stock_value_difference"))
 
 
 def get_filter_conditions(filters):

@@ -1,8 +1,7 @@
 import json
-from collections import defaultdict
 
 import frappe
-from frappe.utils import create_batch, flt, now, parse_json
+from frappe.utils import flt, parse_json
 
 from erpnext.buying.doctype.buying_settings.buying_settings import (
 	is_material_from_in_transit_warehouse,
@@ -10,6 +9,7 @@ from erpnext.buying.doctype.buying_settings.buying_settings import (
 )
 from erpnext.stock.doctype.inventory_bundle.services.batch_stock import BundleBatchStock
 from erpnext.stock.serial_batch_bundle import BatchNoValuation, SerialNoValuation
+from erpnext.stock.serial_batch_bundle.entry_valuation import save_rates
 from erpnext.stock.valuation import FIFOValuation, LIFOValuation
 
 
@@ -85,7 +85,7 @@ class BundleValuation:
 			rate = flt(self.get_transit_rate(row)) or rate
 
 		entry_rates = self.get_transfer_rates() or self.get_subcontracting_return_rates()
-		precision = frappe.get_precision("Inventory Bundle Entry", "incoming_rate")
+		precision = frappe.get_precision("Serial and Batch Valuation", "incoming_rate")
 		changed_entries = []
 		for d in self.doc.entries:
 			is_queue_valued = valuation_method in ("FIFO", "LIFO") and d.batch_no in batches
@@ -117,7 +117,7 @@ class BundleValuation:
 			if save:
 				changed_entries.append(d)
 
-		save_entry_rates(changed_entries)
+		save_rates(changed_entries)
 
 	def set_incoming_rate_for_outward_transaction(self, row=None, save=False, allow_negative_stock=False):
 		from erpnext.stock.utils import get_valuation_method, is_serial_no_wise_valuation_disabled
@@ -191,7 +191,7 @@ class BundleValuation:
 			if save:
 				changed_entries.append(d)
 
-		save_entry_rates(changed_entries)
+		save_rates(changed_entries)
 
 	def get_sle_for_outward_transaction(self):
 		sle = frappe._dict(
@@ -250,8 +250,8 @@ class BundleValuation:
 		return {
 			(d.serial_no, d.batch_no): flt(d.incoming_rate) + added_cost_per_unit
 			for d in frappe.get_all(
-				"Inventory Bundle Entry",
-				filters={"parent": ("in", outward_bundles)},
+				"Serial and Batch Valuation",
+				filters={"inventory_bundle": ("in", outward_bundles)},
 				fields=["serial_no", "batch_no", "incoming_rate"],
 			)
 		}
@@ -340,32 +340,3 @@ class BundleValuation:
 
 		# sales_incoming_rate is per purchase UOM, but the entries of the bundle hold stock UOM qty
 		return flt(row.get("sales_incoming_rate")) / (flt(row.get("conversion_factor")) or 1.0)
-
-
-def save_entry_rates(entries):
-	entry = frappe.qb.DocType("Inventory Bundle Entry")
-	modified, modified_by = now(), frappe.session.user
-
-	for (incoming_rate, stock_value_difference, stock_queue), names in group_by_rate(entries).items():
-		for batch in create_batch(names, 1000):
-			(
-				frappe.qb.update(entry)
-				.set(entry.incoming_rate, incoming_rate)
-				.set(entry.stock_value_difference, stock_value_difference)
-				.set(entry.stock_queue, stock_queue)
-				.set(entry.modified, modified)
-				.set(entry.modified_by, modified_by)
-				.where(entry.name.isin(batch))
-			).run()
-
-	for d in entries:
-		d.modified, d.modified_by = modified, modified_by
-
-
-def group_by_rate(entries):
-	groups = defaultdict(list)
-	for d in entries:
-		if d.name:
-			groups[(d.incoming_rate, d.stock_value_difference, d.get("stock_queue"))].append(d.name)
-
-	return groups

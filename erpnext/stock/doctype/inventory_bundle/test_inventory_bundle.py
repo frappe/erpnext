@@ -440,7 +440,7 @@ class TestInventoryBundle(ERPNextTestSuite):
 			query, values = next(
 				call.args[:2]
 				for call in queries.call_args_list
-				if "`incoming_rate` FROM `tabInventory Bundle Entry`" in str(call.args[0])
+				if "`incoming_rate` FROM `tabSerial and Batch Valuation`" in str(call.args[0])
 			)
 			plan = frappe.db.sql(f"EXPLAIN {query}", values, as_dict=True)[0]
 			self.assertNotIn("warehouse_serial_no_posting_datetime_index", plan.possible_keys or "")
@@ -497,9 +497,12 @@ class TestInventoryBundle(ERPNextTestSuite):
 		rate_updates = [
 			query
 			for query in get_query_texts(queries)
-			if query.startswith("UPDATE `tabInventory Bundle Entry` SET `incoming_rate`")
+			if query.startswith("UPDATE `tabSerial and Batch Valuation`")
+			and "SET" in query
+			and "`incoming_rate`=" in query
 		]
-		self.assertEqual(len(rate_updates), 1)
+		# one for the bundle of each warehouse, never one per serial no
+		self.assertEqual(len(rate_updates), 2)
 
 		for actual_qty in (-1, 1):
 			bundle = frappe.db.get_value(
@@ -508,8 +511,8 @@ class TestInventoryBundle(ERPNextTestSuite):
 				"inventory_bundle",
 			)
 			entries = frappe.get_all(
-				"Inventory Bundle Entry",
-				filters={"parent": bundle},
+				"Serial and Batch Valuation",
+				filters={"inventory_bundle": bundle},
 				fields=["incoming_rate", "stock_value_difference"],
 			)
 			self.assertEqual(len(entries), 5)
@@ -541,8 +544,8 @@ class TestInventoryBundle(ERPNextTestSuite):
 		self.assertEqual(bundle, receipt.items[0].inventory_bundle)
 		self.assertEqual(frappe.db.get_value("Inventory Bundle", bundle, "docstatus"), 1)
 		entries = frappe.get_all(
-			"Inventory Bundle Entry",
-			filters={"parent": bundle},
+			"Serial and Batch Valuation",
+			filters={"inventory_bundle": bundle},
 			fields=["docstatus", "incoming_rate", "stock_value_difference"],
 		)
 		self.assertEqual(len(entries), 5)
@@ -669,8 +672,8 @@ class TestInventoryBundle(ERPNextTestSuite):
 			"inventory_bundle",
 		)
 		entries = frappe.get_all(
-			"Inventory Bundle Entry",
-			filters={"parent": bundle},
+			"Serial and Batch Valuation",
+			filters={"inventory_bundle": bundle},
 			fields=["docstatus", "incoming_rate", "stock_value_difference"],
 		)
 		self.assertEqual(len(entries), 5)
@@ -782,7 +785,7 @@ class TestInventoryBundle(ERPNextTestSuite):
 		entries = frappe.get_all(
 			"Inventory Bundle Entry",
 			filters={"parent": bundle},
-			fields=["serial_no", "qty", "idx", "parenttype", "parentfield", "docstatus", "incoming_rate"],
+			fields=["serial_no", "qty", "idx", "parenttype", "parentfield", "docstatus"],
 			order_by="idx",
 		)
 		self.assertEqual(len(entries), 5)
@@ -793,7 +796,11 @@ class TestInventoryBundle(ERPNextTestSuite):
 			self.assertEqual(entry.parenttype, "Inventory Bundle")
 			self.assertEqual(entry.parentfield, "entries")
 			self.assertEqual(entry.docstatus, 1)
-			self.assertEqual(flt(entry.incoming_rate), 100)
+
+		rates = frappe.get_all(
+			"Serial and Batch Valuation", filters={"inventory_bundle": bundle}, pluck="incoming_rate"
+		)
+		self.assertEqual(rates, [100] * 5)
 
 	def test_entry_added_to_saved_draft_bundle_is_inserted(self):
 		item_code = make_item(
@@ -913,6 +920,55 @@ class TestInventoryBundle(ERPNextTestSuite):
 		bundle.reload()
 		bundle.avg_rate = 0.01
 		self.assertRaises(frappe.UpdateAfterSubmitError, bundle.save)
+
+	def test_valuation_follows_the_entries_of_a_draft_bundle(self):
+		item_code = make_item(
+			"_Test Valuation Follows Entries Item",
+			{"has_serial_no": 1, "serial_no_series": "TEST-SER-VFE-.#####", "is_stock_item": 1},
+		).name
+		receipt = make_stock_entry(item_code=item_code, qty=3, rate=100, target="_Test Warehouse - _TC")
+		serial_nos = get_serial_nos_from_bundle(receipt.items[0].inventory_bundle)
+		bundle = frappe.get_doc(
+			{
+				"doctype": "Inventory Bundle",
+				"item_code": item_code,
+				"warehouse": "_Test Warehouse - _TC",
+				"has_serial_no": 1,
+				"voucher_type": "Delivery Note",
+				"type_of_transaction": "Outward",
+				"company": "_Test Company",
+				"entries": [{"serial_no": serial_no, "qty": -1} for serial_no in serial_nos],
+			}
+		).insert()
+		self.assertEqual(self.get_valued_entries(bundle), {entry.name: 100 for entry in bundle.entries})
+
+		bundle.remove(bundle.entries[0])
+		bundle.save()
+		self.assertEqual(len(bundle.entries), 2)
+		self.assertEqual(self.get_valued_entries(bundle), {entry.name: 100 for entry in bundle.entries})
+
+		bundle.reload()
+		self.assertEqual([entry.incoming_rate for entry in bundle.entries], [100, 100])
+		self.assertEqual([entry.stock_value_difference for entry in bundle.entries], [-100, -100])
+
+		bundle.voucher_type = "Pick List"
+		bundle.save()
+		self.assertFalse(self.get_valued_entries(bundle))
+
+		bundle.voucher_type = "Delivery Note"
+		bundle.save()
+		bundle.delete()
+		self.assertFalse(self.get_valued_entries(bundle))
+
+	def get_valued_entries(self, bundle):
+		return {
+			row.name: row.incoming_rate
+			for row in frappe.get_all(
+				"Serial and Batch Valuation",
+				filters={"inventory_bundle": bundle.name},
+				fields=["name", "incoming_rate"],
+			)
+		}
 
 	def test_inward_outward_batch_valuation(self):
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
@@ -1072,8 +1128,8 @@ class TestInventoryBundle(ERPNextTestSuite):
 		)
 
 		sle = frappe.db.get_value(
-			"Inventory Bundle Entry",
-			{"parent": se.items[0].inventory_bundle, "docstatus": 1},
+			"Serial and Batch Valuation",
+			{"inventory_bundle": se.items[0].inventory_bundle, "docstatus": 1},
 			["stock_value_difference", "stock_queue"],
 			as_dict=True,
 		)
@@ -1403,8 +1459,8 @@ class TestInventoryBundle(ERPNextTestSuite):
 		)
 
 		incoming_rate = frappe.db.get_value(
-			"Inventory Bundle Entry",
-			{"parent": bundle, "batch_no": non_batchwise_batch},
+			"Serial and Batch Valuation",
+			{"inventory_bundle": bundle, "batch_no": non_batchwise_batch},
 			"incoming_rate",
 		)
 
@@ -2951,8 +3007,8 @@ class TestInventoryBundle(ERPNextTestSuite):
 		issue = self.issue_serial_no(item.name, serial_nos[-1], warehouse)
 
 		rates = frappe.get_all(
-			"Inventory Bundle Entry",
-			filters={"parent": issue.items[0].inventory_bundle},
+			"Serial and Batch Valuation",
+			filters={"inventory_bundle": issue.items[0].inventory_bundle},
 			pluck="incoming_rate",
 		)
 

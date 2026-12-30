@@ -84,16 +84,20 @@ def get_bundle_lines(rows):
 	if not by_bundle:
 		return []
 
-	entry = frappe.qb.DocType("Inventory Bundle Entry")
+	entry = frappe.qb.DocType("Serial and Batch Valuation")
 	lines = (
 		frappe.qb.from_(entry)
-		.select(entry.parent, entry.serial_no, entry.batch_no, entry.qty, entry.stock_value_difference)
+		.select(
+			entry.inventory_bundle, entry.serial_no, entry.batch_no, entry.qty, entry.stock_value_difference
+		)
 		.select(entry.idx)
-		.where(entry.parent.isin(list(by_bundle)) & (entry.docstatus == 1) & (entry.is_cancelled == 0))
+		.where(
+			entry.inventory_bundle.isin(list(by_bundle)) & (entry.docstatus == 1) & (entry.is_cancelled == 0)
+		)
 		.run(as_dict=True)
 	)
 	for line in lines:
-		row = by_bundle[line.parent]
+		row = by_bundle[line.inventory_bundle]
 		line.update(sle=row.name, voucher_type=row.voucher_type, voucher_no=row.voucher_no)
 		line.posting_date = row.posting_date
 
@@ -139,13 +143,13 @@ def history_order(row):
 
 
 def serial_history_query(item_code, warehouse, serial_nos, last_row):
-	entry = frappe.qb.DocType("Inventory Bundle Entry")
+	entry = frappe.qb.DocType("Serial and Batch Valuation")
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 	same_time = (entry.posting_datetime == last_row.posting_datetime) & (sle.creation <= last_row.creation)
 	return (
 		frappe.qb.from_(entry)
 		.inner_join(sle)
-		.on((sle.inventory_bundle == entry.parent) & (sle.is_cancelled == 0))
+		.on((sle.inventory_bundle == entry.inventory_bundle) & (sle.is_cancelled == 0))
 		.select(entry.serial_no, entry.batch_no, entry.qty, entry.stock_value_difference, entry.idx)
 		.select(sle.name.as_("sle"), sle.voucher_type, sle.voucher_no, sle.posting_date)
 		.select(sle.posting_datetime, sle.creation)
@@ -188,7 +192,7 @@ def get_entry_totals(item_code, warehouse, row, field, names=None, inclusive=Tru
 
 
 def totals_queries(item_code, warehouse, row, inclusive):
-	entry = frappe.qb.DocType("Inventory Bundle Entry")
+	entry = frappe.qb.DocType("Serial and Batch Valuation")
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 	condition = (
 		(entry.item_code == item_code)
@@ -201,7 +205,7 @@ def totals_queries(item_code, warehouse, row, inclusive):
 	same_time = (
 		frappe.qb.from_(entry)
 		.inner_join(sle)
-		.on((sle.inventory_bundle == entry.parent) & (sle.is_cancelled == 0))
+		.on((sle.inventory_bundle == entry.inventory_bundle) & (sle.is_cancelled == 0))
 		.where(condition & (entry.posting_datetime == row.posting_datetime) & creation)
 	)
 	return [(earlier, entry), (same_time, entry)]

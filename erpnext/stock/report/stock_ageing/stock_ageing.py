@@ -1251,7 +1251,7 @@ class FIFOSlots:
 
 	def _get_stock_ledger_query(self):
 		sle = frappe.qb.DocType("Stock Ledger Entry")
-		entry = frappe.qb.DocType("Inventory Bundle Entry")
+		entry = frappe.qb.DocType("Serial and Batch Valuation")
 		batch = frappe.qb.DocType("Batch")
 		item = self._get_item_query()  # used as derived table in sle query
 
@@ -1261,7 +1261,7 @@ class FIFOSlots:
 			.on(sle.item_code == item.name)
 			# bundle entries stream with their entry, so they are never all held at once
 			.left_join(entry)
-			.on(entry.parent == sle.inventory_bundle)
+			.on(entry.inventory_bundle == sle.inventory_bundle)
 			.left_join(batch)
 			.on(entry.batch_no == batch.name)
 			.select(
@@ -1358,7 +1358,7 @@ class FIFOSlots:
 			yield row
 
 	def _get_bundle_batch_nos(self, bundle: str) -> list:
-		entry = frappe.qb.DocType("Inventory Bundle Entry")
+		entry = frappe.qb.DocType("Serial and Batch Valuation")
 		batch = frappe.qb.DocType("Batch")
 
 		rows = (
@@ -1371,7 +1371,7 @@ class FIFOSlots:
 				Abs(entry.qty),
 				Abs(entry.stock_value_difference),
 			)
-			.where(entry.parent == bundle)
+			.where(entry.inventory_bundle == bundle)
 			.orderby(entry.idx)
 			.run()
 		)

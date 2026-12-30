@@ -3,6 +3,19 @@
 
 import frappe
 from frappe.model.document import Document
+from frappe.utils import flt
+
+
+def make_rate_property(fieldname):
+	"""Rates live in Serial and Batch Valuation, the bundle loads and saves them with its entries."""
+
+	def get_rate(self):
+		return self.__dict__.get(fieldname)
+
+	def set_rate(self, value):
+		self.__dict__[fieldname] = value
+
+	return property(get_rate, set_rate)
 
 
 class InventoryBundleEntry(Document):
@@ -22,7 +35,6 @@ class InventoryBundleEntry(Document):
 		is_cancelled: DF.Check
 		is_outward: DF.Check
 		item_code: DF.Link | None
-		outgoing_rate: DF.Float
 		parent: DF.Data
 		parentfield: DF.Data
 		parenttype: DF.Data
@@ -40,6 +52,21 @@ class InventoryBundleEntry(Document):
 	# end: auto-generated types
 
 	insert_in_bulk = True
+
+	incoming_rate = make_rate_property("incoming_rate")
+	stock_value_difference = make_rate_property("stock_value_difference")
+	stock_queue = make_rate_property("stock_queue")
+
+	def get_valid_dict(self, *args, ignore_virtual=False, **kwargs):
+		"""Keep the rates in copies made for users without permission on the bundle.
+		The framework leaves virtual fields out for them, but never leaves out stored fields."""
+		values = super().get_valid_dict(*args, ignore_virtual=ignore_virtual, **kwargs)
+		if not ignore_virtual:
+			values.incoming_rate = flt(self.incoming_rate)
+			values.stock_value_difference = flt(self.stock_value_difference)
+			values.stock_queue = self.stock_queue
+
+		return values
 
 
 def on_doctype_update():

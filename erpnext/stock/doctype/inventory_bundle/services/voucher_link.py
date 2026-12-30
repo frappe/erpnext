@@ -2,6 +2,8 @@ import frappe
 from frappe import _, bold
 from frappe.utils import flt, get_link_to_form, getdate
 
+from erpnext.stock.serial_batch_bundle.entry_valuation import update_bundle_entries, update_valuation
+
 
 class BundleVoucherLink:
 	def __init__(self, doc):
@@ -45,9 +47,7 @@ class BundleVoucherLink:
 
 		self.doc.db_set(values_to_set)
 		values_to_set.pop("returned_against", None)
-		frappe.db.set_value(
-			"Inventory Bundle Entry", {"parent": self.doc.name}, values_to_set, update_modified=False
-		)
+		update_bundle_entries([self.doc.name], values_to_set)
 
 		self.doc.calculate_total_qty(save=True)
 
@@ -114,6 +114,7 @@ class BundleVoucherLink:
 				row_qty = abs(flt(d.qty, d.precision("qty")))
 				if row_qty >= qty:
 					d.db_set("qty", qty if self.doc.type_of_transaction == "Inward" else qty * -1)
+					update_valuation([d.name], {"qty": d.qty})
 					qty = 0
 					idx = d.idx
 					break

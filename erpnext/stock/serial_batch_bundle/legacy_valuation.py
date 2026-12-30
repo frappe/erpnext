@@ -244,12 +244,12 @@ class DeprecatedBatchNoValuation:
 			self.non_batchwise_balance_qty[batch_no] += ledger.qty
 
 			# on the legacy batch_no field path the ledger is the Stock Ledger Entry itself,
-			# so there is no Inventory Bundle Entry row to write the rate back to
+			# so there is no Serial and Batch Valuation row to write the rate back to
 			if not self.sle.get("inventory_bundle") or not ledger.get("name"):
 				continue
 
 			frappe.db.set_value(
-				"Inventory Bundle Entry",
+				"Serial and Batch Valuation",
 				ledger.name,
 				{
 					"stock_value_difference": stock_value_change,
@@ -454,7 +454,7 @@ class DeprecatedBatchNoValuation:
 	def set_balance_value_from_bundle(self) -> None:
 		from erpnext.stock.utils import get_combine_datetime
 
-		bundle_child = frappe.qb.DocType("Inventory Bundle Entry")
+		bundle_child = frappe.qb.DocType("Serial and Batch Valuation")
 		batch = frappe.qb.DocType("Batch")
 
 		posting_datetime = self.sle.posting_datetime
@@ -488,7 +488,7 @@ class DeprecatedBatchNoValuation:
 				frappe.qb.from_(sle_table)
 				.select(sle_table.name)
 				.where(
-					(sle_table.inventory_bundle == bundle_child.parent)
+					(sle_table.inventory_bundle == bundle_child.inventory_bundle)
 					& (sle_table.is_cancelled == 0)
 					& (sle_table.creation < sle_creation)
 				)
@@ -505,7 +505,7 @@ class DeprecatedBatchNoValuation:
 			& timestamp_condition
 		)
 		if self.sle.inventory_bundle:
-			conditions &= bundle_child.parent != self.sle.inventory_bundle
+			conditions &= bundle_child.inventory_bundle != self.sle.inventory_bundle
 		conditions &= bundle_child.voucher_type != "Pick List"
 
 		query = (

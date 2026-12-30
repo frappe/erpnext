@@ -249,7 +249,7 @@ def get_ledger_lots(item_code: str, warehouse: str, posting_datetime, exclude_vo
 	"""The qty of every serial no and batch in the warehouse, and the value of every batch, as the
 	ledger holds them at `posting_datetime`, in the order they were first received: from the bundles,
 	and from the serial and batch nos of entries made before bundles."""
-	entry = frappe.qb.DocType("Inventory Bundle Entry")
+	entry = frappe.qb.DocType("Serial and Batch Valuation")
 	bundle = frappe.qb.DocType("Inventory Bundle")
 	ledger = frappe.qb.DocType("Stock Ledger Entry")
 	cutoff = get_datetime(posting_datetime)
@@ -257,7 +257,7 @@ def get_ledger_lots(item_code: str, warehouse: str, posting_datetime, exclude_vo
 	bundle_entries = (
 		frappe.qb.from_(entry)
 		.inner_join(bundle)
-		.on(entry.parent == bundle.name)
+		.on(entry.inventory_bundle == bundle.name)
 		.select(entry.serial_no, entry.batch_no, entry.qty, entry.stock_value_difference)
 		.where(
 			(entry.item_code == item_code)
@@ -820,14 +820,14 @@ def get_adjustment_lot_changes(vouchers: set[str]) -> dict[tuple[str, str, str],
 	"""The net qty and value each Adjustment Entry moved per serial no and per batch, by item and
 	warehouse."""
 	bundle = frappe.qb.DocType("Inventory Bundle")
-	entry = frappe.qb.DocType("Inventory Bundle Entry")
+	entry = frappe.qb.DocType("Serial and Batch Valuation")
 
 	changes = {}
 	for vouchers_to_read in create_batch(list(vouchers), 1000):
 		for row in (
 			frappe.qb.from_(bundle)
 			.inner_join(entry)
-			.on(entry.parent == bundle.name)
+			.on(entry.inventory_bundle == bundle.name)
 			.select(
 				bundle.voucher_no,
 				bundle.item_code,

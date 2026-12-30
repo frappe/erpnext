@@ -3507,6 +3507,13 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			"Inventory Bundle", pi.items[0].rejected_inventory_bundle, "total_qty"
 		)
 		self.assertEqual(total_qty, 1)
+		self.assertTrue(
+			frappe.db.get_value(
+				"Serial and Batch Valuation",
+				{"inventory_bundle": pi.items[0].inventory_bundle},
+				"incoming_rate",
+			)
+		)
 
 	def test_return_of_an_internal_transfer_invoice_that_rejected_everything(self):
 		"""Material rejected in full goes back to the in-transit warehouse at the rate it came in

@@ -295,19 +295,26 @@ def get_serial_batch_bundle_details(sl_entries, filters=None):
 	if not bundle_details:
 		return frappe._dict({})
 
-	query_filers = {"parent": ("in", bundle_details)}
+	query_filers = {"inventory_bundle": ("in", bundle_details)}
 	if filters.get("batch_no"):
 		query_filers["batch_no"] = filters.batch_no
 
 	_bundle_details = frappe._dict({})
 	batch_entries = frappe.get_all(
-		"Inventory Bundle Entry",
+		"Serial and Batch Valuation",
 		filters=query_filers,
-		fields=["parent", "qty", "incoming_rate", "stock_value_difference", "batch_no", "serial_no"],
-		order_by="parent, idx",
+		fields=[
+			"inventory_bundle",
+			"qty",
+			"incoming_rate",
+			"stock_value_difference",
+			"batch_no",
+			"serial_no",
+		],
+		order_by="inventory_bundle, idx",
 	)
 	for entry in batch_entries:
-		_bundle_details.setdefault(entry.parent, []).append(entry)
+		_bundle_details.setdefault(entry.inventory_bundle, []).append(entry)
 
 	return _bundle_details
 
@@ -692,11 +699,11 @@ def get_opening_balance_from_batch(filters, columns, sl_entries):
 			opening_data[field] = 0.0
 
 	table = frappe.qb.DocType("Stock Ledger Entry")
-	sabb_table = frappe.qb.DocType("Inventory Bundle Entry")
+	sabb_table = frappe.qb.DocType("Serial and Batch Valuation")
 	query = (
 		frappe.qb.from_(table)
 		.inner_join(sabb_table)
-		.on(table.inventory_bundle == sabb_table.parent)
+		.on(table.inventory_bundle == sabb_table.inventory_bundle)
 		.select(
 			Sum(sabb_table.qty).as_("qty"),
 			Sum(sabb_table.stock_value_difference).as_("stock_value"),

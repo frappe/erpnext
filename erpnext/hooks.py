@@ -125,6 +125,7 @@ never_skip_patches = [
 	"erpnext.patches.v16_0.move_sub_assembly_rate_setting_to_bom_item",
 	"erpnext.patches.v17_0.rename_bin_to_inventory_level",
 	"erpnext.patches.v17_0.rename_serial_and_batch_bundle_to_inventory_bundle",
+	"erpnext.patches.v17_0.move_rates_to_serial_and_batch_valuation",
 ]
 
 boot_session = "erpnext.startup.boot.boot_session"

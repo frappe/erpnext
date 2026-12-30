@@ -4,6 +4,7 @@ from frappe.utils import flt, get_link_to_form
 
 from erpnext.stock.serial_batch_bundle.bundle_entries import add_picked_batches, get_serial_nos
 from erpnext.stock.serial_batch_bundle.creation import SerialBatchCreation
+from erpnext.stock.serial_batch_bundle.entry_valuation import update_bundle_entries
 from erpnext.stock.serial_batch_bundle.serial_no_status import (
 	set_batch_no_in_serial_nos,
 	update_serial_no_status,
@@ -436,7 +437,7 @@ class SerialBatchBundle:
 		)
 		if bundles:
 			frappe.db.set_value("Inventory Bundle", {"name": ("in", bundles)}, {"is_cancelled": 1})
-			frappe.db.set_value("Inventory Bundle Entry", {"parent": ("in", bundles)}, {"is_cancelled": 1})
+			update_bundle_entries(bundles, {"is_cancelled": 1})
 
 		if self.sle.inventory_bundle:
 			frappe.get_cached_doc(
