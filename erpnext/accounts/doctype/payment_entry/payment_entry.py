@@ -22,6 +22,8 @@ from erpnext.accounts.default_accounts import (
 	BANK_CHARGES,
 	EXCHANGE_GAIN_LOSS,
 	PAYMENT_DISCOUNT,
+	PAYMENT_DISCOUNT_ALLOWED,
+	PAYMENT_DISCOUNT_RECEIVED,
 	ROUND_OFF,
 	WRITE_OFF,
 	get_default_account,
@@ -1214,6 +1216,8 @@ class PaymentEntry(AccountsController):
 
 			discount_accounts = {
 				company.get_default_account(PAYMENT_DISCOUNT),
+				company.get_default_account(PAYMENT_DISCOUNT_RECEIVED),
+				company.get_default_account(PAYMENT_DISCOUNT_ALLOWED),
 				company.get_default_account(ROUND_OFF),
 			}
 			discount_accounts.update(row.account_head for row in doc.taxes)
@@ -3785,7 +3789,7 @@ def set_pending_discount_loss(
 		# If tax loss booking is enabled, pending loss will be rounding loss.
 		# Otherwise it will be the total discount loss.
 		book_tax_loss = frappe.get_single_value("Accounts Settings", "book_tax_discount_loss")
-		purpose = ROUND_OFF if book_tax_loss else PAYMENT_DISCOUNT
+		purpose = ROUND_OFF if book_tax_loss else get_payment_discount_purpose(pe.payment_type)
 		account = get_default_account(pe.company, purpose)
 
 		if book_tax_loss and not account:
@@ -3804,6 +3808,11 @@ def set_pending_discount_loss(
 				"amount": discount_amount * positive_negative,
 			},
 		)
+
+
+def get_payment_discount_purpose(payment_type: str) -> str:
+	"""Suppliers grant us a discount when we pay. We allow customers a discount when we receive."""
+	return PAYMENT_DISCOUNT_RECEIVED if payment_type == "Pay" else PAYMENT_DISCOUNT_ALLOWED
 
 
 def split_early_payment_discount_loss(pe, doc, valid_discounts, party_exchange_rate=None) -> float:
@@ -3841,7 +3850,7 @@ def get_early_payment_discount_loss(
 	base_loss_on_income = doc.get("base_total") * (total_discount_percent / 100) * rate_factor
 	rows = [
 		{
-			"account": get_default_account(company, PAYMENT_DISCOUNT),
+			"account": get_default_account(company, get_payment_discount_purpose(payment_type)),
 			"cost_center": cost_center,
 			"amount": flt(base_loss_on_income, doc.precision("total")) * positive_negative,
 		}
