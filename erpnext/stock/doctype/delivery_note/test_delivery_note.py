@@ -1852,6 +1852,97 @@ class TestDeliveryNote(FrappeTestCase):
 		self.assertEqual(dn.items[0].returned_qty, 4)
 		self.assertEqual(dn.per_billed, 100)
 
+	def test_zero_amount_dn_is_billed_by_qty(self):
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_delivery_note as make_dn_from_si
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note as make_dn_from_so
+		from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice as make_si_from_so
+
+		item = make_item(properties={"is_stock_item": 0}).name
+
+		def submit_at_zero_rate(doc):
+			doc.items[0].rate = doc.items[0].price_list_rate = 0
+			doc.submit()
+			return doc
+
+		# SO -> SI for 2 of 5 -> DN for 5
+		so = submit_at_zero_rate(make_sales_order(item_code=item, qty=5, do_not_save=True))
+		si = make_si_from_so(so.name)
+		si.items[0].qty = 2
+		si.submit()
+		dn = make_dn_from_so(so.name)
+		dn.submit()
+		self.assertEqual(dn.per_billed, 40)
+
+		# SI -> DN
+		si = submit_at_zero_rate(create_sales_invoice(item_code=item, qty=5, do_not_save=True))
+		dn = make_dn_from_si(si.name)
+		dn.submit()
+		self.assertEqual(dn.per_billed, 100)
+
+		# SO -> DN -> SI, then cancel the SI
+		so = submit_at_zero_rate(make_sales_order(item_code=item, qty=5, do_not_save=True))
+		dn = make_dn_from_so(so.name)
+		dn.submit()
+		si = make_sales_invoice(dn.name)
+		si.submit()
+		dn.reload()
+		self.assertEqual(dn.per_billed, 100)
+
+		si.cancel()
+		dn.reload()
+		self.assertEqual(dn.per_billed, 0)
+
+		# Invoiced 1 of 5 at a rate: still billed by qty
+		si = make_sales_invoice(dn.name)
+		si.items[0].qty = 1
+		si.items[0].rate = 100
+		si.submit()
+		dn.reload()
+		self.assertEqual(dn.per_billed, 20)
+
+	def test_zero_amount_so_invoice_is_shared_between_dns(self):
+		# 6 of 10 invoiced against the SO: the older DN is billed first
+		item = make_item(properties={"is_stock_item": 0}).name
+		so = make_sales_order(item_code=item, qty=10, do_not_save=True)
+		so.items[0].rate = so.items[0].price_list_rate = 0
+		so.submit()
+		first_dn = create_dn_against_so(so.name, 5)
+		second_dn = create_dn_against_so(so.name, 5)
+
+		from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice as make_si_from_so
+
+		si = make_si_from_so(so.name)
+		si.items[0].qty = 6
+		si.submit()
+
+		first_dn.reload()
+		second_dn.reload()
+		self.assertEqual([first_dn.per_billed, first_dn.status], [100, "Completed"])
+		self.assertEqual([second_dn.per_billed, second_dn.status], [20, "Partially Billed"])
+
+	def test_zero_amount_dn_leaves_out_returned_qty(self):
+		# 1 Box of 2 is returned: the other Box is all there is left to bill
+		item = make_item(properties={"is_stock_item": 0}, uoms=[{"uom": "Box", "conversion_factor": 4}])
+		so = make_sales_order(item_code=item.name, qty=2, uom="Box", do_not_save=True)
+		so.items[0].rate = so.items[0].price_list_rate = 0
+		so.submit()
+		dn = create_dn_against_so(so.name, 2)
+
+		si = make_sales_invoice(dn.name)
+		si.items[0].qty = 1
+		si.submit()
+		dn.reload()
+		self.assertEqual(dn.per_billed, 50)
+
+		dn_return = make_sales_return(dn.name)
+		dn_return.items[0].qty = -1
+		dn_return.submit()
+
+		dn.reload()
+		self.assertEqual(dn.items[0].returned_qty, 4)
+		self.assertEqual(dn.per_billed, 100)
+
 	def test_delivery_trip(self):
 		dn = create_delivery_note()
 		dt = make_delivery_trip(dn.name)

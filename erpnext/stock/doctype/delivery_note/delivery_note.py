@@ -1126,6 +1126,116 @@ def update_billed_amount_based_on_so(so_detail, update_modified=True):
 	return updated_dn
 
 
+def get_zero_amount_billing_percentage(delivery_note) -> float:
+	"""Billed percentage of a zero-amount Delivery Note, by invoiced qty."""
+	invoiced_qty = get_invoiced_qty_against_dn([item.name for item in delivery_note.items])
+	if so_details := {item.so_detail for item in delivery_note.items if item.so_detail}:
+		invoiced_qty.update(get_invoiced_qty_based_on_so(so_details))
+
+	total_qty = total_billed = 0.0
+	for item in delivery_note.items:
+		# returned_qty is in stock UOM; bring it to the row's UOM
+		returned_qty = flt(item.returned_qty) / (flt(item.conversion_factor) or 1)
+		net_qty = flt(flt(item.qty) - returned_qty, item.precision("qty"))
+		if not net_qty:
+			continue
+
+		# A row delivered against a Sales Invoice is invoiced in full.
+		row_invoiced_qty = invoiced_qty.get(item.name, flt(item.qty) if item.si_detail else 0)
+		total_qty += abs(net_qty)
+		# UOM rounding can leave a fully returned row slightly over-returned: never bill below zero.
+		total_billed += abs(net_qty) * max(min(flt(row_invoiced_qty) / net_qty, 1), 0)
+
+	return round(total_billed / total_qty * 100, 6) if total_qty else 0
+
+
+def get_invoiced_qty_against_dn(dn_details: list) -> dict:
+	"""Directly invoiced qty per Delivery Note Item, in the UOM of the row."""
+	si = frappe.qb.DocType("Sales Invoice")
+	si_item = frappe.qb.DocType("Sales Invoice Item")
+	dn_item = frappe.qb.DocType("Delivery Note Item")
+
+	return dict(
+		frappe.qb.from_(si_item)
+		.join(si)
+		.on(si.name == si_item.parent)
+		.join(dn_item)
+		.on(dn_item.name == si_item.dn_detail)
+		.select(si_item.dn_detail, Sum(si_item.stock_qty) / dn_item.conversion_factor)
+		.where(
+			si_item.dn_detail.isin(dn_details)
+			& (si_item.docstatus == 1)
+			& ((si.is_return == 0) | (si.update_billed_amount_in_delivery_note == 1))
+		)
+		.groupby(si_item.dn_detail, dn_item.conversion_factor)
+		.run()
+	)
+
+
+def get_invoiced_qty_based_on_so(so_details: set) -> dict:
+	"""Invoiced qty per Delivery Note Item, distributed FIFO like `update_billed_amount_based_on_so`."""
+	si = frappe.qb.DocType("Sales Invoice")
+	si_item = frappe.qb.DocType("Sales Invoice Item")
+	pending_stock_qty = dict(
+		frappe.qb.from_(si_item)
+		.join(si)
+		.on(si.name == si_item.parent)
+		.select(si_item.so_detail, Sum(si_item.stock_qty))
+		.where(
+			si_item.so_detail.isin(list(so_details))
+			& ((si_item.dn_detail.isnull()) | (si_item.dn_detail == ""))
+			& (si_item.docstatus == 1)
+			& (si.update_stock == 0)
+		)
+		.groupby(si_item.so_detail)
+		.run()
+	)
+
+	dn = frappe.qb.DocType("Delivery Note")
+	dn_item = frappe.qb.DocType("Delivery Note Item")
+	rows = (
+		frappe.qb.from_(dn_item)
+		.join(dn)
+		.on(dn.name == dn_item.parent)
+		.select(
+			dn_item.name,
+			dn_item.so_detail,
+			dn_item.si_detail,
+			dn_item.stock_qty,
+			dn_item.returned_qty,
+			dn_item.conversion_factor,
+		)
+		.where(dn_item.so_detail.isin(list(so_details)) & (dn.docstatus == 1) & (dn.is_return == 0))
+		.orderby(dn.posting_date, dn.posting_time, dn.name, dn_item.idx)
+		.run(as_dict=True)
+	)
+	if not rows:
+		return {}
+
+	# Rows delivered against a Sales Invoice use up that invoice's qty before the rest is distributed.
+	for row in rows:
+		if row.si_detail:
+			pending_stock_qty[row.so_detail] = flt(pending_stock_qty.get(row.so_detail)) - flt(row.stock_qty)
+
+	invoiced_against_dn = get_invoiced_qty_against_dn([row.name for row in rows])
+	invoiced_qty = {}
+	for row in rows:
+		factor = flt(row.conversion_factor) or 1
+		if row.si_detail:
+			invoiced_qty[row.name] = flt(row.stock_qty) / factor
+			continue
+
+		# Returned qty is not billed, so it stays free for later Delivery Notes.
+		billed = flt(invoiced_against_dn.get(row.name)) * factor
+		to_bill = flt(row.stock_qty) - flt(row.returned_qty) - billed
+		share = max(min(to_bill, flt(pending_stock_qty.get(row.so_detail))), 0)
+		if share:
+			pending_stock_qty[row.so_detail] -= share
+		invoiced_qty[row.name] = (billed + share) / factor
+
+	return invoiced_qty
+
+
 def get_list_context(context=None):
 	from erpnext.controllers.website_list_for_contact import get_list_context
 
