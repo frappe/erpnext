@@ -1,12 +1,15 @@
 # Copyright (c) 2022, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
 
+from unittest.mock import patch
+
 import frappe
 from frappe.utils import nowdate
 
 from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
 from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
+from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import PurchaseInvoice
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
 from erpnext.accounts.report.bank_reconciliation_statement.bank_reconciliation_statement import (
 	execute,
@@ -228,9 +231,10 @@ class TestBankReconciliationStatement(ERPNextTestSuite):
 			company="_Test Company",
 			account_currency="EUR",
 		)
-		invoice = self.make_paid_purchase_invoice(
-			rate=100, supplier="_Test Supplier USD", currency="USD", conversion_rate=80
-		)
+		with patch.object(PurchaseInvoice, "validate_cash_bank_account_currency"):
+			invoice = self.make_paid_purchase_invoice(
+				rate=100, supplier="_Test Supplier USD", currency="USD", conversion_rate=80
+			)
 
 		rows = self.get_summary_rows("2025-09-10")
 
