@@ -300,8 +300,8 @@ def get_received_item(receipt: Document, row: Document, plan_row: str, qty: floa
 			"from_voucher_detail_no": row.name,
 		}
 	)
-	if row.serial_and_batch_bundle:
-		item.serial_and_batch_bundles = [row.serial_and_batch_bundle]
+	if row.inventory_bundle:
+		item.serial_and_batch_bundles = [row.inventory_bundle]
 
 	return item
 

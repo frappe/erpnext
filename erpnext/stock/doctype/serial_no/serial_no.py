@@ -157,7 +157,7 @@ def get_serial_nos(serial_no):
 
 
 def get_serial_nos_from_sle_list(bundles):
-	table = frappe.qb.DocType("Serial and Batch Entry")
+	table = frappe.qb.DocType("Inventory Bundle Entry")
 	query = frappe.qb.from_(table).select(table.parent, table.serial_no).where(table.parent.isin(bundles))
 	data = query.run(as_dict=True)
 

@@ -56,10 +56,10 @@ class BatchSplitFinishedGood:
 			)
 
 		row = fg_rows[0]
-		if row.serial_and_batch_bundle:
+		if row.inventory_bundle:
 			frappe.throw(
 				_(
-					"Row #{0}: Remove the Serial and Batch Bundle as the batches for the Batch Split item {1} are created automatically."
+					"Row #{0}: Remove the Inventory Bundle as the batches for the Batch Split item {1} are created automatically."
 				).format(row.idx, row.item_code)
 			)
 
@@ -134,10 +134,10 @@ class BatchSplitFinishedGood:
 		return bool(frappe.get_cached_value("Item", row.item_code, "has_batch_no"))
 
 	def get_row_batches(self, row):
-		if row.serial_and_batch_bundle:
+		if row.inventory_bundle:
 			entries = frappe.get_all(
-				"Serial and Batch Entry",
-				filters={"parent": row.serial_and_batch_bundle, "batch_no": ("is", "set")},
+				"Inventory Bundle Entry",
+				filters={"parent": row.inventory_bundle, "batch_no": ("is", "set")},
 				fields=["batch_no", "qty"],
 				order_by="idx",
 			)
@@ -236,6 +236,6 @@ class BatchSplitFinishedGood:
 			}
 		).make_serial_and_batch_bundle()
 
-		fg_row.serial_and_batch_bundle = bundle.name
+		fg_row.inventory_bundle = bundle.name
 		fg_row.use_serial_batch_fields = 0
 		fg_row.batch_no = None

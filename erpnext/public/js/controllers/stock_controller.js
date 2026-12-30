@@ -20,7 +20,7 @@ erpnext.stock.StockController = class StockController extends frappe.ui.form.Con
 	}
 
 	set_route_options_for_new_doc() {
-		// While creating a Batch or Serial and Batch Bundle from the link
+		// While creating a Batch or Inventory Bundle from the link
 		// field, copy details from the line item to the new form
 		if (!this.frm.fields_dict.items) return;
 
@@ -33,7 +33,7 @@ erpnext.stock.StockController = class StockController extends frappe.ui.form.Con
 			};
 		}
 
-		let sbb_field = this.frm.get_docfield("items", "serial_and_batch_bundle");
+		let sbb_field = this.frm.get_docfield("items", "inventory_bundle");
 		if (sbb_field) {
 			sbb_field.get_route_options_for_new_doc = (row) => {
 				return {

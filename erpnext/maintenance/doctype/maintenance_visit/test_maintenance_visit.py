@@ -336,12 +336,12 @@ class TestMaintenanceVisit(ERPNextTestSuite):
 		ledger_entry = frappe.db.get_value(
 			"Stock Ledger Entry",
 			{"voucher_no": delivery.name, "is_cancelled": 0},
-			["name", "serial_and_batch_bundle"],
+			["name", "inventory_bundle"],
 			as_dict=True,
 		)
 		frappe.db.set_value("Stock Ledger Entry", ledger_entry.name, "serial_no", serial.name)
 		frappe.db.set_value(
-			"Serial and Batch Entry", {"parent": ledger_entry.serial_and_batch_bundle}, "is_cancelled", 1
+			"Inventory Bundle Entry", {"parent": ledger_entry.inventory_bundle}, "is_cancelled", 1
 		)
 
 		visit = make_maintenance_visit()

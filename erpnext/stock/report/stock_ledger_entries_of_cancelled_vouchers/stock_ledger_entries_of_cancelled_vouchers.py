@@ -114,10 +114,10 @@ def get_columns() -> list[dict]:
 			"width": 150,
 		},
 		{
-			"label": _("Uncancelled Serial and Batch Bundle"),
-			"fieldname": "serial_and_batch_bundle",
+			"label": _("Uncancelled Inventory Bundle"),
+			"fieldname": "inventory_bundle",
 			"fieldtype": "Link",
-			"options": "Serial and Batch Bundle",
+			"options": "Inventory Bundle",
 			"width": 180,
 		},
 	]
@@ -146,7 +146,7 @@ def get_voucher_types(filters) -> list[str]:
 def get_uncancelled_entries(voucher_type, filters) -> list[dict]:
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 	voucher = frappe.qb.DocType(voucher_type)
-	sabb = frappe.qb.DocType("Serial and Batch Bundle")
+	sabb = frappe.qb.DocType("Inventory Bundle")
 
 	query = (
 		frappe.qb.from_(sle)
@@ -170,7 +170,7 @@ def get_uncancelled_entries(voucher_type, filters) -> list[dict]:
 			sle.warehouse,
 			sle.actual_qty,
 			sle.stock_value_difference,
-			sabb.name.as_("serial_and_batch_bundle"),
+			sabb.name.as_("inventory_bundle"),
 		)
 		.where((sle.voucher_type == voucher_type) & (voucher.docstatus == 2))
 	)
@@ -241,7 +241,7 @@ def validate_voucher_permission(voucher_type, voucher_no):
 		docs.append(frappe.get_doc("Stock Ledger Entry", name))
 
 	for name in get_bundles_to_cancel(voucher_type, voucher_no):
-		docs.append(frappe.get_doc("Serial and Batch Bundle", name))
+		docs.append(frappe.get_doc("Inventory Bundle", name))
 
 	for doc in docs:
 		if not has_user_permission(doc):
@@ -272,7 +272,7 @@ def fix_voucher(voucher_type, voucher_no):
 def get_bundles_to_cancel(voucher_type, voucher_no):
 	# bundles of a different voucher type (POS Invoice, Asset Repair) are not cancelled with this voucher
 	return frappe.get_all(
-		"Serial and Batch Bundle",
+		"Inventory Bundle",
 		filters={"voucher_type": voucher_type, "voucher_no": voucher_no, "docstatus": ["!=", 0]},
 		or_filters={"is_cancelled": 0, "docstatus": 1},
 		pluck="name",
@@ -284,21 +284,19 @@ def cancel_serial_and_batch_bundles(voucher_type, voucher_no):
 	if not bundles:
 		return
 
-	sabb = frappe.qb.DocType("Serial and Batch Bundle")
+	sabb = frappe.qb.DocType("Inventory Bundle")
 	frappe.qb.update(sabb).set(sabb.is_cancelled, 1).set(sabb.docstatus, 2).where(
 		sabb.name.isin(bundles)
 	).run()
 
-	sabb_entry = frappe.qb.DocType("Serial and Batch Entry")
+	sabb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 	frappe.qb.update(sabb_entry).set(sabb_entry.is_cancelled, 1).set(sabb_entry.docstatus, 2).where(
 		sabb_entry.parent.isin(bundles)
 	).run()
 
-	# same as SerialandBatchBundle.before_cancel
+	# same as InventoryBundle.before_cancel
 	sle = frappe.qb.DocType("Stock Ledger Entry")
-	frappe.qb.update(sle).set(sle.serial_and_batch_bundle, None).where(
-		sle.serial_and_batch_bundle.isin(bundles)
-	).run()
+	frappe.qb.update(sle).set(sle.inventory_bundle, None).where(sle.inventory_bundle.isin(bundles)).run()
 
 
 def repost_future_entries(entries):

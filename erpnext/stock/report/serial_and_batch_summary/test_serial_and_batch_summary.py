@@ -100,10 +100,10 @@ class TestSerialAndBatchSummary(ERPNextTestSuite):
 			)
 
 	def test_batch_receipt_listed(self):
-		from erpnext.stock.doctype.item.test_item import make_item
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			get_batch_from_bundle,
 		)
+		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 
 		item = make_item(
@@ -115,7 +115,7 @@ class TestSerialAndBatchSummary(ERPNextTestSuite):
 			}
 		).name
 		se = make_stock_entry(item_code=item, to_warehouse="_Test Warehouse - _TC", qty=10, basic_rate=50)
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		data = self.run_report(voucher_no=[se.name], voucher_type="Stock Entry")
 
@@ -230,10 +230,10 @@ class TestSerialAndBatchSummary(ERPNextTestSuite):
 		from erpnext.accounts.doctype.pos_closing_entry.test_pos_closing_entry import init_user_and_profile
 		from erpnext.accounts.doctype.pos_invoice.test_pos_invoice import create_pos_invoice
 		from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import create_opening_entry
-		from erpnext.stock.doctype.item.test_item import make_item
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			get_batch_from_bundle,
 		)
+		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 
 		user, pos_profile = init_user_and_profile()
@@ -253,7 +253,7 @@ class TestSerialAndBatchSummary(ERPNextTestSuite):
 			item=item,
 			qty=3,
 			rate=100,
-			batch_no=get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle),
+			batch_no=get_batch_from_bundle(receipt.items[0].inventory_bundle),
 			use_serial_batch_fields=1,
 			do_not_save=1,
 		)
@@ -289,8 +289,8 @@ class TestSerialAndBatchSummary(ERPNextTestSuite):
 		make_closing_entry_from_opening(opening_entry).submit()
 		# older consolidations left the entries on the POS Invoice
 		frappe.db.set_value(
-			"Serial and Batch Entry",
-			{"parent": pos_invoice.items[0].serial_and_batch_bundle},
+			"Inventory Bundle Entry",
+			{"parent": pos_invoice.items[0].inventory_bundle},
 			"voucher_type",
 			"POS Invoice",
 		)

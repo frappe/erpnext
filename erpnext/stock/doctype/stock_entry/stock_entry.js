@@ -7,7 +7,7 @@ erpnext.landed_cost_taxes_and_charges.setup_triggers("Stock Entry");
 
 frappe.ui.form.on("Stock Entry", {
 	setup: function (frm) {
-		frm.ignore_doctypes_on_cancel_all = ["Serial and Batch Bundle"];
+		frm.ignore_doctypes_on_cancel_all = ["Inventory Bundle"];
 
 		frm.trigger("toggle_enable_for_stock_uom_qty");
 
@@ -101,7 +101,7 @@ frappe.ui.form.on("Stock Entry", {
 			}
 		});
 
-		frm.set_query("serial_and_batch_bundle", "items", (doc, cdt, cdn) => {
+		frm.set_query("inventory_bundle", "items", (doc, cdt, cdn) => {
 			let row = locals[cdt][cdn];
 			return {
 				filters: {
@@ -688,7 +688,7 @@ frappe.ui.form.on("Stock Entry", {
 				is_submitted
 					? __("There are no serial / batch tracked raw materials or finished goods to map")
 					: __(
-							"Link the Serial and Batch Bundles of the raw materials and finished goods first. If you skip this, they are mapped automatically on submit."
+							"Link the Inventory Bundles of the raw materials and finished goods first. If you skip this, they are mapped automatically on submit."
 					  )
 			);
 			return;
@@ -938,7 +938,7 @@ frappe.ui.form.on("Stock Entry", {
 						item_code: item_code,
 						warehouse: warehouse,
 						transfer_qty: child.transfer_qty,
-						serial_and_batch_bundle: child.serial_and_batch_bundle,
+						inventory_bundle: child.inventory_bundle,
 						qty: child.s_warehouse ? -1 * child.transfer_qty : child.transfer_qty,
 						posting_date: frm.doc.posting_date,
 						posting_time: frm.doc.posting_time,
@@ -1356,7 +1356,7 @@ frappe.ui.form.on("Stock Entry Detail", {
 		if (row.batch_no) {
 			frappe.model.set_value(cdt, cdn, {
 				use_serial_batch_fields: 1,
-				serial_and_batch_bundle: "",
+				inventory_bundle: "",
 			});
 		}
 
@@ -1583,7 +1583,7 @@ erpnext.stock.StockEntry = class StockEntry extends erpnext.stock.StockControlle
 		if (item.serial_no) {
 			frappe.model.set_value(cdt, cdn, {
 				use_serial_batch_fields: 1,
-				serial_and_batch_bundle: "",
+				inventory_bundle: "",
 			});
 		}
 
@@ -1615,7 +1615,7 @@ erpnext.stock.StockEntry = class StockEntry extends erpnext.stock.StockControlle
 			cint(frappe.user_defaults?.use_serial_batch_fields) === 1
 		) {
 			this.frm.doc.items.forEach((item) => {
-				if (!item.serial_and_batch_bundle) {
+				if (!item.inventory_bundle) {
 					frappe.model.set_value(item.doctype, item.name, "use_serial_batch_fields", 1);
 				}
 			});
@@ -1895,7 +1895,7 @@ erpnext.stock.select_batch_and_serial_no = (frm, item) => {
 			new erpnext.SerialBatchPackageSelector(frm, item, (r) => {
 				if (r) {
 					frappe.model.set_value(item.doctype, item.name, {
-						serial_and_batch_bundle: r.name,
+						inventory_bundle: r.name,
 						use_serial_batch_fields: 0,
 						basic_rate: r.avg_rate,
 						qty:

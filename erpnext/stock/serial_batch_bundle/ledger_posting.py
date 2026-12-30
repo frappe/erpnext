@@ -46,7 +46,7 @@ class SerialBatchBundle:
 	def process_serial_no(self):
 		if (
 			not self.sle.is_cancelled
-			and not self.sle.serial_and_batch_bundle
+			and not self.sle.inventory_bundle
 			and self.item_details.has_serial_no == 1
 		):
 			self.make_serial_batch_no_bundle()
@@ -79,9 +79,9 @@ class SerialBatchBundle:
 				"item_code": self.sle.item_code,
 				"actual_qty": ("<", 0),
 				"is_cancelled": 0,
-				"serial_and_batch_bundle": ("is", "set"),
+				"inventory_bundle": ("is", "set"),
 			},
-			"serial_and_batch_bundle",
+			"inventory_bundle",
 			order_by="creation desc",
 		)
 
@@ -96,12 +96,12 @@ class SerialBatchBundle:
 			docstatus=1,
 			voucher_type=self.sle.voucher_type,
 			voucher_no=self.sle.voucher_no,
-			serial_and_batch_bundle=bundle,
+			inventory_bundle=bundle,
 			warehouse=self.sle.warehouse,
 			type_of_transaction="Inward" if self.sle.actual_qty > 0 else "Outward",
 			do_not_submit=0,
 		)
-		self.sle.db_set({"serial_and_batch_bundle": new_bundle_id})
+		self.sle.db_set({"inventory_bundle": new_bundle_id})
 
 	def make_serial_batch_no_bundle(self):
 		if self.sle.actual_qty > 0 and (transit_package := self.get_transit_package()):
@@ -111,8 +111,8 @@ class SerialBatchBundle:
 				frappe.db.set_value(
 					self.child_doctype,
 					self.sle.voucher_detail_no,
-					"serial_and_batch_bundle",
-					self.sle.serial_and_batch_bundle,
+					"inventory_bundle",
+					self.sle.inventory_bundle,
 				)
 
 			return
@@ -120,9 +120,7 @@ class SerialBatchBundle:
 		self.validate_item()
 		if self.sle.actual_qty > 0 and self.is_material_transfer():
 			self.make_serial_batch_no_bundle_for_material_transfer(
-				frappe.db.get_value(
-					"Stock Entry Detail", self.sle.voucher_detail_no, "serial_and_batch_bundle"
-				)
+				frappe.db.get_value("Stock Entry Detail", self.sle.voucher_detail_no, "inventory_bundle")
 			)
 			return
 
@@ -166,8 +164,8 @@ class SerialBatchBundle:
 		}
 
 	def get_draft_outward_entries(self, bundles):
-		bundle = frappe.qb.DocType("Serial and Batch Bundle")
-		entry = frappe.qb.DocType("Serial and Batch Entry")
+		bundle = frappe.qb.DocType("Inventory Bundle")
+		entry = frappe.qb.DocType("Inventory Bundle Entry")
 		return (
 			frappe.qb.from_(bundle)
 			.inner_join(entry)
@@ -185,17 +183,17 @@ class SerialBatchBundle:
 		row = frappe.qb.DocType(doctype)
 		return (
 			frappe.qb.from_(row)
-			.select(row.serial_and_batch_bundle)
+			.select(row.inventory_bundle)
 			.where(
 				(row.parenttype == self.sle.voucher_type)
 				& (row.parent == self.sle.voucher_no)
-				& (row.serial_and_batch_bundle.isnotnull())
-				& (row.serial_and_batch_bundle != "")
+				& (row.inventory_bundle.isnotnull())
+				& (row.inventory_bundle != "")
 			)
 		).run(pluck=True)
 
 	def validate_actual_qty(self, sn_doc):
-		link = get_link_to_form("Serial and Batch Bundle", sn_doc.name)
+		link = get_link_to_form("Inventory Bundle", sn_doc.name)
 
 		condition = {
 			"Inward": self.sle.actual_qty > 0,
@@ -208,7 +206,7 @@ class SerialBatchBundle:
 				correct_type = "Outward"
 
 			msg = _(
-				"The type of transaction of Serial and Batch Bundle {0} is {1} but as per the Actual Qty {2} for the item {3} in the {4} {5} the type of transaction should be {6}"
+				"The type of transaction of Inventory Bundle {0} is {1} but as per the Actual Qty {2} for the item {3} in the {4} {5} the type of transaction should be {6}"
 			).format(
 				link,
 				bold(_(sn_doc.type_of_transaction)),
@@ -223,7 +221,7 @@ class SerialBatchBundle:
 		precision = sn_doc.precision("total_qty")
 		if self.sle.actual_qty and flt(sn_doc.total_qty, precision) != flt(self.sle.actual_qty, precision):
 			msg = _(
-				"Total qty {0} of Serial and Batch Bundle {1} is not equal to Actual Qty {2} in the {3} {4}"
+				"Total qty {0} of Inventory Bundle {1} is not equal to Actual Qty {2} in the {3} {4}"
 			).format(
 				flt(sn_doc.total_qty, precision),
 				link,
@@ -263,30 +261,30 @@ class SerialBatchBundle:
 			):
 				hints.append(
 					_(
-						"If you want auto pick serial/batch bundle, then kindly enable 'Auto Create Serial and Batch Bundle' in Stock Settings."
+						"If you want auto pick serial/batch bundle, then kindly enable 'Auto Create Inventory Bundle' in Stock Settings."
 					)
 				)
 
 		if hints:
-			msg = _("Serial and Batch Bundle not set for item {0} in warehouse {1}").format(
+			msg = _("Inventory Bundle not set for item {0} in warehouse {1}").format(
 				self.item_code, self.warehouse
 			)
 			frappe.throw(". ".join([msg, *hints]))
 
 	def set_serial_and_batch_bundle(self, sn_doc):
-		self.sle.auto_created_serial_and_batch_bundle = 1
-		self.sle.db_set({"serial_and_batch_bundle": sn_doc.name, "auto_created_serial_and_batch_bundle": 1})
+		self.sle.auto_created_inventory_bundle = 1
+		self.sle.db_set({"inventory_bundle": sn_doc.name, "auto_created_inventory_bundle": 1})
 
 		if sn_doc.is_rejected:
 			frappe.db.set_value(
 				self.child_doctype,
 				self.sle.voucher_detail_no,
-				"rejected_serial_and_batch_bundle",
+				"rejected_inventory_bundle",
 				sn_doc.name,
 			)
 		else:
 			values_to_update = {
-				"serial_and_batch_bundle": sn_doc.name,
+				"inventory_bundle": sn_doc.name,
 			}
 
 			if self.sle.actual_qty < 0 and self.is_material_transfer():
@@ -313,7 +311,7 @@ class SerialBatchBundle:
 			):
 				if sn_doc.has_serial_no:
 					serial_numbers = frappe.get_all(
-						"Serial and Batch Entry",
+						"Inventory Bundle Entry",
 						filters={"parent": sn_doc.name},
 						pluck="serial_no.serial_no",
 						order_by="idx",
@@ -331,7 +329,7 @@ class SerialBatchBundle:
 					{
 						"parent_detail_docname": sn_doc.voucher_detail_no,
 						"item_code": self.sle.item_code,
-						"serial_and_batch_bundle": ("is", "not set"),
+						"inventory_bundle": ("is", "not set"),
 					},
 					"name",
 				)
@@ -375,7 +373,7 @@ class SerialBatchBundle:
 	def process_batch_no(self):
 		if (
 			not self.sle.is_cancelled
-			and not self.sle.serial_and_batch_bundle
+			and not self.sle.inventory_bundle
 			and self.item_details.has_batch_no == 1
 			and (
 				(self.item_details.create_new_batch and self.sle.actual_qty > 0)
@@ -393,10 +391,10 @@ class SerialBatchBundle:
 			self.validate_item_and_warehouse()
 
 	def validate_item_and_warehouse(self):
-		if self.sle.serial_and_batch_bundle and not frappe.db.exists(
-			"Serial and Batch Bundle",
+		if self.sle.inventory_bundle and not frappe.db.exists(
+			"Inventory Bundle",
 			{
-				"name": self.sle.serial_and_batch_bundle,
+				"name": self.sle.inventory_bundle,
 				"item_code": self.item_code,
 				"warehouse": self.warehouse,
 				"voucher_no": self.sle.voucher_no,
@@ -404,9 +402,9 @@ class SerialBatchBundle:
 		):
 			frappe.throw(
 				_(
-					"The Serial and Batch Bundle {0} does not belong to Item {1} or Warehouse {2} or {3} no {4}"
+					"The Inventory Bundle {0} does not belong to Item {1} or Warehouse {2} or {3} no {4}"
 				).format(
-					bold(self.sle.serial_and_batch_bundle),
+					bold(self.sle.inventory_bundle),
 					bold(self.item_code),
 					bold(self.warehouse),
 					_(self.sle.voucher_type),
@@ -419,11 +417,11 @@ class SerialBatchBundle:
 			return
 
 		update_values = {
-			"serial_and_batch_bundle": "",
+			"inventory_bundle": "",
 		}
 
 		if is_rejected(self.sle.voucher_type, self.sle.voucher_detail_no, self.sle.warehouse):
-			update_values["rejected_serial_and_batch_bundle"] = ""
+			update_values["rejected_inventory_bundle"] = ""
 
 		frappe.db.set_value(self.child_doctype, self.sle.voucher_detail_no, update_values)
 		if self.child_doctype == "Delivery Note":
@@ -432,41 +430,37 @@ class SerialBatchBundle:
 			)
 
 		bundles = frappe.get_all(
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			filters={"voucher_no": self.sle.voucher_no, "voucher_type": self.sle.voucher_type},
 			pluck="name",
 		)
 		if bundles:
-			frappe.db.set_value("Serial and Batch Bundle", {"name": ("in", bundles)}, {"is_cancelled": 1})
-			frappe.db.set_value("Serial and Batch Entry", {"parent": ("in", bundles)}, {"is_cancelled": 1})
+			frappe.db.set_value("Inventory Bundle", {"name": ("in", bundles)}, {"is_cancelled": 1})
+			frappe.db.set_value("Inventory Bundle Entry", {"parent": ("in", bundles)}, {"is_cancelled": 1})
 
-		if self.sle.serial_and_batch_bundle:
+		if self.sle.inventory_bundle:
 			frappe.get_cached_doc(
-				"Serial and Batch Bundle", self.sle.serial_and_batch_bundle
+				"Inventory Bundle", self.sle.inventory_bundle
 			).validate_serial_and_batch_inventory()
 
 	def post_process(self):
-		if not self.sle.serial_and_batch_bundle and not self.sle.serial_no and not self.sle.batch_no:
+		if not self.sle.inventory_bundle and not self.sle.serial_no and not self.sle.batch_no:
 			return
 
-		if self.sle.serial_and_batch_bundle:
-			docstatus = frappe.db.get_value(
-				"Serial and Batch Bundle", self.sle.serial_and_batch_bundle, "docstatus"
-			)
+		if self.sle.inventory_bundle:
+			docstatus = frappe.db.get_value("Inventory Bundle", self.sle.inventory_bundle, "docstatus")
 
 			if docstatus == 0:
 				self.submit_serial_and_batch_bundle()
 
 			if (
 				frappe.db.count(
-					"Serial and Batch Entry", {"parent": self.sle.serial_and_batch_bundle, "docstatus": 0}
+					"Inventory Bundle Entry", {"parent": self.sle.inventory_bundle, "docstatus": 0}
 				)
 				> 0
 			) and not self.sle.is_cancelled:
 				frappe.throw(
-					_("Serial and Batch Bundle {0} is not submitted").format(
-						bold(self.sle.serial_and_batch_bundle)
-					)
+					_("Inventory Bundle {0} is not submitted").format(bold(self.sle.inventory_bundle))
 				)
 
 		if self.item_details.has_serial_no == 1:
@@ -477,27 +471,25 @@ class SerialBatchBundle:
 			and self.item_details.has_serial_no == 1
 			and self.item_details.has_batch_no == 1
 		):
-			set_batch_no_in_serial_nos(self.sle.serial_and_batch_bundle)
+			set_batch_no_in_serial_nos(self.sle.inventory_bundle)
 
-		if self.sle.is_cancelled and self.sle.serial_and_batch_bundle:
+		if self.sle.is_cancelled and self.sle.inventory_bundle:
 			self.cancel_serial_and_batch_bundle()
 
 	def cancel_serial_and_batch_bundle(self):
 		if self.is_pos_or_asset_repair_transaction():
 			return
 
-		doc = frappe.get_cached_doc("Serial and Batch Bundle", self.sle.serial_and_batch_bundle)
+		doc = frappe.get_cached_doc("Inventory Bundle", self.sle.inventory_bundle)
 		if doc.docstatus == 1:
 			doc.cancel()
 
 	def is_pos_or_asset_repair_transaction(self):
-		voucher_type = frappe.get_cached_value(
-			"Serial and Batch Bundle", self.sle.serial_and_batch_bundle, "voucher_type"
-		)
+		voucher_type = frappe.get_cached_value("Inventory Bundle", self.sle.inventory_bundle, "voucher_type")
 
 		if (
 			self.sle.voucher_type == "Sales Invoice"
-			and self.sle.serial_and_batch_bundle
+			and self.sle.inventory_bundle
 			and (
 				voucher_type == "POS Invoice"
 				or frappe.get_cached_value("Sales Invoice", self.sle.voucher_no, "is_consolidated")
@@ -507,13 +499,13 @@ class SerialBatchBundle:
 
 		if (
 			self.sle.voucher_type == "Stock Entry"
-			and self.sle.serial_and_batch_bundle
+			and self.sle.inventory_bundle
 			and voucher_type == "Asset Repair"
 		):
 			return True
 
 	def submit_serial_and_batch_bundle(self):
-		doc = frappe.get_doc("Serial and Batch Bundle", self.sle.serial_and_batch_bundle)
+		doc = frappe.get_doc("Inventory Bundle", self.sle.inventory_bundle)
 		if self.sle.voucher_detail_no and doc.voucher_detail_no != self.sle.voucher_detail_no:
 			doc.voucher_detail_no = self.sle.voucher_detail_no
 
@@ -525,11 +517,11 @@ class SerialBatchBundle:
 	def set_warehouse_and_status_in_serial_nos(self):
 		from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos as get_parsed_serial_nos
 
-		if self.sle.auto_created_serial_and_batch_bundle and self.sle.actual_qty > 0:
+		if self.sle.auto_created_inventory_bundle and self.sle.actual_qty > 0:
 			return
 
-		serial_nos = get_serial_nos(self.sle.serial_and_batch_bundle)
-		if not self.sle.serial_and_batch_bundle and self.sle.serial_no:
+		serial_nos = get_serial_nos(self.sle.inventory_bundle)
+		if not self.sle.inventory_bundle and self.sle.serial_no:
 			serial_nos = get_parsed_serial_nos(self.sle.serial_no)
 
 		if not serial_nos:

@@ -34,7 +34,7 @@ class TestSerialBatchLinkQueries(ERPNextTestSuite):
 		self.make_ledger(batch_no=batch.name, actual_qty=2)
 		self.make_ledger(item_code=self.other_item.name, batch_no=other.name, actual_qty=9)
 		bundle = self.make_bundle("Link-Voucher", batch=batch.name, qty=3)
-		self.make_ledger(serial_and_batch_bundle=bundle.name, actual_qty=3)
+		self.make_ledger(inventory_bundle=bundle.name, actual_qty=3)
 		rows = get_batch_no(
 			"Batch",
 			"link-batch",
@@ -230,7 +230,7 @@ class TestSerialBatchLinkQueries(ERPNextTestSuite):
 
 	def make_bundle(self, voucher, serial=None, batch=None, qty=1, item_code=None):
 		bundle = frappe.get_doc(
-			doctype="Serial and Batch Bundle",
+			doctype="Inventory Bundle",
 			item_code=item_code or self.item.name,
 			voucher_type="Stock Entry",
 			voucher_no=voucher,
@@ -239,7 +239,7 @@ class TestSerialBatchLinkQueries(ERPNextTestSuite):
 		)
 		bundle.db_insert()
 		frappe.get_doc(
-			doctype="Serial and Batch Entry",
+			doctype="Inventory Bundle Entry",
 			parent=bundle.name,
 			parenttype=bundle.doctype,
 			parentfield="entries",

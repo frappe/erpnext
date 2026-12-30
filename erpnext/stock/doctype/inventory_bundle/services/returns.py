@@ -6,7 +6,7 @@ from frappe import _, bold
 from frappe.query_builder.functions import Abs, Coalesce, Sum
 from frappe.utils import cint, escape_html, flt, parse_json
 
-from erpnext.stock.doctype.serial_and_batch_bundle.services.valuation import BundleValuation
+from erpnext.stock.doctype.inventory_bundle.services.valuation import BundleValuation
 from erpnext.stock.serial_batch_bundle import BatchNoValuation, get_batch_nos, get_batches_from_bundle
 from erpnext.stock.serial_batch_bundle import get_serial_nos as get_serial_nos_from_bundle
 from erpnext.stock.serial_batch_bundle.bundle_entries import parse_serial_nos
@@ -196,11 +196,11 @@ class BundleReturn(BundleValuation):
 			return self.get_valuation_rate_for_returned_supplied_item(return_against)
 
 		filters = [
-			["Serial and Batch Bundle", "voucher_no", "=", return_against],
-			["Serial and Batch Entry", "docstatus", "=", 1],
-			["Serial and Batch Bundle", "is_cancelled", "=", 0],
-			["Serial and Batch Bundle", "item_code", "=", self.doc.item_code],
-			["Serial and Batch Bundle", "voucher_detail_no", "=", return_against_voucher_detail_no],
+			["Inventory Bundle", "voucher_no", "=", return_against],
+			["Inventory Bundle Entry", "docstatus", "=", 1],
+			["Inventory Bundle", "is_cancelled", "=", 0],
+			["Inventory Bundle", "item_code", "=", self.doc.item_code],
+			["Inventory Bundle", "voucher_detail_no", "=", return_against_voucher_detail_no],
 		]
 
 		# Added to handle rejected warehouse case
@@ -209,19 +209,19 @@ class BundleReturn(BundleValuation):
 			warehouses = get_warehouses_for_return(self.doc.voucher_type, return_against_voucher_detail_no)
 			if self.doc.warehouse in warehouses:
 				return_warehouse = self.doc.warehouse
-				filters.append(["Serial and Batch Entry", "warehouse", "=", return_warehouse])
+				filters.append(["Inventory Bundle Entry", "warehouse", "=", return_warehouse])
 
 		bundle_data = frappe.get_all(
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			fields=[
 				"name",
-				"`tabSerial and Batch Entry`.`serial_no`",
-				"`tabSerial and Batch Entry`.`batch_no`",
-				"`tabSerial and Batch Entry`.`qty`",
-				"`tabSerial and Batch Entry`.`incoming_rate`",
+				"`tabInventory Bundle Entry`.`serial_no`",
+				"`tabInventory Bundle Entry`.`batch_no`",
+				"`tabInventory Bundle Entry`.`qty`",
+				"`tabInventory Bundle Entry`.`incoming_rate`",
 			],
 			filters=filters,
-			order_by="`tabSerial and Batch Bundle`.`creation`, `tabSerial and Batch Entry`.`idx`",
+			order_by="`tabInventory Bundle`.`creation`, `tabInventory Bundle Entry`.`idx`",
 		)
 		if delivered_bundle := self.get_delivered_packed_item_bundle():
 			# the delivered packed row's own rate wins for a batch other packed rows delivered too
@@ -240,7 +240,7 @@ class BundleReturn(BundleValuation):
 		consumed = frappe.qb.DocType("Subcontracting Receipt Supplied Item").as_("consumed")
 		item = frappe.qb.DocType("Subcontracting Receipt Item")
 		original = frappe.qb.DocType("Subcontracting Receipt Item").as_("original")
-		entry = frappe.qb.DocType("Serial and Batch Entry")
+		entry = frappe.qb.DocType("Inventory Bundle Entry")
 
 		bundle_data = (
 			frappe.qb.from_(returned)
@@ -251,7 +251,7 @@ class BundleReturn(BundleValuation):
 			.join(consumed)
 			.on((consumed.reference_name == original.name) & (consumed.rm_item_code == returned.rm_item_code))
 			.join(entry)
-			.on(entry.parent == consumed.serial_and_batch_bundle)
+			.on(entry.parent == consumed.inventory_bundle)
 			.select(entry.parent.as_("name"), entry.serial_no, entry.batch_no, entry.qty, entry.incoming_rate)
 			.where(
 				(returned.name == self.doc.voucher_detail_no)
@@ -303,13 +303,13 @@ class BundleReturn(BundleValuation):
 			frappe.qb.from_(returned)
 			.join(delivered)
 			.on(delivered.name == returned.return_against_packed_item)
-			.select(delivered.serial_and_batch_bundle)
+			.select(delivered.inventory_bundle)
 			# a packed row's bundle points to the packed row, or to its bundle row once posted
 			.where(
 				(returned.name == self.doc.voucher_detail_no)
 				| (
 					(returned.parent_detail_docname == self.doc.voucher_detail_no)
-					& (returned.serial_and_batch_bundle == self.doc.name)
+					& (returned.inventory_bundle == self.doc.name)
 				)
 			)
 			.limit(1)
@@ -345,7 +345,7 @@ class BundleReturn(BundleValuation):
 				& (sle.voucher_detail_no == return_against_voucher_detail_no)
 				& (sle.item_code == self.doc.item_code)
 				& (sle.is_cancelled == 0)
-				& (sle.serial_and_batch_bundle.isnull())
+				& (sle.inventory_bundle.isnull())
 			)
 		)
 
@@ -418,16 +418,16 @@ class BundleReturn(BundleValuation):
 
 		for d in data:
 			if self.doc.has_serial_no:
-				if d.serial_and_batch_bundle:
-					serial_nos = get_serial_nos_from_bundle(d.serial_and_batch_bundle)
+				if d.inventory_bundle:
+					serial_nos = get_serial_nos_from_bundle(d.inventory_bundle)
 				else:
 					serial_nos = SerialBatchIdentity("Serial No").resolve(
 						d.item_code, parse_serial_nos(d.serial_no), ignore_permissions=True
 					)
 
 			elif self.doc.has_batch_no:
-				if d.serial_and_batch_bundle:
-					batches = get_batches_from_bundle(d.serial_and_batch_bundle)
+				if d.inventory_bundle:
+					batches = get_batches_from_bundle(d.inventory_bundle)
 				else:
 					batches = frappe._dict({d.batch_no: d.stock_qty})
 
@@ -457,7 +457,7 @@ class BundleReturn(BundleValuation):
 					)
 
 	def get_orignal_document_data(self):
-		fields = ["item_code", "serial_and_batch_bundle", "stock_qty"]
+		fields = ["item_code", "inventory_bundle", "stock_qty"]
 		if self.doc.has_serial_no:
 			fields.append("serial_no")
 
@@ -504,14 +504,14 @@ class BundleReturn(BundleValuation):
 
 	def get_batch_qty_left_to_return(self, child_doctype, reference_field, original_row):
 		original = frappe.db.get_value(
-			child_doctype, original_row, ["serial_and_batch_bundle", "batch_no", "stock_qty"], as_dict=True
+			child_doctype, original_row, ["inventory_bundle", "batch_no", "stock_qty"], as_dict=True
 		)
 		if not original:
 			return {}
 
 		# a bundle can hold a batch in more than one entry
 		delivered = {
-			batch_no: row.qty for batch_no, row in get_batch_nos(original.serial_and_batch_bundle).items()
+			batch_no: row.qty for batch_no, row in get_batch_nos(original.inventory_bundle).items()
 		} or {original.batch_no: original.stock_qty}
 		available = {batch_no: abs(flt(qty)) for batch_no, qty in delivered.items() if batch_no}
 		if not available:
@@ -524,11 +524,11 @@ class BundleReturn(BundleValuation):
 	def get_returned_batch_qty(self, child_doctype, reference_field, original_row):
 		child = frappe.qb.DocType(child_doctype)
 		parent = frappe.qb.DocType(self.doc.voucher_type)
-		entry = frappe.qb.DocType("Serial and Batch Entry")
+		entry = frappe.qb.DocType("Inventory Bundle Entry")
 		return (
 			frappe.qb.from_(entry)
 			.join(child)
-			.on(entry.parent == child.serial_and_batch_bundle)
+			.on(entry.parent == child.inventory_bundle)
 			.join(parent)
 			.on(child.parent == parent.name)
 			.select(entry.batch_no, Sum(Abs(entry.qty)))

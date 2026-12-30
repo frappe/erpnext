@@ -50,7 +50,7 @@ def check_qty(row, before, entry, item, precision):
 def is_quantity_reset(row):
 	return (
 		row.voucher_type == "Stock Reconciliation"
-		and not row.serial_and_batch_bundle
+		and not row.inventory_bundle
 		and not row.is_adjustment_entry
 	)
 
@@ -72,7 +72,7 @@ def check_rate(row, before, entry, item, precision):
 
 
 def check_lots(row, before, entry, item, precision):
-	if item.valued_by or item.valuation_method not in QUEUE_METHODS or row.serial_and_batch_bundle:
+	if item.valued_by or item.valuation_method not in QUEUE_METHODS or row.inventory_bundle:
 		return None
 
 	lots = read_lots(row.stock_queue)
@@ -164,7 +164,7 @@ def get_older_rows(item_code, warehouse, row):
 			sle.valuation_rate,
 			sle.stock_value,
 			sle.stock_queue,
-			sle.serial_and_batch_bundle,
+			sle.inventory_bundle,
 			sle.posting_datetime,
 			sle.creation,
 		)

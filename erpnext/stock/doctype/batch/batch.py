@@ -393,9 +393,9 @@ def split_batch(batch_no: str, item_code: str, warehouse: str, qty: float, new_b
 				item_code=item_code,
 				qty=qty,
 				s_warehouse=warehouse,
-				serial_and_batch_bundle=from_bundle_id,
+				inventory_bundle=from_bundle_id,
 			),
-			dict(item_code=item_code, qty=qty, t_warehouse=warehouse, serial_and_batch_bundle=to_bundle_id),
+			dict(item_code=item_code, qty=qty, t_warehouse=warehouse, inventory_bundle=to_bundle_id),
 		],
 	)
 	stock_entry.set_stock_entry_type()
@@ -454,7 +454,7 @@ def make_split_serial_bundle(item_code, warehouse, company, from_bundle_id, batc
 
 	bundle = frappe.get_doc(
 		{
-			"doctype": "Serial and Batch Bundle",
+			"doctype": "Inventory Bundle",
 			"item_code": item_code,
 			"warehouse": warehouse,
 			"company": company,

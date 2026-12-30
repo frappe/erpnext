@@ -10,7 +10,7 @@ frappe.ui.form.on("Job Card", {
 			filters: { work_order: frm.doc.work_order },
 		}));
 
-		frm.set_query("serial_and_batch_bundle", () => ({
+		frm.set_query("inventory_bundle", () => ({
 			filters: {
 				item_code: frm.doc.production_item,
 				voucher_type: frm.doc.doctype,
@@ -261,7 +261,7 @@ frappe.ui.form.on("Job Card", {
 			});
 		}
 
-		const sbb_field = frm.get_docfield("serial_and_batch_bundle");
+		const sbb_field = frm.get_docfield("inventory_bundle");
 		if (sbb_field) {
 			sbb_field.get_route_options_for_new_doc = () => ({
 				item_code: doc.production_item,

@@ -114,7 +114,7 @@ def get_reserved_stock(filters, iwb_map):
 		return {}
 
 	sre = frappe.qb.DocType("Stock Reservation Entry")
-	sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+	sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 	warehouses = {warehouse for item in iwb_map.values() for warehouse in item}
 	query = (
 		frappe.qb.from_(sre)
@@ -236,14 +236,14 @@ def get_stock_ledger_entries_for_batch_no(filters):
 
 def get_stock_ledger_entries_for_batch_bundle(filters):
 	sle = frappe.qb.DocType("Stock Ledger Entry")
-	batch_package = frappe.qb.DocType("Serial and Batch Entry")
+	batch_package = frappe.qb.DocType("Inventory Bundle Entry")
 
 	to_date = get_datetime(str(filters.to_date) + " 23:59:59.999999")
 
 	query = (
 		frappe.qb.from_(sle)
 		.inner_join(batch_package)
-		.on(batch_package.parent == sle.serial_and_batch_bundle)
+		.on(batch_package.parent == sle.inventory_bundle)
 		.select(
 			# item_code/warehouse/posting_date are constant per grouped voucher_no+batch_no+warehouse
 			# (a batch belongs to one item; warehouse mirrors the grouped batch_package.warehouse;

@@ -19,13 +19,13 @@ from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make
 from erpnext.accounts.utils import update_gl_entries_after
 from erpnext.assets.doctype.asset.test_asset import create_fixed_asset_item
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
+	get_serial_nos_from_bundle,
+)
 from erpnext.stock.doctype.landed_cost_voucher.landed_cost_voucher import set_landed_cost_voucher_amount
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import (
 	get_gl_entries,
 	make_purchase_receipt,
-)
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
-	get_serial_nos_from_bundle,
 )
 from erpnext.stock.serial_batch_bundle import SerialNoValuation
 from erpnext.tests.utils import ERPNextTestSuite
@@ -803,7 +803,7 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 		pr.submit()
 		pr.load_from_db()
 
-		serial_no = get_serial_nos_from_bundle(pr.items[0].serial_and_batch_bundle)[0]
+		serial_no = get_serial_nos_from_bundle(pr.items[0].inventory_bundle)[0]
 
 		sn_obj = SerialNoValuation(
 			sle=frappe._dict(
@@ -1307,7 +1307,7 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 				self.assertEqual(row.valuation_rate, 100)
 				self.assertFalse(row.serial_no)
 				self.assertFalse(row.batch_no)
-				self.assertFalse(row.serial_and_batch_bundle)
+				self.assertFalse(row.inventory_bundle)
 
 				if row.item_code == sn_item:
 					row.db_set("serial_no", ", ".join(serial_nos))
@@ -1346,10 +1346,10 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 
 		for row in pr.items:
 			self.assertEqual(row.valuation_rate, 102)
-			self.assertTrue(row.serial_and_batch_bundle)
+			self.assertTrue(row.inventory_bundle)
 			self.assertEqual(
 				row.valuation_rate,
-				frappe.db.get_value("Serial and Batch Bundle", row.serial_and_batch_bundle, "avg_rate"),
+				frappe.db.get_value("Inventory Bundle", row.inventory_bundle, "avg_rate"),
 			)
 
 		lcv.cancel()
@@ -1357,10 +1357,10 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 
 		for row in pr.items:
 			self.assertEqual(row.valuation_rate, 100)
-			self.assertTrue(row.serial_and_batch_bundle)
+			self.assertTrue(row.inventory_bundle)
 			self.assertEqual(
 				row.valuation_rate,
-				frappe.db.get_value("Serial and Batch Bundle", row.serial_and_batch_bundle, "avg_rate"),
+				frappe.db.get_value("Inventory Bundle", row.inventory_bundle, "avg_rate"),
 			)
 
 	def test_do_not_validate_landed_cost_voucher_with_serial_batch_for_legacy_pr(self):
@@ -1546,10 +1546,10 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 
 		for row in pr.items:
 			self.assertEqual(row.valuation_rate, 102)
-			self.assertTrue(row.serial_and_batch_bundle)
+			self.assertTrue(row.inventory_bundle)
 			self.assertEqual(
 				row.valuation_rate,
-				frappe.db.get_value("Serial and Batch Bundle", row.serial_and_batch_bundle, "avg_rate"),
+				frappe.db.get_value("Inventory Bundle", row.inventory_bundle, "avg_rate"),
 			)
 
 		lcv.cancel()
@@ -1557,10 +1557,10 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 
 		for row in pr.items:
 			self.assertEqual(row.valuation_rate, 100)
-			self.assertTrue(row.serial_and_batch_bundle)
+			self.assertTrue(row.inventory_bundle)
 			self.assertEqual(
 				row.valuation_rate,
-				frappe.db.get_value("Serial and Batch Bundle", row.serial_and_batch_bundle, "avg_rate"),
+				frappe.db.get_value("Inventory Bundle", row.inventory_bundle, "avg_rate"),
 			)
 
 	def test_do_not_validate_against_landed_cost_voucher_for_serial_for_legacy_pr(self):
@@ -1666,10 +1666,10 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 
 		for row in pr.items:
 			self.assertEqual(row.valuation_rate, 104)
-			self.assertTrue(row.serial_and_batch_bundle)
+			self.assertTrue(row.inventory_bundle)
 			self.assertEqual(
 				row.valuation_rate,
-				frappe.db.get_value("Serial and Batch Bundle", row.serial_and_batch_bundle, "avg_rate"),
+				frappe.db.get_value("Inventory Bundle", row.inventory_bundle, "avg_rate"),
 			)
 
 		lcv.cancel()
@@ -1677,10 +1677,10 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 
 		for row in pr.items:
 			self.assertEqual(row.valuation_rate, 100)
-			self.assertTrue(row.serial_and_batch_bundle)
+			self.assertTrue(row.inventory_bundle)
 			self.assertEqual(
 				row.valuation_rate,
-				frappe.db.get_value("Serial and Batch Bundle", row.serial_and_batch_bundle, "avg_rate"),
+				frappe.db.get_value("Inventory Bundle", row.inventory_bundle, "avg_rate"),
 			)
 
 	def test_lcv_for_work_order_scr(self):

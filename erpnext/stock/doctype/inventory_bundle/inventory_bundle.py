@@ -7,20 +7,20 @@ from frappe.model.document import Document
 from frappe.model.naming import make_autoname
 from frappe.utils import flt, parse_json
 
-from erpnext.stock.doctype.serial_and_batch_bundle.csv_import import read_serial_batch_csv
-from erpnext.stock.doctype.serial_and_batch_bundle.services.batch_stock import BundleBatchStock
-from erpnext.stock.doctype.serial_and_batch_bundle.services.entry_update import BundleEntryUpdate
-from erpnext.stock.doctype.serial_and_batch_bundle.services.future_transactions import (
+from erpnext.stock.doctype.inventory_bundle.csv_import import read_serial_batch_csv
+from erpnext.stock.doctype.inventory_bundle.services.batch_stock import BundleBatchStock
+from erpnext.stock.doctype.inventory_bundle.services.entry_update import BundleEntryUpdate
+from erpnext.stock.doctype.inventory_bundle.services.future_transactions import (
 	BundleFutureTransactions,
 )
-from erpnext.stock.doctype.serial_and_batch_bundle.services.returns import BundleReturn
-from erpnext.stock.doctype.serial_and_batch_bundle.services.validation import BundleValidation
-from erpnext.stock.doctype.serial_and_batch_bundle.services.valuation import BundleValuation
-from erpnext.stock.doctype.serial_and_batch_bundle.services.voucher_link import BundleVoucherLink
+from erpnext.stock.doctype.inventory_bundle.services.returns import BundleReturn
+from erpnext.stock.doctype.inventory_bundle.services.validation import BundleValidation
+from erpnext.stock.doctype.inventory_bundle.services.valuation import BundleValuation
+from erpnext.stock.doctype.inventory_bundle.services.voucher_link import BundleVoucherLink
 from erpnext.stock.serial_batch_bundle.bundle_entries import parse_serial_nos
 
 
-class SerialandBatchBundle(Document):
+class InventoryBundle(Document):
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
 
@@ -29,12 +29,12 @@ class SerialandBatchBundle(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
-		from erpnext.stock.doctype.serial_and_batch_entry.serial_and_batch_entry import SerialandBatchEntry
+		from erpnext.stock.doctype.inventory_bundle_entry.inventory_bundle_entry import InventoryBundleEntry
 
 		amended_from: DF.Link | None
 		avg_rate: DF.Float
 		company: DF.Link
-		entries: DF.Table[SerialandBatchEntry]
+		entries: DF.Table[InventoryBundleEntry]
 		has_batch_no: DF.Check
 		has_serial_no: DF.Check
 		is_cancelled: DF.Check
@@ -321,7 +321,7 @@ class SerialandBatchBundle(Document):
 
 	@frappe.whitelist(methods=["POST"])
 	def add_serial_batch(self, data: str | dict):
-		from erpnext.stock.doctype.serial_and_batch_bundle.inline_editor import resolve_csv_entries
+		from erpnext.stock.doctype.inventory_bundle.inline_editor import resolve_csv_entries
 
 		self.check_permission("create" if self.is_new() else "write")
 		if self.docstatus != 0:
@@ -354,19 +354,19 @@ def on_doctype_update():
 		# `is_cancelled = 0` and scope by voucher_no or item_code+warehouse. Partial indexes keep
 		# only the active bundles. Postgres-only (`where` is a no-op on MariaDB).
 		frappe.db.add_index(
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			["voucher_no"],
 			index_name="sabb_active_voucher",
 			where="is_cancelled = 0",
 		)
 		frappe.db.add_index(
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			["item_code", "warehouse"],
 			index_name="sabb_active_item_wh",
 			where="is_cancelled = 0",
 		)
 
-	frappe.db.add_index("Serial and Batch Bundle", ["voucher_no", "voucher_type"])
+	frappe.db.add_index("Inventory Bundle", ["voucher_no", "voucher_type"])
 
 
 def combine_datetime(date, time=None):
@@ -376,7 +376,7 @@ def combine_datetime(date, time=None):
 
 
 # Kept importable from here for other apps and for whitelisted method paths
-from erpnext.stock.doctype.serial_and_batch_bundle.api import (
+from erpnext.stock.doctype.inventory_bundle.api import (
 	add_serial_batch_ledgers,
 	create_serial_batch_no_ledgers,
 	get_auto_data,
@@ -387,13 +387,13 @@ from erpnext.stock.doctype.serial_and_batch_bundle.api import (
 	is_duplicate_serial_no,
 	item_query,
 )
-from erpnext.stock.doctype.serial_and_batch_bundle.csv_import import download_blank_csv_template
-from erpnext.stock.doctype.serial_and_batch_bundle.services.batch_stock import BatchNegativeStockError
-from erpnext.stock.doctype.serial_and_batch_bundle.services.future_transactions import (
+from erpnext.stock.doctype.inventory_bundle.csv_import import download_blank_csv_template
+from erpnext.stock.doctype.inventory_bundle.services.batch_stock import BatchNegativeStockError
+from erpnext.stock.doctype.inventory_bundle.services.future_transactions import (
 	SerialNoExistsInFutureTransactionError,
 	get_stock_reco_details,
 )
-from erpnext.stock.doctype.serial_and_batch_bundle.services.validation import (
+from erpnext.stock.doctype.inventory_bundle.services.validation import (
 	SerialNoDuplicateError,
 	SerialNoWarehouseError,
 )

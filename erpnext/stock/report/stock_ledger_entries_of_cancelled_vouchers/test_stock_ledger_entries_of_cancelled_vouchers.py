@@ -35,25 +35,25 @@ class TestStockLedgerEntriesOfCancelledVouchers(ERPNextTestSuite):
 		entry.cancel()
 
 		sle = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": entry.name, "actual_qty": 5})
-		bundle = frappe.db.get_value("Serial and Batch Bundle", {"voucher_no": entry.name})
+		bundle = frappe.db.get_value("Inventory Bundle", {"voucher_no": entry.name})
 
 		# simulate a repost that wrote back the in-memory (uncancelled) state after the cancel
 		frappe.db.set_value("Stock Ledger Entry", sle, "is_cancelled", 0)
-		frappe.db.set_value("Serial and Batch Bundle", bundle, {"is_cancelled": 0, "docstatus": 1})
-		frappe.db.set_value("Serial and Batch Entry", {"parent": bundle}, {"is_cancelled": 0, "docstatus": 1})
+		frappe.db.set_value("Inventory Bundle", bundle, {"is_cancelled": 0, "docstatus": 1})
+		frappe.db.set_value("Inventory Bundle Entry", {"parent": bundle}, {"is_cancelled": 0, "docstatus": 1})
 
 		rows = [d for d in self.run_report() if d.voucher_no == entry.name]
-		self.assertEqual([(d.name, d.serial_and_batch_bundle) for d in rows], [(sle, bundle)])
+		self.assertEqual([(d.name, d.inventory_bundle) for d in rows], [(sle, bundle)])
 
 		fix_uncancelled_entries(rows)
 
 		self.assertFalse([d for d in self.run_report() if d.voucher_no == entry.name])
 		self.assertEqual(frappe.db.get_value("Stock Ledger Entry", sle, "is_cancelled"), 1)
 		self.assertEqual(
-			frappe.db.get_value("Serial and Batch Bundle", bundle, ["is_cancelled", "docstatus"]), (1, 2)
+			frappe.db.get_value("Inventory Bundle", bundle, ["is_cancelled", "docstatus"]), (1, 2)
 		)
 		self.assertFalse(
-			frappe.db.exists("Serial and Batch Entry", {"parent": bundle, "docstatus": ["!=", 2]})
+			frappe.db.exists("Inventory Bundle Entry", {"parent": bundle, "docstatus": ["!=", 2]})
 		)
 
 	def test_fix_reposts_future_entries(self):
@@ -219,9 +219,9 @@ class TestStockLedgerEntriesOfCancelledVouchers(ERPNextTestSuite):
 		frappe.db.set_value("Stock Ledger Entry", sle, "is_cancelled", 0)
 
 		restricted_bundle = frappe.db.get_value(
-			"Serial and Batch Bundle", {"voucher_no": entry.name, "warehouse": "Finished Goods - _TC"}
+			"Inventory Bundle", {"voucher_no": entry.name, "warehouse": "Finished Goods - _TC"}
 		)
-		frappe.db.set_value("Serial and Batch Bundle", restricted_bundle, {"is_cancelled": 0, "docstatus": 1})
+		frappe.db.set_value("Inventory Bundle", restricted_bundle, {"is_cancelled": 0, "docstatus": 1})
 
 		user = make_stock_manager("sle-cancelled-voucher-bundle@example.com")
 		add_user_permission("Warehouse", "Stores - _TC", user)
@@ -235,7 +235,7 @@ class TestStockLedgerEntriesOfCancelledVouchers(ERPNextTestSuite):
 			frappe.set_user("Administrator")
 
 		self.assertEqual(frappe.db.get_value("Stock Ledger Entry", sle, "is_cancelled"), 0)
-		self.assertEqual(frappe.db.get_value("Serial and Batch Bundle", restricted_bundle, "docstatus"), 1)
+		self.assertEqual(frappe.db.get_value("Inventory Bundle", restricted_bundle, "docstatus"), 1)
 
 	def test_project_user_permission(self):
 		projects = []

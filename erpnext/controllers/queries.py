@@ -850,7 +850,7 @@ def get_batches_from_stock_ledger_entries(searchfields, txt, filters, start=0, p
 
 
 def get_batches_from_serial_and_batch_bundle(searchfields, txt, filters, start=0, page_len=100):
-	bundle = frappe.qb.DocType("Serial and Batch Entry")
+	bundle = frappe.qb.DocType("Inventory Bundle Entry")
 	stock_ledger_entry = frappe.qb.DocType("Stock Ledger Entry")
 	batch_table = frappe.qb.DocType("Batch")
 
@@ -859,7 +859,7 @@ def get_batches_from_serial_and_batch_bundle(searchfields, txt, filters, start=0
 	bundle_query = (
 		frappe.qb.from_(bundle)
 		.inner_join(stock_ledger_entry)
-		.on(bundle.parent == stock_ledger_entry.serial_and_batch_bundle)
+		.on(bundle.parent == stock_ledger_entry.inventory_bundle)
 		.inner_join(batch_table)
 		.on(batch_table.name == bundle.batch_no)
 		.select(
@@ -870,7 +870,7 @@ def get_batches_from_serial_and_batch_bundle(searchfields, txt, filters, start=0
 		.where(
 			(stock_ledger_entry.item_code == filters.get("item_code"))
 			& (batch_table.disabled == 0)
-			& (stock_ledger_entry.serial_and_batch_bundle.isnotnull())
+			& (stock_ledger_entry.inventory_bundle.isnotnull())
 		)
 		.groupby(bundle.batch_no, bundle.warehouse, batch_table.name)
 		.having(Sum(bundle.qty) != 0)

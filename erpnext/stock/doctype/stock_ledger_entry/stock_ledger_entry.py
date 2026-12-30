@@ -60,7 +60,7 @@ class StockLedgerEntry(Document):
 		from frappe.types import DF
 
 		actual_qty: DF.Float
-		auto_created_serial_and_batch_bundle: DF.Check
+		auto_created_inventory_bundle: DF.Check
 		batch_no: DF.Data | None
 		company: DF.Link | None
 		dependant_sle_voucher_detail_no: DF.Data | None
@@ -78,7 +78,7 @@ class StockLedgerEntry(Document):
 		project: DF.Link | None
 		qty_after_transaction: DF.Float
 		recalculate_rate: DF.Check
-		serial_and_batch_bundle: DF.Link | None
+		inventory_bundle: DF.Link | None
 		serial_no: DF.LongText | None
 		stock_queue: DF.LongText | None
 		stock_uom: DF.Link | None
@@ -238,7 +238,7 @@ class StockLedgerEntry(Document):
 		if not dimensions:
 			return
 
-		serial_nos = get_serial_nos(self.serial_and_batch_bundle)
+		serial_nos = get_serial_nos(self.inventory_bundle)
 		if not serial_nos and self.serial_no:
 			serial_nos = get_parsed_serial_nos(self.serial_no)
 
@@ -273,16 +273,16 @@ class StockLedgerEntry(Document):
 
 	def get_last_inward_dimensions(self, serial_nos, dimensions):
 		sle = frappe.qb.DocType("Stock Ledger Entry")
-		serial_entry = frappe.qb.DocType("Serial and Batch Entry")
+		serial_entry = frappe.qb.DocType("Inventory Bundle Entry")
 		dimension_fields = [sle[dimension.fieldname].as_(dimension.fieldname) for dimension in dimensions]
 		legacy_serial_condition = (
-			sle.serial_and_batch_bundle.isnull() | (sle.serial_and_batch_bundle == "")
+			sle.inventory_bundle.isnull() | (sle.inventory_bundle == "")
 		) & get_legacy_serial_no_condition(sle, serial_nos, r"[\n,][[:space:]]*({})[[:space:]]*[\n,]")
 
 		rows = (
 			frappe.qb.from_(sle)
 			.left_join(serial_entry)
-			.on(serial_entry.parent == sle.serial_and_batch_bundle)
+			.on(serial_entry.parent == sle.inventory_bundle)
 			.select(
 				serial_entry.serial_no.as_("bundle_serial_no"),
 				sle.serial_no.as_("legacy_serial_nos"),
@@ -320,7 +320,7 @@ class StockLedgerEntry(Document):
 			return
 
 		# a write-off moves no serial no or batch; the reset of an Adjustment Entry does
-		if self.is_adjustment_entry and not self.serial_and_batch_bundle:
+		if self.is_adjustment_entry and not self.inventory_bundle:
 			return
 
 		if not self.get("via_landed_cost_voucher"):
@@ -376,10 +376,10 @@ class StockLedgerEntry(Document):
 			frappe.throw(_("Item {0} must be a stock Item").format(self.item_code))
 
 		if item_detail.has_serial_no or item_detail.has_batch_no:
-			if not self.serial_and_batch_bundle:
+			if not self.inventory_bundle:
 				frappe.throw(_("Serial No / Batch No are mandatory for Item {0}").format(self.item_code))
 
-		if self.serial_and_batch_bundle and not item_detail.has_serial_no and not item_detail.has_batch_no:
+		if self.inventory_bundle and not item_detail.has_serial_no and not item_detail.has_batch_no:
 			frappe.throw(_("Serial No and Batch No are not allowed for Item {0}").format(self.item_code))
 
 	def check_stock_frozen_date(self):

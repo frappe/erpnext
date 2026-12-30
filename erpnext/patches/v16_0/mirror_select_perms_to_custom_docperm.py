@@ -356,7 +356,7 @@ GRANTS = {
 		"Maintenance User",
 		"Quality Manager",
 	],
-	"Serial and Batch Bundle": [
+	"Inventory Bundle": [
 		"Accounts Manager",
 		"Accounts User",
 		"Maintenance Manager",

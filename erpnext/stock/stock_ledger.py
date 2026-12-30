@@ -30,9 +30,9 @@ from frappe.utils import (
 )
 
 import erpnext
+from erpnext.stock.doctype.inventory_bundle.services.valuation import save_entry_rates
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.inventory_level.inventory_level import update_bin_columns, update_qty_from_sle
-from erpnext.stock.doctype.serial_and_batch_bundle.services.valuation import save_entry_rates
 from erpnext.stock.doctype.stock_entry.services.carried_cost import CarriedCost, get_carrying_entries
 from erpnext.stock.utils import (
 	_get_stock_balance,
@@ -594,7 +594,7 @@ def release_reposting_memory():
 
 	`frappe.get_cached_doc`/`get_cached_value` mirror every fetched document in
 	`frappe.local.cache`, which is never evicted within a job. A repost touching
-	thousands of distinct Stock Entries, Purchase Receipts or Serial and Batch Bundles
+	thousands of distinct Stock Entries, Purchase Receipts or Inventory Bundles
 	therefore retains all of those documents until the worker exits. Everything dropped
 	here is still in redis, so it is only re-fetched on demand.
 	"""
@@ -1200,7 +1200,7 @@ class update_entries_after:
 	@staticmethod
 	def is_specific_serial_batch_count(sle):
 		"""A reconciliation row that counts only its selected serial and batch nos, not the whole warehouse."""
-		return bool(sle.serial_and_batch_bundle) and not frappe.db.get_value(
+		return bool(sle.inventory_bundle) and not frappe.db.get_value(
 			"Stock Reconciliation Item", sle.voucher_detail_no, "reconcile_all_serial_batch", cache=True
 		)
 
@@ -1530,7 +1530,7 @@ class update_entries_after:
 			sle.voucher_type == "Stock Reconciliation"
 			and frappe.db.get_value(sle.voucher_type, sle.voucher_no, "set_posting_time") == 1
 		):
-			return not (sle.batch_no or sle.serial_no or sle.serial_and_batch_bundle)
+			return not (sle.batch_no or sle.serial_no or sle.inventory_bundle)
 
 		return False
 
@@ -1597,7 +1597,7 @@ class update_entries_after:
 			sle.voucher_type == "Stock Reconciliation"
 			and sle.get("qty_after_transaction") is not None
 			and not sle.is_adjustment_entry
-			and not sle.serial_and_batch_bundle
+			and not sle.inventory_bundle
 		):
 			self.wh_data.qty_after_transaction = flt(sle.qty_after_transaction)
 		else:
@@ -1777,7 +1777,7 @@ class update_entries_after:
 
 		if (
 			not self.args.get("sle_id")
-			or (sle.serial_and_batch_bundle and sle.auto_created_serial_and_batch_bundle)
+			or (sle.inventory_bundle and sle.auto_created_inventory_bundle)
 			or self.is_outward_internal_transfer_leg(sle)
 		):
 			self.update_outgoing_rate_on_transaction(sle)
@@ -1867,7 +1867,7 @@ class update_entries_after:
 				self.wh_data.valuation_rate = self.get_fallback_rate(sle)
 
 	def calculate_valuation_for_serial_batch_bundle(self, sle):
-		if not frappe.db.exists("Serial and Batch Bundle", sle.serial_and_batch_bundle):
+		if not frappe.db.exists("Inventory Bundle", sle.inventory_bundle):
 			return
 
 		if sle.actual_qty < 0 and (
@@ -1877,15 +1877,15 @@ class update_entries_after:
 			doc = frappe._dict({})
 			self.update_serial_batch_no_valuation(sle, doc, prev_sle=self.wh_data)
 		else:
-			doc = frappe.get_doc("Serial and Batch Bundle", sle.serial_and_batch_bundle)
+			doc = frappe.get_doc("Inventory Bundle", sle.inventory_bundle)
 			doc.set_incoming_rate(
 				save=True, allow_negative_stock=self.allow_negative_stock, prev_sle=self.wh_data
 			)
 			doc.calculate_qty_and_amount(save=True)
 
 		if stock_queue := frappe.get_all(
-			"Serial and Batch Entry",
-			filters={"parent": sle.serial_and_batch_bundle, "stock_queue": ("is", "set")},
+			"Inventory Bundle Entry",
+			filters={"parent": sle.inventory_bundle, "stock_queue": ("is", "set")},
 			pluck="stock_queue",
 			order_by="idx desc",
 			limit=1,
@@ -1918,7 +1918,7 @@ class update_entries_after:
 	def update_serial_batch_no_valuation(self, sle, doc, prev_sle=None):
 		from erpnext.stock.serial_batch_bundle import BatchNoValuation, SerialNoValuation
 
-		sabb_data = get_serial_from_sabb(sle.serial_and_batch_bundle)
+		sabb_data = get_serial_from_sabb(sle.inventory_bundle)
 		if not sabb_data:
 			doc.update({"total_amount": 0.0, "total_qty": 0.0, "avg_rate": 0.0})
 			return
@@ -1966,7 +1966,7 @@ class update_entries_after:
 
 			entry_updates[d.name] = values_to_update
 
-		frappe.db.bulk_update("Serial and Batch Entry", entry_updates, update_modified=False)
+		frappe.db.bulk_update("Inventory Bundle Entry", entry_updates, update_modified=False)
 
 		if total_qty:
 			avg_rate = tot_amt / total_qty
@@ -1980,8 +1980,8 @@ class update_entries_after:
 		)
 
 		frappe.db.set_value(
-			"Serial and Batch Bundle",
-			sle.serial_and_batch_bundle,
+			"Inventory Bundle",
+			sle.inventory_bundle,
 			{
 				"total_qty": total_qty,
 				"avg_rate": avg_rate,
@@ -2055,7 +2055,7 @@ class update_entries_after:
 			sle.outgoing_rate = flt(self.wh_data.valuation_rate)
 
 	def has_bundle_valuation(self, sle):
-		return bool(sle.serial_and_batch_bundle and not self.skip_serial_batch_valuation)
+		return bool(sle.inventory_bundle and not self.skip_serial_batch_valuation)
 
 	def is_inward_transfer_leg(self, sle):
 		if not (sle.recalculate_rate and flt(sle.actual_qty) > 0):
@@ -2237,7 +2237,7 @@ class update_entries_after:
 
 				if self.valuation_method == "Moving Average" and (
 					self.skip_serial_batch_valuation
-					or not (sle.get("serial_no") or sle.get("batch_no") or sle.get("serial_and_batch_bundle"))
+					or not (sle.get("serial_no") or sle.get("batch_no") or sle.get("inventory_bundle"))
 				):
 					rate = self.get_moving_average_rate_for_return(sle)
 
@@ -2263,7 +2263,7 @@ class update_entries_after:
 					)
 
 				if (
-					sle.get("serial_and_batch_bundle")
+					sle.get("inventory_bundle")
 					and rate > 0
 					and sle.voucher_type in ["Delivery Note", "Sales Invoice"]
 				):
@@ -3129,7 +3129,7 @@ def get_valuation_rate(
 	fallbacks=True,
 	raise_error_if_no_rate=True,
 	batch_no=None,
-	serial_and_batch_bundle=None,
+	inventory_bundle=None,
 	posting_datetime=None,
 	creation=None,
 ):
@@ -3162,10 +3162,10 @@ def get_valuation_rate(
 			return flt(last_valuation_rate[0][0])
 
 	# Get moving average rate of a specific batch number
-	if warehouse and serial_and_batch_bundle:
+	if warehouse and inventory_bundle:
 		bundle = frappe.get_value(
-			"Serial and Batch Bundle",
-			serial_and_batch_bundle,
+			"Inventory Bundle",
+			inventory_bundle,
 			["total_qty", "posting_datetime"],
 			as_dict=True,
 		)
@@ -3175,7 +3175,7 @@ def get_valuation_rate(
 					"item_code": item_code,
 					"warehouse": warehouse,
 					"actual_qty": -abs(flt(bundle.total_qty)),
-					"serial_and_batch_bundle": serial_and_batch_bundle,
+					"inventory_bundle": inventory_bundle,
 					"posting_datetime": bundle.posting_datetime,
 					"voucher_type": voucher_type,
 					"voucher_no": voucher_no,
@@ -3394,7 +3394,7 @@ def get_stock_value_difference_of_cancelled_entry(args):
 
 def get_stock_reco_qty_shift(kwargs):
 	stock_reco_qty_shift = 0
-	if kwargs.get("serial_and_batch_bundle"):
+	if kwargs.get("inventory_bundle"):
 		# a bundle entry moves its serial and batch nos in and out, on submit and on cancel
 		return flt(kwargs.actual_qty)
 
@@ -3451,7 +3451,7 @@ def get_next_stock_reco(kwargs):
 			sle.voucher_no,
 			sle.item_code,
 			sle.batch_no,
-			sle.serial_and_batch_bundle,
+			sle.inventory_bundle,
 			sle.actual_qty,
 			sle.has_batch_no,
 		)
@@ -3488,7 +3488,7 @@ def get_balance_setting_reco_condition(sle, kwargs):
 	if not batches:
 		return condition
 
-	entry = frappe.qb.DocType("Serial and Batch Entry")
+	entry = frappe.qb.DocType("Inventory Bundle Entry")
 	bundles_counting_batches = (
 		frappe.qb.from_(entry)
 		.select(entry.parent)
@@ -3499,16 +3499,16 @@ def get_balance_setting_reco_condition(sle, kwargs):
 		)
 	)
 
-	return condition | sle.batch_no.isin(batches) | sle.serial_and_batch_bundle.isin(bundles_counting_batches)
+	return condition | sle.batch_no.isin(batches) | sle.inventory_bundle.isin(bundles_counting_batches)
 
 
 def get_batches_of_entry(kwargs):
 	batches = {kwargs.get("batch_no")} - {None, ""}
-	if kwargs.get("serial_and_batch_bundle"):
+	if kwargs.get("inventory_bundle"):
 		batches.update(
 			frappe.get_all(
-				"Serial and Batch Entry",
-				filters={"parent": kwargs.get("serial_and_batch_bundle"), "batch_no": ("is", "set")},
+				"Inventory Bundle Entry",
+				filters={"parent": kwargs.get("inventory_bundle"), "batch_no": ("is", "set")},
 				pluck="batch_no",
 			)
 		)
@@ -3528,7 +3528,7 @@ def validate_negative_qty_in_future_sle(args, allow_negative_stock=False):
 	if (
 		args.voucher_type == "Stock Reconciliation"
 		and args.actual_qty < 0
-		and args.get("serial_and_batch_bundle")
+		and args.get("inventory_bundle")
 		and flt(frappe.db.get_value("Stock Reconciliation Item", args.voucher_detail_no, "qty")) > 0
 	):
 		return
@@ -3762,10 +3762,10 @@ def get_stock_value_difference(
 
 
 @frappe.request_cache
-def get_serial_from_sabb(serial_and_batch_bundle):
+def get_serial_from_sabb(inventory_bundle):
 	return frappe.get_all(
-		"Serial and Batch Entry",
-		filters={"parent": serial_and_batch_bundle},
+		"Inventory Bundle Entry",
+		filters={"parent": inventory_bundle},
 		fields=["serial_no", "batch_no", "name", "qty", "incoming_rate"],
 		order_by="idx",
 	)

@@ -309,7 +309,7 @@ class POSInvoice(SalesInvoice):
 			frappe.throw(msg, title=_("Not Allowed"))
 
 	def on_cancel(self):
-		self.ignore_linked_doctypes = ["Payment Ledger Entry", "Serial and Batch Bundle"]
+		self.ignore_linked_doctypes = ["Payment Ledger Entry", "Inventory Bundle"]
 		# run on cancel method of selling controller
 		super(SalesInvoice, self).on_cancel()
 		if not self.is_return and self.loyalty_program:
@@ -383,21 +383,21 @@ class POSInvoice(SalesInvoice):
 
 	def delink_serial_and_batch_bundle(self):
 		for row in self.items:
-			if row.serial_and_batch_bundle:
+			if row.inventory_bundle:
 				if not self.consolidated_invoice:
 					frappe.db.set_value(
-						"Serial and Batch Bundle",
-						row.serial_and_batch_bundle,
+						"Inventory Bundle",
+						row.inventory_bundle,
 						{"is_cancelled": 1, "voucher_no": ""},
 					)
 
-				frappe.get_doc("Serial and Batch Bundle", row.serial_and_batch_bundle).cancel()
-				row.db_set("serial_and_batch_bundle", None)
+				frappe.get_doc("Inventory Bundle", row.inventory_bundle).cancel()
+				row.db_set("inventory_bundle", None)
 
 	def submit_serial_batch_bundle(self, table_name):
 		for item in self.get(table_name):
-			if item.serial_and_batch_bundle:
-				doc = frappe.get_doc("Serial and Batch Bundle", item.serial_and_batch_bundle)
+			if item.inventory_bundle:
+				doc = frappe.get_doc("Inventory Bundle", item.inventory_bundle)
 
 				if doc.docstatus == 0:
 					doc.flags.ignore_voucher_validation = True
@@ -431,7 +431,7 @@ class POSInvoice(SalesInvoice):
 		):
 			return
 
-		rows = [d for d in self.get("items") if d.item_code and not d.serial_and_batch_bundle]
+		rows = [d for d in self.get("items") if d.item_code and not d.inventory_bundle]
 		if not rows:
 			return
 
@@ -511,13 +511,13 @@ class POSInvoice(SalesInvoice):
 			error_msg = ""
 			serial_no_missing = not d.serial_no and not (auto_picks_serial_nos and d.get("has_batch_no"))
 			if d.get("has_serial_no") and (
-				(not d.use_serial_batch_fields and not d.serial_and_batch_bundle)
+				(not d.use_serial_batch_fields and not d.inventory_bundle)
 				or (d.use_serial_batch_fields and serial_no_missing)
 			):
 				error_msg = f"Row #{d.idx}: Please select Serial No. for item {bold(d.item_code)}"
 
 			elif d.get("has_batch_no") and (
-				(not d.use_serial_batch_fields and not d.serial_and_batch_bundle)
+				(not d.use_serial_batch_fields and not d.inventory_bundle)
 				or (d.use_serial_batch_fields and not d.batch_no)
 			):
 				error_msg = f"Row #{d.idx}: Please select Batch No. for item {bold(d.item_code)}"
@@ -533,7 +533,7 @@ class POSInvoice(SalesInvoice):
 		for row in frappe.get_all(
 			"POS Invoice Item",
 			filters={"parent": self.return_against},
-			fields=["item_code", "serial_no", "batch_no", "serial_and_batch_bundle"],
+			fields=["item_code", "serial_no", "batch_no", "inventory_bundle"],
 		):
 			original_items.setdefault(row.item_code, []).append(row)
 

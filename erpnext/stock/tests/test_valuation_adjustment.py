@@ -99,12 +99,12 @@ class ValuationFixTestCase(ERPNextTestSuite):
 
 		if bundle_value is not None:
 			# the bundle carries the same wrong value, and the rate it makes
-			bundle = frappe.db.get_value("Stock Ledger Entry", sle, "serial_and_batch_bundle")
+			bundle = frappe.db.get_value("Stock Ledger Entry", sle, "inventory_bundle")
 			entry = frappe.db.get_value(
-				"Serial and Batch Entry", {"parent": bundle}, ["name", "qty"], as_dict=True
+				"Inventory Bundle Entry", {"parent": bundle}, ["name", "qty"], as_dict=True
 			)
 			frappe.db.set_value(
-				"Serial and Batch Entry",
+				"Inventory Bundle Entry",
 				entry.name,
 				{"stock_value_difference": bundle_value, "incoming_rate": abs(bundle_value / entry.qty)},
 				update_modified=False,
@@ -246,7 +246,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 			item_code=item, warehouse=WAREHOUSE, qty=qty, rate=rate, posting_date=posting_date
 		)
 		return frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "batch_no"
 		)
 
 	def make_batch_issued_at_wrong_value(self) -> str:
@@ -342,7 +342,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 		)
 		make_stock_entry(item_code=item, target=WAREHOUSE, qty=2, rate=200, posting_date=last_year(58))
 		serial_no = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "serial_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "serial_no"
 		)
 		issue = make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=1, serial_no=[serial_no], posting_date=last_year(50)
@@ -407,7 +407,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 			item_code=item, target=WAREHOUSE, qty=3, basic_rate=100, posting_date=last_year(60)
 		)
 		serial_no = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "serial_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "serial_no"
 		)
 		issue = make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=1, serial_no=[serial_no], posting_date=last_year(50)
@@ -541,7 +541,7 @@ class TestFixingWrongLedgers(ValuationFixTestCase):
 			item_code=item, target=WAREHOUSE, qty=50, rate=33.3333, posting_date=last_year(60)
 		)
 		serial_no = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "serial_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "serial_no"
 		)
 		issue = make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=1, serial_no=[serial_no], posting_date=last_year(50)

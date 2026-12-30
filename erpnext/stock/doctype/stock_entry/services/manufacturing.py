@@ -216,10 +216,10 @@ class BaseManufactureStockEntry(BaseStockEntry):
 		)
 
 		if existing_row:
-			existing_row.serial_and_batch_bundle = _id
+			existing_row.inventory_bundle = _id
 			existing_row.use_serial_batch_fields = 0
 		else:
-			item_details.serial_and_batch_bundle = _id
+			item_details.inventory_bundle = _id
 			item_details.use_serial_batch_fields = 0
 			self.doc.append("items", item_details)
 
@@ -263,10 +263,10 @@ class BaseManufactureStockEntry(BaseStockEntry):
 			),
 		)
 		if existing_row:
-			existing_row.serial_and_batch_bundle = _id
+			existing_row.inventory_bundle = _id
 			existing_row.use_serial_batch_fields = 0
 		else:
-			item_details["serial_and_batch_bundle"] = _id
+			item_details["inventory_bundle"] = _id
 			item_details["use_serial_batch_fields"] = 0
 			self.doc.append("items", item_details)
 
@@ -368,7 +368,7 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 				continue
 
 			if self.check_invalid_serial_batch_nos_for_finished_good_item(row):
-				had_selection = row.serial_no or row.batch_no or row.serial_and_batch_bundle
+				had_selection = row.serial_no or row.batch_no or row.inventory_bundle
 				self.reset_serial_batch_on_fg_row(row)
 				if had_selection:
 					frappe.msgprint(
@@ -390,8 +390,8 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 					if not frappe.flags.mute_messages:
 						frappe.clear_last_message()
 					return True
-			if not serial_nos and row.serial_and_batch_bundle:
-				serial_nos = get_serial_nos_from_bundle(row.serial_and_batch_bundle)
+			if not serial_nos and row.inventory_bundle:
+				serial_nos = get_serial_nos_from_bundle(row.inventory_bundle)
 			if serial_nos:
 				valid_serial_nos = frappe.get_all(
 					"Serial No",
@@ -408,8 +408,8 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 
 		if self.wo_doc.has_batch_no:
 			batch_nos = [row.batch_no] if row.batch_no else []
-			if not batch_nos and row.serial_and_batch_bundle:
-				batch_nos = list(get_batches_from_bundle(row.serial_and_batch_bundle).keys())
+			if not batch_nos and row.inventory_bundle:
+				batch_nos = list(get_batches_from_bundle(row.inventory_bundle).keys())
 			if batch_nos:
 				valid_batch_nos = frappe.get_all(
 					"Batch",
@@ -436,7 +436,7 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 
 		row.serial_no = None
 		row.batch_no = None
-		row.serial_and_batch_bundle = None
+		row.inventory_bundle = None
 
 		if self.wo_doc.has_serial_no:
 			self.set_serial_nos_for_finished_good(item_details, existing_row=row)
@@ -1184,9 +1184,9 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 
 			self.available_materials[key].qty += flt(row.transfer_qty)
 
-			if row.serial_and_batch_bundle:
+			if row.inventory_bundle:
 				material = self.available_materials[key]
-				details = sabb_details[row.serial_and_batch_bundle]
+				details = sabb_details[row.inventory_bundle]
 				material.serial_nos.extend(details.serial_nos)
 				for batch_no, qty in details.batches.items():
 					material.batches[batch_no] += qty
@@ -1230,8 +1230,8 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 				continue
 
 			available_qty = [bucket.qty for bucket in buckets]
-			if row.serial_and_batch_bundle:
-				self._deduct_consumed_serial_batch(buckets, sabb_details[row.serial_and_batch_bundle])
+			if row.inventory_bundle:
+				self._deduct_consumed_serial_batch(buckets, sabb_details[row.inventory_bundle])
 			else:
 				self._deduct_consumed_qty(buckets, flt(row.transfer_qty))
 
@@ -1425,12 +1425,12 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 	def get_sabb_details(self, rows):
 		"""Return serial nos and batch qty per bundle of the given rows."""
 		details = defaultdict(lambda: frappe._dict(serial_nos=[], batches=defaultdict(float)))
-		bundles = {row.serial_and_batch_bundle for row in rows if row.serial_and_batch_bundle}
+		bundles = {row.inventory_bundle for row in rows if row.inventory_bundle}
 		if not bundles:
 			return details
 
 		sabb_entries = frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			filters={"parent": ("in", list(bundles)), "docstatus": 1, "is_cancelled": 0},
 			fields=["parent", "serial_no", "batch_no", "qty"],
 			order_by="idx",
@@ -1926,7 +1926,7 @@ def _get_operation_sn_batch(work_order, item_code, warehouse, produced=True):
 	if not bundles:
 		return result
 
-	sbe = frappe.qb.DocType("Serial and Batch Entry")
+	sbe = frappe.qb.DocType("Inventory Bundle Entry")
 	entries = (
 		frappe.qb.from_(sbe)
 		.select(sbe.serial_no, sbe.batch_no, sbe.qty)
@@ -1953,13 +1953,13 @@ def _get_operation_bundles(work_order, item_code, warehouse, produced):
 		frappe.qb.from_(se)
 		.inner_join(sed)
 		.on(sed.parent == se.name)
-		.select(sed.serial_and_batch_bundle)
+		.select(sed.inventory_bundle)
 		.where(
 			(se.work_order == work_order)
 			& (se.docstatus == 1)
 			& (sed.item_code == item_code)
 			& (warehouse_field == warehouse)
-			& (sed.serial_and_batch_bundle.isnotnull())
+			& (sed.inventory_bundle.isnotnull())
 		)
 	)
 	if produced:
@@ -1994,7 +1994,7 @@ def set_previous_operation_serial_batch(parent_doc, row):
 
 	if not parent_doc.get("work_order") or not warehouse or qty <= 0:
 		return
-	if row.get("serial_and_batch_bundle") or row.get("serial_no") or row.get("batch_no"):
+	if row.get("inventory_bundle") or row.get("serial_no") or row.get("batch_no"):
 		return
 
 	pool = get_previous_operation_output_sn_batch(parent_doc.work_order, row.item_code, warehouse)
@@ -2018,7 +2018,7 @@ def set_previous_operation_serial_batch(parent_doc, row):
 	).make_serial_and_batch_bundle()
 
 	if bundle and bundle.get("name"):
-		row.serial_and_batch_bundle = bundle.name
+		row.inventory_bundle = bundle.name
 		row.use_serial_batch_fields = 0
 
 
@@ -2053,7 +2053,7 @@ def move_sample_to_retention_warehouse(company: str, items: str | list):
 	stock_entry.set_stock_entry_type()
 
 	for item in items:
-		if item.get("sample_quantity") and item.get("serial_and_batch_bundle"):
+		if item.get("sample_quantity") and item.get("inventory_bundle"):
 			_process_sample_item(stock_entry, item, retention_warehouse)
 
 	if stock_entry.get("items"):
@@ -2072,7 +2072,7 @@ def _duplicate_sample_bundle(item, warehouse):
 	return SerialBatchCreation(
 		{
 			"type_of_transaction": "Outward",
-			"serial_and_batch_bundle": item.get("serial_and_batch_bundle"),
+			"inventory_bundle": item.get("inventory_bundle"),
 			"item_code": item.get("item_code"),
 			"warehouse": warehouse,
 			"do_not_save": True,
@@ -2081,7 +2081,7 @@ def _duplicate_sample_bundle(item, warehouse):
 
 
 def _collect_sample_batches(sabb, item, warehouse, company):
-	batches = get_batch_nos(item.get("serial_and_batch_bundle"))
+	batches = get_batch_nos(item.get("inventory_bundle"))
 	sabe_list, total_qty = [], 0
 	for batch_no in batches.keys():
 		qty, entries = _process_sample_batch(sabb, item, warehouse, batch_no, company)
@@ -2136,7 +2136,7 @@ def _append_sample_entry(stock_entry, sabb, item, warehouse, retention_warehouse
 			"uom": item.get("uom"),
 			"stock_uom": item.get("stock_uom"),
 			"conversion_factor": item.get("conversion_factor") or 1.0,
-			"serial_and_batch_bundle": sabb.name,
+			"inventory_bundle": sabb.name,
 		},
 	)
 

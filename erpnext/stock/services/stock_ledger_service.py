@@ -82,7 +82,7 @@ class StockLedgerService:
 			{
 				"item_code": d.get("item_code", None),
 				"warehouse": d.get("warehouse", None),
-				"serial_and_batch_bundle": d.get("serial_and_batch_bundle"),
+				"inventory_bundle": d.get("inventory_bundle"),
 				"posting_date": self.doc.posting_date,
 				"posting_time": self.doc.posting_time,
 				"fiscal_year": get_fiscal_year(self.doc.posting_date, company=self.doc.company)[0],

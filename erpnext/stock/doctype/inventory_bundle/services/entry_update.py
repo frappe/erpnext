@@ -40,7 +40,7 @@ class BundleEntryUpdate:
 		return groups
 
 	def update_entries(self, changes, names):
-		entry = frappe.qb.DocType("Serial and Batch Entry")
+		entry = frappe.qb.DocType("Inventory Bundle Entry")
 		for batch in create_batch(names, 1000):
 			query = (
 				frappe.qb.update(entry)

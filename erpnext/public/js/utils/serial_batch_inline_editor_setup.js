@@ -104,7 +104,7 @@ erpnext.stock.flush_serial_batch_pending = async function (frm) {
 			continue;
 		}
 
-		let bundle_field = cint(is_rejected) ? "rejected_serial_and_batch_bundle" : "serial_and_batch_bundle";
+		let bundle_field = cint(is_rejected) ? "rejected_inventory_bundle" : "inventory_bundle";
 		if (p.delete_all && !row[bundle_field] && !p.new_entries.length) {
 			delete pending_map[key];
 			continue;
@@ -123,7 +123,7 @@ erpnext.stock.flush_serial_batch_pending = async function (frm) {
 			);
 
 		let summary = await frappe.xcall(
-			"erpnext.stock.doctype.serial_and_batch_bundle.inline_editor.upsert_bundle_entries",
+			"erpnext.stock.doctype.inventory_bundle.inline_editor.upsert_bundle_entries",
 			{
 				child_row: Object.assign({}, row, { is_rejected: cint(is_rejected) }),
 				doc: frm.doc,
@@ -212,9 +212,9 @@ erpnext.stock.toggle_legacy_bundle_fields = function (grid_form, editor_active) 
 	let legacy_fields = [
 		"add_serial_batch_bundle",
 		"pick_serial_and_batch",
-		"serial_and_batch_bundle",
+		"inventory_bundle",
 		"add_serial_batch_for_rejected_qty",
-		"rejected_serial_and_batch_bundle",
+		"rejected_inventory_bundle",
 	];
 
 	for (let fieldname of legacy_fields) {

@@ -17,10 +17,10 @@ from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import cr
 from erpnext.accounts.doctype.pos_profile.test_pos_profile import make_pos_profile
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.selling.page.point_of_sale.point_of_sale import get_items
-from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	get_batch_from_bundle,
 )
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -335,7 +335,7 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 			basic_rate=100,
 			use_serial_batch_fields=0,
 		)
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		opening_entry = create_opening_entry(self.pos_profile, self.test_user.name)
 
@@ -416,7 +416,7 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 			},
 		).name
 		se = make_stock_entry(target="_Test Warehouse - _TC", item_code=item_code, qty=10, basic_rate=100)
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 		opening_entry = create_opening_entry(self.pos_profile, self.test_user.name)
 
 		pos_inv = create_pos_invoice(
@@ -451,7 +451,7 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 			},
 		).name
 		se = make_stock_entry(target="_Test Warehouse - _TC", item_code=item_code, qty=10, basic_rate=100)
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		opening_entry = create_opening_entry(self.pos_profile, self.test_user.name)
 		pos_inv = create_pos_invoice(
@@ -479,8 +479,8 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Batch", batch_no, "batch_qty"), 10)
 
 		bundle = frappe.db.get_value(
-			"Serial and Batch Bundle",
-			pos_inv.items[0].serial_and_batch_bundle,
+			"Inventory Bundle",
+			pos_inv.items[0].inventory_bundle,
 			["voucher_type", "voucher_no", "docstatus", "is_cancelled"],
 			as_dict=True,
 		)
@@ -506,7 +506,7 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 			},
 		).name
 		se = make_stock_entry(target="_Test Warehouse - _TC", item_code=item_code, qty=10, basic_rate=100)
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		opening_entry = create_opening_entry(self.pos_profile, self.test_user.name)
 		pos_inv = create_pos_invoice(
@@ -529,11 +529,11 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 		pos_inv.reload()
 		fields = ["voucher_type", "voucher_no", "voucher_detail_no", "posting_datetime", "is_cancelled"]
 		bundle = frappe.db.get_value(
-			"Serial and Batch Bundle", pos_inv.items[0].serial_and_batch_bundle, fields, as_dict=True
+			"Inventory Bundle", pos_inv.items[0].inventory_bundle, fields, as_dict=True
 		)
 		entry = frappe.db.get_value(
-			"Serial and Batch Entry",
-			{"parent": pos_inv.items[0].serial_and_batch_bundle},
+			"Inventory Bundle Entry",
+			{"parent": pos_inv.items[0].inventory_bundle},
 			fields,
 			as_dict=True,
 		)

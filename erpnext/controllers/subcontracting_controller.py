@@ -150,10 +150,10 @@ class SubcontractingController(StockController):
 
 	def get_serial_batch_return_rate(self, row, identities, bundle_entries):
 		"""Qty-weighted rate the returned receipt consumed the row's serial nos or batches at."""
-		if row.serial_and_batch_bundle:
+		if row.inventory_bundle:
 			returned = [
 				(identities.get((entry.serial_no, entry.batch_no)), abs(flt(entry.qty)))
-				for entry in bundle_entries.get(row.serial_and_batch_bundle, [])
+				for entry in bundle_entries.get(row.inventory_bundle, [])
 			]
 		else:
 			# serial nos match case-insensitively, as in SerialBatchIdentity
@@ -186,7 +186,7 @@ class SubcontractingController(StockController):
 				"voucher_type": self.doctype,
 				"voucher_no": self.name,
 				"company": self.company,
-				"serial_and_batch_bundle": row.serial_and_batch_bundle,
+				"inventory_bundle": row.inventory_bundle,
 				"voucher_detail_no": row.name,
 				"batch_no": row.batch_no,
 				"serial_no": row.serial_no,
@@ -358,7 +358,7 @@ class SubcontractingController(StockController):
 	def get_returnable_serial_batches(self):
 		"""Serial nos and batches the returned receipt consumed that no return has brought back yet,
 		keyed by (receipt item row, raw material)."""
-		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 		return {
 			key: [identity for identity in identities.values() if flt(identity.qty, precision) > 0]
 			for key, identities in self.get_consumed_serial_batches().items()
@@ -373,7 +373,7 @@ class SubcontractingController(StockController):
 		receipt = frappe.qb.DocType("Subcontracting Receipt")
 		item = frappe.qb.DocType("Subcontracting Receipt Item")
 		supplied_item = frappe.qb.DocType("Subcontracting Receipt Supplied Item")
-		entry = frappe.qb.DocType("Serial and Batch Entry")
+		entry = frappe.qb.DocType("Inventory Bundle Entry")
 		serial = frappe.qb.DocType("Serial No")
 		rows = (
 			frappe.qb.from_(supplied_item)
@@ -382,7 +382,7 @@ class SubcontractingController(StockController):
 			.join(item)
 			.on(item.name == supplied_item.reference_name)
 			.join(entry)
-			.on(entry.parent == supplied_item.serial_and_batch_bundle)
+			.on(entry.parent == supplied_item.inventory_bundle)
 			.left_join(serial)
 			.on(serial.name == entry.serial_no)
 			.select(
@@ -464,11 +464,11 @@ class SubcontractingController(StockController):
 		receipt_items = {row.name: row.subcontracting_receipt_item for row in self.items}
 		# read from the database: bundles made from serial no and batch fields on submit are not on the rows
 		bundle_keys = {
-			row.serial_and_batch_bundle: (receipt_items.get(row.reference_name), row.rm_item_code)
+			row.inventory_bundle: (receipt_items.get(row.reference_name), row.rm_item_code)
 			for row in frappe.get_all(
 				"Subcontracting Receipt Supplied Item",
-				filters={"parent": self.name, "serial_and_batch_bundle": ("is", "set")},
-				fields=["serial_and_batch_bundle", "reference_name", "rm_item_code"],
+				filters={"parent": self.name, "inventory_bundle": ("is", "set")},
+				fields=["inventory_bundle", "reference_name", "rm_item_code"],
 			)
 		}
 		if not (returnable and bundle_keys):
@@ -479,9 +479,9 @@ class SubcontractingController(StockController):
 			for key, identities in returnable.items()
 			for identity in identities
 		}
-		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 		for entry in frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			filters={"parent": ("in", list(bundle_keys))},
 			fields=["parent", "serial_no", "batch_no", "qty"],
 		):
@@ -758,7 +758,7 @@ class SubcontractingController(StockController):
 				se_detail.basic_rate.as_("rate"),
 				se_detail.amount,
 				se_detail.serial_no,
-				se_detail.serial_and_batch_bundle,
+				se_detail.inventory_bundle,
 				se_detail.uom,
 				se_detail.subcontracted_item.as_("main_item_code"),
 				se_detail.stock_uom,
@@ -819,7 +819,7 @@ class SubcontractingController(StockController):
 				supplied_item.batch_no,
 				supplied_item.consumed_qty,
 				supplied_item.main_item_code,
-				supplied_item.serial_and_batch_bundle,
+				supplied_item.inventory_bundle,
 			)
 			.where(
 				(supplied_item.docstatus == 1)
@@ -844,7 +844,7 @@ class SubcontractingController(StockController):
 		consumed_qty = defaultdict(float)
 		for row in consumed_materials:
 			key = (row.rm_item_code, row.main_item_code, receipt_items.get(row.reference_name))
-			entries = bundle_entries.get(row.get("serial_and_batch_bundle")) or get_entries_from_fields(row)
+			entries = bundle_entries.get(row.get("inventory_bundle")) or get_entries_from_fields(row)
 			for batch_no, qty in self.move_consumed_serial_nos(key, row.consumed_qty, entries).items():
 				consumed_qty[(key, batch_no)] += qty
 
@@ -1035,8 +1035,8 @@ class SubcontractingController(StockController):
 			i += 1
 
 	def __remove_serial_and_batch_bundle(self, item):
-		if item.get("serial_and_batch_bundle"):
-			frappe.delete_doc("Serial and Batch Bundle", item.serial_and_batch_bundle, force=True)
+		if item.get("inventory_bundle"):
+			frappe.delete_doc("Inventory Bundle", item.inventory_bundle, force=True)
 
 	def _get_materials_from_bom(self, item_code, bom_no, exploded_item=0, job_card=None):
 		data = []
@@ -1231,7 +1231,7 @@ class SubcontractingController(StockController):
 		else:
 			rm_obj.consumed_qty = flt(qty, rm_obj.precision("consumed_qty"))
 			rm_obj.required_qty = flt(bom_item.required_qty or qty, rm_obj.precision("required_qty"))
-			rm_obj.serial_and_batch_bundle = None
+			rm_obj.inventory_bundle = None
 			setattr(
 				rm_obj, self.subcontract_data.order_field, item_row.get(self.subcontract_data.order_field)
 			)
@@ -1248,7 +1248,7 @@ class SubcontractingController(StockController):
 
 		if self.doctype == "Subcontracting Receipt":
 			if not use_serial_batch_fields:
-				rm_obj.serial_and_batch_bundle = self.__set_serial_and_batch_bundle(
+				rm_obj.inventory_bundle = self.__set_serial_and_batch_bundle(
 					item_row, rm_obj, rm_obj.consumed_qty
 				)
 
@@ -1284,7 +1284,7 @@ class SubcontractingController(StockController):
 				}
 			)
 
-			if item_details.has_serial_no and not row.serial_and_batch_bundle and not row.serial_no:
+			if item_details.has_serial_no and not row.inventory_bundle and not row.serial_no:
 				kwargs["ignore_serial_nos"] = list(get_used_serial_nos(self, "supplied_items"))
 				serial_nos = get_available_serial_nos(kwargs)
 				if serial_nos:
@@ -1295,7 +1295,7 @@ class SubcontractingController(StockController):
 
 			elif (
 				item_details.has_batch_no
-				and not row.serial_and_batch_bundle
+				and not row.inventory_bundle
 				and (not row.batch_no or self.batch_has_not_available(row.batch_no, row.consumed_qty))
 			):
 				batches = get_auto_batch_nos(kwargs)
@@ -1367,8 +1367,8 @@ class SubcontractingController(StockController):
 			}
 		)
 
-		if rm_obj.serial_and_batch_bundle:
-			args["serial_and_batch_bundle"] = rm_obj.serial_and_batch_bundle
+		if rm_obj.inventory_bundle:
+			args["inventory_bundle"] = rm_obj.inventory_bundle
 
 		if rm_obj.use_serial_batch_fields:
 			args["batch_no"] = rm_obj.batch_no
@@ -1397,7 +1397,7 @@ class SubcontractingController(StockController):
 				elif qty > 0 and batch_qty > 0:
 					qty -= batch_qty
 					new_rm_obj = self.append(self.raw_material_table, bom_item)
-					new_rm_obj.serial_and_batch_bundle = None
+					new_rm_obj.inventory_bundle = None
 					new_rm_obj.use_serial_batch_fields = 1
 					new_rm_obj.reference_name = item_row.name
 					self.__set_batch_no_as_per_qty(item_row, new_rm_obj, batch_no, batch_qty)
@@ -1537,12 +1537,10 @@ class SubcontractingController(StockController):
 			return
 
 		for row in self.get(self.raw_material_table):
-			if not row.get("serial_and_batch_bundle"):
+			if not row.get("inventory_bundle"):
 				continue
 
-			row.rate = frappe.get_cached_value(
-				"Serial and Batch Bundle", row.serial_and_batch_bundle, "avg_rate"
-			)
+			row.rate = frappe.get_cached_value("Inventory Bundle", row.inventory_bundle, "avg_rate")
 
 	def __modify_serial_and_batch_bundle(self):
 		if self.is_new() or self.get("is_return"):
@@ -1575,7 +1573,7 @@ class SubcontractingController(StockController):
 					{
 						"item_code": modified_data.rm_item_code,
 						"warehouse": self.supplier_warehouse,
-						"serial_and_batch_bundle": modified_data.serial_and_batch_bundle,
+						"inventory_bundle": modified_data.inventory_bundle,
 						"type_of_transaction": "Outward",
 						"serial_nos": serial_nos,
 						"batches": batches,
@@ -1585,11 +1583,9 @@ class SubcontractingController(StockController):
 
 	def __get_bundle_to_modify(self, name):
 		for row in self.get("supplied_items"):
-			if row.reference_name == name and row.serial_and_batch_bundle:
+			if row.reference_name == name and row.inventory_bundle:
 				if row.consumed_qty != abs(
-					frappe.get_cached_value(
-						"Serial and Batch Bundle", row.serial_and_batch_bundle, "total_qty"
-					)
+					frappe.get_cached_value("Inventory Bundle", row.inventory_bundle, "total_qty")
 				):
 					return row
 
@@ -1664,18 +1660,18 @@ class SubcontractingController(StockController):
 			if not self.__transferred_items.get(key):
 				continue
 
-			entries = bundle_entries.get(row.get("serial_and_batch_bundle"), [])
+			entries = bundle_entries.get(row.get("inventory_bundle"), [])
 			self.__validate_batch_no(row, key, entries)
 			self.__validate_serial_no(row, key, entries)
 
 	def get_bundle_entries(self, rows):
-		bundles = [row.get("serial_and_batch_bundle") for row in rows if row.get("serial_and_batch_bundle")]
+		bundles = [row.get("inventory_bundle") for row in rows if row.get("inventory_bundle")]
 		if not bundles:
 			return {}
 
 		bundle_entries = defaultdict(list)
 		for entry in frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			fields=["parent", "serial_no", "batch_no", "qty"],
 			filters={"parent": ("in", bundles)},
 		):
@@ -1805,7 +1801,7 @@ class SubcontractingController(StockController):
 							item,
 							{
 								"warehouse": item.rejected_warehouse,
-								"serial_and_batch_bundle": item.get("rejected_serial_and_batch_bundle"),
+								"inventory_bundle": item.get("rejected_inventory_bundle"),
 								"actual_qty": flt(item.rejected_qty) * flt(item.conversion_factor),
 								"incoming_rate": 0.0,
 							},
@@ -2100,7 +2096,7 @@ def make_rm_stock_entry(
 									or rm_item.get("reserve_warehouse"),
 									"t_warehouse": source_doc.supplier_warehouse,
 									"stock_uom": rm_item.get("stock_uom"),
-									"serial_and_batch_bundle": rm_item.get("serial_and_batch_bundle"),
+									"inventory_bundle": rm_item.get("inventory_bundle"),
 									"main_item_code": fg_item_code,
 									"subcontracted_item": fg_item_code,
 									"allow_alternative_item": item_wh.get(rm_item_code, {}).get(
@@ -2231,7 +2227,7 @@ def make_return_stock_entry_for_subcontract(
 				continue
 
 			if item_details := value.get("item_details"):
-				item_details["serial_and_batch_bundle"] = None
+				item_details["inventory_bundle"] = None
 
 			if value.batch_no:
 				for batch_no, qty in value.batch_no.items():

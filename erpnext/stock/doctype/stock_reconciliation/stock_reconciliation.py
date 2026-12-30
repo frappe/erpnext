@@ -171,9 +171,9 @@ class StockReconciliation(StockController):
 	def validate_future_batch_quantity(self):
 		"""Block a batch this reconciliation lowers from going negative in later entries."""
 		for row in self.items:
-			if row.current_serial_and_batch_bundle:
+			if row.current_inventory_bundle:
 				frappe.get_doc(
-					"Serial and Batch Bundle", row.current_serial_and_batch_bundle
+					"Inventory Bundle", row.current_inventory_bundle
 				).validate_future_batch_quantity()
 
 	def set_standard_cost_from_reconciliation(self):
@@ -241,7 +241,7 @@ class StockReconciliation(StockController):
 			"GL Entry",
 			"Stock Ledger Entry",
 			"Repost Item Valuation",
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			"Item Standard Cost",
 		)
 
@@ -267,7 +267,7 @@ class StockReconciliation(StockController):
 			if not row.use_serial_batch_fields:
 				continue
 
-			if row.current_serial_and_batch_bundle:
+			if row.current_inventory_bundle:
 				continue
 
 			if row.current_qty and (row.current_serial_no or row.batch_no):
@@ -294,10 +294,10 @@ class StockReconciliation(StockController):
 					}
 				).make_serial_and_batch_bundle()
 
-				row.current_serial_and_batch_bundle = sn_doc.name
+				row.current_inventory_bundle = sn_doc.name
 				row.db_set(
 					{
-						"current_serial_and_batch_bundle": sn_doc.name,
+						"current_inventory_bundle": sn_doc.name,
 						"current_serial_no": "",
 					}
 				)
@@ -368,7 +368,7 @@ class StockReconciliation(StockController):
 			)
 
 	def set_current_serial_and_batch_bundle(self, voucher_detail_no=None, save=False) -> None:
-		"""Set Serial and Batch Bundle for each item"""
+		"""Set Inventory Bundle for each item"""
 		for item in self.items:
 			if voucher_detail_no and voucher_detail_no != item.name:
 				continue
@@ -386,7 +386,7 @@ class StockReconciliation(StockController):
 			if (
 				not item.use_serial_batch_fields
 				and not item.reconcile_all_serial_batch
-				and not item.serial_and_batch_bundle
+				and not item.inventory_bundle
 			):
 				if item.batch_no or item.serial_no:
 					item.use_serial_batch_fields = 1
@@ -403,12 +403,12 @@ class StockReconciliation(StockController):
 					# validate_serial_and_batch_bundle checks it once unchanged rows are removed
 					continue
 
-			if not item.reconcile_all_serial_batch and item.serial_and_batch_bundle:
+			if not item.reconcile_all_serial_batch and item.inventory_bundle:
 				bundle = self.get_bundle_for_specific_serial_batch(item)
 				if not bundle:
 					continue
 
-				item.current_serial_and_batch_bundle = bundle.name
+				item.current_inventory_bundle = bundle.name
 				item.current_valuation_rate = abs(bundle.avg_rate)
 
 				if bundle.total_qty:
@@ -424,21 +424,19 @@ class StockReconciliation(StockController):
 
 					if (
 						self.docstatus == 1
-						and item.current_serial_and_batch_bundle
+						and item.current_inventory_bundle
 						and frappe.db.get_value(
-							"Serial and Batch Bundle", item.current_serial_and_batch_bundle, "docstatus"
+							"Inventory Bundle", item.current_inventory_bundle, "docstatus"
 						)
 						== 0
 					):
-						sabb_doc = frappe.get_doc(
-							"Serial and Batch Bundle", item.current_serial_and_batch_bundle
-						)
+						sabb_doc = frappe.get_doc("Inventory Bundle", item.current_inventory_bundle)
 						sabb_doc.voucher_no = self.name
 						sabb_doc.submit()
 
 					item.db_set(
 						{
-							"current_serial_and_batch_bundle": item.current_serial_and_batch_bundle,
+							"current_inventory_bundle": item.current_inventory_bundle,
 							"current_qty": item.current_qty,
 							"current_valuation_rate": item.current_valuation_rate,
 						}
@@ -453,10 +451,10 @@ class StockReconciliation(StockController):
 			if not save and item.use_serial_batch_fields:
 				continue
 
-			if not item.current_serial_and_batch_bundle:
-				serial_and_batch_bundle = frappe.get_doc(
+			if not item.current_inventory_bundle:
+				inventory_bundle = frappe.get_doc(
 					{
-						"doctype": "Serial and Batch Bundle",
+						"doctype": "Inventory Bundle",
 						"company": self.company,
 						"item_code": item.item_code,
 						"warehouse": item.warehouse,
@@ -466,11 +464,9 @@ class StockReconciliation(StockController):
 					}
 				)
 			else:
-				serial_and_batch_bundle = frappe.get_doc(
-					"Serial and Batch Bundle", item.current_serial_and_batch_bundle
-				)
+				inventory_bundle = frappe.get_doc("Inventory Bundle", item.current_inventory_bundle)
 
-				serial_and_batch_bundle.set("entries", [])
+				inventory_bundle.set("entries", [])
 
 			if item_details.has_serial_no:
 				serial_nos_details = get_available_serial_nos(
@@ -486,7 +482,7 @@ class StockReconciliation(StockController):
 				)
 
 				for serial_no_row in serial_nos_details:
-					serial_and_batch_bundle.append(
+					inventory_bundle.append(
 						"entries",
 						{
 							"serial_no": serial_no_row.serial_no,
@@ -512,7 +508,7 @@ class StockReconciliation(StockController):
 				)
 
 				for batch_no, qty in batch_nos_details.items():
-					serial_and_batch_bundle.append(
+					inventory_bundle.append(
 						"entries",
 						{
 							"batch_no": batch_no,
@@ -521,31 +517,29 @@ class StockReconciliation(StockController):
 						},
 					)
 
-			if not serial_and_batch_bundle.entries:
+			if not inventory_bundle.entries:
 				if voucher_detail_no:
 					return
 
 				continue
 
-			serial_and_batch_bundle.save()
-			item.current_serial_and_batch_bundle = serial_and_batch_bundle.name
-			item.current_qty = abs(serial_and_batch_bundle.total_qty)
-			item.current_valuation_rate = abs(serial_and_batch_bundle.avg_rate)
+			inventory_bundle.save()
+			item.current_inventory_bundle = inventory_bundle.name
+			item.current_qty = abs(inventory_bundle.total_qty)
+			item.current_valuation_rate = abs(inventory_bundle.avg_rate)
 			if save:
-				sle_creation = frappe.db.get_value(
-					"Serial and Batch Bundle", item.serial_and_batch_bundle, "creation"
-				)
+				sle_creation = frappe.db.get_value("Inventory Bundle", item.inventory_bundle, "creation")
 				creation = add_to_date(sle_creation, seconds=-1)
 				item.db_set(
 					{
-						"current_serial_and_batch_bundle": item.current_serial_and_batch_bundle,
+						"current_inventory_bundle": item.current_inventory_bundle,
 						"current_qty": item.current_qty,
 						"current_valuation_rate": item.current_valuation_rate,
 						"creation": creation,
 					}
 				)
 
-				serial_and_batch_bundle.db_set(
+				inventory_bundle.db_set(
 					{
 						"creation": creation,
 						"voucher_no": self.name,
@@ -555,11 +549,7 @@ class StockReconciliation(StockController):
 
 	def validate_serial_and_batch_bundle(self):
 		for item in self.items:
-			if (
-				item.use_serial_batch_fields
-				or item.reconcile_all_serial_batch
-				or item.serial_and_batch_bundle
-			):
+			if item.use_serial_batch_fields or item.reconcile_all_serial_batch or item.inventory_bundle:
 				continue
 
 			has_serial_no, has_batch_no = frappe.get_cached_value(
@@ -570,7 +560,7 @@ class StockReconciliation(StockController):
 
 	def throw_missing_serial_and_batch_bundle(self, item):
 		frappe.throw(
-			_("Row # {0}: Please add Serial and Batch Bundle for Item {1}").format(
+			_("Row # {0}: Please add Inventory Bundle for Item {1}").format(
 				item.idx, frappe.bold(item.item_code)
 			)
 		)
@@ -578,10 +568,10 @@ class StockReconciliation(StockController):
 	def get_bundle_for_specific_serial_batch(self, row) -> str:
 		from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 
-		if row.current_serial_and_batch_bundle and not self.has_change_in_serial_batch(row):
+		if row.current_inventory_bundle and not self.has_change_in_serial_batch(row):
 			return frappe._dict(
 				{
-					"name": row.current_serial_and_batch_bundle,
+					"name": row.current_inventory_bundle,
 					"avg_rate": row.current_valuation_rate,
 				}
 			)
@@ -589,7 +579,7 @@ class StockReconciliation(StockController):
 		cls_obj = SerialBatchCreation(
 			{
 				"type_of_transaction": "Outward",
-				"serial_and_batch_bundle": row.serial_and_batch_bundle,
+				"inventory_bundle": row.inventory_bundle,
 				"item_code": row.get("item_code"),
 				"warehouse": row.get("warehouse"),
 				"posting_date": self.posting_date,
@@ -662,24 +652,24 @@ class StockReconciliation(StockController):
 		return set(in_stock)
 
 	def has_change_in_serial_batch(self, row) -> bool:
-		bundles = {row.serial_and_batch_bundle: [], row.current_serial_and_batch_bundle: []}
+		bundles = {row.inventory_bundle: [], row.current_inventory_bundle: []}
 
 		data = frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			fields=["serial_no", "batch_no", "parent"],
-			filters={"parent": ("in", [row.serial_and_batch_bundle, row.current_serial_and_batch_bundle])},
+			filters={"parent": ("in", [row.inventory_bundle, row.current_inventory_bundle])},
 			order_by="idx",
 		)
 
 		for d in data:
 			bundles[d.parent].append(d.serial_no or d.batch_no)
 
-		diff = set(bundles[row.serial_and_batch_bundle]) - set(bundles[row.current_serial_and_batch_bundle])
+		diff = set(bundles[row.inventory_bundle]) - set(bundles[row.current_inventory_bundle])
 
 		if diff:
-			bundle = row.current_serial_and_batch_bundle
-			row.current_serial_and_batch_bundle = None
-			frappe.delete_doc("Serial and Batch Bundle", bundle)
+			bundle = row.current_inventory_bundle
+			row.current_inventory_bundle = None
+			frappe.delete_doc("Inventory Bundle", bundle)
 
 			return True
 
@@ -696,7 +686,7 @@ class StockReconciliation(StockController):
 				item.qty = flt(item.qty, item.precision("qty"))
 
 	def set_new_bundle_from_current(self, item):
-		current_doc = frappe.get_doc("Serial and Batch Bundle", item.current_serial_and_batch_bundle)
+		current_doc = frappe.get_doc("Inventory Bundle", item.current_inventory_bundle)
 		if item.qty in ("", None):
 			item.qty = abs(current_doc.total_qty)
 		elif flt(item.qty) != abs(current_doc.total_qty):
@@ -721,7 +711,7 @@ class StockReconciliation(StockController):
 		bundle_doc.calculate_qty_and_amount()
 		bundle_doc.flags.ignore_permissions = True
 		bundle_doc.save()
-		item.serial_and_batch_bundle = bundle_doc.name
+		item.inventory_bundle = bundle_doc.name
 
 	def set_new_serial_and_batch_bundle(self):
 		for item in self.items:
@@ -731,27 +721,27 @@ class StockReconciliation(StockController):
 			if item.use_serial_batch_fields:
 				continue
 
-			if item.current_serial_and_batch_bundle and not item.serial_and_batch_bundle and item.qty != 0:
+			if item.current_inventory_bundle and not item.inventory_bundle and item.qty != 0:
 				self.set_new_bundle_from_current(item)
 				continue
 
 			if not item.qty:
 				continue
 
-			if item.serial_and_batch_bundle and not item.qty and not item.valuation_rate:
-				bundle_doc = frappe.get_doc("Serial and Batch Bundle", item.serial_and_batch_bundle)
+			if item.inventory_bundle and not item.qty and not item.valuation_rate:
+				bundle_doc = frappe.get_doc("Inventory Bundle", item.inventory_bundle)
 
 				item.qty = bundle_doc.total_qty
 				item.valuation_rate = bundle_doc.avg_rate
 
-			elif item.serial_and_batch_bundle and item.qty:
+			elif item.inventory_bundle and item.qty:
 				self.update_existing_serial_and_batch_bundle(item)
 
 	def update_existing_serial_and_batch_bundle(self, item):
 		batch_details = frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			fields=["batch_no", "qty", "name"],
-			filters={"parent": item.serial_and_batch_bundle, "batch_no": ("is", "set")},
+			filters={"parent": item.inventory_bundle, "batch_no": ("is", "set")},
 		)
 
 		if batch_details and len(batch_details) == 1:
@@ -764,17 +754,17 @@ class StockReconciliation(StockController):
 				"stock_value_difference": flt(item.valuation_rate) * flt(item.qty),
 			}
 
-			frappe.db.set_value("Serial and Batch Entry", batch.name, update_values)
+			frappe.db.set_value("Inventory Bundle Entry", batch.name, update_values)
 
 	def remove_items_with_no_change(self):
 		"""Remove items if qty or rate is not changed"""
 		self.difference_amount = 0.0
 
 		def _changed(item):
-			if item.current_serial_and_batch_bundle:
+			if item.current_inventory_bundle:
 				bundle_data = frappe.get_all(
-					"Serial and Batch Bundle",
-					filters={"name": item.current_serial_and_batch_bundle},
+					"Inventory Bundle",
+					filters={"name": item.current_inventory_bundle},
 					fields=["total_qty as qty", "avg_rate as rate"],
 				)[0]
 
@@ -783,7 +773,7 @@ class StockReconciliation(StockController):
 
 				return True
 
-			if item.serial_and_batch_bundle and not item.reconcile_all_serial_batch:
+			if item.inventory_bundle and not item.reconcile_all_serial_batch:
 				# none of the selected serial and batch nos are in stock
 				item.current_qty = item.current_valuation_rate = 0.0
 				self.calculate_difference_amount(item, {"qty": 0.0, "rate": 0.0})
@@ -1092,7 +1082,7 @@ class StockReconciliation(StockController):
 			if item.has_serial_no or item.has_batch_no:
 				self.get_sle_for_serialized_items(row, sl_entries)
 			else:
-				if row.serial_and_batch_bundle:
+				if row.inventory_bundle:
 					frappe.throw(
 						_(
 							"Row #{0}: Item {1} is not a Serialized/Batched Item. It cannot have a Serial No/Batch No against it."
@@ -1198,12 +1188,12 @@ class StockReconciliation(StockController):
 		sl_entries.append(args)
 
 	def get_sle_for_serialized_items(self, row, sl_entries):
-		if row.current_serial_and_batch_bundle:
+		if row.current_inventory_bundle:
 			args = self.get_sle_for_items(row)
 			args.update(
 				{
 					"actual_qty": -1 * row.current_qty,
-					"serial_and_batch_bundle": row.current_serial_and_batch_bundle,
+					"inventory_bundle": row.current_inventory_bundle,
 					"valuation_rate": row.current_valuation_rate,
 				}
 			)
@@ -1216,7 +1206,7 @@ class StockReconciliation(StockController):
 				{
 					"actual_qty": row.qty,
 					"incoming_rate": row.valuation_rate,
-					"serial_and_batch_bundle": row.serial_and_batch_bundle,
+					"inventory_bundle": row.inventory_bundle,
 				}
 			)
 
@@ -1270,17 +1260,17 @@ class StockReconciliation(StockController):
 				data.qty_after_transaction = flt(row.current_qty)
 				data.previous_qty_after_transaction = flt(row.qty)
 				data.valuation_rate = flt(row.current_valuation_rate)
-				data.serial_and_batch_bundle = row.current_serial_and_batch_bundle
+				data.inventory_bundle = row.current_inventory_bundle
 				data.stock_value = data.qty_after_transaction * data.valuation_rate
 				data.stock_value_difference = -1 * flt(row.amount_difference)
 			else:
 				data.actual_qty = row.qty
 				data.qty_after_transaction = 0.0
-				data.serial_and_batch_bundle = row.serial_and_batch_bundle
+				data.inventory_bundle = row.inventory_bundle
 				data.valuation_rate = flt(row.valuation_rate)
 				data.stock_value_difference = -1 * flt(row.amount_difference)
 
-		elif self.docstatus == 1 and has_dimensions and (not row.batch_no or not row.serial_and_batch_bundle):
+		elif self.docstatus == 1 and has_dimensions and (not row.batch_no or not row.inventory_bundle):
 			data.actual_qty = row.qty
 			data.qty_after_transaction = 0.0
 			data.incoming_rate = flt(row.valuation_rate)
@@ -1297,7 +1287,7 @@ class StockReconciliation(StockController):
 		has_serial_no = False
 		for row in self.items:
 			sl_entries.append(self.get_sle_for_items(row))
-			if row.serial_and_batch_bundle and row.current_serial_and_batch_bundle:
+			if row.inventory_bundle and row.current_inventory_bundle:
 				sl_entries.append(self.get_sle_for_items(row, current_bundle=False))
 
 		if sl_entries:
@@ -1550,13 +1540,11 @@ class StockReconciliation(StockController):
 		from the current bundle. Non-serial rows can float, so read the ledger balance just before the
 		reconciliation, excluding the reconciliation's own entries.
 		"""
-		if row.current_serial_and_batch_bundle:
-			total_qty = frappe.db.get_value(
-				"Serial and Batch Bundle", row.current_serial_and_batch_bundle, "total_qty"
-			)
+		if row.current_inventory_bundle:
+			total_qty = frappe.db.get_value("Inventory Bundle", row.current_inventory_bundle, "total_qty")
 			return abs(flt(total_qty, row.precision("current_qty")))
 
-		if row.serial_and_batch_bundle and not row.reconcile_all_serial_batch:
+		if row.inventory_bundle and not row.reconcile_all_serial_batch:
 			# none of the selected serial and batch nos were in stock
 			return 0.0
 

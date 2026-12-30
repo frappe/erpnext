@@ -438,8 +438,8 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		rm_in.items[3].qty = 2
 		rm_in.submit()
 
-		serial_nos = get_serial_nos(rm_in.items[3].serial_and_batch_bundle)
-		batch_nos = list(get_batch_nos(rm_in.items[3].serial_and_batch_bundle).keys())
+		serial_nos = get_serial_nos(rm_in.items[3].inventory_bundle)
+		batch_nos = list(get_batch_nos(rm_in.items[3].inventory_bundle).keys())
 
 		scio.reload()
 		rm_in = frappe.new_doc("Stock Entry").update(scio.make_rm_stock_entry_inward())
@@ -450,18 +450,16 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		rm_in.items[0].qty = 1
 		rm_in.submit()
 
-		serial_nos += get_serial_nos(rm_in.items[0].serial_and_batch_bundle)
-		batch_nos += list(get_batch_nos(rm_in.items[0].serial_and_batch_bundle).keys())
+		serial_nos += get_serial_nos(rm_in.items[0].inventory_bundle)
+		batch_nos += list(get_batch_nos(rm_in.items[0].inventory_bundle).keys())
 
 		scio.reload()
 		rm_return = frappe.new_doc("Stock Entry").update(scio.make_rm_return())
 		rm_return.submit()
 
+		self.assertEqual(sorted(get_serial_nos(rm_return.items[-1].inventory_bundle)), sorted(serial_nos))
 		self.assertEqual(
-			sorted(get_serial_nos(rm_return.items[-1].serial_and_batch_bundle)), sorted(serial_nos)
-		)
-		self.assertEqual(
-			sorted(list(get_batch_nos(rm_return.items[-1].serial_and_batch_bundle).keys())), sorted(batch_nos)
+			sorted(list(get_batch_nos(rm_return.items[-1].inventory_bundle).keys())), sorted(batch_nos)
 		)
 
 	def test_rm_return_of_batch_left_after_work_order(self):
@@ -493,7 +491,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		def get_delivered_qty_per_reservation():
 			return [
 				frappe.db.get_value(
-					"Serial and Batch Entry", {"parent": sre, "batch_no": batch_no}, "delivered_qty"
+					"Inventory Bundle Entry", {"parent": sre, "batch_no": batch_no}, "delivered_qty"
 				)
 				for sre in frappe.get_all(
 					"Stock Reservation Entry",
@@ -551,7 +549,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		batch_row = next(item for item in rm_in.items if item.item_code == "RM with Batch")
 		batch_row.qty = 3
 		rm_in.submit()
-		returned_batch = next(iter(get_batch_nos(batch_row.serial_and_batch_bundle)))
+		returned_batch = next(iter(get_batch_nos(batch_row.inventory_bundle)))
 
 		scio.reload()
 		rm_return = frappe.new_doc("Stock Entry").update(scio.make_rm_return())
@@ -561,7 +559,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 				"qty": 1,
 				"use_serial_batch_fields": 1,
 				"batch_no": returned_batch,
-				"serial_and_batch_bundle": None,
+				"inventory_bundle": None,
 			}
 		)
 		rm_return.submit()
@@ -570,7 +568,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		rm_in = frappe.new_doc("Stock Entry").update(scio.make_rm_stock_entry_inward())
 		rm_in.items = [item for item in rm_in.items if item.item_code == "RM with Batch"]
 		rm_in.submit()
-		used_batch = next(iter(get_batch_nos(rm_in.items[0].serial_and_batch_bundle)))
+		used_batch = next(iter(get_batch_nos(rm_in.items[0].inventory_bundle)))
 
 		scio.reload()
 		wo = frappe.get_doc("Work Order", scio.make_work_order()[0])
@@ -583,9 +581,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		)
 		for item in manufacture.items:
 			if item.item_code == "RM with Batch":
-				item.update(
-					{"use_serial_batch_fields": 1, "batch_no": used_batch, "serial_and_batch_bundle": None}
-				)
+				item.update({"use_serial_batch_fields": 1, "batch_no": used_batch, "inventory_bundle": None})
 		manufacture.submit()
 		close_work_order(wo.name, "Closed")
 
@@ -599,7 +595,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		rm_return = frappe.new_doc("Stock Entry").update(scio.make_rm_return())
 		rm_return.items = [item for item in rm_return.items if item.item_code == "RM with Batch"]
 		rm_return.items[0].update(
-			{"qty": 1, "use_serial_batch_fields": 1, "batch_no": batch_no, "serial_and_batch_bundle": None}
+			{"qty": 1, "use_serial_batch_fields": 1, "batch_no": batch_no, "inventory_bundle": None}
 		)
 		rm_return.submit()
 
@@ -636,7 +632,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 
 		self.assertEqual(rm_return.items[0].transfer_qty, 4)
 		entries = frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			filters={
 				"parenttype": "Stock Reservation Entry",
 				"parent": [
@@ -661,8 +657,8 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		rm_return.items[0].qty = 2
 		rm_return.submit()
 
-		bundle = rm_return.items[0].serial_and_batch_bundle
-		self.assertEqual(abs(frappe.get_value("Serial and Batch Bundle", bundle, "total_qty")), 2)
+		bundle = rm_return.items[0].inventory_bundle
+		self.assertEqual(abs(frappe.get_value("Inventory Bundle", bundle, "total_qty")), 2)
 
 	def test_fg_return_takes_batches_up_to_their_delivered_qty(self):
 		first, second = (
@@ -765,7 +761,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 
 		self.assertEqual(get_picked_batches(rm_return), [{first_batch: 2}, {first_batch: 1, second_batch: 1}])
 		reserved = frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			filters={
 				"parenttype": "Stock Reservation Entry",
 				"parent": [
@@ -797,7 +793,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		# the bundled row gives back 3 of its reserved qty to the new row
 		rm_return.items[0].qty = 1
 		new_row = rm_return.items[0].as_dict(no_default_fields=True)
-		new_row.update({"qty": 4, "serial_and_batch_bundle": None, "use_serial_batch_fields": 1})
+		new_row.update({"qty": 4, "inventory_bundle": None, "use_serial_batch_fields": 1})
 		rm_return.append("items", new_row)
 		rm_return.submit()
 
@@ -954,7 +950,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 			)
 			manufacture.submit()
 			fg_row = next(item for item in manufacture.items if item.is_finished_item)
-			batches.append(next(iter(get_batch_nos(fg_row.serial_and_batch_bundle))))
+			batches.append(next(iter(get_batch_nos(fg_row.inventory_bundle))))
 		scio.reload()
 		frappe.new_doc("Stock Entry").update(scio.make_subcontracting_delivery()).submit()
 
@@ -1393,7 +1389,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 
 		batch_rm = next(row for row in scio.received_items if row.rm_item_code == "RM with Batch")
 		delivered = frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			filters={
 				"parent": [
 					"in",
@@ -1424,9 +1420,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		)
 		for item in manufacture.items:
 			if item.item_code == "RM with Batch":
-				item.update(
-					{"use_serial_batch_fields": 1, "batch_no": batch_no, "serial_and_batch_bundle": None}
-				)
+				item.update({"use_serial_batch_fields": 1, "batch_no": batch_no, "inventory_bundle": None})
 		manufacture.submit()
 		close_work_order(wo.name, "Closed")
 
@@ -1439,7 +1433,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 
 		batch_rm = next(row for row in scio.received_items if row.rm_item_code == "RM with Batch")
 		delivered = frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			filters={
 				"parenttype": "Stock Reservation Entry",
 				"parent": [
@@ -1500,7 +1494,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		batch_row = next(item for item in rm_in.items if item.item_code == "RM with Batch")
 		batch_row.qty = 2
 		rm_in.submit()
-		earlier_batch = next(iter(get_batch_nos(batch_row.serial_and_batch_bundle)))
+		earlier_batch = next(iter(get_batch_nos(batch_row.inventory_bundle)))
 		scio.reload()
 		rm_in = frappe.new_doc("Stock Entry").update(scio.make_rm_stock_entry_inward())
 		rm_in.items = [item for item in rm_in.items if item.item_code == "RM with Batch"]
@@ -1517,7 +1511,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		for item in manufacture.items:
 			if item.item_code == "RM with Batch":
 				item.update(
-					{"use_serial_batch_fields": 1, "batch_no": earlier_batch, "serial_and_batch_bundle": None}
+					{"use_serial_batch_fields": 1, "batch_no": earlier_batch, "inventory_bundle": None}
 				)
 		manufacture.submit()
 		close_work_order(wo.name, "Closed")
@@ -1530,7 +1524,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		)
 		self.assertEqual(len(reservations), 2)
 		for sre in reservations:
-			rows = frappe.get_all("Serial and Batch Entry", {"parent": sre.name}, pluck="delivered_qty")
+			rows = frappe.get_all("Inventory Bundle Entry", {"parent": sre.name}, pluck="delivered_qty")
 			self.assertEqual(sum(rows), sre.delivered_qty)
 
 	def test_work_order_takes_a_batch_received_twice_once(self):
@@ -1543,7 +1537,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 
 		batch_rm = next(row for row in scio.received_items if row.rm_item_code == "RM with Batch")
 		delivered = [
-			frappe.get_all("Serial and Batch Entry", {"parent": name}, pluck="delivered_qty")
+			frappe.get_all("Inventory Bundle Entry", {"parent": name}, pluck="delivered_qty")
 			for name in frappe.get_all(
 				"Stock Reservation Entry",
 				{"voucher_detail_no": batch_rm.name, "docstatus": 1},
@@ -1586,7 +1580,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		rm_return = frappe.new_doc("Stock Entry").update(scio.make_rm_return())
 		rm_return.items = [item for item in rm_return.items if item.item_code == "RM with Batch"]
 		rm_return.items[0].update(
-			{"qty": 4, "use_serial_batch_fields": 1, "batch_no": batch_no, "serial_and_batch_bundle": None}
+			{"qty": 4, "use_serial_batch_fields": 1, "batch_no": batch_no, "inventory_bundle": None}
 		)
 		rm_return.submit()
 		close_work_order(wo.name, "Closed")
@@ -1599,7 +1593,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		)
 		self.assertEqual(len(reservations), 2)
 		for sre in reservations:
-			rows = frappe.get_all("Serial and Batch Entry", {"parent": sre.name}, ["qty", "delivered_qty"])
+			rows = frappe.get_all("Inventory Bundle Entry", {"parent": sre.name}, ["qty", "delivered_qty"])
 			self.assertEqual(
 				sum(row.qty - row.delivered_qty for row in rows), sre.reserved_qty - sre.delivered_qty
 			)
@@ -1658,7 +1652,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		rm_return = frappe.new_doc("Stock Entry").update(scio.make_rm_return())
 		rm_return.items = [item for item in rm_return.items if item.item_code == "RM with Batch"]
 		rm_return.items[0].update(
-			{"qty": 1, "use_serial_batch_fields": 1, "batch_no": batch_no, "serial_and_batch_bundle": None}
+			{"qty": 1, "use_serial_batch_fields": 1, "batch_no": batch_no, "inventory_bundle": None}
 		)
 		rm_return.submit()
 
@@ -2592,7 +2586,7 @@ def receive_batch_twice(scio, first_qty=3):
 	batch_row = next(item for item in rm_in.items if item.item_code == "RM with Batch")
 	batch_row.qty = first_qty
 	rm_in.submit()
-	batch_no = next(iter(get_batch_nos(batch_row.serial_and_batch_bundle)))
+	batch_no = next(iter(get_batch_nos(batch_row.inventory_bundle)))
 
 	scio.reload()
 	rm_in = frappe.new_doc("Stock Entry").update(scio.make_rm_stock_entry_inward())
@@ -2650,7 +2644,7 @@ def get_picked_batches(stock_entry):
 	from erpnext.stock.serial_batch_bundle import get_batch_nos
 
 	return [
-		{batch_no: abs(d.qty) for batch_no, d in get_batch_nos(row.serial_and_batch_bundle).items()}
+		{batch_no: abs(d.qty) for batch_no, d in get_batch_nos(row.inventory_bundle).items()}
 		for row in stock_entry.items
 	]
 
@@ -2665,7 +2659,7 @@ def receive_batch_in_two_lots(scio):
 		rm_in.items = [item for item in rm_in.items if item.item_code == "RM with Batch"]
 		rm_in.items[0].qty = qty
 		rm_in.submit()
-		batches.append(next(iter(get_batch_nos(rm_in.items[0].serial_and_batch_bundle))))
+		batches.append(next(iter(get_batch_nos(rm_in.items[0].inventory_bundle))))
 		scio.reload()
 
 	return batches

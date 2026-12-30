@@ -143,10 +143,10 @@ def apply_putaway_rule(
 		return
 
 	items = frappe.parse_json(items)
-	bundles = {item.get("serial_and_batch_bundle") for item in items if item.get("serial_and_batch_bundle")}
+	bundles = {item.get("inventory_bundle") for item in items if item.get("inventory_bundle")}
 	if bundles:  # the preview copies them for the caller
 		readable = frappe.get_list(
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			filters={"name": ("in", list(bundles))},
 			pluck="name",
 			limit_page_length=0,
@@ -413,10 +413,10 @@ def add_row(item, to_allocate, warehouse, updated_table, rule=None, serial_nos=N
 
 	# legacy serial / batch fields rebuild the bundle on save; a picked bundle is split later
 	if item.get("use_serial_batch_fields") or item.get("serial_no") or item.get("batch_no"):
-		new_updated_table_row.serial_and_batch_bundle = ""
+		new_updated_table_row.inventory_bundle = ""
 
 	if not keep_rejected:
-		new_updated_table_row.rejected_serial_and_batch_bundle = ""
+		new_updated_table_row.rejected_inventory_bundle = ""
 
 	updated_table.append(new_updated_table_row)
 	return updated_table
@@ -429,11 +429,11 @@ def _split_bundles(rows, doctype: str, keep_original: bool = True):
 
 	rows_by_bundle = defaultdict(list)
 	for row in rows:
-		if row.get("serial_and_batch_bundle"):
-			rows_by_bundle[row.get("serial_and_batch_bundle")].append(row)
+		if row.get("inventory_bundle"):
+			rows_by_bundle[row.get("inventory_bundle")].append(row)
 
-	precision = frappe.get_precision("Serial and Batch Bundle", "total_qty")
-	for bundle in frappe.get_docs("Serial and Batch Bundle", filters={"name": ("in", list(rows_by_bundle))}):
+	precision = frappe.get_precision("Inventory Bundle", "total_qty")
+	for bundle in frappe.get_docs("Inventory Bundle", filters={"name": ("in", list(rows_by_bundle))}):
 		bundle_rows = rows_by_bundle[bundle.name]
 		qtys = [abs(flt(row.get(qty_field))) for row in bundle_rows]
 
@@ -450,7 +450,7 @@ def _split_bundles(rows, doctype: str, keep_original: bool = True):
 		slices = _slice_entries(bundle.entries, qtys, precision)
 		for idx, (row, share) in enumerate(zip(bundle_rows, slices, strict=True)):
 			if not share:
-				row.serial_and_batch_bundle = ""
+				row.inventory_bundle = ""
 				continue
 
 			doc = bundle if idx == 0 and keep_original else frappe.copy_doc(bundle, ignore_no_copy=False)
@@ -462,7 +462,7 @@ def _split_bundles(rows, doctype: str, keep_original: bool = True):
 				doc.warehouse = row.get(warehouse_field)
 
 			doc.save()
-			row.serial_and_batch_bundle = doc.name
+			row.inventory_bundle = doc.name
 
 
 def _slice_entries(entries, qtys, precision):

@@ -155,8 +155,8 @@ class AccountsController(TransactionBase):
 		has_sabb = False
 		if self.doctype in ("Sales Invoice", "Purchase Invoice") and not self.update_stock:
 			for item in self.get("items"):
-				if item.serial_and_batch_bundle:
-					item.serial_and_batch_bundle = None
+				if item.inventory_bundle:
+					item.inventory_bundle = None
 					has_sabb = True
 
 		if has_sabb:
@@ -570,12 +570,12 @@ class AccountsController(TransactionBase):
 
 	def remove_serial_and_batch_bundle(self):
 		bundles = frappe.get_all(
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			filters={"voucher_type": self.doctype, "voucher_no": self.name, "docstatus": ("!=", 1)},
 		)
 
 		for bundle in bundles:
-			frappe.delete_doc("Serial and Batch Bundle", bundle.name)
+			frappe.delete_doc("Inventory Bundle", bundle.name)
 
 		batches = frappe.get_all(
 			"Batch", filters={"reference_doctype": self.doctype, "reference_name": self.name}

@@ -130,7 +130,7 @@ A unique unit of an **Item**, tracked one by one.
 A lot of an **Item** that shares an expiry date or origin.
 _Avoid_: Lot
 
-**Serial and Batch Bundle**:
+**Inventory Bundle**:
 The list of **Serial Nos** or **Batches**, with quantities, moved by one **Voucher** row.
 _Avoid_: Bundle (alone; it clashes with **Product Bundle**)
 

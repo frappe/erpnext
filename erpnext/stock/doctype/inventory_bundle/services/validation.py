@@ -5,7 +5,7 @@ from frappe import _, bold
 from frappe.query_builder.functions import Coalesce
 from frappe.utils import escape_html, get_link_to_form
 
-from erpnext.stock.doctype.serial_and_batch_bundle.services.future_transactions import (
+from erpnext.stock.doctype.inventory_bundle.services.future_transactions import (
 	BundleFutureTransactions,
 )
 from erpnext.stock.serial_batch_bundle.availability.reservations import get_serial_no_reservation
@@ -29,7 +29,7 @@ class BundleValidation:
 		if not frappe.db.get_single_value("Stock Settings", "enable_serial_and_batch_no_for_item"):
 			frappe.throw(
 				_(
-					"Please check the 'Activate Serial and Batch No for Item' checkbox in the {0} to make Serial and Batch Bundle for the item."
+					"Please check the 'Activate Serial and Batch No for Item' checkbox in the {0} to make Inventory Bundle for the item."
 				).format(get_link_to_form("Stock Settings", "Stock Settings")),
 				title=_("Serial and Batch No for Item Disabled"),
 			)
@@ -46,7 +46,7 @@ class BundleValidation:
 		if self.doc.voucher_type == "POS Invoice":
 			if not frappe.db.exists("POS Invoice Item", self.doc.voucher_detail_no):
 				frappe.throw(
-					_("The serial and batch bundle {0} is not linked to {1} {2}").format(
+					_("The Inventory Bundle {0} is not linked to {1} {2}").format(
 						bold(self.doc.name), self.doc.voucher_type, bold(self.doc.voucher_no)
 					)
 				)
@@ -58,7 +58,7 @@ class BundleValidation:
 				return
 
 			frappe.throw(
-				_("The serial and batch bundle {0} is not linked to {1} {2}").format(
+				_("The Inventory Bundle {0} is not linked to {1} {2}").format(
 					bold(self.doc.name), self.doc.voucher_type, bold(self.doc.voucher_no)
 				)
 			)
@@ -239,8 +239,8 @@ class BundleValidation:
 		if not serial_nos:
 			return
 
-		entry = frappe.qb.DocType("Serial and Batch Entry")
-		bundle = frappe.qb.DocType("Serial and Batch Bundle")
+		entry = frappe.qb.DocType("Inventory Bundle Entry")
+		bundle = frappe.qb.DocType("Inventory Bundle")
 		query = (
 			frappe.qb.from_(entry)
 			.join(bundle)
@@ -274,7 +274,7 @@ class BundleValidation:
 					"You cannot process the serial number {0} as it has already been used in the SABB {1}. {2} If you want to inward the same serial number multiple times, then enable 'Allow existing Serial No to be Manufactured/Received again' in the {3}"
 				).format(
 					SerialBatchIdentity("Serial No").get_label(row.serial_no),
-					get_link_to_form("Serial and Batch Bundle", row.parent),
+					get_link_to_form("Inventory Bundle", row.parent),
 					note,
 					get_link_to_form("Stock Settings", "Stock Settings"),
 				)
@@ -347,8 +347,8 @@ class BundleValidation:
 		if not serial_nos:
 			return
 
-		bundle = frappe.qb.DocType("Serial and Batch Bundle")
-		entry = frappe.qb.DocType("Serial and Batch Entry")
+		bundle = frappe.qb.DocType("Inventory Bundle")
+		entry = frappe.qb.DocType("Inventory Bundle Entry")
 		data = (
 			frappe.qb.from_(entry)
 			.inner_join(bundle)
@@ -494,11 +494,11 @@ class BundleValidation:
 
 		if not frappe.db.exists(
 			"Stock Ledger Entry",
-			{"serial_and_batch_bundle": self.doc.name, "voucher_no": self.doc.voucher_no, "is_cancelled": 0},
+			{"inventory_bundle": self.doc.name, "voucher_no": self.doc.voucher_no, "is_cancelled": 0},
 		):
 			frappe.throw(
 				_(
-					"Serial and Batch Bundle {0} is not posted by {1} {2}. A bundle is submitted with the transaction it belongs to."
+					"Inventory Bundle {0} is not posted by {1} {2}. A bundle is submitted with the transaction it belongs to."
 				).format(bold(self.doc.name), self.doc.voucher_type, bold(self.doc.voucher_no))
 			)
 
@@ -506,7 +506,7 @@ class BundleValidation:
 		for row in self.doc.entries:
 			if row.docstatus != 1:
 				frappe.throw(
-					_("At Row {0}: In Serial and Batch Bundle {1} must have docstatus as 1 and not 0").format(
+					_("At Row {0}: In Inventory Bundle {1} must have docstatus as 1 and not 0").format(
 						bold(row.idx), bold(self.doc.name)
 					)
 				)

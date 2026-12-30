@@ -86,20 +86,18 @@ def get_serial_batch_ledgers(
 	name: str | list | None = None,
 	child_row: dict | str | None = None,
 ):
-	if not frappe.has_permission("Serial and Batch Bundle", "select"):
+	if not frappe.has_permission("Inventory Bundle", "select"):
 		_refuse()
 	filters = get_filters_for_bundle(
 		item_code=item_code, docstatus=docstatus, voucher_no=voucher_no, name=name, child_row=child_row
 	)
 	bundle_filters = []
 	for doctype, fieldname, condition, value in filters:
-		if doctype == "Serial and Batch Entry" and fieldname == "parent":
-			bundle_filters.append(["Serial and Batch Bundle", "name", condition, value])
+		if doctype == "Inventory Bundle Entry" and fieldname == "parent":
+			bundle_filters.append(["Inventory Bundle", "name", condition, value])
 		else:
 			bundle_filters.append([doctype, fieldname, condition, value])
-	permitted = frappe.get_list(
-		"Serial and Batch Bundle", filters=bundle_filters, pluck="name", limit_page_length=0
-	)
+	permitted = frappe.get_list("Inventory Bundle", filters=bundle_filters, pluck="name", limit_page_length=0)
 	if not permitted:
 		return []
 	rows = _get_serial_batch_ledgers(item_code, docstatus, None, permitted, child_row)
@@ -148,15 +146,15 @@ def add_serial_batch_ledgers(
 		frappe.throw(_("The selected row does not belong to the parent document"))
 	frappe.has_permission(parent_doc.get("doctype"), "write", throw=True)
 
-	bundle_field = "serial_and_batch_bundle"
+	bundle_field = "inventory_bundle"
 	if child_row.get("is_rejected"):
-		bundle_field = "rejected_serial_and_batch_bundle"
+		bundle_field = "rejected_inventory_bundle"
 
 	row = frappe._dict()
 	if do_not_save:
 		child_row.doctype = cstr(child_row.doctype)
 		if not is_bundle_child_row(child_row.doctype):
-			frappe.throw(_("{0} does not carry a serial and batch bundle").format(child_row.doctype))
+			frappe.throw(_("{0} does not carry an Inventory Bundle").format(child_row.doctype))
 		fields = ["parenttype", "parent"]
 		if frappe.get_meta(child_row.doctype).has_field(bundle_field):
 			fields.append(bundle_field)
@@ -168,10 +166,10 @@ def add_serial_batch_ledgers(
 	else:
 		bundle = cstr(child_row.get(bundle_field))
 
-	if bundle and frappe.db.exists("Serial and Batch Bundle", bundle):
+	if bundle and frappe.db.exists("Inventory Bundle", bundle):
 		if do_not_save:
-			require_permission("Serial and Batch Bundle", bundle, "write")
-		elif not frappe.has_permission("Serial and Batch Bundle", "write", doc=bundle):
+			require_permission("Inventory Bundle", bundle, "write")
+		elif not frappe.has_permission("Inventory Bundle", "write", doc=bundle):
 			_refuse()
 		sb_doc = update_serial_batch_no_ledgers(
 			bundle, entries, child_row, parent_doc, warehouse, csv_entries=csv_entries
@@ -189,7 +187,7 @@ def add_serial_batch_ledgers(
 def create_serial_batch_no_ledgers(
 	entries, child_row, parent_doc, warehouse=None, do_not_save=False, csv_entries=None
 ) -> object:
-	from erpnext.stock.doctype.serial_and_batch_bundle.inline_editor import resolve_csv_entries
+	from erpnext.stock.doctype.inventory_bundle.inline_editor import resolve_csv_entries
 	from erpnext.stock.utils import get_combine_datetime
 
 	warehouse = warehouse or (child_row.rejected_warehouse if child_row.is_rejected else child_row.warehouse)
@@ -204,7 +202,7 @@ def create_serial_batch_no_ledgers(
 
 	doc = frappe.get_doc(
 		{
-			"doctype": "Serial and Batch Bundle",
+			"doctype": "Inventory Bundle",
 			"voucher_type": child_row.parenttype,
 			"item_code": child_row.item_code,
 			"warehouse": warehouse,
@@ -247,9 +245,9 @@ def create_serial_batch_no_ledgers(
 	doc.save()
 
 	if do_not_save:
-		frappe.db.set_value(child_row.doctype, child_row.name, "serial_and_batch_bundle", doc.name)
+		frappe.db.set_value(child_row.doctype, child_row.name, "inventory_bundle", doc.name)
 
-	frappe.msgprint(_("Serial and Batch Bundle created"), alert=True)
+	frappe.msgprint(_("Inventory Bundle created"), alert=True)
 
 	return doc
 
@@ -257,15 +255,15 @@ def create_serial_batch_no_ledgers(
 def update_serial_batch_no_ledgers(
 	bundle, entries, child_row, parent_doc, warehouse=None, csv_entries=None
 ) -> object:
-	from erpnext.stock.doctype.serial_and_batch_bundle.inline_editor import resolve_csv_entries
+	from erpnext.stock.doctype.inventory_bundle.inline_editor import resolve_csv_entries
 	from erpnext.stock.utils import get_combine_datetime
 
-	doc = frappe.get_doc("Serial and Batch Bundle", bundle)
+	doc = frappe.get_doc("Inventory Bundle", bundle)
 	doc.check_permission("write")
 
 	if doc.docstatus != 0:
 		doc.throw_error_message(
-			_("Serial and Batch Bundle {0} is not a draft and its entries cannot be modified.").format(
+			_("Inventory Bundle {0} is not a draft and its entries cannot be modified.").format(
 				frappe.bold(bundle)
 			)
 		)
@@ -298,7 +296,7 @@ def update_serial_batch_no_ledgers(
 
 	doc.save(ignore_permissions=True)
 
-	frappe.msgprint(_("Serial and Batch Bundle updated"), alert=True)
+	frappe.msgprint(_("Inventory Bundle updated"), alert=True)
 
 	return doc
 
@@ -309,7 +307,7 @@ def is_bundle_child_row(doctype: str) -> bool:
 	meta = frappe.get_meta(doctype)
 	if not meta.istable:
 		return False
-	return bool(meta.has_field("serial_and_batch_bundle"))
+	return bool(meta.has_field("inventory_bundle"))
 
 
 def get_type_of_transaction(parent_doc, child_row):
@@ -367,4 +365,4 @@ def get_serial_batch_numbers(
 
 @frappe.whitelist()
 def is_duplicate_serial_no(bundle_id: str, serial_no: str):
-	return frappe.db.exists("Serial and Batch Entry", {"parent": bundle_id, "serial_no": serial_no})
+	return frappe.db.exists("Inventory Bundle Entry", {"parent": bundle_id, "serial_no": serial_no})

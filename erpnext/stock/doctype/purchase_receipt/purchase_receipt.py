@@ -420,7 +420,7 @@ class PurchaseReceipt(BuyingController):
 			"GL Entry",
 			"Stock Ledger Entry",
 			"Repost Item Valuation",
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			"Quality Inspection",
 		)
 		self.delete_auto_created_batches()

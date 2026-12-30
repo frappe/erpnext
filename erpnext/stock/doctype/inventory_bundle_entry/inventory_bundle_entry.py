@@ -5,7 +5,7 @@ import frappe
 from frappe.model.document import Document
 
 
-class SerialandBatchEntry(Document):
+class InventoryBundleEntry(Document):
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
 
@@ -43,5 +43,5 @@ class SerialandBatchEntry(Document):
 
 
 def on_doctype_update():
-	frappe.db.add_index("Serial and Batch Entry", ["warehouse", "batch_no", "posting_datetime"])
-	frappe.db.add_index("Serial and Batch Entry", ["serial_no", "posting_datetime"])
+	frappe.db.add_index("Inventory Bundle Entry", ["warehouse", "batch_no", "posting_datetime"])
+	frappe.db.add_index("Inventory Bundle Entry", ["serial_no", "posting_datetime"])

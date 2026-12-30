@@ -58,7 +58,7 @@ class PackedItem(Document):
 		reserve_stock: DF.Check
 		return_against_packed_item: DF.Data | None
 		sales_order_packed_item: DF.Data | None
-		serial_and_batch_bundle: DF.Link | None
+		inventory_bundle: DF.Link | None
 		serial_no: DF.Text | None
 		target_warehouse: DF.Link | None
 		uom: DF.Link | None
@@ -444,8 +444,8 @@ def set_incoming_rate_from_bundle(row, bundle):
 
 def get_location_filters(row) -> dict:
 	"""Filters that tell apart a component's packed rows of one bundle row, or their ledger entries."""
-	if row.serial_and_batch_bundle:
-		return {"serial_and_batch_bundle": row.serial_and_batch_bundle}
+	if row.inventory_bundle:
+		return {"inventory_bundle": row.inventory_bundle}
 	return {"warehouse": row.warehouse}
 
 

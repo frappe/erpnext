@@ -389,8 +389,8 @@ def get_moved_entries(pick_list_items):
 	if not pick_list_item_by_voucher_detail:
 		return {}
 
-	bundle = frappe.qb.DocType("Serial and Batch Bundle")
-	entry = frappe.qb.DocType("Serial and Batch Entry")
+	bundle = frappe.qb.DocType("Inventory Bundle")
+	entry = frappe.qb.DocType("Inventory Bundle Entry")
 	entries = (
 		frappe.qb.from_(entry)
 		.join(bundle)

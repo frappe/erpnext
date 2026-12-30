@@ -45,7 +45,7 @@ class BundleFutureTransactions:
 		if self.doc.has_batch_no and not self.doc.has_serial_no and not batches:
 			return
 
-		child = frappe.qb.DocType("Serial and Batch Entry")
+		child = frappe.qb.DocType("Inventory Bundle Entry")
 
 		timestamp_condition = child.posting_datetime > self.doc.posting_datetime
 
@@ -126,21 +126,21 @@ class BundleFutureTransactions:
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 		bundles = (
 			frappe.qb.from_(sle)
-			.select(sle.serial_and_batch_bundle)
+			.select(sle.inventory_bundle)
 			.where(
 				(sle.item_code == self.doc.item_code)
 				& (sle.warehouse == self.doc.warehouse)
 				& (sle.posting_datetime > self.doc.posting_datetime)
 				& (sle.voucher_type == "Stock Reconciliation")
 				& (sle.is_cancelled == 0)
-				& (sle.serial_and_batch_bundle.isnotnull())
+				& (sle.inventory_bundle.isnotnull())
 			)
 			.run(pluck=True)
 		)
 		if not bundles:
 			return []
 
-		child = frappe.qb.DocType("Serial and Batch Entry")
+		child = frappe.qb.DocType("Inventory Bundle Entry")
 		return future_entries.where(
 			(child.parent.isin(bundles))
 			& (child.warehouse == self.doc.warehouse)
@@ -186,30 +186,26 @@ class BundleFutureTransactions:
 			return list(serial_nos.intersection(current_serial_nos)), []
 
 		elif data.batch_no and data.current_qty == data.qty:
-			if (
-				self.doc.has_serial_no
-				and data.current_serial_and_batch_bundle
-				and data.serial_and_batch_bundle
-			):
-				current_serial_nos = set(get_serial_nos_from_bundle(data.current_serial_and_batch_bundle))
-				serial_nos = set(get_serial_nos_from_bundle(data.serial_and_batch_bundle))
+			if self.doc.has_serial_no and data.current_inventory_bundle and data.inventory_bundle:
+				current_serial_nos = set(get_serial_nos_from_bundle(data.current_inventory_bundle))
+				serial_nos = set(get_serial_nos_from_bundle(data.inventory_bundle))
 
 			return list(serial_nos.intersection(current_serial_nos)), [data.batch_no]
 
-		elif data.current_serial_and_batch_bundle:
+		elif data.current_inventory_bundle:
 			if self.doc.has_serial_no:
-				current_serial_nos = set(get_serial_nos_from_bundle(data.current_serial_and_batch_bundle))
+				current_serial_nos = set(get_serial_nos_from_bundle(data.current_inventory_bundle))
 			else:
-				current_batches = set(get_batches_from_bundle(data.current_serial_and_batch_bundle))
+				current_batches = set(get_batches_from_bundle(data.current_inventory_bundle))
 
-			if self.doc.has_serial_no and data.serial_and_batch_bundle:
-				serial_nos = set(get_serial_nos_from_bundle(data.serial_and_batch_bundle))
+			if self.doc.has_serial_no and data.inventory_bundle:
+				serial_nos = set(get_serial_nos_from_bundle(data.inventory_bundle))
 
 			if is_cancelled:
 				return list(serial_nos.intersection(current_serial_nos)), list(current_batches)
 
-			if not self.doc.has_serial_no and self.doc.has_batch_no and data.serial_and_batch_bundle:
-				batches = set(get_batches_from_bundle(data.serial_and_batch_bundle))
+			if not self.doc.has_serial_no and self.doc.has_batch_no and data.inventory_bundle:
+				batches = set(get_batches_from_bundle(data.inventory_bundle))
 
 			return list(serial_nos.intersection(current_serial_nos)), list(
 				batches.intersection(current_batches)
@@ -227,8 +223,8 @@ def get_stock_reco_details(voucher_detail_no):
 			"item_code",
 			"current_serial_no",
 			"serial_no",
-			"serial_and_batch_bundle",
-			"current_serial_and_batch_bundle",
+			"inventory_bundle",
+			"current_inventory_bundle",
 			"batch_no",
 			"qty",
 			"current_qty",
@@ -236,9 +232,9 @@ def get_stock_reco_details(voucher_detail_no):
 		as_dict=True,
 	)
 
-	if data and data.current_serial_and_batch_bundle and not data.serial_and_batch_bundle:
-		data.serial_and_batch_bundle = frappe.db.get_value(
-			"Serial and Batch Bundle",
+	if data and data.current_inventory_bundle and not data.inventory_bundle:
+		data.inventory_bundle = frappe.db.get_value(
+			"Inventory Bundle",
 			{
 				"voucher_type": "Stock Reconciliation",
 				"voucher_detail_no": voucher_detail_no,

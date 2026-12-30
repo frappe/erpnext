@@ -24,7 +24,7 @@ $.extend(erpnext, {
 			return;
 		}
 
-		let fields = ["serial_and_batch_bundle", "use_serial_batch_fields", "serial_no", "batch_no"];
+		let fields = ["inventory_bundle", "use_serial_batch_fields", "serial_no", "batch_no"];
 
 		if (
 			[
@@ -49,7 +49,7 @@ $.extend(erpnext, {
 		if (["Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt"].includes(frm.doc.doctype)) {
 			fields.push(
 				"add_serial_batch_for_rejected_qty",
-				"rejected_serial_and_batch_bundle",
+				"rejected_inventory_bundle",
 				"rejected_serial_no"
 			);
 		}
@@ -83,7 +83,7 @@ $.extend(erpnext, {
 					frm.doc.doctype === "Subcontracting Receipt" &&
 					![
 						"add_serial_batch_for_rejected_qty",
-						"rejected_serial_and_batch_bundle",
+						"rejected_inventory_bundle",
 						"rejected_serial_no",
 					].includes(field)
 				) {
@@ -178,7 +178,7 @@ $.extend(erpnext.utils, {
 				);
 				if (!names.length) return;
 				const numbers = await frappe.xcall(
-					"erpnext.stock.doctype.serial_and_batch_bundle.api.get_serial_batch_numbers",
+					"erpnext.stock.doctype.inventory_bundle.api.get_serial_batch_numbers",
 					{ item_code, doctype, names },
 					"GET"
 				);
@@ -259,7 +259,7 @@ $.extend(erpnext.utils, {
 			return;
 		}
 
-		let bundle_ids = frm.doc.items.filter((d) => d.serial_and_batch_bundle);
+		let bundle_ids = frm.doc.items.filter((d) => d.inventory_bundle);
 
 		if (bundle_ids?.length) {
 			frm.add_custom_button(
@@ -609,7 +609,7 @@ $.extend(erpnext.utils, {
 			new erpnext.SerialBatchPackageSelector(frm, item_row, (r) => {
 				if (r) {
 					let update_values = {
-						serial_and_batch_bundle: r.name,
+						inventory_bundle: r.name,
 						qty: Math.abs(r.total_qty),
 					};
 

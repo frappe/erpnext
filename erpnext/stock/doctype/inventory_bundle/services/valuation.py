@@ -8,7 +8,7 @@ from erpnext.buying.doctype.buying_settings.buying_settings import (
 	is_material_from_in_transit_warehouse,
 	is_rejected_material_valued,
 )
-from erpnext.stock.doctype.serial_and_batch_bundle.services.batch_stock import BundleBatchStock
+from erpnext.stock.doctype.inventory_bundle.services.batch_stock import BundleBatchStock
 from erpnext.stock.serial_batch_bundle import BatchNoValuation, SerialNoValuation
 from erpnext.stock.valuation import FIFOValuation, LIFOValuation
 
@@ -85,7 +85,7 @@ class BundleValuation:
 			rate = flt(self.get_transit_rate(row)) or rate
 
 		entry_rates = self.get_transfer_rates() or self.get_subcontracting_return_rates()
-		precision = frappe.get_precision("Serial and Batch Entry", "incoming_rate")
+		precision = frappe.get_precision("Inventory Bundle Entry", "incoming_rate")
 		changed_entries = []
 		for d in self.doc.entries:
 			is_queue_valued = valuation_method in ("FIFO", "LIFO") and d.batch_no in batches
@@ -199,7 +199,7 @@ class BundleValuation:
 				"posting_datetime": self.doc.posting_datetime,
 				"item_code": self.doc.item_code,
 				"warehouse": self.doc.warehouse,
-				"serial_and_batch_bundle": self.doc.name,
+				"inventory_bundle": self.doc.name,
 				"company": self.doc.company,
 				"serial_nos": [row.serial_no for row in self.doc.entries if row.serial_no],
 				"batch_nos": {row.batch_no: row for row in self.doc.entries if row.batch_no},
@@ -226,7 +226,7 @@ class BundleValuation:
 			return {}
 
 		outward_bundles = frappe.get_all(
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			filters={
 				"voucher_type": self.doc.voucher_type,
 				"voucher_detail_no": self.doc.voucher_detail_no,
@@ -250,7 +250,7 @@ class BundleValuation:
 		return {
 			(d.serial_no, d.batch_no): flt(d.incoming_rate) + added_cost_per_unit
 			for d in frappe.get_all(
-				"Serial and Batch Entry",
+				"Inventory Bundle Entry",
 				filters={"parent": ("in", outward_bundles)},
 				fields=["serial_no", "batch_no", "incoming_rate"],
 			)
@@ -343,7 +343,7 @@ class BundleValuation:
 
 
 def save_entry_rates(entries):
-	entry = frappe.qb.DocType("Serial and Batch Entry")
+	entry = frappe.qb.DocType("Inventory Bundle Entry")
 	modified, modified_by = now(), frappe.session.user
 
 	for (incoming_rate, stock_value_difference, stock_queue), names in group_by_rate(entries).items():

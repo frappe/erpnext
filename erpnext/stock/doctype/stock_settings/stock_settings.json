@@ -360,7 +360,7 @@
    "depends_on": "enable_serial_and_batch_no_for_item",
    "fieldname": "auto_create_serial_and_batch_bundle_for_outward",
    "fieldtype": "Check",
-   "label": "Auto create Serial and Batch Bundle for outward"
+   "label": "Auto create Inventory Bundle for outward"
   },
   {
    "default": "1",
@@ -411,7 +411,7 @@
   },
   {
    "default": "1",
-   "description": "On submission of the stock transaction, system will auto create the Serial and Batch Bundle based on the Serial No / Batch fields.",
+   "description": "On submission of the stock transaction, system will auto create the Inventory Bundle based on the Serial No / Batch fields.",
    "fieldname": "use_serial_batch_fields",
    "fieldtype": "Check",
    "label": "Use Serial / Batch fields"
@@ -463,7 +463,7 @@
    "depends_on": "enable_serial_and_batch_no_for_item",
    "fieldname": "set_serial_and_batch_bundle_naming_based_on_naming_series",
    "fieldtype": "Check",
-   "label": "Set Serial and Batch Bundle Naming Based on Naming Series"
+   "label": "Set Inventory Bundle Naming Based on Naming Series"
   },
   {
    "depends_on": "enable_serial_and_batch_no_for_item",
@@ -559,7 +559,7 @@
   {
    "fieldname": "auto_bundle_section",
    "fieldtype": "Section Break",
-   "label": "Serial and Batch Bundle"
+   "label": "Inventory Bundle"
   },
   {
    "fieldname": "naming_series_preview",
@@ -606,7 +606,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-10-08 12:00:00.000000",
+ "modified": "2026-12-30 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Settings",

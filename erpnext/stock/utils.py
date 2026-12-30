@@ -434,7 +434,7 @@ def _get_incoming_rate(
 	valuation_method = get_valuation_method(args.get("item_code"), args.get("company"))
 	skip_batch_valuation = valuation_method == "Standard Cost" or (
 		frappe.get_single_value("Stock Settings", "do_not_use_batchwise_valuation")
-		and not has_batchwise_valued_batch(args.get("batch_no"), args.get("serial_and_batch_bundle"))
+		and not has_batchwise_valued_batch(args.get("batch_no"), args.get("inventory_bundle"))
 	)
 
 	if valuation_method == "Standard Cost":
@@ -444,7 +444,7 @@ def _get_incoming_rate(
 	elif (
 		item_details
 		and item_details.has_serial_no
-		and args.get("serial_and_batch_bundle")
+		and args.get("inventory_bundle")
 		and not skip_serial_batch_valuation
 	):
 		args.actual_qty = args.qty
@@ -459,7 +459,7 @@ def _get_incoming_rate(
 	elif (
 		item_details
 		and item_details.has_batch_no
-		and args.get("serial_and_batch_bundle")
+		and args.get("inventory_bundle")
 		and not skip_batch_valuation
 		and not skip_serial_batch_valuation
 	):
@@ -474,7 +474,7 @@ def _get_incoming_rate(
 
 	elif (
 		(args.get("serial_no") or "").strip()
-		and not args.get("serial_and_batch_bundle")
+		and not args.get("inventory_bundle")
 		and not skip_serial_batch_valuation
 	):
 		args.actual_qty = args.qty
@@ -488,7 +488,7 @@ def _get_incoming_rate(
 		return sn_obj.get_incoming_rate()
 	elif (
 		args.get("batch_no")
-		and not args.get("serial_and_batch_bundle")
+		and not args.get("inventory_bundle")
 		and not skip_batch_valuation
 		and not skip_serial_batch_valuation
 	):
@@ -534,13 +534,11 @@ def _get_incoming_rate(
 	return flt(in_rate)
 
 
-def has_batchwise_valued_batch(batch_no: str | None, serial_and_batch_bundle: str | None) -> bool:
+def has_batchwise_valued_batch(batch_no: str | None, inventory_bundle: str | None) -> bool:
 	"""Pooling applies to Moving Average batches only; FIFO batches keep batch-wise valuation."""
 	batches = [batch_no] if batch_no else []
-	if serial_and_batch_bundle:
-		batches = frappe.get_all(
-			"Serial and Batch Entry", {"parent": serial_and_batch_bundle}, pluck="batch_no"
-		)
+	if inventory_bundle:
+		batches = frappe.get_all("Inventory Bundle Entry", {"parent": inventory_bundle}, pluck="batch_no")
 
 	return (
 		bool(batches)

@@ -37,7 +37,7 @@ def get_return_sle(voucher_no):
 	return frappe.db.get_value(
 		"Stock Ledger Entry",
 		{"voucher_no": voucher_no, "is_cancelled": 0},
-		["stock_value_difference", "stock_queue", "serial_and_batch_bundle"],
+		["stock_value_difference", "stock_queue", "inventory_bundle"],
 		as_dict=True,
 	)
 
@@ -138,6 +138,6 @@ class TestReturnValuation(ERPNextTestSuite):
 
 		sle = self.assertReturnValued(make_return("Delivery Note", delivery.name), 500)
 		rate = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": sle.serial_and_batch_bundle}, "incoming_rate"
+			"Inventory Bundle Entry", {"parent": sle.inventory_bundle}, "incoming_rate"
 		)
 		self.assertEqual(flt(rate, 2), 100)

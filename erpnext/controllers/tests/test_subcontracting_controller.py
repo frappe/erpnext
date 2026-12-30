@@ -13,10 +13,10 @@ from erpnext.controllers.subcontracting_controller import (
 	make_rm_stock_entry,
 )
 from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
-from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	make_serial_batch_bundle,
 )
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.doctype.stock_entry.test_stock_entry import make_material_receipt, make_stock_entry
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
@@ -857,7 +857,7 @@ class TestSubcontractingController(ERPNextTestSuite):
 
 		scr1 = make_subcontracting_receipt(sco.name)
 		scr1.save()
-		bundle = frappe.get_doc("Serial and Batch Bundle", scr1.supplied_items[0].serial_and_batch_bundle)
+		bundle = frappe.get_doc("Inventory Bundle", scr1.supplied_items[0].inventory_bundle)
 		original_serial_no = ""
 		for row in bundle.entries:
 			if row.idx == 1:
@@ -883,10 +883,10 @@ class TestSubcontractingController(ERPNextTestSuite):
 	@staticmethod
 	def delete_bundle_from_scr(scr):
 		for row in scr.supplied_items:
-			if not row.serial_and_batch_bundle:
+			if not row.inventory_bundle:
 				continue
 
-			frappe.delete_doc("Serial and Batch Bundle", row.serial_and_batch_bundle)
+			frappe.delete_doc("Inventory Bundle", row.inventory_bundle)
 
 	def test_partial_transfer_batch_based_on_material_transfer(self):
 		"""
@@ -1439,8 +1439,8 @@ def update_item_details(child_row, details):
 	)
 
 	details.use_serial_batch_fields = child_row.get("use_serial_batch_fields")
-	if child_row.serial_and_batch_bundle:
-		doc = frappe.get_doc("Serial and Batch Bundle", child_row.serial_and_batch_bundle)
+	if child_row.inventory_bundle:
+		doc = frappe.get_doc("Inventory Bundle", child_row.inventory_bundle)
 		serial_ids = [row.serial_no for row in doc.get("entries") if row.serial_no]
 		details.serial_no.extend(SerialBatchIdentity("Serial No").get_numbers(doc.item_code, serial_ids))
 		for row in doc.get("entries"):
@@ -1494,7 +1494,7 @@ def make_stock_transfer_entry(**args):
 					break
 
 		if not row.get("use_serial_batch_fields") and (serial_nos or batches):
-			item["serial_and_batch_bundle"] = make_serial_batch_bundle(
+			item["inventory_bundle"] = make_serial_batch_bundle(
 				frappe._dict(
 					{
 						"item_code": row.item_code,

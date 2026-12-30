@@ -13,12 +13,12 @@ from erpnext.accounts.doctype.pos_invoice.pos_invoice import make_sales_return
 from erpnext.accounts.doctype.pos_profile.test_pos_profile import make_pos_profile
 from erpnext.accounts.doctype.sales_invoice.sales_invoice import PartialPaymentValidationError
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
-from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	get_batch_from_bundle,
 	get_serial_nos_from_bundle,
 	make_serial_batch_bundle,
 )
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batch_nos
 from erpnext.tests.permission_test_utils import (
@@ -354,7 +354,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			expense_account="Cost of Goods Sold - _TC",
 		)
 
-		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].serial_and_batch_bundle)
+		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].inventory_bundle)
 
 		pos = create_pos_invoice(
 			company="_Test Company",
@@ -380,11 +380,11 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		pos_return.insert()
 		pos_return.submit()
 		self.assertEqual(
-			get_serial_nos_from_bundle(pos_return.get("items")[0].serial_and_batch_bundle)[0], serial_nos[0]
+			get_serial_nos_from_bundle(pos_return.get("items")[0].inventory_bundle)[0], serial_nos[0]
 		)
 
 	def test_duplicate_serial_no_in_open_pos_invoice(self):
-		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.inventory_bundle import (
 			SerialNoDuplicateError,
 		)
 
@@ -429,7 +429,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			expense_account="Cost of Goods Sold - _TC",
 		)
 
-		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].serial_and_batch_bundle)
+		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].inventory_bundle)
 
 		pos = create_pos_invoice(
 			company="_Test Company",
@@ -462,9 +462,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		pos_return1.submit()
 		pos_return1.reload()
 
-		bundle_id = frappe.get_doc(
-			"Serial and Batch Bundle", pos_return1.get("items")[0].serial_and_batch_bundle
-		)
+		bundle_id = frappe.get_doc("Inventory Bundle", pos_return1.get("items")[0].inventory_bundle)
 
 		bundle_id.load_from_db()
 
@@ -479,7 +477,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		pos_return2.submit()
 
 		self.assertEqual(pos_return2.get("items")[0].qty, -1)
-		serial_no = get_serial_nos_from_bundle(pos_return2.get("items")[0].serial_and_batch_bundle)[0]
+		serial_no = get_serial_nos_from_bundle(pos_return2.get("items")[0].inventory_bundle)[0]
 		self.assertEqual(serial_no, serial_nos[1])
 
 	def test_pos_change_amount(self):
@@ -636,7 +634,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			expense_account="Cost of Goods Sold - _TC",
 		)
 
-		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].serial_and_batch_bundle)
+		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].inventory_bundle)
 
 		pos = create_pos_invoice(
 			company="_Test Company",
@@ -687,7 +685,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			expense_account="Cost of Goods Sold - _TC",
 		)
 
-		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].serial_and_batch_bundle)
+		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].inventory_bundle)
 
 		si = create_sales_invoice(
 			company="_Test Company",
@@ -737,7 +735,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			cost_center="Main - _TC",
 			expense_account="Cost of Goods Sold - _TC",
 		)
-		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].serial_and_batch_bundle)[0] + "wrong"
+		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].inventory_bundle)[0] + "wrong"
 
 		pos = create_pos_invoice(
 			company="_Test Company",
@@ -768,7 +766,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			cost_center="Main - _TC",
 			expense_account="Cost of Goods Sold - _TC",
 		)
-		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].serial_and_batch_bundle)
+		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].inventory_bundle)
 
 		# make a pos invoice
 		pos = create_pos_invoice(
@@ -939,7 +937,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 
 		se.reload()
 
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		# POS Invoice 1, for the batch without bundle
 		pos_inv1 = create_pos_invoice(item="_BATCH ITEM Test For Reserve", rate=300, qty=15, do_not_save=1)
@@ -971,7 +969,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		pos_inv2.save()
 		pos_inv2.submit()
 		pos_inv2.reload()
-		self.assertTrue(pos_inv2.items[0].serial_and_batch_bundle)
+		self.assertTrue(pos_inv2.items[0].inventory_bundle)
 
 		batches = get_auto_batch_nos(
 			frappe._dict({"item_code": "_BATCH ITEM Test For Reserve", "warehouse": "_Test Warehouse - _TC"})
@@ -988,7 +986,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			se = make_stock_entry(
 				target="_Test Warehouse - _TC", item_code=item.name, qty=qty, basic_rate=100
 			)
-			batch_nos.append(get_batch_from_bundle(se.items[0].serial_and_batch_bundle))
+			batch_nos.append(get_batch_from_bundle(se.items[0].inventory_bundle))
 		self.assertNotEqual(batch_nos[0], batch_nos[1])
 
 		pos_inv = create_pos_invoice(
@@ -1022,7 +1020,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			uoms=[{"uom": "Box", "conversion_factor": 12}],
 		)
 		se = make_stock_entry(target="_Test Warehouse - _TC", item_code=item.name, qty=24, basic_rate=100)
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		# 1 Box and 3 Nos of the same batch reserve 15 Nos
 		pos_inv = create_pos_invoice(
@@ -1058,7 +1056,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		se = make_stock_entry(
 			item_code=item_code, target=warehouse, qty=1, basic_rate=10, posting_date=add_days(nowdate(), -2)
 		)
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 		make_stock_entry(
 			item_code=item_code,
 			target=warehouse,
@@ -1079,7 +1077,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		self.assertEqual(si.items[0].incoming_rate, 20)
 
 	def test_pos_batch_item_qty_validation(self):
-		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.inventory_bundle import (
 			BatchNegativeStockError,
 		)
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
@@ -1166,10 +1164,10 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_serialized_item
 
 		se = make_serialized_item(self)
-		serial_no = get_serial_nos_from_bundle(se.get("items")[0].serial_and_batch_bundle)[0]
+		serial_no = get_serial_nos_from_bundle(se.get("items")[0].inventory_bundle)[0]
 
 		dn = create_delivery_note(item_code="_Test Serialized Item With Series", serial_no=[serial_no])
-		delivered_serial_no = get_serial_nos_from_bundle(dn.get("items")[0].serial_and_batch_bundle)[0]
+		delivered_serial_no = get_serial_nos_from_bundle(dn.get("items")[0].inventory_bundle)[0]
 
 		self.assertEqual(serial_no, delivered_serial_no)
 
@@ -1337,10 +1335,10 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			request_phone_payment.assert_called_once()
 
 	def test_serial_and_batch_item_with_only_batch_in_fields(self):
-		from erpnext.stock.doctype.item.test_item import make_item
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			get_batch_from_bundle,
 		)
+		from erpnext.stock.doctype.item.test_item import make_item
 
 		item_code = make_item(
 			properties={
@@ -1353,7 +1351,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			}
 		).name
 		se = make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=5, basic_rate=100)
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		with self.change_settings("Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}):
 			pos = create_pos_invoice(
@@ -1367,8 +1365,8 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			pos.submit()
 			pos.reload()
 			entries = frappe.get_all(
-				"Serial and Batch Entry",
-				{"parent": pos.items[0].serial_and_batch_bundle},
+				"Inventory Bundle Entry",
+				{"parent": pos.items[0].inventory_bundle},
 				["serial_no", "batch_no"],
 			)
 			self.assertEqual(len({d.serial_no for d in entries if d.serial_no}), 2)
@@ -1397,7 +1395,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			item=component,
 			rate=100,
 			use_serial_batch_fields=1,
-			batch_no=get_batch_from_bundle(se.items[0].serial_and_batch_bundle),
+			batch_no=get_batch_from_bundle(se.items[0].inventory_bundle),
 			do_not_save=1,
 		)
 		pos.append(
@@ -1443,9 +1441,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		pos.submit()
 
 		self.assertEqual(
-			frappe.db.get_value(
-				"Serial and Batch Bundle", pos.packed_items[0].serial_and_batch_bundle, "total_qty"
-			),
+			frappe.db.get_value("Inventory Bundle", pos.packed_items[0].inventory_bundle, "total_qty"),
 			-2,
 		)
 
@@ -1771,7 +1767,7 @@ def create_pos_invoice(**args):
 		"income_account": args.income_account or "Sales - _TC",
 		"expense_account": args.expense_account or "Cost of Goods Sold - _TC",
 		"cost_center": args.cost_center or "_Test Cost Center - _TC",
-		"serial_and_batch_bundle": bundle_id,
+		"inventory_bundle": bundle_id,
 		"use_serial_batch_fields": args.use_serial_batch_fields,
 		"serial_no": args.serial_no if args.use_serial_batch_fields else None,
 		"batch_no": args.batch_no if args.use_serial_batch_fields else None,

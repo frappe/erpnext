@@ -7,7 +7,7 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 		this.cdn = cdn;
 		this.wrapper = $(wrapper);
 		this.is_rejected = cint(is_rejected);
-		this.bundle_field = this.is_rejected ? "rejected_serial_and_batch_bundle" : "serial_and_batch_bundle";
+		this.bundle_field = this.is_rejected ? "rejected_inventory_bundle" : "inventory_bundle";
 		this.config = erpnext.stock.get_sbie_config(frm.doc.doctype, cdt) || {};
 		this.qty_field = this.is_rejected ? "rejected_qty" : this.config.qty_field || "qty";
 		this.start = 0;
@@ -246,11 +246,11 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 	download_csv() {
 		let url;
 		if (this.bundle) {
-			url = `/api/method/erpnext.stock.doctype.serial_and_batch_bundle.inline_editor.download_bundle_entries_csv?bundle=${encodeURIComponent(
+			url = `/api/method/erpnext.stock.doctype.inventory_bundle.inline_editor.download_bundle_entries_csv?bundle=${encodeURIComponent(
 				this.bundle
 			)}`;
 		} else {
-			url = `/api/method/erpnext.stock.doctype.serial_and_batch_bundle.csv_import.download_blank_csv_template?content=${encodeURIComponent(
+			url = `/api/method/erpnext.stock.doctype.inventory_bundle.csv_import.download_blank_csv_template?content=${encodeURIComponent(
 				JSON.stringify(this.get_csv_columns())
 			)}`;
 		}
@@ -271,7 +271,7 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 
 	async import_csv_file(file_url) {
 		let [serials, batches] = await this.call(
-			"erpnext.stock.doctype.serial_and_batch_bundle.csv_import.read_serial_batch_csv",
+			"erpnext.stock.doctype.inventory_bundle.csv_import.read_serial_batch_csv",
 			{ file_path: file_url },
 			"GET"
 		);
@@ -634,7 +634,7 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 
 	async auto_fetch_entries(qty, based_on, warehouse) {
 		let data = await this.call(
-			"erpnext.stock.doctype.serial_and_batch_bundle.api.get_auto_data",
+			"erpnext.stock.doctype.inventory_bundle.api.get_auto_data",
 			{
 				item_code: this.item_code,
 				warehouse: warehouse,
@@ -907,7 +907,7 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 			this._totals_loaded = true;
 		} else if (!this._totals_loaded || this.start < this.server_total_count) {
 			let data = await this.call(
-				"erpnext.stock.doctype.serial_and_batch_bundle.inline_editor.get_bundle_entries",
+				"erpnext.stock.doctype.inventory_bundle.inline_editor.get_bundle_entries",
 				{
 					bundle: this.bundle,
 					start: this.start,
@@ -1004,10 +1004,9 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 		if (flt(this.row[this.qty_field]) !== qty) {
 			frappe.model.set_value(this.cdt, this.cdn, this.qty_field, qty);
 			frappe.show_alert({
-				message: __(
-					"Qty updated to {0} to match the Serial and Batch Bundle. Please save the document.",
-					[qty]
-				),
+				message: __("Qty updated to {0} to match the Inventory Bundle. Please save the document.", [
+					qty,
+				]),
 				indicator: "orange",
 			});
 		}

@@ -265,7 +265,7 @@ def fetch_ledger_rows(item_code, warehouse, anchor, inclusive, focus=None):
 			sle.stock_value_difference,
 			sle.stock_queue,
 			sle.is_adjustment_entry,
-			sle.serial_and_batch_bundle,
+			sle.inventory_bundle,
 			sle.batch_no,
 			sle.serial_no,
 			sle.posting_datetime,
@@ -289,12 +289,12 @@ def fetch_ledger_rows(item_code, warehouse, anchor, inclusive, focus=None):
 
 
 def moves_focus(sle, focus):
-	entry = frappe.qb.DocType("Serial and Batch Entry")
+	entry = frappe.qb.DocType("Inventory Bundle Entry")
 	in_bundle = ExistsCriterion(
 		frappe.qb.from_(entry)
 		.select(entry.name)
 		.where(
-			(entry.parent == sle.serial_and_batch_bundle)
+			(entry.parent == sle.inventory_bundle)
 			& (entry[focus.field] == focus.name)
 			& (entry.docstatus == 1)
 			& (entry.is_cancelled == 0)

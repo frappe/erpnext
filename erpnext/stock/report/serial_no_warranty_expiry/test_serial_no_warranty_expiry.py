@@ -35,7 +35,7 @@ class TestSerialNoWarrantyExpiry(ERPNextTestSuite):
 		).name
 		receipt = make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=2, rate=100)
 		serial_nos = frappe.get_all(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, pluck="serial_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, pluck="serial_no"
 		)
 		create_delivery_note(
 			item_code=item,

@@ -134,12 +134,12 @@ class SellingController(StockController):
 			return
 
 		if self.doctype in ["Sales Invoice", "Delivery Note"]:
-			bundle_ids = [d.serial_and_batch_bundle for d in self.get("items") if d.serial_and_batch_bundle]
+			bundle_ids = [d.inventory_bundle for d in self.get("items") if d.inventory_bundle]
 			if not bundle_ids:
 				return
 
 			serial_nos = frappe.get_all(
-				"Serial and Batch Entry",
+				"Inventory Bundle Entry",
 				filters={"parent": ("in", bundle_ids), "serial_no": ("is", "set")},
 				pluck="serial_no",
 			)
@@ -498,7 +498,7 @@ class SellingController(StockController):
 		from erpnext.stock.services.serial_batch_validation_service import SerialBatchValidationService
 
 		service = SerialBatchBundleService(self)
-		packed_rows = [p for p in service.get_current_packed_rows() if not p.serial_and_batch_bundle]
+		packed_rows = [p for p in service.get_current_packed_rows() if not p.inventory_bundle]
 		if not packed_rows:
 			return
 
@@ -531,7 +531,7 @@ class SellingController(StockController):
 									"serial_no": p.serial_no if self.docstatus == 2 else None,
 									"batch_no": p.batch_no if self.docstatus == 2 else None,
 									"uom": p.uom,
-									"serial_and_batch_bundle": p.serial_and_batch_bundle,
+									"inventory_bundle": p.inventory_bundle,
 									"name": d.name,
 									"project": d.get("project"),
 									"target_warehouse": p.target_warehouse,
@@ -557,7 +557,7 @@ class SellingController(StockController):
 							"uom": d.uom,
 							"stock_uom": d.stock_uom,
 							"conversion_factor": d.conversion_factor,
-							"serial_and_batch_bundle": d.serial_and_batch_bundle,
+							"inventory_bundle": d.inventory_bundle,
 							"name": d.name,
 							"project": d.get("project"),
 							"target_warehouse": d.target_warehouse,
@@ -722,17 +722,16 @@ class SellingController(StockController):
 			# a stand-alone return comes in at the valuation rate, whatever its qty;
 			# a bundle edited in place shows its new batches or serial nos only in the qty
 			ignore_qty_change = (
-				is_standalone and self.is_same_stand_alone_return(old_doc) and not d.serial_and_batch_bundle
+				is_standalone and self.is_same_stand_alone_return(old_doc) and not d.inventory_bundle
 			)
 			if (
 				old_item.item_code != d.item_code
 				or old_item.warehouse != d.warehouse
 				or (old_qty != qty and not ignore_qty_change)
 				or old_item.serial_no != d.serial_no
-				or get_serial_nos(old_item.serial_and_batch_bundle)
-				!= get_serial_nos(d.serial_and_batch_bundle)
+				or get_serial_nos(old_item.inventory_bundle) != get_serial_nos(d.inventory_bundle)
 				or old_item.batch_no != d.batch_no
-				or get_batch_nos(old_item.serial_and_batch_bundle) != get_batch_nos(d.serial_and_batch_bundle)
+				or get_batch_nos(old_item.inventory_bundle) != get_batch_nos(d.inventory_bundle)
 			):
 				d.incoming_rate = 0
 
@@ -816,7 +815,7 @@ class SellingController(StockController):
 							"posting_date": self.get("posting_date") or self.get("transaction_date"),
 							"posting_time": self.get("posting_time") or nowtime(),
 							"qty": qty if cint(self.get("is_return")) else (-1 * qty),
-							"serial_and_batch_bundle": d.serial_and_batch_bundle,
+							"inventory_bundle": d.inventory_bundle,
 							"company": self.company,
 							"voucher_type": self.doctype,
 							"voucher_no": self.name,
@@ -930,22 +929,20 @@ class SellingController(StockController):
 		return frappe.get_cached_value("Item", item_code, "is_stock_item") == 1 and bool(flt(stock_qty))
 
 	def get_sle_for_source_warehouse(self, item_row):
-		serial_and_batch_bundle = (
-			item_row.serial_and_batch_bundle
-			if not self.is_internal_transfer() or self.docstatus == 1
-			else None
+		inventory_bundle = (
+			item_row.inventory_bundle if not self.is_internal_transfer() or self.docstatus == 1 else None
 		)
 
 		if self.is_internal_transfer():
-			if serial_and_batch_bundle and self.docstatus == 1 and self.is_return:
-				serial_and_batch_bundle = self.make_package_for_transfer(
-					serial_and_batch_bundle, item_row.warehouse, type_of_transaction="Inward"
+			if inventory_bundle and self.docstatus == 1 and self.is_return:
+				inventory_bundle = self.make_package_for_transfer(
+					inventory_bundle, item_row.warehouse, type_of_transaction="Inward"
 				)
-			elif not serial_and_batch_bundle:
-				serial_and_batch_bundle = frappe.db.get_value(
+			elif not inventory_bundle:
+				inventory_bundle = frappe.db.get_value(
 					"Stock Ledger Entry",
 					{"voucher_detail_no": item_row.name, "warehouse": item_row.warehouse},
-					"serial_and_batch_bundle",
+					"inventory_bundle",
 				)
 
 		sle = self.get_sl_entries(
@@ -954,7 +951,7 @@ class SellingController(StockController):
 				"actual_qty": -1 * self.get_source_warehouse_ledger_qty(item_row),
 				"incoming_rate": item_row.incoming_rate,
 				"recalculate_rate": cint(self.is_return),
-				"serial_and_batch_bundle": serial_and_batch_bundle,
+				"inventory_bundle": inventory_bundle,
 			},
 		)
 		if item_row.target_warehouse and not cint(self.is_return):
@@ -969,7 +966,7 @@ class SellingController(StockController):
 		row = item_row.item_row
 		if (
 			not self.is_return
-			or item_row.serial_and_batch_bundle
+			or item_row.inventory_bundle
 			or item_row.target_warehouse
 			or row.doctype == "Packed Item"
 		):
@@ -990,13 +987,13 @@ class SellingController(StockController):
 				if item_row.warehouse:
 					sle.dependant_sle_voucher_detail_no = item_row.name
 
-			if item_row.serial_and_batch_bundle and not cint(self.is_return):
+			if item_row.inventory_bundle and not cint(self.is_return):
 				type_of_transaction = "Inward"
 				if cint(self.is_return):
 					type_of_transaction = "Outward"
 
-				sle["serial_and_batch_bundle"] = self.make_package_for_transfer(
-					item_row.serial_and_batch_bundle,
+				sle["inventory_bundle"] = self.make_package_for_transfer(
+					item_row.inventory_bundle,
 					item_row.target_warehouse,
 					type_of_transaction=type_of_transaction,
 				)
@@ -1301,7 +1298,7 @@ class SellingController(StockController):
 				frappe.qb.from_(child)
 				.join(parent)
 				.on(parent.name == child.parent)
-				.select(child.so_detail, child.warehouse, child.stock_qty, child.serial_and_batch_bundle)
+				.select(child.so_detail, child.warehouse, child.stock_qty, child.inventory_bundle)
 				.where((parent.docstatus == 1) & (parent.is_return == 0) & child.so_detail.isin(so_details))
 			)
 			if doctype == self.doctype:
@@ -1314,11 +1311,11 @@ class SellingController(StockController):
 		for row in rows:
 			delivery = deliveries[(row.so_detail, row.warehouse)]
 			delivery.qty += flt(row.stock_qty)
-			if row.serial_and_batch_bundle:
-				bundles[row.serial_and_batch_bundle] = delivery
+			if row.inventory_bundle:
+				bundles[row.inventory_bundle] = delivery
 
 		entries = bundles and frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			{"parent": ("in", list(bundles))},
 			["parent", "serial_no", "batch_no", "qty"],
 		)
@@ -1361,7 +1358,7 @@ class SellingController(StockController):
 			if item.use_serial_batch_fields or not item.against_pick_list or not self.get("update_stock", 1):
 				continue
 
-			if item.pick_list_item and not item.serial_and_batch_bundle:
+			if item.pick_list_item and not item.inventory_bundle:
 				filters = {
 					"item_code": item.item_code,
 					"voucher_type": "Pick List",
@@ -1369,13 +1366,13 @@ class SellingController(StockController):
 					"voucher_detail_no": item.pick_list_item,
 				}
 
-				bundle_id = frappe.db.get_value("Serial and Batch Bundle", filters, "name")
+				bundle_id = frappe.db.get_value("Inventory Bundle", filters, "name")
 
 				if bundle_id:
 					package = SerialBatchCreation(
 						{
 							"type_of_transaction": "Outward",
-							"serial_and_batch_bundle": bundle_id,
+							"inventory_bundle": bundle_id,
 							"item_code": item.get("item_code"),
 							"warehouse": item.get("warehouse"),
 							"do_not_save": True,
@@ -1385,7 +1382,7 @@ class SellingController(StockController):
 					remove_delivered_entries(package, item.pick_list_item)
 					package.save()
 
-					item.serial_and_batch_bundle = package.name
+					item.inventory_bundle = package.name
 
 	def update_pick_list_status(self):
 		from erpnext.stock.doctype.pick_list.pick_list import update_pick_list_status
@@ -1479,7 +1476,7 @@ def get_serial_and_batch_bundle(
 	)
 
 	doc = sn_doc.make_serial_and_batch_bundle()
-	child.db_set("serial_and_batch_bundle", doc.name)
+	child.db_set("inventory_bundle", doc.name)
 	set_incoming_rate_from_bundle(child, doc)
 	if picked_serial_nos is not None:
 		picked_serial_nos[child.item_code].extend(
@@ -1594,7 +1591,7 @@ def give_back_serial_batch(
 	"""
 	from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_qty_up_to_rounding
 
-	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 	given_qty = 0
 	for entry in sre_doc.sb_entries:
 		qty_left = flt(qty - given_qty, precision)
@@ -1652,15 +1649,15 @@ def get_held_qty(entry, held_serial_nos: list, held_batch_qty: dict) -> float:
 def get_delivered_serial_batch_for_reservation(item):
 	"""Serial nos and per-batch qty delivered by a stock row.
 
-	The detail may be stored in a Serial and Batch Bundle or directly in the row's
+	The detail may be stored in an Inventory Bundle or directly in the row's
 	``serial_no``/``batch_no`` fields (``use_serial_batch_fields``). Reading from whichever is
 	present keeps the Stock Reservation Entry delivered-qty update independent of a bundle being
 	created -- delivering reserved serial/batch stock used to crash when the row had no bundle.
 	"""
 	serial_nos, batch_qty = [], {}
 
-	if item.get("serial_and_batch_bundle"):
-		bundle = frappe.get_doc("Serial and Batch Bundle", item.serial_and_batch_bundle)
+	if item.get("inventory_bundle"):
+		bundle = frappe.get_doc("Inventory Bundle", item.inventory_bundle)
 		for row in bundle.entries:
 			if row.serial_no:
 				serial_nos.append(row.serial_no)

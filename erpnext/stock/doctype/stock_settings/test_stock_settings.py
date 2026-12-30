@@ -97,7 +97,7 @@ class TestStockSettings(ERPNextTestSuite):
 
 		def exists_without_bundles(doctype, *args, **kwargs):
 			# test data has submitted bundles, which would throw before the item check
-			return doctype != "Serial and Batch Bundle" and exists(doctype, *args, **kwargs)
+			return doctype != "Inventory Bundle" and exists(doctype, *args, **kwargs)
 
 		with (
 			patch.object(frappe.db, "exists", side_effect=exists_without_bundles),
@@ -135,10 +135,10 @@ class TestStockSettings(ERPNextTestSuite):
 
 	def test_split_batch_uses_warehouse_company_valuation(self):
 		from erpnext.stock.doctype.batch.batch import split_batch
-		from erpnext.stock.doctype.item.test_item import make_item
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			get_batch_from_bundle,
 		)
+		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 
 		frappe.db.set_single_value(
@@ -159,9 +159,7 @@ class TestStockSettings(ERPNextTestSuite):
 			item_code=item, target=warehouse, qty=10, rate=100, company="_Test Company 1"
 		)
 
-		new_batch = split_batch(
-			get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle), item, warehouse, 4
-		)
+		new_batch = split_batch(get_batch_from_bundle(receipt.items[0].inventory_bundle), item, warehouse, 4)
 
 		self.assertEqual(frappe.db.get_value("Batch", new_batch, "use_batchwise_valuation"), 1)
 

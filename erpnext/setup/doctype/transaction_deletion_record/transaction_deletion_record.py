@@ -745,7 +745,7 @@ class TransactionDeletionRecord(Document):
 				"Purchase Invoice",
 				"Sales Invoice",
 				"Stock Ledger Entry",
-				"Serial and Batch Bundle",
+				"Inventory Bundle",
 				"Sales Order",
 				"Purchase Order",
 				"Work Order",
@@ -1072,20 +1072,20 @@ class TransactionDeletionRecord(Document):
 		batches = set()
 		if doctype == "Stock Ledger Entry":
 			entries = frappe.get_all(
-				doctype, filters={"name": ["in", docnames]}, fields=["batch_no", "serial_and_batch_bundle"]
+				doctype, filters={"name": ["in", docnames]}, fields=["batch_no", "inventory_bundle"]
 			)
 			batches.update(row.batch_no for row in entries if row.batch_no)
-			bundles = [row.serial_and_batch_bundle for row in entries if row.serial_and_batch_bundle]
-		elif doctype == "Serial and Batch Bundle":
+			bundles = [row.inventory_bundle for row in entries if row.inventory_bundle]
+		elif doctype == "Inventory Bundle":
 			bundles = docnames
 		else:
 			return batches
 		if bundles:
 			batches.update(
 				frappe.get_all(
-					"Serial and Batch Entry",
+					"Inventory Bundle Entry",
 					filters={
-						"parenttype": "Serial and Batch Bundle",
+						"parenttype": "Inventory Bundle",
 						"parent": ["in", bundles],
 						"batch_no": ["is", "set"],
 					},
@@ -1098,25 +1098,25 @@ class TransactionDeletionRecord(Document):
 		if not batch_nos:
 			return
 		sle = qb.DocType("Stock Ledger Entry")
-		entry = qb.DocType("Serial and Batch Entry")
+		entry = qb.DocType("Inventory Bundle Entry")
 		legacy_quantities = (
 			qb.from_(sle)
 			.select(sle.batch_no, Sum(sle.actual_qty).as_("qty"))
 			.where(
 				(sle.is_cancelled == 0)
 				& sle.batch_no.isin(batch_nos)
-				& (sle.serial_and_batch_bundle.isnull() | (sle.serial_and_batch_bundle == ""))
+				& (sle.inventory_bundle.isnull() | (sle.inventory_bundle == ""))
 			)
 			.groupby(sle.batch_no)
 		)
 		bundle_quantities = (
 			qb.from_(entry)
 			.join(sle)
-			.on(entry.parent == sle.serial_and_batch_bundle)
+			.on(entry.parent == sle.inventory_bundle)
 			.select(entry.batch_no, Sum(entry.qty).as_("qty"))
 			.where(
 				(sle.is_cancelled == 0)
-				& (entry.parenttype == "Serial and Batch Bundle")
+				& (entry.parenttype == "Inventory Bundle")
 				& entry.batch_no.isin(batch_nos)
 			)
 			.groupby(entry.batch_no)

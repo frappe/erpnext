@@ -54,7 +54,7 @@ def process_stock_ledger_entries(
 		data.append(opening_row)
 
 	bundle_serial_nos = {}
-	if sabb_list := [sle.serial_and_batch_bundle for sle in sl_entries if sle.serial_and_batch_bundle]:
+	if sabb_list := [sle.inventory_bundle for sle in sl_entries if sle.inventory_bundle]:
 		bundle_serial_nos = get_serial_nos_from_sle_list(sabb_list)
 
 	balance_serial_nos = {}
@@ -97,11 +97,11 @@ def get_serial_nos_in_stock(filters, sl_entries):
 
 
 def get_bundle_serial_qty(sle, conditions):
-	entry = frappe.qb.DocType("Serial and Batch Entry")
+	entry = frappe.qb.DocType("Inventory Bundle Entry")
 	return (
 		frappe.qb.from_(sle)
 		.inner_join(entry)
-		.on(entry.parent == sle.serial_and_batch_bundle)
+		.on(entry.parent == sle.inventory_bundle)
 		.select(sle.item_code, sle.warehouse, entry.serial_no, Sum(entry.qty).as_("qty"))
 		.where(conditions)
 		.groupby(sle.item_code, sle.warehouse, entry.serial_no)
@@ -112,9 +112,7 @@ def get_legacy_serial_entries(sle, conditions):
 	return (
 		frappe.qb.from_(sle)
 		.select(sle.item_code, sle.warehouse, sle.serial_no, sle.actual_qty)
-		.where(
-			conditions & (IfNull(sle.serial_and_batch_bundle, "") == "") & (IfNull(sle.serial_no, "") != "")
-		)
+		.where(conditions & (IfNull(sle.inventory_bundle, "") == "") & (IfNull(sle.serial_no, "") != ""))
 		.orderby(sle.posting_datetime)
 		.orderby(sle.creation)
 	).run(as_dict=True)
@@ -134,9 +132,7 @@ def update_stock_ledger_entry(sle, item_details, precision):
 
 def update_available_serial_nos(balance_serial_nos, bundle_serial_nos, sle):
 	serial_nos = (
-		get_serial_nos(sle.serial_no)
-		if sle.serial_no
-		else bundle_serial_nos.get(sle.serial_and_batch_bundle, [])
+		get_serial_nos(sle.serial_no) if sle.serial_no else bundle_serial_nos.get(sle.inventory_bundle, [])
 	)
 	sle.serial_no = "\n".join(serial_nos)
 
@@ -249,10 +245,10 @@ def get_columns(filters):
 				"options": "Company:company:default_currency",
 			},
 			{
-				"label": _("Serial and Batch Bundle"),
-				"fieldname": "serial_and_batch_bundle",
+				"label": _("Inventory Bundle"),
+				"fieldname": "inventory_bundle",
 				"fieldtype": "Link",
-				"options": "Serial and Batch Bundle",
+				"options": "Inventory Bundle",
 				"width": 100,
 			},
 			{

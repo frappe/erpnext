@@ -129,7 +129,7 @@ class SalesOrderStockReservation:
 					item.get("sales_order_item"), item.get("warehouse")
 				)
 
-			picked_bundle = item.pop("serial_and_batch_bundle", None)
+			picked_bundle = item.pop("inventory_bundle", None)
 			if picked_bundle:
 				item["serial_and_batch_bundles"] = [picked_bundle]
 

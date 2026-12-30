@@ -15,11 +15,11 @@ from erpnext.accounts.default_accounts import (
 	set_default_account,
 )
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
-from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	get_batch_from_bundle,
 	get_serial_nos_from_bundle,
 )
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -1026,7 +1026,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 				"warehouse": PI_STORES,
 				"company": PI_COMPANY,
 				"qty": 3,
-				"serial_and_batch_bundle": receipt.items[0].serial_and_batch_bundle,
+				"inventory_bundle": receipt.items[0].inventory_bundle,
 				"posting_date": today(),
 				"posting_time": nowtime(),
 			}
@@ -1140,7 +1140,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 		)
 		issued = frappe.get_all(
 			"Serial No",
-			{"name": ("in", get_serial_nos_from_bundle(issue.items[0].serial_and_batch_bundle))},
+			{"name": ("in", get_serial_nos_from_bundle(issue.items[0].inventory_bundle))},
 			pluck="serial_no",
 		)
 		self.assertEqual(sorted(issued), serial_nos[:2])
@@ -1158,7 +1158,7 @@ class TestItemStandardCost(ERPNextTestSuite):
 		receipt = make_stock_entry(
 			item_code=item.name, to_warehouse=PI_STORES, company=PI_COMPANY, qty=3, basic_rate=100
 		)
-		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(receipt.items[0].inventory_bundle)
 
 		reco = create_stock_reconciliation(
 			item_code=item.name,

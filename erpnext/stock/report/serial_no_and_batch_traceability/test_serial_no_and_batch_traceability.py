@@ -5,10 +5,10 @@ import frappe
 from frappe.utils import today
 
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
-from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	make_serial_batch_bundle,
 )
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.services.serial_batch import (
 	get_fg_mapping,
 	get_fg_target,
@@ -35,9 +35,9 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		bundle = frappe.db.get_value(
 			"Stock Entry Detail",
 			{"parent": receipt.name, "item_code": SERIAL_ITEM},
-			"serial_and_batch_bundle",
+			"inventory_bundle",
 		)
-		return frappe.db.get_value("Serial and Batch Entry", {"parent": bundle}, "serial_no")
+		return frappe.db.get_value("Inventory Bundle Entry", {"parent": bundle}, "serial_no")
 
 	def test_serial_movements_traced(self):
 		"""Backward trace should surface the receipt voucher the serial came in through."""
@@ -155,8 +155,8 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			item_code=item_code, to_warehouse="Stores - _TC", qty=qty, rate=100, company="_Test Company"
 		)
 		return frappe.get_all(
-			"Serial and Batch Entry",
-			{"parent": receipt.items[0].serial_and_batch_bundle},
+			"Inventory Bundle Entry",
+			{"parent": receipt.items[0].inventory_bundle},
 			pluck="serial_no",
 		)
 
@@ -175,7 +175,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 					"uom": "Nos",
 					"stock_uom": "Nos",
 					"conversion_factor": 1.0,
-					"serial_and_batch_bundle": serial_nos
+					"inventory_bundle": serial_nos
 					and self.make_bundle(item_code, "Stores - _TC", -qty, serial_nos),
 				},
 			)
@@ -193,7 +193,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 					# several finished goods need their rates set by hand
 					"set_basic_rate_manually": 1 if len(finished_goods) > 1 else 0,
 					"basic_rate": 100,
-					"serial_and_batch_bundle": serial_nos
+					"inventory_bundle": serial_nos
 					and self.make_bundle(item_code, "Finished Goods - _TC", qty, serial_nos),
 				},
 			)
@@ -511,8 +511,8 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 
 		# a bundle that belongs to another voucher can't be changed through this entry
-		bundle = frappe.db.get_value("Serial and Batch Entry", raw_materials[0].name, "parent")
-		frappe.db.set_value("Serial and Batch Bundle", bundle, "voucher_no", "MAT-STE-OTHER")
+		bundle = frappe.db.get_value("Inventory Bundle Entry", raw_materials[0].name, "parent")
+		frappe.db.set_value("Inventory Bundle", bundle, "voucher_no", "MAT-STE-OTHER")
 		self.assertRaises(frappe.ValidationError, set_fg_mapping, repack.name, {raw_materials[0].name: None})
 
 	def test_fg_target_with_shared_serial_and_batch_name(self):
@@ -556,14 +556,14 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			receipt = make_stock_entry(item_code=raw_item, to_warehouse="Stores - _TC", qty=qty, rate=100)
 			raw_batches.append(
 				frappe.db.get_value(
-					"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+					"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "batch_no"
 				)
 			)
 
 		repack = self.make_repack([(raw_item, 10, None)], [(fg_item, 2, None)])
 		repack.reload()
 		fg_batch = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": repack.items[1].serial_and_batch_bundle}, "batch_no"
+			"Inventory Bundle Entry", {"parent": repack.items[1].inventory_bundle}, "batch_no"
 		)
 
 		rows = self.run_report(item_code=fg_item, batches=[fg_batch], traceability_direction="Backward")
@@ -586,8 +586,8 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		).name
 		receipt = make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=2, rate=100)
 		entries = frappe.get_all(
-			"Serial and Batch Entry",
-			filters={"parent": receipt.items[0].serial_and_batch_bundle},
+			"Inventory Bundle Entry",
+			filters={"parent": receipt.items[0].inventory_bundle},
 			fields=["serial_no", "batch_no"],
 		)
 
@@ -617,7 +617,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		repack = self.make_repack([(raw_item, 4, None)], [(fg_item, 2, None)])
 		repack.reload()
 		fg_batch = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": repack.items[1].serial_and_batch_bundle}, "batch_no"
+			"Inventory Bundle Entry", {"parent": repack.items[1].inventory_bundle}, "batch_no"
 		)
 		frappe.db.set_value(
 			"Batch", fg_batch, {"reference_doctype": "Work Order", "reference_name": "WO-0001"}
@@ -644,12 +644,12 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		fg_item = self.make_fg_item(batch=True)
 		receipt = make_stock_entry(item_code=raw_item, to_warehouse="Stores - _TC", qty=4, rate=100)
 		raw_batch = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "batch_no"
 		)
 		repack = self.make_repack([(raw_item, 4, None)], [(fg_item, 2, None)])
 		repack.reload()
 		fg_batch = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": repack.items[1].serial_and_batch_bundle}, "batch_no"
+			"Inventory Bundle Entry", {"parent": repack.items[1].inventory_bundle}, "batch_no"
 		)
 		delivery_note = create_delivery_note(
 			item_code=fg_item,
@@ -680,7 +680,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 
 	def get_batch(self, entry, idx):
 		return frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": entry.items[idx].serial_and_batch_bundle}, "batch_no"
+			"Inventory Bundle Entry", {"parent": entry.items[idx].inventory_bundle}, "batch_no"
 		)
 
 	def make_batch_repack(self, raw, finished_good, qty, source="Stores - _TC"):

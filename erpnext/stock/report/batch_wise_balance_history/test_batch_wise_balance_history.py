@@ -184,7 +184,7 @@ class TestBatchWiseBalanceHistory(ERPNextTestSuite):
 			delivery.items[0].qty = delivered_qty
 			delivery.items[0].use_serial_batch_fields = 1
 			delivery.items[0].batch_no = batch
-			delivery.items[0].serial_and_batch_bundle = None
+			delivery.items[0].inventory_bundle = None
 			delivery.insert().submit()
 			self.assertEqual(
 				self.run_report(item, **report_dates)[0]["reserved_stock_(current)"], expected_reserved_qty

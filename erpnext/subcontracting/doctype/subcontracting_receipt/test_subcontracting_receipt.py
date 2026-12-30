@@ -27,14 +27,14 @@ from erpnext.controllers.tests.test_subcontracting_controller import (
 )
 from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 from erpnext.projects.doctype.project.test_project import make_project
-from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import get_gl_entries
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	get_batch_from_bundle,
 	get_serial_nos_from_bundle,
 	get_serial_numbers_from_bundle,
 	make_serial_batch_bundle,
 )
+from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import get_gl_entries
 from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
 from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 	create_stock_reconciliation,
@@ -963,12 +963,10 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		sle = frappe.db.get_value(
 			"Stock Ledger Entry",
 			{"voucher_no": scr_return.name, "item_code": fg_item, "is_cancelled": 0},
-			["stock_value_difference", "serial_and_batch_bundle"],
+			["stock_value_difference", "inventory_bundle"],
 			as_dict=True,
 		)
-		bundle_value = frappe.db.get_value(
-			"Serial and Batch Bundle", sle.serial_and_batch_bundle, "total_amount"
-		)
+		bundle_value = frappe.db.get_value("Inventory Bundle", sle.inventory_bundle, "total_amount")
 		self.assertEqual(sle.stock_value_difference, -4 * scr.items[0].rate)
 		self.assertEqual(bundle_value, sle.stock_value_difference)
 
@@ -1013,7 +1011,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 			bundle = frappe.db.get_value(
 				"Stock Ledger Entry",
 				{"voucher_no": scr.name, "item_code": fg_item, "is_cancelled": 0},
-				"serial_and_batch_bundle",
+				"inventory_bundle",
 			)
 			return get_batch_from_bundle(bundle)
 
@@ -1050,7 +1048,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr.submit()
 		scr.reload()
 
-		moved, remaining = get_serial_numbers_from_bundle(scr.items[0].serial_and_batch_bundle)
+		moved, remaining = get_serial_numbers_from_bundle(scr.items[0].inventory_bundle)
 		make_stock_entry(
 			item_code=fg_item,
 			qty=1,
@@ -1062,9 +1060,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-1)
 
-		self.assertEqual(
-			get_serial_numbers_from_bundle(scr_return.items[0].serial_and_batch_bundle), [remaining]
-		)
+		self.assertEqual(get_serial_numbers_from_bundle(scr_return.items[0].inventory_bundle), [remaining])
 
 	def test_batch_return_skips_a_batch_moved_out_of_the_warehouse(self):
 		fg_item = make_item(
@@ -1095,7 +1091,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 			sco_no=sco.name, rm_items=rm_items, itemwise_details=copy.deepcopy(itemwise_details)
 		)
 		scr = make_subcontracting_receipt(sco.name)
-		scr.items[0].serial_and_batch_bundle = make_serial_batch_bundle(
+		scr.items[0].inventory_bundle = make_serial_batch_bundle(
 			{
 				"item_code": fg_item,
 				"warehouse": "_Test Warehouse - _TC",
@@ -1118,7 +1114,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-3)
 
-		self.assertEqual(get_batch_from_bundle(scr_return.items[0].serial_and_batch_bundle), remaining)
+		self.assertEqual(get_batch_from_bundle(scr_return.items[0].inventory_bundle), remaining)
 
 	def test_serial_return_from_rejected_warehouse_takes_the_rejected_serial_nos(self):
 		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
@@ -1167,8 +1163,8 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr_return.reload()
 
 		self.assertEqual(
-			sorted(get_serial_nos_from_bundle(scr_return.items[0].serial_and_batch_bundle)),
-			sorted(get_serial_nos_from_bundle(scr.items[0].rejected_serial_and_batch_bundle)),
+			sorted(get_serial_nos_from_bundle(scr_return.items[0].inventory_bundle)),
+			sorted(get_serial_nos_from_bundle(scr.items[0].rejected_inventory_bundle)),
 		)
 
 	def test_return_from_rejected_warehouse_takes_the_rejected_serial_nos_of_the_returned_receipt(self):
@@ -1220,8 +1216,8 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr_return.reload()
 
 		self.assertEqual(
-			sorted(get_serial_nos_from_bundle(scr_return.items[0].serial_and_batch_bundle)),
-			sorted(get_serial_nos_from_bundle(receipts[1].items[0].rejected_serial_and_batch_bundle)),
+			sorted(get_serial_nos_from_bundle(scr_return.items[0].inventory_bundle)),
+			sorted(get_serial_nos_from_bundle(receipts[1].items[0].rejected_inventory_bundle)),
 		)
 
 		# a return of only the accepted qty skips the rejected serial nos
@@ -1265,12 +1261,12 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr.items[0].rejected_warehouse = create_warehouse("_Test SCR Rejected Mixed Return Warehouse")
 		scr.submit()
 		scr.reload()
-		accepted = get_serial_nos_from_bundle(scr.items[0].serial_and_batch_bundle)
-		rejected = sorted(get_serial_nos_from_bundle(scr.items[0].rejected_serial_and_batch_bundle))
+		accepted = get_serial_nos_from_bundle(scr.items[0].inventory_bundle)
+		rejected = sorted(get_serial_nos_from_bundle(scr.items[0].rejected_inventory_bundle))
 
 		chosen_return = make_subcontract_return_against_rejected_warehouse(scr.name)
 		chosen_return.items[0].qty = -1
-		chosen_return.items[0].serial_and_batch_bundle = make_serial_batch_bundle(
+		chosen_return.items[0].inventory_bundle = make_serial_batch_bundle(
 			frappe._dict(
 				{
 					"item_code": fg_item,
@@ -1285,9 +1281,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		).name
 		chosen_return.submit()
 		chosen_return.reload()
-		self.assertEqual(
-			get_serial_nos_from_bundle(chosen_return.items[0].serial_and_batch_bundle), [rejected[1]]
-		)
+		self.assertEqual(get_serial_nos_from_bundle(chosen_return.items[0].inventory_bundle), [rejected[1]])
 
 		# one return of the rest: a rejected warehouse row and an accepted row for the same receipt row
 		mixed_return = make_subcontract_return_against_rejected_warehouse(scr.name)
@@ -1297,10 +1291,8 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		mixed_return.submit()
 		mixed_return.reload()
 
-		self.assertEqual(
-			get_serial_nos_from_bundle(mixed_return.items[0].serial_and_batch_bundle), [rejected[0]]
-		)
-		self.assertIn(get_serial_nos_from_bundle(mixed_return.items[1].serial_and_batch_bundle)[0], accepted)
+		self.assertEqual(get_serial_nos_from_bundle(mixed_return.items[0].inventory_bundle), [rejected[0]])
+		self.assertIn(get_serial_nos_from_bundle(mixed_return.items[1].inventory_bundle)[0], accepted)
 
 	def test_batch_raw_material_return_value_matches_receipt(self):
 		rm_item = make_item(
@@ -1465,8 +1457,8 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-2)
 
 		self.assertEqual(
-			get_batch_from_bundle(scr_return.supplied_items[0].serial_and_batch_bundle),
-			get_batch_from_bundle(scr.supplied_items[0].serial_and_batch_bundle),
+			get_batch_from_bundle(scr_return.supplied_items[0].inventory_bundle),
+			get_batch_from_bundle(scr.supplied_items[0].inventory_bundle),
 		)
 		self.assertEqual(scr_return.supplied_items[0].rate, scr.supplied_items[0].rate)
 
@@ -1483,7 +1475,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		frappe.db.set_value(
 			"Subcontracting Receipt Supplied Item",
 			scr.supplied_items[0].name,
-			"serial_and_batch_bundle",
+			"inventory_bundle",
 			None,
 		)
 		scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-2, do_not_submit=True)
@@ -1615,8 +1607,8 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr_return.save()
 		scr_return.submit()
 
-		bundle = scr_return.supplied_items[0].serial_and_batch_bundle
-		self.assertEqual(frappe.db.get_value("Serial and Batch Bundle", bundle, "total_qty"), 3)
+		bundle = scr_return.supplied_items[0].inventory_bundle
+		self.assertEqual(frappe.db.get_value("Inventory Bundle", bundle, "total_qty"), 3)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
 	def test_return_sends_back_a_lowered_consumed_qty_at_its_batch_rate(self):
@@ -1632,8 +1624,8 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 			"stock_value_difference",
 		)
 		self.assertEqual(
-			get_batch_from_bundle(returned.serial_and_batch_bundle),
-			get_batch_from_bundle(consumed.serial_and_batch_bundle),
+			get_batch_from_bundle(returned.inventory_bundle),
+			get_batch_from_bundle(consumed.inventory_bundle),
 		)
 		self.assertEqual(stock_value_difference, 3 * consumed.rate)
 
@@ -1648,9 +1640,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 	def assert_edited_return_keeps_batch_rates(self):
 		scr, scr_return = make_draft_return_of_two_batches(-7)
 		# the draft shows the batches, as a Purchase Receipt return does
-		self.assertTrue(
-			all(row.batch_no and not row.serial_and_batch_bundle for row in scr_return.supplied_items)
-		)
+		self.assertTrue(all(row.batch_no and not row.inventory_bundle for row in scr_return.supplied_items))
 		scr_return.supplied_items[-1].consumed_qty = -1
 		scr_return.save()
 		scr_return.submit()
@@ -1696,12 +1686,12 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 				"do_not_submit": True,
 			}
 		).name
-		row.update({"use_serial_batch_fields": 0, "batch_no": None, "serial_and_batch_bundle": bundle})
+		row.update({"use_serial_batch_fields": 0, "batch_no": None, "inventory_bundle": bundle})
 		scr_return.save()
 		scr_return.supplied_items[0].consumed_qty = -3
 
 		self.assertRaisesRegex(frappe.ValidationError, "does not match", scr_return.save)
-		self.assertEqual(frappe.db.get_value("Serial and Batch Bundle", bundle, "total_qty"), 4)
+		self.assertEqual(frappe.db.get_value("Inventory Bundle", bundle, "total_qty"), 4)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
 	def test_return_sends_back_the_serial_nos_left_on_an_edited_row(self):
@@ -1713,7 +1703,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr_return.submit()
 
 		self.assertEqual(
-			get_serial_numbers_from_bundle(scr_return.supplied_items[0].serial_and_batch_bundle),
+			get_serial_numbers_from_bundle(scr_return.supplied_items[0].inventory_bundle),
 			sorted(serial_nos),
 		)
 
@@ -1733,7 +1723,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 				"do_not_submit": True,
 			}
 		).name
-		row.update({"use_serial_batch_fields": 0, "batch_no": None, "serial_and_batch_bundle": bundle})
+		row.update({"use_serial_batch_fields": 0, "batch_no": None, "inventory_bundle": bundle})
 		scr_return.save()
 		scr_return.submit()
 
@@ -1768,7 +1758,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 				"consumed_qty": -4,
 				"use_serial_batch_fields": 0,
 				"batch_no": None,
-				"serial_and_batch_bundle": bundle,
+				"inventory_bundle": bundle,
 			}
 		)
 		scr_return.supplied_items = [row]
@@ -3520,7 +3510,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 			)
 
 			se.reload()
-			rm_batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+			rm_batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		service_items = [
 			{
@@ -3551,11 +3541,11 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 			}
 		)
 
-		scr.supplied_items[0].serial_and_batch_bundle = bundle_doc.name
+		scr.supplied_items[0].inventory_bundle = bundle_doc.name
 		scr.submit()
 		scr.reload()
 
-		batch_no = get_batch_from_bundle(scr.supplied_items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(scr.supplied_items[0].inventory_bundle)
 		self.assertEqual(batch_no, rm_batch_no)
 		self.assertEqual(scr.items[0].rm_cost_per_qty, 300)
 		self.assertEqual(scr.items[0].service_cost_per_qty, 100)
@@ -3576,7 +3566,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		se = make_stock_entry(item_code=rm_item, qty=1, target="_Test Warehouse 1 - _TC", rate=300)
 		se.reload()
-		rm_batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		rm_batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		service_items = [
 			{
@@ -3606,7 +3596,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 				"do_not_submit": True,
 			}
 		)
-		scr.supplied_items[0].serial_and_batch_bundle = bundle_doc.name
+		scr.supplied_items[0].inventory_bundle = bundle_doc.name
 		frappe.db.set_value("Batch", rm_batch_no, "disabled", 1)
 
 		self.assertRaises(frappe.ValidationError, scr.submit)
@@ -3632,7 +3622,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		se = make_stock_entry(item_code=rm_item, qty=1, target="_Test Warehouse 1 - _TC", rate=300)
 		se.reload()
-		rm_batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		rm_batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		service_items = [
 			{
@@ -3648,7 +3638,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr = make_subcontracting_receipt(sco.name)
 		scr.save()
 		scr.reload()
-		self.assertFalse(scr.supplied_items[0].serial_and_batch_bundle)
+		self.assertFalse(scr.supplied_items[0].inventory_bundle)
 		frappe.db.set_value("Batch", rm_batch_no, "disabled", 1)
 
 		self.assertRaises(frappe.ValidationError, scr.submit)
@@ -3722,14 +3712,14 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		for row in scr.supplied_items:
 			self.assertEqual(row.rate, 300.00)
-			self.assertTrue(row.serial_and_batch_bundle)
-			serial_and_batch_bundle = frappe.db.get_value(
+			self.assertTrue(row.inventory_bundle)
+			inventory_bundle = frappe.db.get_value(
 				"Stock Ledger Entry",
 				{"voucher_no": scr.name, "voucher_detail_no": row.name},
-				"serial_and_batch_bundle",
+				"inventory_bundle",
 			)
 
-			self.assertTrue(serial_and_batch_bundle)
+			self.assertTrue(inventory_bundle)
 
 		self.assertEqual(scr.items[0].rm_cost_per_qty, 900)
 		self.assertEqual(scr.items[0].service_cost_per_qty, 100)
@@ -3807,11 +3797,11 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		for row in scr.supplied_items:
 			self.assertEqual(row.rate, 300.00)
-			self.assertTrue(row.serial_and_batch_bundle)
+			self.assertTrue(row.inventory_bundle)
 			auto_created_serial_batch = frappe.db.get_value(
 				"Stock Ledger Entry",
 				{"voucher_no": scr.name, "voucher_detail_no": row.name},
-				"auto_created_serial_and_batch_bundle",
+				"auto_created_inventory_bundle",
 			)
 
 			self.assertTrue(auto_created_serial_batch)
@@ -4241,7 +4231,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		serial_batch_bundle = frappe.get_doc(
 			{
-				"doctype": "Serial and Batch Bundle",
+				"doctype": "Inventory Bundle",
 				"company": sco.company,
 				"item_code": fg_item,
 				"warehouse": sco.items[0].warehouse,
@@ -4254,7 +4244,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		# Step - 7: Create Subcontracting Receipt
 		scr = make_subcontracting_receipt(sco.name)
-		scr.items[0].serial_and_batch_bundle = serial_batch_bundle.name
+		scr.items[0].inventory_bundle = serial_batch_bundle.name
 		scr.save()
 		scr.submit()
 		scr.load_from_db()
@@ -5144,18 +5134,18 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		batch_no = frappe.db.get_value("Batch", {"item": fg_item, "batch_id": batch_no}, "name")
 
 		scr = make_subcontracting_receipt(sco.name)
-		self.assertFalse(scr.items[0].serial_and_batch_bundle)
+		self.assertFalse(scr.items[0].inventory_bundle)
 		scr.items[0].use_serial_batch_fields = 1
 		scr.items[0].batch_no = batch_no
 
 		scr.save()
 		get_accounting_ledger_preview(scr, frappe._dict(company=scr.company, include_dimensions=1))
 		scr.reload()
-		self.assertFalse(scr.items[0].serial_and_batch_bundle)
+		self.assertFalse(scr.items[0].inventory_bundle)
 
 		scr.submit()
 		scr.reload()
-		self.assertTrue(scr.items[0].serial_and_batch_bundle)
+		self.assertTrue(scr.items[0].inventory_bundle)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
 	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
@@ -5338,7 +5328,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		rej_warehouse = create_warehouse("_Test Subcontract Warehouse For Rejected Qty")
 
 		scr = make_subcontracting_receipt(sco.name)
-		self.assertFalse(scr.items[0].serial_and_batch_bundle)
+		self.assertFalse(scr.items[0].inventory_bundle)
 		scr.items[0].use_serial_batch_fields = 1
 		scr.items[0].batch_no = batch_no
 		scr.items[0].received_qty = 10
@@ -5349,8 +5339,8 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr.save()
 		scr.submit()
 		scr.reload()
-		self.assertTrue(scr.items[0].serial_and_batch_bundle)
-		self.assertTrue(scr.items[0].rejected_serial_and_batch_bundle)
+		self.assertTrue(scr.items[0].inventory_bundle)
+		self.assertTrue(scr.items[0].rejected_inventory_bundle)
 
 	def test_subcontracting_receipt_for_batch_materials_without_use_serial_batch_fields(self):
 		from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
@@ -5391,7 +5381,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 			)
 
 			se.reload()
-			rm_batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+			rm_batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		service_items = [
 			{
@@ -5437,7 +5427,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		self.assertEqual(scr.supplied_items[0].consumed_qty, 2)
 		self.assertEqual(scr.supplied_items[0].batch_no, rm_batch_no)
-		self.assertEqual(get_batch_from_bundle(scr.supplied_items[0].serial_and_batch_bundle), rm_batch_no)
+		self.assertEqual(get_batch_from_bundle(scr.supplied_items[0].inventory_bundle), rm_batch_no)
 
 		scr = make_subcontracting_receipt(sco.name)
 		scr.items[0].qty = 2
@@ -5446,7 +5436,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		self.assertEqual(scr.supplied_items[0].consumed_qty, 2)
 		self.assertEqual(scr.supplied_items[0].batch_no, rm_batch_no)
-		self.assertEqual(get_batch_from_bundle(scr.supplied_items[0].serial_and_batch_bundle), rm_batch_no)
+		self.assertEqual(get_batch_from_bundle(scr.supplied_items[0].inventory_bundle), rm_batch_no)
 
 		scr = make_subcontracting_receipt(sco.name)
 		scr.items[0].qty = 6
@@ -5455,7 +5445,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		self.assertEqual(scr.supplied_items[0].consumed_qty, 6)
 		self.assertEqual(scr.supplied_items[0].batch_no, rm_batch_no)
-		self.assertEqual(get_batch_from_bundle(scr.supplied_items[0].serial_and_batch_bundle), rm_batch_no)
+		self.assertEqual(get_batch_from_bundle(scr.supplied_items[0].inventory_bundle), rm_batch_no)
 
 		sco.reload()
 		self.assertEqual(sco.status, "Completed")
@@ -5495,7 +5485,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 			se1.reload()
 
-			second_batch_no = get_batch_from_bundle(se1.items[0].serial_and_batch_bundle)
+			second_batch_no = get_batch_from_bundle(se1.items[0].inventory_bundle)
 
 		service_items = [
 			{
@@ -5517,7 +5507,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr.submit()
 		scr.reload()
 
-		batch_no = get_batch_from_bundle(scr.supplied_items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(scr.supplied_items[0].inventory_bundle)
 		self.assertEqual(batch_no, second_batch_no)
 		self.assertEqual(scr.items[0].rm_cost_per_qty, 300)
 		self.assertEqual(scr.items[0].service_cost_per_qty, 100)
@@ -5543,7 +5533,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 			get_batch_from_bundle(
 				make_stock_entry(item_code=rm_item, qty=5, target="_Test Warehouse - _TC", rate=100)
 				.items[0]
-				.serial_and_batch_bundle
+				.inventory_bundle
 			)
 			for _ in range(2)
 		)
@@ -5593,7 +5583,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		row = scr.supplied_items[0]
 		row.batch_no = None
-		row.serial_and_batch_bundle = make_serial_batch_bundle(
+		row.inventory_bundle = make_serial_batch_bundle(
 			{
 				"item_code": rm_item,
 				"warehouse": sco.supplier_warehouse,
@@ -5629,7 +5619,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 			rate=300,
 		)
 
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		service_items = [
 			{
@@ -6414,7 +6404,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 				qty=10,
 				source=warehouse,
 				target=sco.supplier_warehouse,
-				batch_no=get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle),
+				batch_no=get_batch_from_bundle(receipt.items[0].inventory_bundle),
 				purpose="Send to Subcontractor",
 				do_not_save=True,
 			)
@@ -6428,7 +6418,7 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		# revalue the batch of the last supplied row, the one a repost reaches last
 		last_batch = scr.supplied_items[-1].batch_no
 		receipt = next(
-			r for r in receipts if get_batch_from_bundle(r.items[0].serial_and_batch_bundle) == last_batch
+			r for r in receipts if get_batch_from_bundle(r.items[0].inventory_bundle) == last_batch
 		)
 		create_landed_cost_voucher("Purchase Receipt", receipt.name, "_Test Company", charges=500)
 
@@ -6436,13 +6426,13 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		fg_sle = frappe.db.get_value(
 			"Stock Ledger Entry",
 			{"voucher_no": scr.name, "item_code": fg_item, "is_cancelled": 0},
-			["stock_value_difference", "serial_and_batch_bundle"],
+			["stock_value_difference", "inventory_bundle"],
 			as_dict=True,
 		)
 		self.assertEqual(scr.items[0].amount, 4500)
 		self.assertEqual(fg_sle.stock_value_difference, 4500)
 		self.assertEqual(
-			frappe.db.get_value("Serial and Batch Bundle", fg_sle.serial_and_batch_bundle, "total_amount"),
+			frappe.db.get_value("Inventory Bundle", fg_sle.inventory_bundle, "total_amount"),
 			4500,
 		)
 
@@ -6571,11 +6561,11 @@ def make_draft_return_of_serial_nos(qty):
 def get_batch_rates(scr_name):
 	"""Rate of each raw material batch a receipt or return moved."""
 	bundles = frappe.get_all(
-		"Subcontracting Receipt Supplied Item", filters={"parent": scr_name}, pluck="serial_and_batch_bundle"
+		"Subcontracting Receipt Supplied Item", filters={"parent": scr_name}, pluck="inventory_bundle"
 	)
 	return dict(
 		frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			filters={"parent": ("in", bundles)},
 			fields=["batch_no", "incoming_rate"],
 			as_list=True,

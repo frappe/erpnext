@@ -368,8 +368,8 @@
    "indent": 0,
    "is_default_module": 0,
    "keep_closed": 0,
-   "label": "Serial and Batch Bundle",
-   "link_to": "Serial and Batch Bundle",
+   "label": "Inventory Bundle",
+   "link_to": "Inventory Bundle",
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,
@@ -526,7 +526,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-11-15 11:00:00.000000",
+ "modified": "2026-12-30 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock",

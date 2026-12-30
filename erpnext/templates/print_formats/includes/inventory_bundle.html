@@ -1,0 +1,4 @@
+{% if doc.get("inventory_bundle")  %}
+	{% set bundle_print = get_serial_or_batch_nos(doc.inventory_bundle) %}
+	{{bundle_print}}
+{%- endif %}

@@ -2,9 +2,9 @@ import time
 
 import frappe
 
-CHILD_TABLE = "tabSerial and Batch Entry"
+CHILD_TABLE = "tabInventory Bundle Entry"
 
-BUNDLE_TABLE = "tabSerial and Batch Bundle"
+BUNDLE_TABLE = "tabInventory Bundle"
 
 CHUNK_SIZE = 50_000
 
@@ -21,13 +21,13 @@ COLUMNS = (
 
 
 def execute():
-	if not frappe.db.has_table("Serial and Batch Entry"):
+	if not frappe.db.has_table("Inventory Bundle Entry"):
 		return
 
 	# Only ever used to give the log a denominator. It is a cached information_schema
 	# estimate, so it can read 0 for a table that has rows -- gating the backfill on it
 	# would silently skip the whole migration. The loop below decides when it is done.
-	total = frappe.db.estimate_count("Serial and Batch Entry")
+	total = frappe.db.estimate_count("Inventory Bundle Entry")
 
 	last_name = ""
 	done = 0
@@ -45,7 +45,7 @@ def execute():
 		if not upper:
 			# The tail is whatever was left after the last boundary, so it has to be
 			# counted rather than assumed. Only ever scans a sub-chunk range.
-			done += frappe.db.count("Serial and Batch Entry", {"name": (">", last_name)})
+			done += frappe.db.count("Inventory Bundle Entry", {"name": (">", last_name)})
 			log_progress(done, total, started_at)
 			break
 
@@ -61,7 +61,7 @@ def get_chunk_end(last_name):
 	Keyset pagination, so each chunk is a sequential range scan on the clustered
 	index rather than a deep OFFSET over the whole table.
 	"""
-	entry = frappe.qb.DocType("Serial and Batch Entry")
+	entry = frappe.qb.DocType("Inventory Bundle Entry")
 
 	boundary = (
 		frappe.qb.from_(entry)
@@ -132,6 +132,6 @@ def log_progress(done, total, started_at):
 	elapsed = time.monotonic() - started_at
 	rate = done / elapsed if elapsed else 0
 	print(
-		f"Serial and Batch Entry: {done:,} rows of ~{total:,} ({rate:,.0f} rows/sec)",
+		f"Inventory Bundle Entry: {done:,} rows of ~{total:,} ({rate:,.0f} rows/sec)",
 		flush=True,
 	)

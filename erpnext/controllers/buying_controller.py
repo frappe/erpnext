@@ -200,9 +200,9 @@ class BuyingController(SubcontractingController):
 			bundle_ids = {}
 			if ids:
 				for bundle in frappe.get_all(
-					doctype, filters={"name": ("in", ids)}, fields=["serial_and_batch_bundle", "name"]
+					doctype, filters={"name": ("in", ids)}, fields=["inventory_bundle", "name"]
 				):
-					bundle_ids[bundle.name] = bundle.serial_and_batch_bundle
+					bundle_ids[bundle.name] = bundle.inventory_bundle
 
 			bundle_ids.update(self.get_component_packages())
 
@@ -212,13 +212,13 @@ class BuyingController(SubcontractingController):
 			received_batch_qty = self.get_received_batch_qty()
 			for item in self.get("items"):
 				reference = self.get_delivered_row(item)
-				if reference and not item.serial_and_batch_bundle and bundle_ids.get(reference):
-					item.serial_and_batch_bundle = self.make_accepted_package(
+				if reference and not item.inventory_bundle and bundle_ids.get(reference):
+					item.inventory_bundle = self.make_accepted_package(
 						item, bundle_ids.get(reference), received_batch_qty.get(reference)
 					)
 
-				elif item.serial_and_batch_bundle:
-					self.resize_package(item, "serial_and_batch_bundle", "qty")
+				elif item.inventory_bundle:
+					self.resize_package(item, "inventory_bundle", "qty")
 
 				if reference and bundle_ids.get(reference):
 					self.set_rejected_package(
@@ -283,11 +283,11 @@ class BuyingController(SubcontractingController):
 		)
 
 		sle = frappe.qb.DocType("Stock Ledger Entry")
-		entry = frappe.qb.DocType("Serial and Batch Entry")
+		entry = frappe.qb.DocType("Inventory Bundle Entry")
 		query = (
 			frappe.qb.from_(sle)
 			.inner_join(entry)
-			.on(entry.parent == sle.serial_and_batch_bundle)
+			.on(entry.parent == sle.inventory_bundle)
 			.inner_join(received)
 			.on(received.name == sle.voucher_detail_no)
 			.left_join(original)
@@ -320,14 +320,12 @@ class BuyingController(SubcontractingController):
 		field = "delivery_note_item" if self.doctype == "Purchase Receipt" else "sales_invoice_item"
 		doctype = "Delivery Note Item" if self.doctype == "Purchase Receipt" else "Sales Invoice Item"
 		if row.get("delivery_note_packed_item"):
-			return frappe.db.get_value(
-				"Packed Item", row.delivery_note_packed_item, "serial_and_batch_bundle"
-			)
+			return frappe.db.get_value("Packed Item", row.delivery_note_packed_item, "inventory_bundle")
 
 		if not row.get(field):
 			return None
 
-		return frappe.db.get_value(doctype, row.get(field), "serial_and_batch_bundle")
+		return frappe.db.get_value(doctype, row.get(field), "inventory_bundle")
 
 	def get_component_incoming_rates(self) -> dict:
 		packed_items = [
@@ -357,7 +355,7 @@ class BuyingController(SubcontractingController):
 			frappe.get_all(
 				"Packed Item",
 				filters={"name": ("in", packed_items)},
-				fields=["name", "serial_and_batch_bundle"],
+				fields=["name", "inventory_bundle"],
 				as_list=True,
 			)
 		)
@@ -369,14 +367,14 @@ class BuyingController(SubcontractingController):
 		of a tracked item would have nothing to say where it came from.
 		"""
 		if not get_stock_qty(row, row.rejected_qty):
-			self.remove_package(row, "rejected_serial_and_batch_bundle")
+			self.remove_package(row, "rejected_inventory_bundle")
 			return
 
-		rejected_package = row.get("rejected_serial_and_batch_bundle")
+		rejected_package = row.get("rejected_inventory_bundle")
 		if rejected_package:
-			self.resize_package(row, "rejected_serial_and_batch_bundle", "rejected_qty")
+			self.resize_package(row, "rejected_inventory_bundle", "rejected_qty")
 			if (
-				frappe.db.get_value("Serial and Batch Bundle", rejected_package, "warehouse")
+				frappe.db.get_value("Inventory Bundle", rejected_package, "warehouse")
 				== row.rejected_warehouse
 			):
 				return
@@ -394,10 +392,10 @@ class BuyingController(SubcontractingController):
 				exclude_batch_qty=None if rejected_package else received_batch_qty,
 				from_last_entry=True,
 			)
-			frappe.db.set_value("Serial and Batch Bundle", new_package, "is_rejected", 1)
+			frappe.db.set_value("Inventory Bundle", new_package, "is_rejected", 1)
 
-		self.remove_package(row, "rejected_serial_and_batch_bundle")
-		row.rejected_serial_and_batch_bundle = new_package
+		self.remove_package(row, "rejected_inventory_bundle")
+		row.rejected_inventory_bundle = new_package
 
 	def remove_package(self, row, bundle_field) -> None:
 		"""Drop the draft package of a row that no longer moves that material."""
@@ -405,11 +403,11 @@ class BuyingController(SubcontractingController):
 		if not package:
 			return
 
-		if frappe.db.get_value("Serial and Batch Bundle", package, "voucher_detail_no") != row.name:
+		if frappe.db.get_value("Inventory Bundle", package, "voucher_detail_no") != row.name:
 			return
 
 		row.set(bundle_field, None)
-		frappe.delete_doc("Serial and Batch Bundle", package, force=True, ignore_permissions=True)
+		frappe.delete_doc("Inventory Bundle", package, force=True, ignore_permissions=True)
 
 	def resize_package(self, row, bundle_field, qty_field) -> None:
 		"""Resize the batch package of a saved draft row whose stock qty changed."""
@@ -425,7 +423,7 @@ class BuyingController(SubcontractingController):
 			self.remove_package(row, bundle_field)
 			return
 
-		package = frappe.get_doc("Serial and Batch Bundle", row.get(bundle_field))
+		package = frappe.get_doc("Inventory Bundle", row.get(bundle_field))
 		entries = [d for d in package.entries if not d.serial_no]
 		if package.voucher_detail_no != row.name or len(entries) != 1:
 			return
@@ -434,12 +432,12 @@ class BuyingController(SubcontractingController):
 		package.save(ignore_permissions=True)
 
 	def get_accepted_serial_nos(self, row) -> list:
-		if not row.get("serial_and_batch_bundle"):
+		if not row.get("inventory_bundle"):
 			return []
 
 		return frappe.get_all(
-			"Serial and Batch Entry",
-			filters={"parent": row.serial_and_batch_bundle, "serial_no": ("is", "set")},
+			"Inventory Bundle Entry",
+			filters={"parent": row.inventory_bundle, "serial_no": ("is", "set")},
 			pluck="serial_no",
 		)
 
@@ -454,16 +452,14 @@ class BuyingController(SubcontractingController):
 		if not (self.get("is_internal_supplier") and self.is_stock_receipt()) or self.is_return:
 			return
 
-		packages = [
-			row.serial_and_batch_bundle for row in self.get("items") if row.get("serial_and_batch_bundle")
-		]
+		packages = [row.inventory_bundle for row in self.get("items") if row.get("inventory_bundle")]
 		if not packages:
 			return
 
 		draft_packages = {
 			d.name: d
 			for d in frappe.get_all(
-				"Serial and Batch Bundle",
+				"Inventory Bundle",
 				filters={"name": ("in", packages), "docstatus": 0},
 				fields=["name", "warehouse", "type_of_transaction"],
 			)
@@ -471,7 +467,7 @@ class BuyingController(SubcontractingController):
 
 		received_batch_qty = None
 		for row in self.get("items"):
-			package = row.get("serial_and_batch_bundle")
+			package = row.get("inventory_bundle")
 			details = draft_packages.get(package)
 			if not details:
 				continue
@@ -492,10 +488,10 @@ class BuyingController(SubcontractingController):
 			if received_batch_qty is None:
 				received_batch_qty = self.get_received_batch_qty()
 
-			row.serial_and_batch_bundle = self.make_accepted_package(
+			row.inventory_bundle = self.make_accepted_package(
 				row, source, received_batch_qty.get(self.get_delivered_row(row))
 			)
-			frappe.delete_doc("Serial and Batch Bundle", package, force=True, ignore_permissions=True)
+			frappe.delete_doc("Inventory Bundle", package, force=True, ignore_permissions=True)
 
 	def get_internal_transfer_qty(self, row) -> float:
 		if flt(row.qty) or not self.is_internal_receipt():
@@ -507,10 +503,10 @@ class BuyingController(SubcontractingController):
 		if not flt(row.get("rejected_qty")):
 			return []
 
-		if row.get("rejected_serial_and_batch_bundle"):
+		if row.get("rejected_inventory_bundle"):
 			return frappe.get_all(
-				"Serial and Batch Entry",
-				filters={"parent": row.rejected_serial_and_batch_bundle, "serial_no": ("is", "set")},
+				"Inventory Bundle Entry",
+				filters={"parent": row.rejected_inventory_bundle, "serial_no": ("is", "set")},
 				pluck="serial_no",
 			)
 
@@ -535,7 +531,7 @@ class BuyingController(SubcontractingController):
 							"posting_date": self.get("posting_date"),
 							"posting_time": self.get("posting_time"),
 							"qty": flt(flt(row.qty) * conversion_factor, row.precision("stock_qty")),
-							"serial_and_batch_bundle": row.get("serial_and_batch_bundle"),
+							"inventory_bundle": row.get("inventory_bundle"),
 							"company": self.company,
 							"voucher_type": self.doctype,
 							"voucher_no": self.name,
@@ -1305,7 +1301,7 @@ class BuyingController(SubcontractingController):
 						"posting_date": self.get("posting_date") or self.get("transaction_date"),
 						"posting_time": posting_time,
 						"qty": -1 * flt(d.get("stock_qty")),
-						"serial_and_batch_bundle": d.get("serial_and_batch_bundle"),
+						"inventory_bundle": d.get("inventory_bundle"),
 						"company": self.company,
 						"voucher_type": self.doctype,
 						"voucher_no": self.name,
@@ -1408,7 +1404,7 @@ class BuyingController(SubcontractingController):
 		"""Accepted qty in the stock UOM. A return takes back no more than its receipt row put in the
 		warehouse, less the row's other returns, so returns of parts add up to it. A row with a package
 		is not capped, as its package holds the qty."""
-		if not self.is_return or row.get("serial_and_batch_bundle"):
+		if not self.is_return or row.get("inventory_bundle"):
 			return get_stock_qty(row, row.qty)
 
 		return self.get_return_stock_qty(row, row.qty, row.warehouse)
@@ -1443,7 +1439,7 @@ class BuyingController(SubcontractingController):
 		if not self.is_internal_receipt():
 			return False
 
-		if row.get("serial_and_batch_bundle") or row.get("rejected_serial_and_batch_bundle"):
+		if row.get("inventory_bundle") or row.get("rejected_inventory_bundle"):
 			return False
 
 		return bool(row.get("purchase_receipt_item") if self.is_return else row.get("delivery_note_item"))
@@ -1555,7 +1551,7 @@ class BuyingController(SubcontractingController):
 		if not self.has_rejected_stock(row):
 			return accepted_qty
 
-		if row.get("serial_and_batch_bundle") and not row.get("rejected_serial_and_batch_bundle"):
+		if row.get("inventory_bundle") and not row.get("rejected_inventory_bundle"):
 			return accepted_qty
 
 		return get_stock_qty(row, flt(row.qty) + flt(row.rejected_qty))
@@ -1564,7 +1560,7 @@ class BuyingController(SubcontractingController):
 		"""Package for the entry into the accepted warehouse, which is the package of the row itself
 		when the row rejects material."""
 		if self.has_rejected_stock(row) and not self.is_return:
-			return row.serial_and_batch_bundle
+			return row.inventory_bundle
 
 		if self.is_internal_transfer() and not self.is_return and self.docstatus != 2:
 			return self.get_package_for_target_warehouse(
@@ -1573,13 +1569,13 @@ class BuyingController(SubcontractingController):
 				via_landed_cost_voucher=via_landed_cost_voucher,
 			)
 
-		return row.serial_and_batch_bundle
+		return row.inventory_bundle
 
 	def get_submitted_package(self, row, warehouse):
 		return frappe.db.get_value(
 			"Stock Ledger Entry",
 			{"voucher_detail_no": row.name, "warehouse": warehouse, "is_cancelled": 0},
-			"serial_and_batch_bundle",
+			"inventory_bundle",
 		)
 
 	def get_source_warehouse_reversal_package(self, row, package, source_qty):
@@ -1589,13 +1585,13 @@ class BuyingController(SubcontractingController):
 		if existing_package := self.get_package_of_source_warehouse(row):
 			return existing_package
 
-		if not row.get("rejected_serial_and_batch_bundle"):
+		if not row.get("rejected_inventory_bundle"):
 			return self.get_package_for_target_warehouse(row, row.from_warehouse, "Inward")
 
 		return self.get_returned_source_package(row, source_qty)
 
 	def get_source_warehouse_package(self, row, package, source_qty):
-		if not (row.get("rejected_serial_and_batch_bundle") and self.is_internal_receipt()):
+		if not (row.get("rejected_inventory_bundle") and self.is_internal_receipt()):
 			return package
 
 		if existing_package := self.get_package_of_source_warehouse(row):
@@ -1603,20 +1599,20 @@ class BuyingController(SubcontractingController):
 
 		if not package:
 			return self.make_package_for_transfer(
-				row.rejected_serial_and_batch_bundle, row.from_warehouse, type_of_transaction="Outward"
+				row.rejected_inventory_bundle, row.from_warehouse, type_of_transaction="Outward"
 			)
 
 		return self.make_package_for_transfer(
 			package,
 			row.from_warehouse,
 			type_of_transaction="Outward",
-			include_bundle=row.rejected_serial_and_batch_bundle,
+			include_bundle=row.rejected_inventory_bundle,
 			total_qty=source_qty,
 		)
 
 	def get_package_of_source_warehouse(self, row) -> str | None:
 		return frappe.db.get_value(
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			{
 				"voucher_type": self.doctype,
 				"voucher_no": self.name,
@@ -1630,7 +1626,7 @@ class BuyingController(SubcontractingController):
 
 	def get_returned_source_package(self, row, source_qty):
 		"""Package that puts the returned accepted and rejected stock back in transit."""
-		package, include_bundle = row.serial_and_batch_bundle, row.rejected_serial_and_batch_bundle
+		package, include_bundle = row.inventory_bundle, row.rejected_inventory_bundle
 		if not package:  # a return of only the rejected qty
 			package, include_bundle = include_bundle, None
 
@@ -1678,12 +1674,12 @@ class BuyingController(SubcontractingController):
 					(not cint(self.is_return) and self.docstatus == 1)
 					or (cint(self.is_return) and self.docstatus == 2)
 				):
-					serial_and_batch_bundle = d.get("serial_and_batch_bundle")
+					inventory_bundle = d.get("inventory_bundle")
 					if self.is_internal_transfer() and self.is_return and self.docstatus == 2:
-						serial_and_batch_bundle = frappe.db.get_value(
+						inventory_bundle = frappe.db.get_value(
 							"Stock Ledger Entry",
 							{"voucher_detail_no": d.name, "warehouse": d.from_warehouse},
-							"serial_and_batch_bundle",
+							"inventory_bundle",
 						)
 
 					from_warehouse_sle = self.get_sl_entries(
@@ -1694,8 +1690,8 @@ class BuyingController(SubcontractingController):
 							"outgoing_rate": d.rate,
 							"recalculate_rate": 1,
 							"dependant_sle_voucher_detail_no": d.name,
-							"serial_and_batch_bundle": self.get_source_warehouse_package(
-								d, serial_and_batch_bundle, source_qty
+							"inventory_bundle": self.get_source_warehouse_package(
+								d, inventory_bundle, source_qty
 							),
 						},
 					)
@@ -1710,7 +1706,7 @@ class BuyingController(SubcontractingController):
 					d,
 					{
 						"actual_qty": flt(pr_qty),
-						"serial_and_batch_bundle": self.get_accepted_warehouse_package(
+						"inventory_bundle": self.get_accepted_warehouse_package(
 							d, type_of_transaction, via_landed_cost_voucher
 						),
 					},
@@ -1727,7 +1723,7 @@ class BuyingController(SubcontractingController):
 						{
 							"outgoing_rate": outgoing_rate,
 							"recalculate_rate": 1,
-							"serial_and_batch_bundle": d.serial_and_batch_bundle,
+							"inventory_bundle": d.inventory_bundle,
 						}
 					)
 					if d.from_warehouse:
@@ -1747,12 +1743,12 @@ class BuyingController(SubcontractingController):
 					(not cint(self.is_return) and self.docstatus == 2)
 					or (cint(self.is_return) and self.docstatus == 1)
 				):
-					serial_and_batch_bundle = None
+					inventory_bundle = None
 					if self.is_internal_transfer() and self.docstatus == 2:
 						reversed_warehouse = (
-							d.from_warehouse if d.get("rejected_serial_and_batch_bundle") else d.warehouse
+							d.from_warehouse if d.get("rejected_inventory_bundle") else d.warehouse
 						)
-						serial_and_batch_bundle = self.get_submitted_package(d, reversed_warehouse)
+						inventory_bundle = self.get_submitted_package(d, reversed_warehouse)
 
 					from_warehouse_sle = self.get_sl_entries(
 						d,
@@ -1760,8 +1756,8 @@ class BuyingController(SubcontractingController):
 							"actual_qty": -1 * source_qty,
 							"warehouse": d.from_warehouse,
 							"recalculate_rate": 1,
-							"serial_and_batch_bundle": self.get_source_warehouse_reversal_package(
-								d, serial_and_batch_bundle, source_qty
+							"inventory_bundle": self.get_source_warehouse_reversal_package(
+								d, inventory_bundle, source_qty
 							),
 						},
 					)
@@ -1784,7 +1780,7 @@ class BuyingController(SubcontractingController):
 							"actual_qty": get_stock_qty(d, d.rejected_qty),
 							"incoming_rate": valuation_rate_for_rejected_item if not self.is_return else 0.0,
 							"outgoing_rate": valuation_rate_for_rejected_item if self.is_return else 0.0,
-							"serial_and_batch_bundle": d.rejected_serial_and_batch_bundle,
+							"inventory_bundle": d.rejected_inventory_bundle,
 						},
 					)
 				)
@@ -1803,7 +1799,7 @@ class BuyingController(SubcontractingController):
 	) -> str:
 		if via_landed_cost_voucher and item.get("warehouse"):
 			if sabb := frappe.db.get_value(
-				"Serial and Batch Bundle",
+				"Inventory Bundle",
 				{
 					"voucher_detail_no": item.name,
 					"warehouse": item.get("warehouse"),
@@ -1814,14 +1810,14 @@ class BuyingController(SubcontractingController):
 			):
 				return sabb
 
-		if not item.serial_and_batch_bundle:
+		if not item.inventory_bundle:
 			return ""
 
 		if not warehouse:
 			warehouse = item.warehouse
 
 		return self.make_package_for_transfer(
-			item.serial_and_batch_bundle, warehouse, type_of_transaction=type_of_transaction
+			item.inventory_bundle, warehouse, type_of_transaction=type_of_transaction
 		)
 
 	def check_purchase_order_on_hold_or_close(self, ref_fieldname, exclude_if_field=None):

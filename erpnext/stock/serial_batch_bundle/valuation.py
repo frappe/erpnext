@@ -27,7 +27,7 @@ class SerialNoValuation(DeprecatedSerialNoValuation):
 	def calculate_stock_value_change(self):
 		if flt(self.sle.actual_qty) > 0:
 			self.stock_value_change = frappe.get_cached_value(
-				"Serial and Batch Bundle", self.sle.serial_and_batch_bundle, "total_amount"
+				"Inventory Bundle", self.sle.inventory_bundle, "total_amount"
 			)
 
 		else:
@@ -52,7 +52,7 @@ class SerialNoValuation(DeprecatedSerialNoValuation):
 			self.calculate_stock_value_from_deprecarated_ledgers()
 
 	def get_serial_no_wise_incoming_rate(self, serial_nos):
-		bundle_child = frappe.qb.DocType("Serial and Batch Entry")
+		bundle_child = frappe.qb.DocType("Inventory Bundle Entry")
 		posted_before_condition = None
 		if self.sle.posting_datetime:
 			posted_before_condition = get_posted_before_sle_condition(self.sle, bundle_child)
@@ -95,7 +95,7 @@ class SerialNoValuation(DeprecatedSerialNoValuation):
 		if self.sle.get("serial_nos"):
 			return self.sle.serial_nos
 
-		return get_serial_nos(self.sle.serial_and_batch_bundle)
+		return get_serial_nos(self.sle.inventory_bundle)
 
 	def calculate_valuation_rate(self):
 		if not hasattr(self, "wh_data"):
@@ -150,7 +150,7 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 	def calculate_avg_rate(self):
 		if flt(self.sle.actual_qty) > 0:
 			self.stock_value_change = frappe.get_cached_value(
-				"Serial and Batch Bundle", self.sle.serial_and_batch_bundle, "total_amount"
+				"Inventory Bundle", self.sle.inventory_bundle, "total_amount"
 			)
 		else:
 			self.stock_value_change = 0.0
@@ -215,11 +215,11 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 		).run(as_dict=True)
 
 	def get_batch_stock_before_date(self) -> list[dict]:
-		# Get batch wise stock value difference from Serial and Batch Bundle considering time condition
+		# Get batch wise stock value difference from Inventory Bundle considering time condition
 		if not self.batchwise_valuation_batches:
 			return []
 
-		child = frappe.qb.DocType("Serial and Batch Entry")
+		child = frappe.qb.DocType("Inventory Bundle Entry")
 		conditions = self.get_batch_entry_conditions(child, self.batchwise_valuation_batches)
 
 		if self.stock_closing_from_datetime:
@@ -266,12 +266,12 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 	def get_last_batch_rates(self, batches: list) -> dict:
 		"""Rate of each batch's latest entry in ledger order, to value a batch that has no stock left.
 		Entries with no SLE yet (unconsolidated POS Invoices) fall back to their own creation."""
-		child = frappe.qb.DocType("Serial and Batch Entry")
+		child = frappe.qb.DocType("Inventory Bundle Entry")
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 		query = (
 			frappe.qb.from_(child)
 			.left_join(sle)
-			.on((sle.serial_and_batch_bundle == child.parent) & (sle.is_cancelled == 0))
+			.on((sle.inventory_bundle == child.parent) & (sle.is_cancelled == 0))
 			.select(child.batch_no, (child.stock_value_difference / child.qty).as_("rate"))
 			.where(self.get_batch_entry_conditions(child, batches) & (child.qty != 0))
 			.orderby(child.posting_datetime, order=Order.desc)
@@ -320,7 +320,7 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 		if self.sle.get("batch_nos"):
 			return self.sle.batch_nos
 
-		return get_batch_nos(self.sle.serial_and_batch_bundle)
+		return get_batch_nos(self.sle.inventory_bundle)
 
 	def set_stock_value_difference(self):
 		empty_batches = [
@@ -373,17 +373,15 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 def get_posted_before_sle_condition(sle, bundle_child):
 	"""Bundle entries posted before the SLE; on the same posting datetime, those whose own SLE was created earlier."""
 	sle_creation = sle.creation if sle.get("name") else None
-	if not sle.get("name") and sle.get("serial_and_batch_bundle"):
+	if not sle.get("name") and sle.get("inventory_bundle"):
 		sle_creation = frappe.db.get_value(
 			"Stock Ledger Entry",
-			{"serial_and_batch_bundle": sle.serial_and_batch_bundle, "is_cancelled": 0},
+			{"inventory_bundle": sle.inventory_bundle, "is_cancelled": 0},
 			"creation",
 		)
 
 	sle_table = frappe.qb.DocType("Stock Ledger Entry")
-	bundle_sle_exists = (sle_table.serial_and_batch_bundle == bundle_child.parent) & (
-		sle_table.is_cancelled == 0
-	)
+	bundle_sle_exists = (sle_table.inventory_bundle == bundle_child.parent) & (sle_table.is_cancelled == 0)
 	if sle_creation:
 		bundle_sle_exists &= sle_table.creation < sle_creation
 

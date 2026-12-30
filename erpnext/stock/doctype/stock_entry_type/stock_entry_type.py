@@ -201,7 +201,7 @@ class ManufactureEntry:
 				del _avl_dict.serial_nos[sn]
 
 		elif _avl_dict.batches:
-			precision = frappe.get_precision("Serial and Batch Entry", "qty")
+			precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 			for batch_no, batch_qty in _avl_dict.batches.items():
 				if qty <= 0:
 					break
@@ -237,7 +237,7 @@ class ManufactureEntry:
 				}
 			).make_serial_and_batch_bundle()
 
-			item_dict.serial_and_batch_bundle = sabb.name
+			item_dict.inventory_bundle = sabb.name
 
 	def get_stock_entry_data(self):
 		stock_entry = frappe.qb.DocType("Stock Entry")
@@ -250,7 +250,7 @@ class ManufactureEntry:
 			.select(
 				stock_entry_detail.item_code,
 				stock_entry_detail.qty,
-				stock_entry_detail.serial_and_batch_bundle,
+				stock_entry_detail.inventory_bundle,
 				stock_entry_detail.s_warehouse,
 				stock_entry_detail.t_warehouse,
 				stock_entry.purpose,
@@ -258,7 +258,7 @@ class ManufactureEntry:
 			)
 			.where(
 				(stock_entry.job_card == self.job_card)
-				& (stock_entry_detail.serial_and_batch_bundle.isnotnull())
+				& (stock_entry_detail.inventory_bundle.isnotnull())
 				& (stock_entry.docstatus == 1)
 				& (
 					stock_entry.purpose.isin(
@@ -277,7 +277,7 @@ class ManufactureEntry:
 		available_serial_batches = frappe._dict({})
 
 		stock_entry_data = self.get_stock_entry_data()
-		entries_by_bundle = get_entries_by_bundle([row.serial_and_batch_bundle for row in stock_entry_data])
+		entries_by_bundle = get_entries_by_bundle([row.inventory_bundle for row in stock_entry_data])
 
 		for row in stock_entry_data:
 			transfer_to_wip = row.purpose == "Material Transfer for Manufacture" and not row.is_return
@@ -293,7 +293,7 @@ class ManufactureEntry:
 
 			_avl_dict = available_serial_batches[key]
 
-			for entry in entries_by_bundle.get(row.serial_and_batch_bundle, []):
+			for entry in entries_by_bundle.get(row.inventory_bundle, []):
 				# Bundles record outward quantities from the source, including transfers into WIP.
 				qty = -flt(entry.qty) if transfer_to_wip else flt(entry.qty)
 				if entry.serial_no:
@@ -372,7 +372,7 @@ def get_entries_by_bundle(bundles):
 		return entries_by_bundle
 
 	for entry in frappe.get_all(
-		"Serial and Batch Entry",
+		"Inventory Bundle Entry",
 		filters={"parent": ("in", bundles)},
 		fields=["parent", "serial_no", "batch_no", "qty"],
 		order_by="idx",

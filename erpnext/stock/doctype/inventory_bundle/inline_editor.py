@@ -8,7 +8,7 @@ from frappe import _
 from frappe.query_builder.functions import Count, Lower, Sum
 from frappe.utils import cint, flt, parse_json
 
-from erpnext.stock.doctype.serial_and_batch_bundle.api import (
+from erpnext.stock.doctype.inventory_bundle.api import (
 	create_serial_batch_no_ledgers,
 	get_type_of_transaction,
 )
@@ -33,10 +33,10 @@ SUPPORTED_VOUCHER_TYPES = frozenset(
 
 @frappe.whitelist()
 def get_bundle_entries(bundle: str, start: int = 0, page_length: int = 50, search: str | None = None):
-	frappe.has_permission("Serial and Batch Bundle", "read", doc=bundle, throw=True)
+	frappe.has_permission("Inventory Bundle", "read", doc=bundle, throw=True)
 	page_length = min(cint(page_length) or 50, 500)
 
-	table = frappe.qb.DocType("Serial and Batch Entry")
+	table = frappe.qb.DocType("Inventory Bundle Entry")
 	query = (
 		frappe.qb.from_(table)
 		.select(table.name, table.serial_no, table.batch_no, table.qty)
@@ -66,7 +66,7 @@ def get_bundle_entries(bundle: str, start: int = 0, page_length: int = 50, searc
 
 
 def get_bundle_summary(bundle):
-	table = frappe.qb.DocType("Serial and Batch Entry")
+	table = frappe.qb.DocType("Inventory Bundle Entry")
 	row = (
 		frappe.qb.from_(table)
 		.select(Count(table.name).as_("total_count"), Sum(table.qty).as_("total_qty"))
@@ -86,11 +86,11 @@ def get_bundle_summary(bundle):
 def download_bundle_entries_csv(bundle: str):
 	from frappe.utils.csvutils import build_csv_response
 
-	frappe.has_permission("Serial and Batch Bundle", "read", doc=bundle, throw=True)
-	item_code = frappe.db.get_value("Serial and Batch Bundle", bundle, "item_code")
+	frappe.has_permission("Inventory Bundle", "read", doc=bundle, throw=True)
+	item_code = frappe.db.get_value("Inventory Bundle", bundle, "item_code")
 	item = frappe.get_cached_value("Item", item_code, ["has_serial_no", "has_batch_no"], as_dict=True)
 	entries = frappe.get_all(
-		"Serial and Batch Entry",
+		"Inventory Bundle Entry",
 		filters={"parent": bundle},
 		fields=["serial_no.serial_no as serial_no", "batch_no.batch_id as batch_no", "qty"],
 		order_by="idx",
@@ -140,11 +140,9 @@ def upsert_bundle_entries(
 	validate_parent_document(child_row, doc)
 	set_bundle_item_and_warehouse(child_row, doc)
 
-	bundle_field = (
-		"rejected_serial_and_batch_bundle" if child_row.get("is_rejected") else "serial_and_batch_bundle"
-	)
+	bundle_field = "rejected_inventory_bundle" if child_row.get("is_rejected") else "inventory_bundle"
 	bundle_name = child_row.get(bundle_field)
-	if bundle_name and frappe.db.exists("Serial and Batch Bundle", bundle_name):
+	if bundle_name and frappe.db.exists("Inventory Bundle", bundle_name):
 		bundle = apply_incremental_changes(
 			bundle_name,
 			child_row,
@@ -163,7 +161,7 @@ def upsert_bundle_entries(
 			frappe.throw(_("Please add at least one Serial No or Batch to save"))
 
 		frappe.has_permission(doc.get("doctype"), "write", throw=True)
-		frappe.has_permission("Serial and Batch Bundle", "create", throw=True)
+		frappe.has_permission("Inventory Bundle", "create", throw=True)
 		type_of_transaction = get_type_of_transaction(doc, child_row)
 		entries += resolve_csv_entries(
 			csv_entries, child_row.item_code, type_of_transaction, doc.get("company")
@@ -221,12 +219,12 @@ def apply_incremental_changes(
 	batch_numbers=None,
 	csv_entries=None,
 ):
-	frappe.has_permission("Serial and Batch Bundle", "write", doc=bundle_name, throw=True)
-	bundle = frappe.get_doc("Serial and Batch Bundle", bundle_name)
+	frappe.has_permission("Inventory Bundle", "write", doc=bundle_name, throw=True)
+	bundle = frappe.get_doc("Inventory Bundle", bundle_name)
 
 	if bundle.docstatus == 1:
 		frappe.throw(
-			_("Serial and Batch Bundle {0} is submitted and its entries cannot be modified.").format(
+			_("Inventory Bundle {0} is submitted and its entries cannot be modified.").format(
 				frappe.bold(bundle_name)
 			)
 		)

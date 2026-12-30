@@ -1123,7 +1123,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		frappe.db.set_value(
 			"Stock Ledger Entry",
 			{"voucher_no": receipt.name, "actual_qty": (">", 0), "is_cancelled": 0},
-			{"serial_and_batch_bundle": None, "serial_no": f"Other Legacy Serial, {serial_id}"},
+			{"inventory_bundle": None, "serial_no": f"Other Legacy Serial, {serial_id}"},
 		)
 
 		issue = make_stock_entry(

@@ -15,7 +15,7 @@ def download_blank_csv_template(content: str | list):
 	csv_data.append([])
 	csv_data.append([])
 
-	filename = "serial_and_batch_bundle"
+	filename = "inventory_bundle"
 	build_csv_response(csv_data, filename)
 
 

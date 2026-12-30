@@ -79,7 +79,7 @@ class BundleBatchStock:
 			return
 
 		batch_wise_available_qty = self.get_batchwise_available_qty()
-		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 
 		for d in self.doc.entries:
 			available_qty = batch_wise_available_qty.get(d.batch_no, 0)
@@ -153,7 +153,7 @@ class BundleBatchStock:
 			key=lambda x: (get_datetime(x.get("posting_datetime")), get_datetime(x.get("creation"))),
 		)
 
-		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 		for row in batchwise_entries:
 			available_qty[row.batch_no] = flt(available_qty.get(row.batch_no)) + flt(row.qty)
 			if flt(available_qty[row.batch_no], precision) < 0:
@@ -211,10 +211,8 @@ class BundleBatchStock:
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 		ledger_creation = dict(
 			frappe.qb.from_(sle)
-			.select(sle.serial_and_batch_bundle, sle.creation)
-			.where(
-				sle.serial_and_batch_bundle.isin(list({d.parent for d in entries})) & (sle.is_cancelled == 0)
-			)
+			.select(sle.inventory_bundle, sle.creation)
+			.where(sle.inventory_bundle.isin(list({d.parent for d in entries})) & (sle.is_cancelled == 0))
 			.for_update()
 			.run()
 		)
@@ -234,7 +232,7 @@ class BundleBatchStock:
 				& (sle.is_cancelled == 0)
 				& (sle.batch_no.isin(batches))
 				& (sle.docstatus == 1)
-				& (sle.serial_and_batch_bundle.isnull())
+				& (sle.inventory_bundle.isnull())
 				& (sle.batch_no.isnotnull())
 			)
 			.for_update()
@@ -244,7 +242,7 @@ class BundleBatchStock:
 
 	def get_batch_query_from_sabb(self):
 		batches = self.get_unique_batch_nos()
-		child = frappe.qb.DocType("Serial and Batch Entry")
+		child = frappe.qb.DocType("Inventory Bundle Entry")
 
 		query = (
 			frappe.qb.from_(child)

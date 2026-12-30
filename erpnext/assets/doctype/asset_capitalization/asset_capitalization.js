@@ -5,7 +5,7 @@ frappe.provide("erpnext.assets");
 
 erpnext.assets.AssetCapitalization = class AssetCapitalization extends erpnext.stock.StockController {
 	setup() {
-		this.frm.ignore_doctypes_on_cancel_all = ["Serial and Batch Bundle", "Asset Movement"];
+		this.frm.ignore_doctypes_on_cancel_all = ["Inventory Bundle", "Asset Movement"];
 		this.setup_posting_date_time_check();
 	}
 
@@ -58,7 +58,7 @@ erpnext.assets.AssetCapitalization = class AssetCapitalization extends erpnext.s
 			};
 		});
 
-		me.frm.set_query("serial_and_batch_bundle", "stock_items", (doc, cdt, cdn) => {
+		me.frm.set_query("inventory_bundle", "stock_items", (doc, cdt, cdn) => {
 			let row = locals[cdt][cdn];
 			return {
 				filters: {
@@ -115,7 +115,7 @@ erpnext.assets.AssetCapitalization = class AssetCapitalization extends erpnext.s
 			};
 		});
 
-		let sbb_field = me.frm.get_docfield("stock_items", "serial_and_batch_bundle");
+		let sbb_field = me.frm.get_docfield("stock_items", "inventory_bundle");
 		if (sbb_field) {
 			sbb_field.get_route_options_for_new_doc = (row) => {
 				return {
@@ -192,7 +192,7 @@ erpnext.assets.AssetCapitalization = class AssetCapitalization extends erpnext.s
 		}
 	}
 
-	serial_and_batch_bundle(doc, cdt, cdn) {
+	inventory_bundle(doc, cdt, cdn) {
 		if (cdt === "Asset Capitalization Stock Item") {
 			this.get_all_item_warehouse_details();
 		}

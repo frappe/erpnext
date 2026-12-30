@@ -97,7 +97,7 @@ class ReconciledItem:
 			rate=rate,
 			posting_date=get_step_date(step),
 		)
-		bundle = entry.items[0].serial_and_batch_bundle
+		bundle = entry.items[0].inventory_bundle
 		if self.has_batch_no and not self.batch_no:
 			self.batch_no = next(iter(get_batch_nos(bundle)))
 

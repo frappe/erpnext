@@ -175,7 +175,7 @@ def restore_serial_nos_in_stock(item_code, warehouses):
 
 
 def get_serial_nos_received_in(item_code, warehouses):
-	entry = frappe.qb.DocType("Serial and Batch Entry")
+	entry = frappe.qb.DocType("Inventory Bundle Entry")
 	serial_no = frappe.qb.DocType("Serial No")
 	return (
 		frappe.qb.from_(entry)
@@ -277,8 +277,8 @@ def get_last_bundle_moves_chunk(item_code, serial_nos):
 	"""A bundle can be created much before its Stock Ledger Entry, so same-posting-datetime
 	ties are broken on the creation of the bundle's own SLE. The SLE join also keeps only
 	real stock movements - reservation bundles (Pick List) carry no SLE."""
-	entry = frappe.qb.DocType("Serial and Batch Entry")
-	bundle = frappe.qb.DocType("Serial and Batch Bundle")
+	entry = frappe.qb.DocType("Inventory Bundle Entry")
+	bundle = frappe.qb.DocType("Inventory Bundle")
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 
 	row_number = (
@@ -293,7 +293,7 @@ def get_last_bundle_moves_chunk(item_code, serial_nos):
 		.inner_join(bundle)
 		.on(entry.parent == bundle.name)
 		.inner_join(sle)
-		.on(sle.serial_and_batch_bundle == bundle.name)
+		.on(sle.inventory_bundle == bundle.name)
 		.select(
 			entry.serial_no,
 			entry.qty,
@@ -320,7 +320,7 @@ def get_last_bundle_moves_chunk(item_code, serial_nos):
 
 
 def set_legacy_last_moves(item_code, serial_nos, last_moves):
-	"""Movements posted before Serial and Batch Bundle exist only as newline-separated
+	"""Movements posted before Inventory Bundle exist only as newline-separated
 	text on Stock Ledger Entry."""
 	from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 

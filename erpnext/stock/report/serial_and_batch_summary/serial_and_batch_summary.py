@@ -26,21 +26,21 @@ def get_data(filters):
 	filter_conditions = get_filter_conditions(filters)
 
 	return frappe.get_all(
-		"Serial and Batch Bundle",
+		"Inventory Bundle",
 		fields=[
-			"`tabSerial and Batch Bundle`.`voucher_type`",
-			"`tabSerial and Batch Bundle`.`posting_datetime` as posting_date",
-			"`tabSerial and Batch Bundle`.`name`",
-			"`tabSerial and Batch Bundle`.`company`",
-			"`tabSerial and Batch Bundle`.`voucher_no`",
-			"`tabSerial and Batch Bundle`.`item_code`",
-			"`tabSerial and Batch Bundle`.`item_name`",
-			"`tabSerial and Batch Entry`.`serial_no`",
-			"`tabSerial and Batch Entry`.`batch_no`",
-			"`tabSerial and Batch Entry`.`warehouse`",
-			"`tabSerial and Batch Entry`.`incoming_rate`",
-			"`tabSerial and Batch Entry`.`stock_value_difference`",
-			"`tabSerial and Batch Entry`.`qty`",
+			"`tabInventory Bundle`.`voucher_type`",
+			"`tabInventory Bundle`.`posting_datetime` as posting_date",
+			"`tabInventory Bundle`.`name`",
+			"`tabInventory Bundle`.`company`",
+			"`tabInventory Bundle`.`voucher_no`",
+			"`tabInventory Bundle`.`item_code`",
+			"`tabInventory Bundle`.`item_name`",
+			"`tabInventory Bundle Entry`.`serial_no`",
+			"`tabInventory Bundle Entry`.`batch_no`",
+			"`tabInventory Bundle Entry`.`warehouse`",
+			"`tabInventory Bundle Entry`.`incoming_rate`",
+			"`tabInventory Bundle Entry`.`stock_value_difference`",
+			"`tabInventory Bundle Entry`.`qty`",
 		],
 		filters=filter_conditions,
 		order_by="posting_datetime",
@@ -49,22 +49,20 @@ def get_data(filters):
 
 def get_filter_conditions(filters):
 	filter_conditions = [
-		["Serial and Batch Entry", "docstatus", "=", 1],
-		["Serial and Batch Entry", "is_cancelled", "=", 0],
+		["Inventory Bundle Entry", "docstatus", "=", 1],
+		["Inventory Bundle Entry", "is_cancelled", "=", 0],
 	]
 
 	# show reserving bundles only when asked for
 	if not filters.get("voucher_type"):
-		filter_conditions.append(
-			["Serial and Batch Bundle", "voucher_type", "not in", RESERVING_VOUCHER_TYPES]
-		)
+		filter_conditions.append(["Inventory Bundle", "voucher_type", "not in", RESERVING_VOUCHER_TYPES])
 
 	for field in ["voucher_type", "voucher_no", "item_code", "warehouse", "company"]:
 		if filters.get(field):
 			if field == "warehouse":
 				filter_conditions.append(
 					[
-						"Serial and Batch Entry",
+						"Inventory Bundle Entry",
 						field,
 						"in",
 						get_warehouses_with_descendants(filters.get(field)),
@@ -72,16 +70,16 @@ def get_filter_conditions(filters):
 				)
 			elif field == "voucher_no":
 				filter_conditions.append(
-					["Serial and Batch Bundle", field, "in", get_filter_values(filters.get(field))]
+					["Inventory Bundle", field, "in", get_filter_values(filters.get(field))]
 				)
 			else:
-				doctype = "Serial and Batch Entry" if field == "item_code" else "Serial and Batch Bundle"
+				doctype = "Inventory Bundle Entry" if field == "item_code" else "Inventory Bundle"
 				filter_conditions.append([doctype, field, "=", filters.get(field)])
 
 	if filters.get("from_date") and filters.get("to_date"):
 		filter_conditions.append(
 			[
-				"Serial and Batch Entry",
+				"Inventory Bundle Entry",
 				"posting_datetime",
 				"between",
 				[filters.get("from_date"), filters.get("to_date")],
@@ -90,7 +88,7 @@ def get_filter_conditions(filters):
 
 	for field in ["serial_no", "batch_no"]:
 		if filters.get(field):
-			filter_conditions.append(["Serial and Batch Entry", field, "=", filters.get(field)])
+			filter_conditions.append(["Inventory Bundle Entry", field, "=", filters.get(field)])
 
 	return filter_conditions
 
@@ -121,10 +119,10 @@ def get_columns(filters, data):
 			"width": 120,
 		},
 		{
-			"label": _("Serial and Batch Bundle"),
+			"label": _("Inventory Bundle"),
 			"fieldname": "name",
 			"fieldtype": "Link",
-			"options": "Serial and Batch Bundle",
+			"options": "Inventory Bundle",
 			"width": 110,
 		},
 		{"label": _("Posting Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 100},
@@ -232,7 +230,7 @@ def get_columns(filters, data):
 def get_voucher_type(doctype: Any, txt: str, searchfield: Any, start: int, page_len: int, filters: dict):
 	child_doctypes = frappe.get_all(
 		"DocField",
-		filters={"fieldname": "serial_and_batch_bundle"},
+		filters={"fieldname": "inventory_bundle"},
 		fields=["parent"],
 		distinct=True,
 	)
@@ -293,7 +291,7 @@ def get_serial_batch_options(doctype, txt, start, page_len, filters):
 	if voucher_nos:
 		entry_field = "serial_no" if doctype == "Serial No" else "batch_no"
 		used_ids = frappe.qb.get_query(
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			fields=[f"entries.{entry_field}"],
 			filters={
 				"voucher_type": filters["voucher_type"],

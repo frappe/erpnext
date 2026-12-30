@@ -95,12 +95,12 @@ def update_serial_no_status(sle, serial_nos):
 def update_serial_no_status_for_stock_reco(serial_nos):
 	for serial_no in serial_nos:
 		sle_doctype = frappe.qb.DocType("Stock Ledger Entry")
-		sn_table = frappe.qb.DocType("Serial and Batch Entry")
+		sn_table = frappe.qb.DocType("Inventory Bundle Entry")
 
 		query = (
 			frappe.qb.from_(sle_doctype)
 			.inner_join(sn_table)
-			.on(sle_doctype.serial_and_batch_bundle == sn_table.parent)
+			.on(sle_doctype.inventory_bundle == sn_table.parent)
 			.select(
 				sle_doctype.warehouse,
 				sle_doctype.actual_qty,
@@ -126,11 +126,11 @@ def update_serial_no_status_for_stock_reco(serial_nos):
 			update_serial_no_status(sle[0], serial_no)
 
 
-def set_batch_no_in_serial_nos(serial_and_batch_bundle):
+def set_batch_no_in_serial_nos(inventory_bundle):
 	entries = frappe.get_all(
-		"Serial and Batch Entry",
+		"Inventory Bundle Entry",
 		fields=["serial_no", "batch_no"],
-		filters={"parent": serial_and_batch_bundle},
+		filters={"parent": inventory_bundle},
 	)
 
 	batch_serial_nos = {}

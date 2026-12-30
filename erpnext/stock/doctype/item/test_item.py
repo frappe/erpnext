@@ -1983,26 +1983,26 @@ class TestItem(ERPNextTestSuite):
 			make_item(item_code, properties)
 
 			stock_entry_bundle = frappe.db.get_value(
-				"Stock Entry Detail", {"docstatus": 1, "item_code": item_code}, "serial_and_batch_bundle"
+				"Stock Entry Detail", {"docstatus": 1, "item_code": item_code}, "inventory_bundle"
 			)
 			self.assertFalse(stock_entry_bundle)
 
-			serial_and_batch_bundle = frappe.db.get_value(
+			inventory_bundle = frappe.db.get_value(
 				"Stock Ledger Entry",
 				{
 					"voucher_type": "Stock Reconciliation",
 					"is_cancelled": 0,
 					"item_code": item_code,
 				},
-				"serial_and_batch_bundle",
+				"inventory_bundle",
 			)
-			self.assertTrue(serial_and_batch_bundle)
+			self.assertTrue(inventory_bundle)
 
-			sabb_qty = frappe.db.get_value("Serial and Batch Bundle", serial_and_batch_bundle, "total_qty")
+			sabb_qty = frappe.db.get_value("Inventory Bundle", inventory_bundle, "total_qty")
 			self.assertEqual(abs(sabb_qty), properties["opening_stock"])
 
 	def test_cannot_unset_serialized_while_bundle_exists(self):
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			make_serial_batch_bundle,
 		)
 
@@ -2015,7 +2015,7 @@ class TestItem(ERPNextTestSuite):
 			{"doctype": "Serial No", "serial_no": serial_no, "item_code": item, "company": "_Test Company"}
 		).insert()
 
-		# A draft (unsubmitted) Serial and Batch Bundle for the item must block the change.
+		# A draft (unsubmitted) Inventory Bundle for the item must block the change.
 		bundle = make_serial_batch_bundle(
 			{
 				"item_code": item,
@@ -2036,7 +2036,7 @@ class TestItem(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, doc.save)
 
 		# Once the bundle is removed, the item can be made non-serialized.
-		frappe.delete_doc("Serial and Batch Bundle", bundle.name, force=True)
+		frappe.delete_doc("Inventory Bundle", bundle.name, force=True)
 		doc = frappe.get_doc("Item", item)
 		doc.has_serial_no = 0
 		doc.save()

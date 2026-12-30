@@ -543,7 +543,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 			self.assertEqual(rows[0].reserved_qty, 2)
 			self.assertEqual(rows[0].reservation_based_on, "Serial and Batch")
 			pinned = frappe.get_all(
-				"Serial and Batch Entry",
+				"Inventory Bundle Entry",
 				filters={"parent": rows[0].name, "parentfield": "sb_entries"},
 			)
 			self.assertGreaterEqual(len(pinned), 1, "serial/batch entries should be pinned on the SRE")
@@ -570,7 +570,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 	)
 	def test_serial_and_batch_reserved_stock_delivery_and_cancel(self) -> None:
 		# Regression: delivering a serial/batch reserved Sales Order used to crash with
-		# "Serial and Batch Bundle None not found" when the delivered serial/batch was carried in the
+		# "Inventory Bundle None not found" when the delivered serial/batch was carried in the
 		# row's serial_no/batch_no fields (use_serial_batch_fields) rather than a bundle. Delivery
 		# must mark the reservation delivered, and cancelling the Delivery Note must restore it.
 		items_details = create_items("serial", "batch")
@@ -805,7 +805,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 					"qty": 1,
 					"serial_no": serial_no,
 					"use_serial_batch_fields": 1,
-					"serial_and_batch_bundle": None,
+					"inventory_bundle": None,
 				}
 			)
 			dn.submit()
@@ -851,7 +851,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 	def deliver_batch(self, so, batch_no, qty):
 		dn = make_delivery_note(so.name)
 		dn.items[0].update(
-			{"qty": qty, "batch_no": batch_no, "use_serial_batch_fields": 1, "serial_and_batch_bundle": None}
+			{"qty": qty, "batch_no": batch_no, "use_serial_batch_fields": 1, "inventory_bundle": None}
 		)
 		dn.submit()
 		return dn
@@ -952,7 +952,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		so_b_row.batch_no = reserved_batch_no
 		dn.append("items", so_b_row.as_dict(no_default_fields=True))
 		for row in dn.items:
-			row.batch_no, row.serial_and_batch_bundle = reserved_batch_no, None
+			row.batch_no, row.inventory_bundle = reserved_batch_no, None
 
 		dn.save()
 		self.assertRaisesRegex(frappe.ValidationError, "is reserved for", dn.submit)
@@ -976,7 +976,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 			posting_date=add_days(today(), -10),
 		)
 		batch_no = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "batch_no"
 		)
 		make_stock_entry(item_code=item_code, target=self.warehouse, qty=10, rate=100, batch_no=batch_no)
 
@@ -1011,7 +1011,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 			posting_date=add_days(today(), -10),
 		)
 		batch_no = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "batch_no"
 		)
 
 		so = make_sales_order(item_code=item_code, warehouse=self.warehouse, qty=10, rate=100)
@@ -1051,7 +1051,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 			posting_date=add_days(today(), -10),
 		)
 		batch_no = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "batch_no"
 		)
 
 		so = make_sales_order(item_code=item_code, warehouse=self.warehouse, qty=10, rate=100)
@@ -1095,7 +1095,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 			posting_date=add_days(today(), -10),
 		)
 		batch_no = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "batch_no"
 		)
 
 		so = make_sales_order(item_code=item_code, warehouse=self.warehouse, qty=10, rate=100)
@@ -1140,7 +1140,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 			posting_date=add_days(today(), -10),
 		)
 		batch_no = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "batch_no"
 		)
 
 		# the batch dips to 9 tomorrow and recovers at the same time
@@ -1194,7 +1194,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 			posting_date=add_days(today(), -10),
 		)
 		batch_no = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "batch_no"
 		)
 		make_stock_entry(item_code=item_code, target=other_warehouse, qty=5, rate=100, batch_no=batch_no)
 
@@ -1245,9 +1245,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		actual_qty = frappe.db.get_value(
 			"Stock Ledger Entry", {"voucher_no": dn.name, "is_cancelled": 0}, "actual_qty"
 		)
-		self.assertEqual(
-			sum(get_batches_from_bundle(dn.items[0].serial_and_batch_bundle).values()), actual_qty
-		)
+		self.assertEqual(sum(get_batches_from_bundle(dn.items[0].inventory_bundle).values()), actual_qty)
 		self.assertEqual(self.get_reservation_status(so), "Delivered")
 
 		dn.cancel()
@@ -1264,10 +1262,10 @@ class TestStockReservationEntry(ERPNextTestSuite):
 	)
 	def test_purchase_return_cannot_drain_a_batch_reserved_for_a_sales_order(self) -> None:
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
-		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			get_batch_from_bundle,
 		)
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
 		item_doc = make_batch_item()
 		pr = make_purchase_receipt(item_code=item_doc.name, warehouse=self.warehouse, qty=4, rate=100)
@@ -1276,7 +1274,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		so = make_sales_order(item_code=item_doc.name, warehouse=self.warehouse, qty=4, rate=100)
 		so.create_stock_reservation_entries()
 		self.assertEqual(
-			get_reserved_batch_nos(so.name), {get_batch_from_bundle(pr.items[0].serial_and_batch_bundle)}
+			get_reserved_batch_nos(so.name), {get_batch_from_bundle(pr.items[0].inventory_bundle)}
 		)
 
 		purchase_return = make_return_doc("Purchase Receipt", pr.name)
@@ -1385,7 +1383,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		dn = make_delivery_note(so.name, kwargs={"for_reserved_stock": 1})
 		dn.submit()
 
-		bundle = frappe.get_doc("Serial and Batch Bundle", dn.packed_items[0].serial_and_batch_bundle)
+		bundle = frappe.get_doc("Inventory Bundle", dn.packed_items[0].inventory_bundle)
 		self.assertEqual([entry.qty for entry in bundle.entries], [-20])
 		self.assertEqual(self.get_reservations(so, "status"), ["Delivered"] * 2)
 
@@ -1434,7 +1432,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		dn = make_delivery_note(so.name, kwargs={"for_reserved_stock": 1})
 		dn.submit()
 
-		bundle = frappe.get_doc("Serial and Batch Bundle", dn.packed_items[0].serial_and_batch_bundle)
+		bundle = frappe.get_doc("Inventory Bundle", dn.packed_items[0].inventory_bundle)
 		self.assertEqual(sorted(abs(entry.qty) for entry in bundle.entries), [0.33, 0.33, 0.34])
 		self.assertEqual(self.get_reservations(so, "status"), ["Delivered"] * 3)
 
@@ -1453,7 +1451,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		},
 	)
 	def test_delivery_short_of_reservations_by_rounding_delivers_and_gives_back_all(self) -> None:
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			make_serial_batch_bundle,
 		)
 
@@ -1484,14 +1482,14 @@ class TestStockReservationEntry(ERPNextTestSuite):
 
 		# one batch each, delivered at precision: 0.33 + 0.33 + 0.01
 		batches = frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			{"parent": ["in", self.get_reservations(so, "name")]},
 			pluck="batch_no",
 			order_by="creation",
 		)
 		dn = make_delivery_note(so.name)
 		dn.items[0].qty = 0.67
-		dn.items[0].serial_and_batch_bundle = make_serial_batch_bundle(
+		dn.items[0].inventory_bundle = make_serial_batch_bundle(
 			{
 				"item_code": item,
 				"warehouse": self.warehouse,
@@ -1546,13 +1544,13 @@ class TestStockReservationEntry(ERPNextTestSuite):
 
 		# both reservations are on the one batch, each delivered at precision
 		batch_no = frappe.get_value(
-			"Serial and Batch Entry", {"parent": self.get_reservations(so, "name")[0]}, "batch_no"
+			"Inventory Bundle Entry", {"parent": self.get_reservations(so, "name")[0]}, "batch_no"
 		)
 		deliveries = []
 		for _i in range(2):
 			dn = make_delivery_note(so.name)
 			dn.items[0].update({"qty": 0.33, "use_serial_batch_fields": 1, "batch_no": batch_no})
-			dn.items[0].serial_and_batch_bundle = None
+			dn.items[0].inventory_bundle = None
 			dn.submit()
 			deliveries.append(dn)
 
@@ -1684,9 +1682,9 @@ class TestStockReservationEntry(ERPNextTestSuite):
 			self.assertEqual(sre_details.delivered_qty, sre_details.reserved_qty)
 
 		sre = frappe.qb.DocType("Stock Reservation Entry")
-		sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+		sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 		for item in dn.items:
-			if item.serial_and_batch_bundle:
+			if item.inventory_bundle:
 				reserved_sb_entries = (
 					frappe.qb.from_(sre)
 					.inner_join(sb_entry)
@@ -1707,8 +1705,8 @@ class TestStockReservationEntry(ERPNextTestSuite):
 					reserved_sb_details.add((sb_details.serial_no, sb_details.batch_no, -1 * sb_details.qty))
 
 				delivered_sb_entries = frappe.db.get_all(
-					"Serial and Batch Entry",
-					filters={"parent": item.serial_and_batch_bundle},
+					"Inventory Bundle Entry",
+					filters={"parent": item.inventory_bundle},
 					fields=["serial_no", "batch_no", "qty"],
 					as_list=True,
 				)
@@ -1736,7 +1734,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 
 			if sre_details.reservation_based_on == "Serial and Batch":
 				sb_entries = frappe.db.get_all(
-					"Serial and Batch Entry",
+					"Inventory Bundle Entry",
 					filters={"parenttype": "Stock Reservation Entry", "parent": sre_details.name},
 					fields=["delivered_qty"],
 				)
@@ -1859,15 +1857,15 @@ class TestStockReservationEntry(ERPNextTestSuite):
 			self.assertEqual(item.stock_reserved_qty, sre_details.reserved_qty)
 
 		sre = frappe.qb.DocType("Stock Reservation Entry")
-		sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+		sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 		for location in pl.locations:
 			# Test - 2: Reserved Qty should be updated in Pick List Item.
 			self.assertEqual(location.stock_reserved_qty, location.qty)
 
-			if location.serial_and_batch_bundle:
+			if location.inventory_bundle:
 				picked_sb_entries = frappe.db.get_all(
-					"Serial and Batch Entry",
-					filters={"parent": location.serial_and_batch_bundle},
+					"Inventory Bundle Entry",
+					filters={"parent": location.inventory_bundle},
 					fields=["serial_no", "batch_no", "qty"],
 					as_list=True,
 				)
@@ -2466,15 +2464,15 @@ class TestStockReservationEntry(ERPNextTestSuite):
 			# Test - 2: SRE Reserved Qty should be equal to PR Item Qty.
 			self.assertEqual(reserved_qty, item.qty)
 
-			if item.serial_and_batch_bundle:
+			if item.inventory_bundle:
 				sb_details = frappe.db.get_all(
-					"Serial and Batch Entry",
-					filters={"parent": item.serial_and_batch_bundle},
+					"Inventory Bundle Entry",
+					filters={"parent": item.inventory_bundle},
 					fields=["serial_no", "batch_no", "qty"],
 					as_list=True,
 				)
 				reserved_sb_details = frappe.db.get_all(
-					"Serial and Batch Entry",
+					"Inventory Bundle Entry",
 					filters={"parent": sre},
 					fields=["serial_no", "batch_no", "qty"],
 					as_list=True,
@@ -2557,7 +2555,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 
 		dn = make_delivery_note(so.name)
 		dn.items[0].update(
-			{"qty": 6, "batch_no": batch_no, "use_serial_batch_fields": 1, "serial_and_batch_bundle": None}
+			{"qty": 6, "batch_no": batch_no, "use_serial_batch_fields": 1, "inventory_bundle": None}
 		)
 		dn.submit()
 
@@ -2579,7 +2577,7 @@ class TestStockReservationEntry(ERPNextTestSuite):
 
 		second_dn = make_delivery_note(so.name)
 		second_dn.items[0].update(
-			{"qty": 4, "batch_no": batch_no, "use_serial_batch_fields": 1, "serial_and_batch_bundle": None}
+			{"qty": 4, "batch_no": batch_no, "use_serial_batch_fields": 1, "inventory_bundle": None}
 		)
 		second_dn.submit()
 		frappe.get_doc("Delivery Note", dn.name).cancel()
@@ -2637,7 +2635,7 @@ def make_batch_item():
 
 def get_reserved_batch_nos(sales_order: str) -> set:
 	sre = frappe.qb.DocType("Stock Reservation Entry")
-	sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+	sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 
 	batch_nos = (
 		frappe.qb.from_(sre)
@@ -2652,7 +2650,7 @@ def get_reserved_batch_nos(sales_order: str) -> set:
 
 def get_bundle_serial_nos(row) -> list:
 	return sorted(
-		frappe.get_all("Serial and Batch Entry", {"parent": row.serial_and_batch_bundle}, pluck="serial_no")
+		frappe.get_all("Inventory Bundle Entry", {"parent": row.inventory_bundle}, pluck="serial_no")
 	)
 
 
@@ -2662,7 +2660,7 @@ def get_reserved_serial_nos(so, so_detail=None) -> list:
 		filters["voucher_detail_no"] = so_detail
 
 	sre = frappe.get_all("Stock Reservation Entry", filters, pluck="name")
-	return sorted(frappe.get_all("Serial and Batch Entry", {"parent": ["in", sre]}, pluck="serial_no"))
+	return sorted(frappe.get_all("Inventory Bundle Entry", {"parent": ["in", sre]}, pluck="serial_no"))
 
 
 def create_material_receipt(
@@ -2927,10 +2925,10 @@ class TestStockReservationEntryValidation(ERPNextTestSuite):
 		sales_invoice.submit()
 
 		bundle = frappe.db.get_value(
-			"Serial and Batch Bundle", {"voucher_no": sales_invoice.name, "docstatus": 1}, "name"
+			"Inventory Bundle", {"voucher_no": sales_invoice.name, "docstatus": 1}, "name"
 		)
 		self.assertEqual(
-			frappe.get_all("Serial and Batch Entry", filters={"parent": bundle}, pluck="serial_no"),
+			frappe.get_all("Inventory Bundle Entry", filters={"parent": bundle}, pluck="serial_no"),
 			[sre.sb_entries[0].serial_no],
 		)
 
@@ -3176,7 +3174,7 @@ class TestStockReservationEntryValidation(ERPNextTestSuite):
 		},
 	)
 	def test_reserved_serial_no_cannot_be_received_again(self):
-		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.inventory_bundle import (
 			SerialNoDuplicateError,
 		)
 
@@ -3272,7 +3270,7 @@ class TestStockReservationEntryValidation(ERPNextTestSuite):
 			"Stock Reservation Entry", {"voucher_no": new_order.name, "docstatus": 1}
 		)
 		reserved_serial_nos = frappe.get_all(
-			"Serial and Batch Entry", filters={"parent": sre_name}, pluck="serial_no"
+			"Inventory Bundle Entry", filters={"parent": sre_name}, pluck="serial_no"
 		)
 		self.assertEqual(
 			SerialBatchIdentity("Serial No").get_numbers(item_code, reserved_serial_nos), [returned_serial_no]
@@ -3452,7 +3450,7 @@ class TestStockReservationEntryValidation(ERPNextTestSuite):
 		)
 		batch_qty = sum(
 			frappe.get_all(
-				"Serial and Batch Entry",
+				"Inventory Bundle Entry",
 				filters={
 					"parent": ("in", [d.name for d in entries]),
 					"parenttype": "Stock Reservation Entry",

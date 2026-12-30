@@ -191,7 +191,7 @@ class RepostItemValuation(Document):
 			items = [d.item_code for d in get_items_to_be_repost(self.voucher_type, self.voucher_no)]
 			# the voucher's stock ledger entries may be the ones to recreate, so they can be missing
 			items += frappe.get_all(
-				"Serial and Batch Bundle",
+				"Inventory Bundle",
 				filters={
 					"voucher_type": self.voucher_type,
 					"voucher_no": self.voucher_no,

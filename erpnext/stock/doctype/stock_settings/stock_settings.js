@@ -48,7 +48,7 @@ frappe.ui.form.on("Stock Settings", {
 	},
 
 	configure_series(frm) {
-		configure_naming_series(frm, "Serial and Batch Bundle", "naming_series_preview");
+		configure_naming_series(frm, "Inventory Bundle", "naming_series_preview");
 	},
 
 	after_save(frm) {
@@ -116,7 +116,7 @@ function toggle_serial_and_batch_naming_series(frm) {
 	frm.set_df_property("configure_series", "hidden", !display);
 
 	if (display) {
-		frm.naming_controller.load_master_series("Serial and Batch Bundle", "naming_series_preview");
+		frm.naming_controller.load_master_series("Inventory Bundle", "naming_series_preview");
 	} else {
 		frm.doc.naming_series_preview = "";
 		frm.refresh_field("naming_series_preview");
@@ -132,7 +132,7 @@ function get_transactions(frm) {
 		{ label: __("Material Request"), doctype: "Material Request" },
 		{ label: __("Pick List"), doctype: "Pick List" },
 		{ label: __("Stock Reconciliation"), doctype: "Stock Reconciliation" },
-		{ label: __("Serial and Batch Bundle"), doctype: "Serial and Batch Bundle" },
+		{ label: __("Inventory Bundle"), doctype: "Inventory Bundle" },
 	];
 
 	if (frm.doc.item_naming_by !== "Naming Series") {

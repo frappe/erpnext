@@ -67,7 +67,7 @@ LEDGER_SQL = """
 REPLAY_SQL = """
 	CREATE TEMP TABLE replay AS
 	SELECT ledger.* EXCLUDE (name), sle.posting_date, sle.voucher_type, sle.voucher_no, sle.voucher_detail_no,
-		sle.batch_no, sle.serial_no, sle.serial_and_batch_bundle, sle.is_adjustment_entry,
+		sle.batch_no, sle.serial_no, sle.inventory_bundle, sle.is_adjustment_entry,
 		sle.qty_after_transaction::DOUBLE AS qty_after_transaction, sle.stock_value::DOUBLE AS stock_value,
 		item.item_group, item.stock_uom, item.item_name, item.has_serial_no
 	FROM ledger

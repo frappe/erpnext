@@ -1390,7 +1390,7 @@ class Item(Document):
 		self.valuation_method = "Moving Average"
 
 	def validate_serialized_change_with_bundle(self):
-		"""Block turning a serialized item non-serialized while any Serial and Batch Bundle still exists
+		"""Block turning a serialized item non-serialized while any Inventory Bundle still exists
 		for it. Such bundles carry the item's serial numbers; the user must delete or cancel them first."""
 		if self.is_new() or self.has_serial_no or not self._doc_before_save:
 			return
@@ -1400,12 +1400,12 @@ class Item(Document):
 			return
 
 		# Draft (docstatus 0) or submitted (docstatus 1) bundles block the change; cancelled ones don't.
-		if frappe.db.count("Serial and Batch Bundle", {"item_code": self.name, "docstatus": ("<", 2)}):
+		if frappe.db.count("Inventory Bundle", {"item_code": self.name, "docstatus": ("<", 2)}):
 			frappe.throw(
 				_(
-					"Cannot change Item {0} from serialized to non-serialized because a Serial and Batch Bundle exists for it. Please delete or cancel the Serial and Batch Bundle first."
+					"Cannot change Item {0} from serialized to non-serialized because an Inventory Bundle exists for it. Please delete or cancel the Inventory Bundle first."
 				).format(frappe.bold(self.name)),
-				title=_("Serial and Batch Bundle Exists"),
+				title=_("Inventory Bundle Exists"),
 			)
 
 	def _get_linked_submitted_documents(self, changed_fields: list[str]) -> dict[str, str] | None:
@@ -2181,8 +2181,8 @@ def set_opening_stock_serial_batch_bundle(stock_reco):
 	if not bundle:
 		return
 
-	row.db_set("serial_and_batch_bundle", bundle.name, update_modified=False)
-	row.serial_and_batch_bundle = bundle.name
+	row.db_set("inventory_bundle", bundle.name, update_modified=False)
+	row.inventory_bundle = bundle.name
 
 
 def get_default_warehouse_for_opening_stock(item, company: str, warehouse: str | None):

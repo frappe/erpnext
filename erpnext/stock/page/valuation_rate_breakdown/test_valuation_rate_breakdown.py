@@ -6,11 +6,11 @@ from frappe.utils import add_days, today
 
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.controllers.stock_controller import create_repost_item_valuation_entry
-from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	get_batch_from_bundle,
 )
+from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.page.valuation_rate_breakdown.valuation_rate_breakdown import (
 	get_stock_breakdown,
@@ -191,7 +191,7 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		)
 		self.receive(item_code, 100, 3, qty=10)
 		second = self.receive(item_code, 200, 2, qty=10)
-		batch_no = get_batch_from_bundle(second.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(second.items[0].inventory_bundle)
 		issue = self.issue(item_code, 1, batch_no=batch_no)
 
 		steps = get_valuation_steps(item_code, WAREHOUSE, upto=issue)
@@ -205,7 +205,7 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		item_code = self.make_item("Moving Average", has_serial_no=1, serial_no_series="VRB-SN-.###")
 		self.receive(item_code, 100, 3)
 		second = self.receive(item_code, 300, 2)
-		serial_no = get_serial_nos_from_bundle(second.items[0].serial_and_batch_bundle)[0]
+		serial_no = get_serial_nos_from_bundle(second.items[0].inventory_bundle)[0]
 		issue = self.issue(item_code, 1, serial_no=[serial_no])
 
 		steps = get_valuation_steps(item_code, WAREHOUSE, upto=issue)
@@ -394,7 +394,7 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		)
 		first = self.receive(item_code, 100, 4, qty=10)
 		second = self.receive(item_code, 200, 3, qty=10)
-		batches = [get_batch_from_bundle(doc.items[0].serial_and_batch_bundle) for doc in (first, second)]
+		batches = [get_batch_from_bundle(doc.items[0].inventory_bundle) for doc in (first, second)]
 		return item_code, batches, second
 
 	def test_batch_stock_is_shown_batch_by_batch(self):
@@ -424,7 +424,7 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 	def test_serial_filter_follows_one_serial_number(self):
 		item_code = self.make_item("Moving Average", has_serial_no=1, serial_no_series="VRB-FSN-.###")
 		receipt = self.receive(item_code, 100, 3, qty=2)
-		serial_no = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)[0]
+		serial_no = get_serial_nos_from_bundle(receipt.items[0].inventory_bundle)[0]
 		self.issue(item_code, 1, serial_no=[serial_no])
 
 		steps = get_valuation_steps(item_code, WAREHOUSE, serial_no=serial_no)
@@ -449,7 +449,7 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		)
 		self.receive(item_code, 100, 3, qty=10)
 		second = self.receive(item_code, 200, 2, qty=10)
-		batch_no = get_batch_from_bundle(second.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(second.items[0].inventory_bundle)
 		issue = self.issue(item_code, 1, batch_no=batch_no)
 
 		newest = get_valuation_steps(item_code, WAREHOUSE)
@@ -465,10 +465,10 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 	def test_serial_that_left_at_a_different_value_explains_the_gap(self):
 		item_code = self.make_item("Moving Average", has_serial_no=1, serial_no_series="VRB-GAP-.###")
 		receipt = self.receive(item_code, 100, 3, qty=2)
-		serial_no = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)[0]
+		serial_no = get_serial_nos_from_bundle(receipt.items[0].inventory_bundle)[0]
 		issue = self.issue(item_code, 1, serial_no=[serial_no])
-		bundle = frappe.db.get_value("Stock Ledger Entry", issue, "serial_and_batch_bundle")
-		frappe.db.set_value("Serial and Batch Entry", {"parent": bundle}, "stock_value_difference", 0)
+		bundle = frappe.db.get_value("Stock Ledger Entry", issue, "inventory_bundle")
+		frappe.db.set_value("Inventory Bundle Entry", {"parent": bundle}, "stock_value_difference", 0)
 		frappe.db.set_value("Stock Ledger Entry", issue, {"stock_value_difference": 0, "stock_value": 200})
 
 		breakdown = get_stock_breakdown(item_code, WAREHOUSE, issue)
@@ -500,9 +500,9 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		self.assertEqual(valuation(), "shared")
 
 	def make_legacy(self, entry, **fields):
-		bundle = frappe.db.get_value("Stock Ledger Entry", entry, "serial_and_batch_bundle")
-		frappe.db.set_value("Serial and Batch Entry", {"parent": bundle}, "is_cancelled", 1)
-		values = {"serial_and_batch_bundle": None, **fields}
+		bundle = frappe.db.get_value("Stock Ledger Entry", entry, "inventory_bundle")
+		frappe.db.set_value("Inventory Bundle Entry", {"parent": bundle}, "is_cancelled", 1)
+		values = {"inventory_bundle": None, **fields}
 		frappe.db.set_value("Stock Ledger Entry", entry, values, update_modified=False)
 
 	def test_legacy_batch_entries_are_part_of_the_history(self):
@@ -531,7 +531,7 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		item_code = self.make_item("Moving Average", has_serial_no=1, serial_no_series="VRB-OLD-.###")
 		receipt = self.receive(item_code, 100, 3, qty=2)
 		entry = self.get_entry_name(receipt.name)
-		first, second = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		first, second = get_serial_nos_from_bundle(receipt.items[0].inventory_bundle)
 		self.make_legacy(entry, serial_no=f"{first}\n{second}")
 		issue = self.issue(item_code, 1, serial_no=[first])
 

@@ -34,6 +34,11 @@ from erpnext.controllers.buying_controller import QtyMismatchError
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.exceptions import InvalidCurrency
 from erpnext.projects.doctype.project.test_project import make_project
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
+	get_batch_from_bundle,
+	get_serial_nos_from_bundle,
+	make_serial_batch_bundle,
+)
 from erpnext.stock.doctype.item.test_item import create_item, make_item
 from erpnext.stock.doctype.material_request.mapper import make_purchase_order
 from erpnext.stock.doctype.material_request.test_material_request import make_material_request
@@ -43,11 +48,6 @@ from erpnext.stock.doctype.purchase_receipt.mapper import (
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import (
 	get_taxes,
 	make_purchase_receipt,
-)
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
-	get_batch_from_bundle,
-	get_serial_nos_from_bundle,
-	make_serial_batch_bundle,
 )
 from erpnext.stock.doctype.stock_entry.test_stock_entry import get_qty_after_transaction
 from erpnext.stock.tests.test_utils import StockTestMixin
@@ -1573,10 +1573,8 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		)
 		pi.load_from_db()
 
-		serial_no = get_serial_nos_from_bundle(pi.get("items")[0].serial_and_batch_bundle)[0]
-		rejected_serial_no = get_serial_nos_from_bundle(pi.get("items")[0].rejected_serial_and_batch_bundle)[
-			0
-		]
+		serial_no = get_serial_nos_from_bundle(pi.get("items")[0].inventory_bundle)[0]
+		rejected_serial_no = get_serial_nos_from_bundle(pi.get("items")[0].rejected_inventory_bundle)[0]
 
 		self.assertEqual(
 			frappe.db.get_value("Serial No", serial_no, "warehouse"),
@@ -2767,7 +2765,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		)
 
 		pi.load_from_db()
-		batch_no = get_batch_from_bundle(pi.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(pi.items[0].inventory_bundle)
 		self.assertTrue(batch_no)
 
 		frappe.db.set_value("Batch", batch_no, "expiry_date", add_days(nowdate(), -1))
@@ -3337,11 +3335,9 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		pi.submit()
 
 		row = pi.items[0]
+		self.assertEqual(frappe.db.get_value("Inventory Bundle", row.inventory_bundle, "total_qty"), 7)
 		self.assertEqual(
-			frappe.db.get_value("Serial and Batch Bundle", row.serial_and_batch_bundle, "total_qty"), 7
-		)
-		self.assertEqual(
-			frappe.db.get_value("Serial and Batch Bundle", row.rejected_serial_and_batch_bundle, "total_qty"),
+			frappe.db.get_value("Inventory Bundle", row.rejected_inventory_bundle, "total_qty"),
 			3,
 		)
 
@@ -3508,7 +3504,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			pi.save()
 
 		total_qty = frappe.db.get_value(
-			"Serial and Batch Bundle", pi.items[0].rejected_serial_and_batch_bundle, "total_qty"
+			"Inventory Bundle", pi.items[0].rejected_inventory_bundle, "total_qty"
 		)
 		self.assertEqual(total_qty, 1)
 
@@ -4074,8 +4070,8 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		pi.reload()
 
 		for row in pi.items:
-			self.assertTrue(row.serial_and_batch_bundle)
-			self.assertTrue(row.rejected_serial_and_batch_bundle)
+			self.assertTrue(row.inventory_bundle)
+			self.assertTrue(row.rejected_inventory_bundle)
 
 			if row.item_code == batch_item:
 				self.assertEqual(row.batch_no, batch_no)
@@ -5090,7 +5086,7 @@ def make_purchase_invoice(**args):
 			"discount_account": args.discount_account or None,
 			"discount_amount": args.discount_amount or 0,
 			"conversion_factor": 1.0,
-			"serial_and_batch_bundle": bundle_id,
+			"inventory_bundle": bundle_id,
 			"stock_uom": args.uom or "_Test UOM",
 			"cost_center": args.cost_center or "_Test Cost Center - _TC",
 			"project": args.project,
@@ -5247,7 +5243,7 @@ def make_purchase_invoice_against_cost_center(**args):
 			"rejected_qty": args.rejected_qty or 0,
 			"rate": args.rate or 50,
 			"conversion_factor": 1.0,
-			"serial_and_batch_bundle": bundle_id,
+			"inventory_bundle": bundle_id,
 			"stock_uom": "_Test UOM",
 			"cost_center": args.cost_center or "_Test Cost Center - _TC",
 			"project": args.project,

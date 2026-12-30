@@ -61,11 +61,11 @@ class SerialBatchCreation:
 			self.use_serial_batch_fields = 0
 
 	def duplicate_package(self):
-		if not self.serial_and_batch_bundle:
+		if not self.inventory_bundle:
 			return
 
-		id = self.serial_and_batch_bundle
-		package = frappe.get_doc("Serial and Batch Bundle", id)
+		id = self.inventory_bundle
+		package = frappe.get_doc("Inventory Bundle", id)
 		new_package = frappe.copy_doc(package, ignore_no_copy=False)
 
 		if self.get("returned_serial_nos"):
@@ -83,7 +83,7 @@ class SerialBatchCreation:
 
 		new_package.save()
 
-		self.serial_and_batch_bundle = new_package.name
+		self.inventory_bundle = new_package.name
 
 	def remove_returned_serial_nos(self, package):
 		remove_list = []
@@ -100,7 +100,7 @@ class SerialBatchCreation:
 		serial_nos = serial_nos or []
 		batch_nos = batch_nos or []
 
-		doc = frappe.new_doc("Serial and Batch Bundle")
+		doc = frappe.new_doc("Inventory Bundle")
 		valid_columns = doc.meta.get_valid_columns()
 		for key, value in self.__dict__.items():
 			if key in valid_columns:
@@ -135,7 +135,7 @@ class SerialBatchCreation:
 			doc.flags.ignore_voucher_validation = True
 			if self.get("sle"):
 				doc.set_new_name()
-				self.sle.db_set("serial_and_batch_bundle", doc.name, update_modified=False)
+				self.sle.db_set("inventory_bundle", doc.name, update_modified=False)
 
 			doc.submit()
 		else:
@@ -164,7 +164,7 @@ class SerialBatchCreation:
 		serial_nos = serial_nos or []
 		batch_nos = batch_nos or []
 
-		doc = frappe.get_doc("Serial and Batch Bundle", self.serial_and_batch_bundle)
+		doc = frappe.get_doc("Inventory Bundle", self.inventory_bundle)
 		doc.type_of_transaction = self.type_of_transaction
 		doc.set("entries", [])
 
@@ -283,7 +283,7 @@ class SerialBatchCreation:
 			self.serial_nos_valuation = None
 			self.batches_valuation = None
 
-		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 		if self.get("serial_nos"):
 			serial_no_wise_batch = frappe._dict({})
 			if self.has_batch_no:
@@ -343,7 +343,7 @@ class SerialBatchCreation:
 
 		if hasattr(self, "is_rejected") and self.is_rejected:
 			bundle = frappe.db.get_value(
-				"Serial and Batch Bundle",
+				"Inventory Bundle",
 				{
 					"voucher_no": self.voucher_no,
 					"voucher_type": self.voucher_type,
@@ -356,7 +356,7 @@ class SerialBatchCreation:
 			)
 
 			if bundle:
-				if batch_no := frappe.db.get_value("Serial and Batch Entry", {"parent": bundle}, "batch_no"):
+				if batch_no := frappe.db.get_value("Inventory Bundle Entry", {"parent": bundle}, "batch_no"):
 					return batch_no
 
 		return make_batch(
@@ -375,9 +375,9 @@ class SerialBatchCreation:
 
 		if not self.serial_no_series:
 			frappe.throw(
-				_(
-					"Please set Serial No Series in the item {0} or create Serial and Batch Bundle manually."
-				).format(self.item_code)
+				_("Please set Serial No Series in the item {0} or create Inventory Bundle manually.").format(
+					self.item_code
+				)
 			)
 
 		voucher_no = ""

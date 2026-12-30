@@ -51,13 +51,13 @@ from erpnext.manufacturing.doctype.work_order.work_order import (
 	stop_unstop,
 )
 from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
-from erpnext.stock.doctype.item.test_item import create_item, make_item
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	get_batch_from_bundle,
 	get_serial_nos_from_bundle,
 	get_serial_numbers_from_bundle,
 	make_serial_batch_bundle,
 )
+from erpnext.stock.doctype.item.test_item import create_item, make_item
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.doctype.stock_entry import test_stock_entry
 from erpnext.stock.doctype.stock_entry.services.manufacturing import (
@@ -1275,7 +1275,7 @@ class TestWorkOrder(ERPNextTestSuite):
 				self.assertEqual(row.item_code, fg_item)
 				self.assertEqual(row.qty, 10)
 
-				bundle_id = frappe.get_doc("Serial and Batch Bundle", row.serial_and_batch_bundle)
+				bundle_id = frappe.get_doc("Inventory Bundle", row.inventory_bundle)
 				for bundle_row in bundle_id.get("entries"):
 					self.assertIn(bundle_row.batch_no, batches)
 					batches.remove(bundle_row.batch_no)
@@ -1289,7 +1289,7 @@ class TestWorkOrder(ERPNextTestSuite):
 				self.assertEqual(row.item_code, fg_item)
 				self.assertEqual(row.qty, 20)
 
-				bundle_id = frappe.get_doc("Serial and Batch Bundle", row.serial_and_batch_bundle)
+				bundle_id = frappe.get_doc("Inventory Bundle", row.inventory_bundle)
 				for bundle_row in bundle_id.get("entries"):
 					self.assertIn(bundle_row.batch_no, batches)
 					remaining_batches.append(bundle_row.batch_no)
@@ -1989,9 +1989,9 @@ class TestWorkOrder(ERPNextTestSuite):
 			stock_entry.set_work_order_details()
 			for row in stock_entry.items:
 				if row.item_code == fg_item:
-					self.assertTrue(row.serial_and_batch_bundle)
+					self.assertTrue(row.inventory_bundle)
 					self.assertEqual(
-						sorted(get_serial_nos_from_bundle(row.serial_and_batch_bundle)), sorted(serial_nos)
+						sorted(get_serial_nos_from_bundle(row.inventory_bundle)), sorted(serial_nos)
 					)
 
 		except frappe.MandatoryError:
@@ -2046,12 +2046,12 @@ class TestWorkOrder(ERPNextTestSuite):
 			stock_entry.set_work_order_details()
 			for row in stock_entry.items:
 				if row.item_code == fg_item:
-					self.assertTrue(row.serial_and_batch_bundle)
+					self.assertTrue(row.inventory_bundle)
 					self.assertEqual(
-						sorted(get_serial_nos_from_bundle(row.serial_and_batch_bundle)), sorted(serial_nos)
+						sorted(get_serial_nos_from_bundle(row.inventory_bundle)), sorted(serial_nos)
 					)
 
-					sn_doc = frappe.get_doc("Serial and Batch Bundle", row.serial_and_batch_bundle)
+					sn_doc = frappe.get_doc("Inventory Bundle", row.inventory_bundle)
 					for row in sn_doc.entries:
 						self.assertTrue(row.serial_no)
 						self.assertTrue(row.batch_no)
@@ -2083,7 +2083,7 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		stock_entry.reload()
 		fg_row = next(row for row in stock_entry.items if row.is_finished_item)
-		self.assertEqual(len(get_serial_nos_from_bundle(fg_row.serial_and_batch_bundle)), 1)
+		self.assertEqual(len(get_serial_nos_from_bundle(fg_row.inventory_bundle)), 1)
 
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings",
@@ -2108,7 +2108,7 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		stock_entry.reload()
 		fg_row = next(row for row in stock_entry.items if row.is_finished_item)
-		batch_no = get_batch_from_bundle(fg_row.serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(fg_row.inventory_bundle)
 		self.assertNotEqual(frappe.db.get_value("Batch", batch_no, "reference_name"), wo_order.name)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"make_serial_no_batch_from_work_order": 1})
@@ -2120,7 +2120,7 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		fg_row = next(row for row in stock_entry.items if row.is_finished_item)
 		self.assertEqual(fg_row.qty, 9)
-		bundle = frappe.get_doc("Serial and Batch Bundle", fg_row.serial_and_batch_bundle)
+		bundle = frappe.get_doc("Inventory Bundle", fg_row.inventory_bundle)
 		self.assertEqual(bundle.total_qty, 9)
 		self.assertEqual(
 			frappe.db.get_value("Batch", bundle.entries[0].batch_no, "reference_name"), wo_order.name
@@ -2141,7 +2141,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			fg_row = next(row for row in stock_entry.items if row.is_finished_item)
 			fg_row.update(
 				{
-					"serial_and_batch_bundle": None,
+					"inventory_bundle": None,
 					"uom": "Box",
 					"conversion_factor": conversion_factor,
 					"qty": 5,
@@ -2150,7 +2150,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			stock_entry.insert()
 
 			self.assertEqual(
-				frappe.db.get_value("Serial and Batch Bundle", fg_row.serial_and_batch_bundle, "total_qty"),
+				frappe.db.get_value("Inventory Bundle", fg_row.inventory_bundle, "total_qty"),
 				10,
 			)
 
@@ -3038,7 +3038,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		ste_doc.submit()
 		ste_doc.load_from_db()
 
-		batch_no = get_batch_from_bundle(ste_doc.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(ste_doc.items[0].inventory_bundle)
 
 		wo_doc = make_wo_order_test_record(production_item=fg_item, qty=4)
 		transferred_ste_doc = frappe.get_doc(
@@ -3046,7 +3046,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 
 		transferred_ste_doc.items[0].qty = 4
-		transferred_ste_doc.items[0].serial_and_batch_bundle = make_serial_batch_bundle(
+		transferred_ste_doc.items[0].inventory_bundle = make_serial_batch_bundle(
 			frappe._dict(
 				{
 					"item_code": batch_item,
@@ -3072,9 +3072,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		manufacture_ste_doc1.load_from_db()
 
 		# Batch no should be same as transferred Batch no
-		self.assertEqual(
-			get_batch_from_bundle(manufacture_ste_doc1.items[0].serial_and_batch_bundle), batch_no
-		)
+		self.assertEqual(get_batch_from_bundle(manufacture_ste_doc1.items[0].inventory_bundle), batch_no)
 		self.assertEqual(manufacture_ste_doc1.items[0].qty, 1)
 
 		# Second Manufacture stock entry
@@ -3082,10 +3080,8 @@ class TestWorkOrder(ERPNextTestSuite):
 		manufacture_ste_doc2.submit()
 		manufacture_ste_doc2.load_from_db()
 
-		self.assertTrue(manufacture_ste_doc2.items[0].serial_and_batch_bundle)
-		bundle_doc = frappe.get_doc(
-			"Serial and Batch Bundle", manufacture_ste_doc2.items[0].serial_and_batch_bundle
-		)
+		self.assertTrue(manufacture_ste_doc2.items[0].inventory_bundle)
+		bundle_doc = frappe.get_doc("Inventory Bundle", manufacture_ste_doc2.items[0].inventory_bundle)
 
 		for d in bundle_doc.entries:
 			self.assertEqual(d.batch_no, batch_no)
@@ -3110,7 +3106,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		ste_doc.submit()
 		ste_doc.reload()
 
-		serial_nos_list = sorted(get_serial_numbers_from_bundle(ste_doc.items[0].serial_and_batch_bundle))
+		serial_nos_list = sorted(get_serial_numbers_from_bundle(ste_doc.items[0].inventory_bundle))
 
 		wo_doc = make_wo_order_test_record(production_item=fg_item, qty=4)
 		transferred_ste_doc = frappe.get_doc(
@@ -3127,7 +3123,7 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		# Serial nos should be same as transferred Serial nos
 		self.assertEqual(
-			sorted(get_serial_numbers_from_bundle(manufacture_ste_doc1.items[0].serial_and_batch_bundle)),
+			sorted(get_serial_numbers_from_bundle(manufacture_ste_doc1.items[0].inventory_bundle)),
 			serial_nos_list[0:1],
 		)
 		self.assertEqual(manufacture_ste_doc1.items[0].qty, 1)
@@ -3161,7 +3157,7 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		serial_nos = []
 		for row in ste_doc.items:
-			bundle_doc = frappe.get_doc("Serial and Batch Bundle", row.serial_and_batch_bundle)
+			bundle_doc = frappe.get_doc("Inventory Bundle", row.inventory_bundle)
 
 			for d in bundle_doc.entries:
 				serial_nos.append(d.serial_no)
@@ -3172,7 +3168,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 
 		transferred_ste_doc.items[0].qty = 4
-		transferred_ste_doc.items[0].serial_and_batch_bundle = make_serial_batch_bundle(
+		transferred_ste_doc.items[0].inventory_bundle = make_serial_batch_bundle(
 			frappe._dict(
 				{
 					"item_code": transferred_ste_doc.get("items")[0].item_code,
@@ -3198,10 +3194,10 @@ class TestWorkOrder(ERPNextTestSuite):
 		manufacture_ste_doc1.load_from_db()
 
 		# Batch no & Serial Nos should be same as transferred Batch no & Serial Nos
-		bundle = manufacture_ste_doc1.items[0].serial_and_batch_bundle
+		bundle = manufacture_ste_doc1.items[0].inventory_bundle
 		self.assertTrue(bundle)
 
-		bundle_doc = frappe.get_doc("Serial and Batch Bundle", bundle)
+		bundle_doc = frappe.get_doc("Inventory Bundle", bundle)
 		for d in bundle_doc.entries:
 			self.assertTrue(d.serial_no)
 			self.assertTrue(d.batch_no)
@@ -3214,10 +3210,10 @@ class TestWorkOrder(ERPNextTestSuite):
 		manufacture_ste_doc2.submit()
 		manufacture_ste_doc2.load_from_db()
 
-		bundle = manufacture_ste_doc2.items[0].serial_and_batch_bundle
+		bundle = manufacture_ste_doc2.items[0].inventory_bundle
 		self.assertTrue(bundle)
 
-		bundle_doc = frappe.get_doc("Serial and Batch Bundle", bundle)
+		bundle_doc = frappe.get_doc("Inventory Bundle", bundle)
 		for d in bundle_doc.entries:
 			self.assertTrue(d.serial_no)
 			self.assertTrue(d.batch_no)
@@ -3245,7 +3241,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		ste_doc.submit()
 		ste_doc.reload()
 
-		batch_no = get_batch_from_bundle(ste_doc.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(ste_doc.items[0].inventory_bundle)
 
 		wo_doc = make_wo_order_test_record(production_item=fg_item, qty=4)
 		# action taken upon Start button:
@@ -3256,10 +3252,8 @@ class TestWorkOrder(ERPNextTestSuite):
 		transferred_ste_doc.submit()
 		transferred_ste_doc.reload()
 
-		self.assertTrue(transferred_ste_doc.items[0].serial_and_batch_bundle)
-		self.assertEqual(
-			get_batch_from_bundle(transferred_ste_doc.items[0].serial_and_batch_bundle), batch_no
-		)
+		self.assertTrue(transferred_ste_doc.items[0].inventory_bundle)
+		self.assertEqual(get_batch_from_bundle(transferred_ste_doc.items[0].inventory_bundle), batch_no)
 		self.assertEqual(transferred_ste_doc.items[0].qty, 4.0)
 
 		# Make additional consumption and link to WO
@@ -3287,10 +3281,8 @@ class TestWorkOrder(ERPNextTestSuite):
 		manufacture_ste_doc.reload()
 
 		self.assertTrue(len(mfr_items), 2)
-		self.assertTrue(manufacture_ste_doc.items[0].serial_and_batch_bundle)
-		self.assertEqual(
-			get_batch_from_bundle(manufacture_ste_doc.items[0].serial_and_batch_bundle), batch_no
-		)
+		self.assertTrue(manufacture_ste_doc.items[0].inventory_bundle)
+		self.assertEqual(get_batch_from_bundle(manufacture_ste_doc.items[0].inventory_bundle), batch_no)
 		self.assertEqual(manufacture_ste_doc.items[0].qty, 4.0)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
@@ -3313,7 +3305,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		ste_doc.submit()
 		ste_doc.reload()
 
-		serial_nos_list = sorted(get_serial_nos_from_bundle(ste_doc.items[0].serial_and_batch_bundle))
+		serial_nos_list = sorted(get_serial_nos_from_bundle(ste_doc.items[0].inventory_bundle))
 
 		wo_doc = make_wo_order_test_record(production_item=fg_item, qty=4)
 		transferred_ste_doc = frappe.get_doc(
@@ -3323,9 +3315,9 @@ class TestWorkOrder(ERPNextTestSuite):
 		transferred_ste_doc.submit()
 		transferred_ste_doc.reload()
 
-		self.assertTrue(transferred_ste_doc.items[0].serial_and_batch_bundle)
+		self.assertTrue(transferred_ste_doc.items[0].inventory_bundle)
 		self.assertEqual(
-			sorted(get_serial_nos_from_bundle(transferred_ste_doc.items[0].serial_and_batch_bundle)),
+			sorted(get_serial_nos_from_bundle(transferred_ste_doc.items[0].inventory_bundle)),
 			serial_nos_list,
 		)
 		self.assertEqual(transferred_ste_doc.items[0].qty, 4.0)
@@ -3355,9 +3347,9 @@ class TestWorkOrder(ERPNextTestSuite):
 		manufacture_ste_doc.reload()
 
 		self.assertTrue(len(mfr_items), 2)
-		self.assertTrue(manufacture_ste_doc.items[0].serial_and_batch_bundle)
+		self.assertTrue(manufacture_ste_doc.items[0].inventory_bundle)
 		self.assertEqual(
-			sorted(get_serial_nos_from_bundle(manufacture_ste_doc.items[0].serial_and_batch_bundle)),
+			sorted(get_serial_nos_from_bundle(manufacture_ste_doc.items[0].inventory_bundle)),
 			serial_nos_list,
 		)
 		self.assertEqual(manufacture_ste_doc.items[0].qty, 4.0)
@@ -3380,8 +3372,8 @@ class TestWorkOrder(ERPNextTestSuite):
 		ste_doc.submit()
 		ste_doc.reload()
 
-		serial_nos_list = sorted(get_serial_nos_from_bundle(ste_doc.items[0].serial_and_batch_bundle))
-		batch_no = get_batch_from_bundle(ste_doc.items[0].serial_and_batch_bundle)
+		serial_nos_list = sorted(get_serial_nos_from_bundle(ste_doc.items[0].inventory_bundle))
+		batch_no = get_batch_from_bundle(ste_doc.items[0].inventory_bundle)
 
 		wo_doc = make_wo_order_test_record(production_item=fg_item, qty=4)
 		transferred_ste_doc = frappe.get_doc(
@@ -3391,32 +3383,28 @@ class TestWorkOrder(ERPNextTestSuite):
 		transferred_ste_doc.submit()
 		transferred_ste_doc.reload()
 
-		self.assertTrue(transferred_ste_doc.items[0].serial_and_batch_bundle)
+		self.assertTrue(transferred_ste_doc.items[0].inventory_bundle)
 		self.assertEqual(
-			sorted(get_serial_nos_from_bundle(transferred_ste_doc.items[0].serial_and_batch_bundle)),
+			sorted(get_serial_nos_from_bundle(transferred_ste_doc.items[0].inventory_bundle)),
 			serial_nos_list,
 		)
-		self.assertEqual(
-			get_batch_from_bundle(transferred_ste_doc.items[0].serial_and_batch_bundle), batch_no
-		)
+		self.assertEqual(get_batch_from_bundle(transferred_ste_doc.items[0].inventory_bundle), batch_no)
 		self.assertEqual(transferred_ste_doc.items[0].qty, 4.0)
 
 		manufacture_ste_doc = frappe.get_doc(make_stock_entry(wo_doc.name, "Manufacture", 4))
 		manufacture_ste_doc.submit()
 		manufacture_ste_doc.reload()
 
-		self.assertTrue(manufacture_ste_doc.items[0].serial_and_batch_bundle)
+		self.assertTrue(manufacture_ste_doc.items[0].inventory_bundle)
 		self.assertEqual(
-			sorted(get_serial_nos_from_bundle(manufacture_ste_doc.items[0].serial_and_batch_bundle)),
+			sorted(get_serial_nos_from_bundle(manufacture_ste_doc.items[0].inventory_bundle)),
 			serial_nos_list,
 		)
-		self.assertEqual(
-			get_batch_from_bundle(manufacture_ste_doc.items[0].serial_and_batch_bundle), batch_no
-		)
+		self.assertEqual(get_batch_from_bundle(manufacture_ste_doc.items[0].inventory_bundle), batch_no)
 		self.assertEqual(manufacture_ste_doc.items[0].qty, 4.0)
 
-		bundle = manufacture_ste_doc.items[0].serial_and_batch_bundle
-		bundle_doc = frappe.get_doc("Serial and Batch Bundle", bundle)
+		bundle = manufacture_ste_doc.items[0].inventory_bundle
+		bundle_doc = frappe.get_doc("Inventory Bundle", bundle)
 		qty = sum(e.qty for e in bundle_doc.entries)
 		self.assertEqual(qty, -4.0)
 
@@ -4209,7 +4197,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		stock_entry.submit()
 		stock_entry.reload()
 
-		batch_no = get_batch_from_bundle(stock_entry.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(stock_entry.items[0].inventory_bundle)
 
 		stock_entry = frappe.get_doc(
 			make_stock_entry(wo_order.name, "Material Consumption for Manufacture", 10)
@@ -5112,7 +5100,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			frappe.db.get_value(
 				"Stock Entry Detail",
 				{"parent": rm_receipt_1.name, "item_code": rm_item},
-				"serial_and_batch_bundle",
+				"inventory_bundle",
 			)
 		)
 
@@ -5123,7 +5111,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			frappe.db.get_value(
 				"Stock Entry Detail",
 				{"parent": rm_receipt_2.name, "item_code": rm_item},
-				"serial_and_batch_bundle",
+				"inventory_bundle",
 			)
 		)
 
@@ -5169,16 +5157,16 @@ class TestWorkOrder(ERPNextTestSuite):
 		# FG row: must use fg_batch_1 exclusively (fg_batch_2 must not appear)
 		fg_row = next((i for i in stock_entry.items if i.item_code == fg_item), None)
 		self.assertIsNotNone(fg_row)
-		self.assertTrue(fg_row.serial_and_batch_bundle, "FG row must have a serial_and_batch_bundle")
-		self.assertEqual(get_batch_from_bundle(fg_row.serial_and_batch_bundle), fg_batch_1)
-		self.assertNotEqual(get_batch_from_bundle(fg_row.serial_and_batch_bundle), fg_batch_2)
+		self.assertTrue(fg_row.inventory_bundle, "FG row must have a inventory_bundle")
+		self.assertEqual(get_batch_from_bundle(fg_row.inventory_bundle), fg_batch_1)
+		self.assertNotEqual(get_batch_from_bundle(fg_row.inventory_bundle), fg_batch_2)
 
 		# RM row: must use rm_batch_1 exclusively (rm_batch_2 must not appear)
 		rm_row = next((i for i in stock_entry.items if i.item_code == rm_item), None)
 		self.assertIsNotNone(rm_row)
-		self.assertTrue(rm_row.serial_and_batch_bundle, "RM row must have a serial_and_batch_bundle")
-		self.assertEqual(get_batch_from_bundle(rm_row.serial_and_batch_bundle), rm_batch_1)
-		self.assertNotEqual(get_batch_from_bundle(rm_row.serial_and_batch_bundle), rm_batch_2)
+		self.assertTrue(rm_row.inventory_bundle, "RM row must have a inventory_bundle")
+		self.assertEqual(get_batch_from_bundle(rm_row.inventory_bundle), rm_batch_1)
+		self.assertNotEqual(get_batch_from_bundle(rm_row.inventory_bundle), rm_batch_2)
 
 		# RM qty: 2 FG disassembled x 2 RM per FG = 4
 		self.assertAlmostEqual(rm_row.qty, 4.0, places=3)
@@ -5219,7 +5207,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			frappe.db.get_value(
 				"Stock Entry Detail",
 				{"parent": rm_receipt_1.name, "item_code": rm_item},
-				"serial_and_batch_bundle",
+				"inventory_bundle",
 			)
 		)
 		self.assertEqual(len(rm_serials_1), 6)
@@ -5231,7 +5219,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			frappe.db.get_value(
 				"Stock Entry Detail",
 				{"parent": rm_receipt_2.name, "item_code": rm_item},
-				"serial_and_batch_bundle",
+				"inventory_bundle",
 			)
 		)
 		self.assertEqual(len(rm_serials_2), 6)
@@ -5281,8 +5269,8 @@ class TestWorkOrder(ERPNextTestSuite):
 		# FG row: 2 serials consumed — must be subset of fg_serials_1, disjoint from fg_serials_2
 		fg_row = next((i for i in stock_entry.items if i.item_code == fg_item), None)
 		self.assertIsNotNone(fg_row)
-		self.assertTrue(fg_row.serial_and_batch_bundle, "FG row must have a serial_and_batch_bundle")
-		fg_dasm_serials = get_serial_numbers_from_bundle(fg_row.serial_and_batch_bundle)
+		self.assertTrue(fg_row.inventory_bundle, "FG row must have a inventory_bundle")
+		fg_dasm_serials = get_serial_numbers_from_bundle(fg_row.inventory_bundle)
 		self.assertEqual(len(fg_dasm_serials), disassemble_qty)
 		self.assertTrue(set(fg_dasm_serials).issubset(set(fg_serials_1)))
 		self.assertFalse(
@@ -5292,8 +5280,8 @@ class TestWorkOrder(ERPNextTestSuite):
 		# RM row: 4 serials returned (2 FG x 2 RM each) — subset of rm_serials_1, disjoint from rm_serials_2
 		rm_row = next((i for i in stock_entry.items if i.item_code == rm_item), None)
 		self.assertIsNotNone(rm_row)
-		self.assertTrue(rm_row.serial_and_batch_bundle, "RM row must have a serial_and_batch_bundle")
-		rm_dasm_serials = get_serial_numbers_from_bundle(rm_row.serial_and_batch_bundle)
+		self.assertTrue(rm_row.inventory_bundle, "RM row must have a inventory_bundle")
+		rm_dasm_serials = get_serial_numbers_from_bundle(rm_row.inventory_bundle)
 		self.assertEqual(len(rm_dasm_serials), disassemble_qty * 2)
 		self.assertTrue(set(rm_dasm_serials).issubset(set(rm_serials_1)))
 		self.assertFalse(
@@ -5324,7 +5312,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		rm_receipt = make_stock_entry_test_record(
 			item_code=rm_item, purpose="Material Receipt", target=wip_wh, qty=8, basic_rate=100
 		)
-		rm_serials = get_serial_numbers_from_bundle(rm_receipt.items[0].serial_and_batch_bundle)
+		rm_serials = get_serial_numbers_from_bundle(rm_receipt.items[0].inventory_bundle)
 		series = frappe.db.get_value("Item", fg_item, "serial_no_series")
 		fg_serials = [make_autoname(series) for _ in range(4)]
 
@@ -5343,7 +5331,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			disassembly.save()
 			disassembly.submit()
 			for row in disassembly.items:
-				used_serials[row.item_code] += get_serial_numbers_from_bundle(row.serial_and_batch_bundle)
+				used_serials[row.item_code] += get_serial_numbers_from_bundle(row.inventory_bundle)
 
 		self.assertCountEqual(used_serials[rm_item], rm_serials)
 		self.assertCountEqual(used_serials[fg_item], fg_serials)
@@ -5591,7 +5579,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			disassembly.submit()
 			rm_row = next(row for row in disassembly.items if row.item_code == rm_item)
 			batch_qty = frappe.get_all(
-				"Serial and Batch Entry", filters={"parent": rm_row.serial_and_batch_bundle}, pluck="qty"
+				"Inventory Bundle Entry", filters={"parent": rm_row.inventory_bundle}, pluck="qty"
 			)
 			self.assertEqual((rm_row.qty, batch_qty), (expected_qty, [expected_qty]))
 
@@ -5896,14 +5884,12 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		ste = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 4))
 		ste.items[0].use_serial_batch_fields = 1
-		ste.items[0].serial_no = "\n".join(
-			get_serial_numbers_from_bundle(rec_se.items[0].serial_and_batch_bundle)
-		)
+		ste.items[0].serial_no = "\n".join(get_serial_numbers_from_bundle(rec_se.items[0].inventory_bundle))
 		ste.insert()
 		ste.submit()
 
 		ste.reload()
-		serial_nos = get_serial_nos_from_bundle(ste.items[0].serial_and_batch_bundle)
+		serial_nos = get_serial_nos_from_bundle(ste.items[0].inventory_bundle)
 		for row in serial_nos:
 			status = frappe.db.get_value("Serial No", row, "status")
 			self.assertEqual(status, "Consumed")
@@ -6778,7 +6764,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 
 		serial_nos = frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			filters={"parent": ("in", [row.name for row in reservations])},
 			pluck="serial_no",
 		)
@@ -8025,7 +8011,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			"Stock Reservation Entry", filters={"voucher_no": sales_order.name, "docstatus": 1}, pluck="name"
 		)
 		serial_nos = frappe.get_all(
-			"Serial and Batch Entry", filters={"parent": ("in", sre_names)}, pluck="serial_no"
+			"Inventory Bundle Entry", filters={"parent": ("in", sre_names)}, pluck="serial_no"
 		)
 		self.assertEqual(len(set(serial_nos)), 4)
 
@@ -8113,7 +8099,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		receipt = test_stock_entry.make_stock_entry(
 			item_code=rm_item, target=source_warehouse, qty=30, basic_rate=100
 		)
-		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(receipt.items[0].inventory_bundle)
 
 		wo = make_wo_order_test_record(
 			item=production_item, qty=20, reserve_stock=1, source_warehouse=source_warehouse
@@ -8155,7 +8141,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			receipt = test_stock_entry.make_stock_entry(
 				item_code=rm_item, target=source_warehouse, qty=50, basic_rate=100
 			)
-			batches.append(get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle))
+			batches.append(get_batch_from_bundle(receipt.items[0].inventory_bundle))
 
 		wo = make_wo_order_test_record(
 			item=production_item, qty=50, reserve_stock=1, source_warehouse=source_warehouse
@@ -8169,9 +8155,7 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		transfer = frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 50))
 		for row in transfer.items:
-			row.update(
-				{"batch_no": other_batch, "use_serial_batch_fields": 1, "serial_and_batch_bundle": None}
-			)
+			row.update({"batch_no": other_batch, "use_serial_batch_fields": 1, "inventory_bundle": None})
 		transfer.insert()
 		transfer.submit()
 
@@ -8381,7 +8365,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			receipt = test_stock_entry.make_stock_entry(
 				item_code=rm_item, target="Stores - _TC", qty=qty, basic_rate=100
 			)
-			batches.append(get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle))
+			batches.append(get_batch_from_bundle(receipt.items[0].inventory_bundle))
 
 		for qty in transfer_qtys:
 			frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", qty)).submit()
@@ -9042,7 +9026,7 @@ class TestWorkOrder(ERPNextTestSuite):
 				basic_rate=100,
 			)
 
-			itemwise_batches[row.item_code] = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+			itemwise_batches[row.item_code] = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		wo = make_wo_order_test_record(
 			item=production_item,
@@ -9071,7 +9055,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		transfer_entry.submit()
 
 		for row in transfer_entry.items:
-			batch_no = get_batch_from_bundle(row.serial_and_batch_bundle)
+			batch_no = get_batch_from_bundle(row.inventory_bundle)
 			self.assertEqual(batch_no, itemwise_batches[row.item_code])
 
 	def test_work_order_valuation_auto_pick(self):
@@ -9127,7 +9111,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		stock_entry.submit()
 		stock_entry.reload()
 
-		batch_no = get_batch_from_bundle(stock_entry.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(stock_entry.items[0].inventory_bundle)
 		self.assertEqual(batch_no, batches[1])
 		self.assertEqual(stock_entry.items[0].valuation_rate, 200)
 		self.assertEqual(stock_entry.items[1].valuation_rate, 200)
@@ -9407,7 +9391,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			value = _reserved_item[(row.item_code, row.s_warehouse)]
 			self.assertEqual(row.qty, value.reserved_qty)
 			if value.serial_nos:
-				serial_nos = get_serial_nos_from_bundle(row.serial_and_batch_bundle)
+				serial_nos = get_serial_nos_from_bundle(row.inventory_bundle)
 				self.assertEqual(sorted(serial_nos), sorted(value.serial_nos))
 
 			if value.batch_nos:
@@ -9425,7 +9409,7 @@ class TestWorkOrder(ERPNextTestSuite):
 
 			value = _before_reserved_item[(row.item_code, row.s_warehouse)]
 			if row.serial_no:
-				serial_nos = get_serial_nos_from_bundle(row.serial_and_batch_bundle)
+				serial_nos = get_serial_nos_from_bundle(row.inventory_bundle)
 				for sn in serial_nos:
 					self.assertIn(sn, value.serial_nos)
 					value.serial_nos.remove(sn)
@@ -9434,7 +9418,7 @@ class TestWorkOrder(ERPNextTestSuite):
 				self.assertIn(row.batch_no, value.batch_nos)
 				value.batch_nos[row.batch_no] -= row.qty
 				if row.serial_no:
-					sns = get_serial_nos_from_bundle(row.serial_and_batch_bundle)
+					sns = get_serial_nos_from_bundle(row.inventory_bundle)
 					for sn in sns:
 						self.assertIn(sn, value.serial_batches[row.batch_no])
 						value.serial_batches[row.batch_no].remove(sn)
@@ -9450,14 +9434,14 @@ class TestWorkOrder(ERPNextTestSuite):
 			value = _before_reserved_item[(row.item_code, row.s_warehouse)]
 
 			if row.serial_no:
-				serial_nos = get_serial_nos_from_bundle(row.serial_and_batch_bundle)
+				serial_nos = get_serial_nos_from_bundle(row.inventory_bundle)
 				self.assertEqual(sorted(serial_nos), sorted(value.serial_nos))
 
 			if row.batch_no:
 				self.assertIn(row.batch_no, value.batch_nos)
 				self.assertEqual(value.batch_nos[row.batch_no], row.qty)
 				if row.serial_no:
-					sns = get_serial_nos_from_bundle(row.serial_and_batch_bundle)
+					sns = get_serial_nos_from_bundle(row.inventory_bundle)
 					self.assertEqual(sorted(sns), sorted(value.serial_batches[row.batch_no]))
 
 		frappe.db.set_single_value(
@@ -11935,7 +11919,7 @@ def prepare_data_for_fg_conversion_test(qty=10, stock_uom=None):
 
 def get_reserved_entries(voucher_no, warehouse=None):
 	doctype = frappe.qb.DocType("Stock Reservation Entry")
-	sabb = frappe.qb.DocType("Serial and Batch Entry")
+	sabb = frappe.qb.DocType("Inventory Bundle Entry")
 
 	query = (
 		frappe.qb.from_(doctype)
@@ -11999,7 +11983,7 @@ def make_stock_in_entries_and_get_batches(rm_item, source_warehouse, wip_warehou
 		stock_entry.submit()
 		stock_entry.reload()
 
-		batch_no = get_batch_from_bundle(stock_entry.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(stock_entry.items[0].inventory_bundle)
 		batch_doc = frappe.get_doc("Batch", batch_no)
 
 		# keep early expiry date for the batch having rate 200
@@ -12016,7 +12000,7 @@ def make_stock_in_entries_and_get_batches(rm_item, source_warehouse, wip_warehou
 		)
 		stock_entry.submit()
 		stock_entry.reload()
-		batch_no = get_batch_from_bundle(stock_entry.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(stock_entry.items[0].inventory_bundle)
 		batch_doc = frappe.get_doc("Batch", batch_no)
 		batch_doc.db_set("expiry_date", add_to_date(now(), days=10))
 
@@ -12537,8 +12521,8 @@ def make_whole_number_work_order(name, rm_properties=None, rm_row_uom=None):
 		if row.item_code == rm_item and rm_row_uom:
 			row.uom, row.conversion_factor = rm_row_uom
 			row.qty = 4 / row.conversion_factor
-		if row.item_code == rm_item and receipt.items[0].serial_and_batch_bundle:
-			row.batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		if row.item_code == rm_item and receipt.items[0].inventory_bundle:
+			row.batch_no = get_batch_from_bundle(receipt.items[0].inventory_bundle)
 			row.use_serial_batch_fields = 1
 	se_manufacture.save()
 	se_manufacture.submit()
@@ -12779,7 +12763,7 @@ def make_batch_reserved_work_order(rm_item, batch_qtys):
 		receipt = test_stock_entry.make_stock_entry(
 			item_code=rm_item, target=source_warehouse, qty=qty, basic_rate=100
 		)
-		batches.append(get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle))
+		batches.append(get_batch_from_bundle(receipt.items[0].inventory_bundle))
 
 	wo = make_wo_order_test_record(
 		item=production_item, qty=sum(batch_qtys), reserve_stock=1, source_warehouse=source_warehouse

@@ -131,7 +131,7 @@
    "fieldtype": "Link",
    "label": "Amended From",
    "no_copy": 1,
-   "options": "Serial and Batch Bundle",
+   "options": "Inventory Bundle",
    "print_hide": 1,
    "read_only": 1
   },
@@ -217,7 +217,7 @@
    "allow_bulk_edit": 1,
    "fieldname": "entries",
    "fieldtype": "Table",
-   "options": "Serial and Batch Entry",
+   "options": "Inventory Bundle Entry",
    "reqd": 1
   },
   {
@@ -251,10 +251,10 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-29 12:45:00.000000",
+ "modified": "2026-12-30 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
- "name": "Serial and Batch Bundle",
+ "name": "Inventory Bundle",
  "naming_rule": "Random",
  "owner": "Administrator",
  "permissions": [

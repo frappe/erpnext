@@ -6,7 +6,7 @@ frappe.provide("erpnext.accounts.dimensions");
 
 frappe.ui.form.on("Stock Reconciliation", {
 	setup(frm) {
-		frm.ignore_doctypes_on_cancel_all = ["Serial and Batch Bundle", "Item Standard Cost"];
+		frm.ignore_doctypes_on_cancel_all = ["Inventory Bundle", "Item Standard Cost"];
 		frm.barcode_scanner = new erpnext.utils.BarcodeScanner({
 			frm: frm,
 			uom_field: "stock_uom",
@@ -35,7 +35,7 @@ frappe.ui.form.on("Stock Reconciliation", {
 			};
 		});
 
-		frm.set_query("serial_and_batch_bundle", "items", (doc, cdt, cdn) => {
+		frm.set_query("inventory_bundle", "items", (doc, cdt, cdn) => {
 			let row = locals[cdt][cdn];
 			return {
 				filters: {
@@ -90,7 +90,7 @@ frappe.ui.form.on("Stock Reconciliation", {
 	set_fields_onload_for_line_item(frm) {
 		if (frm.is_new() && frm.doc?.items && cint(frappe.user_defaults?.use_serial_batch_fields) === 1) {
 			frm.doc.items.forEach((item) => {
-				if (!item.serial_and_batch_bundle) {
+				if (!item.inventory_bundle) {
 					frappe.model.set_value(item.doctype, item.name, "use_serial_batch_fields", 1);
 				}
 			});
@@ -318,7 +318,7 @@ frappe.ui.form.on("Stock Reconciliation Item", {
 		if (row.batch_no) {
 			frappe.model.set_value(cdt, cdn, {
 				use_serial_batch_fields: 1,
-				serial_and_batch_bundle: "",
+				inventory_bundle: "",
 			});
 
 			frm.events.set_valuation_rate_and_qty(frm, cdt, cdn);
@@ -344,7 +344,7 @@ frappe.ui.form.on("Stock Reconciliation Item", {
 		if (child.serial_no) {
 			frappe.model.set_value(cdt, cdn, {
 				use_serial_batch_fields: 1,
-				serial_and_batch_bundle: "",
+				inventory_bundle: "",
 			});
 
 			const serial_nos = child.serial_no.trim().split("\n");

@@ -672,7 +672,7 @@ class SubcontractingOrder(SubcontractingController):
 		released = sre.get_serial_batch_entries()
 		sre.db_set("reserved_qty", flt(sre.delivered_qty) + flt(sre.transferred_qty) + flt(sre.consumed_qty))
 
-		sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+		sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 		frappe.qb.update(sb_entry).set(sb_entry.qty, sb_entry.delivered_qty).where(
 			(sb_entry.parenttype == "Stock Reservation Entry")
 			& (sb_entry.parent == sre_name)

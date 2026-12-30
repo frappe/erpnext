@@ -25,7 +25,7 @@ frappe.ui.form.on("Quotation", {
 		frm.set_df_property("packed_items", "cannot_add_rows", true);
 		frm.set_df_property("packed_items", "cannot_delete_rows", true);
 
-		frm.set_query("serial_and_batch_bundle", "packed_items", (doc, cdt, cdn) => {
+		frm.set_query("inventory_bundle", "packed_items", (doc, cdt, cdn) => {
 			let row = locals[cdt][cdn];
 			return {
 				filters: {
@@ -59,7 +59,7 @@ frappe.ui.form.on("Quotation", {
 			erpnext.set_unit_price_items_note(frm);
 		}
 
-		let sbb_field = frm.get_docfield("packed_items", "serial_and_batch_bundle");
+		let sbb_field = frm.get_docfield("packed_items", "inventory_bundle");
 		if (sbb_field) {
 			sbb_field.get_route_options_for_new_doc = (row) => {
 				return {

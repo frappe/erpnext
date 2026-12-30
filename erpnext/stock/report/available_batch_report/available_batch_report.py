@@ -126,13 +126,13 @@ def get_batchwise_data_from_stock_ledger(filters):
 
 def get_batchwise_data_from_serial_batch_bundle(batchwise_data, filters):
 	table = frappe.qb.DocType("Stock Ledger Entry")
-	ch_table = frappe.qb.DocType("Serial and Batch Entry")
+	ch_table = frappe.qb.DocType("Inventory Bundle Entry")
 	batch = frappe.qb.DocType("Batch")
 
 	query = (
 		frappe.qb.from_(table)
 		.inner_join(ch_table)
-		.on(table.serial_and_batch_bundle == ch_table.parent)
+		.on(table.inventory_bundle == ch_table.parent)
 		.inner_join(batch)
 		.on(ch_table.batch_no == batch.name)
 		.select(

@@ -217,7 +217,7 @@ class StockBalanceReport:
 				sle.stock_value,
 				sle.batch_no,
 				sle.serial_no,
-				sle.serial_and_batch_bundle,
+				sle.inventory_bundle,
 				sle.has_serial_no,
 				sle.voucher_detail_no,
 				sle.is_adjustment_entry,
@@ -502,7 +502,7 @@ class StockBalanceReport:
 		if (
 			entry.voucher_type == "Stock Reconciliation"
 			and self.is_reconciled_balance(entry)
-			and (not entry.batch_no or entry.serial_no or entry.serial_and_batch_bundle)
+			and (not entry.batch_no or entry.serial_no or entry.inventory_bundle)
 			and len(group_by_key) == 2
 		):
 			if entry.serial_no and entry.voucher_detail_no in self.stock_reco_voucher_wise_count:

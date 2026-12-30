@@ -276,8 +276,8 @@
    "collapsible": 1,
    "indent": 0,
    "keep_closed": 0,
-   "label": "Serial and Batch Bundle",
-   "link_to": "Serial and Batch Bundle",
+   "label": "Inventory Bundle",
+   "link_to": "Inventory Bundle",
    "link_type": "DocType",
    "show_arrow": 0,
    "type": "Link"
@@ -625,7 +625,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-07-03 16:45:15.295668",
+ "modified": "2026-12-30 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "module_onboarding": "Stock Onboarding",

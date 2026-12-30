@@ -46,7 +46,7 @@ class BundleVoucherLink:
 		self.doc.db_set(values_to_set)
 		values_to_set.pop("returned_against", None)
 		frappe.db.set_value(
-			"Serial and Batch Entry", {"parent": self.doc.name}, values_to_set, update_modified=False
+			"Inventory Bundle Entry", {"parent": self.doc.name}, values_to_set, update_modified=False
 		)
 
 		self.doc.calculate_total_qty(save=True)
@@ -73,9 +73,7 @@ class BundleVoucherLink:
 			return
 
 		frappe.throw(
-			_(
-				"Row #{0}: Serial and Batch Bundle {1} belongs to {2} {3}. Select or create another bundle."
-			).format(
+			_("Row #{0}: Inventory Bundle {1} belongs to {2} {3}. Select or create another bundle.").format(
 				row.idx,
 				bold(self.doc.name),
 				self.doc.voucher_type,
@@ -145,7 +143,7 @@ class BundleVoucherLink:
 			set_qty = frappe.format_value(abs(flt(qty)), "Float", row)
 			self.doc.throw_error_message(
 				_(
-					"Total quantity {0} in the Serial and Batch Bundle {1} does not match with the quantity {2} for the Item {3} in the {4} # {5}"
+					"Total quantity {0} in the Inventory Bundle {1} does not match with the quantity {2} for the Item {3} in the {4} # {5}"
 				).format(
 					total_qty,
 					bold(self.doc.name),
@@ -225,22 +223,22 @@ class BundleVoucherLink:
 			).run()
 
 	def delink_serial_and_batch_bundle(self):
-		sles = frappe.get_all("Stock Ledger Entry", filters={"serial_and_batch_bundle": self.doc.name})
+		sles = frappe.get_all("Stock Ledger Entry", filters={"inventory_bundle": self.doc.name})
 
 		for sle in sles:
-			frappe.db.set_value("Stock Ledger Entry", sle.name, "serial_and_batch_bundle", None)
+			frappe.db.set_value("Stock Ledger Entry", sle.name, "inventory_bundle", None)
 
 	def delink_reference_from_voucher(self):
-		or_filters = {"serial_and_batch_bundle": self.doc.name}
+		or_filters = {"inventory_bundle": self.doc.name}
 
-		fields = ["name", "serial_and_batch_bundle"]
+		fields = ["name", "inventory_bundle"]
 		if self.doc.voucher_type == "Stock Reconciliation":
-			fields = ["name", "current_serial_and_batch_bundle", "serial_and_batch_bundle"]
-			or_filters["current_serial_and_batch_bundle"] = self.doc.name
+			fields = ["name", "current_inventory_bundle", "inventory_bundle"]
+			or_filters["current_inventory_bundle"] = self.doc.name
 
 		elif self.doc.voucher_type == "Purchase Receipt":
-			fields = ["name", "rejected_serial_and_batch_bundle", "serial_and_batch_bundle"]
-			or_filters["rejected_serial_and_batch_bundle"] = self.doc.name
+			fields = ["name", "rejected_inventory_bundle", "inventory_bundle"]
+			or_filters["rejected_inventory_bundle"] = self.doc.name
 
 		if (
 			self.doc.voucher_type == "Subcontracting Receipt"
@@ -258,39 +256,33 @@ class BundleVoucherLink:
 
 		if not vouchers and self.doc.voucher_type == "Delivery Note":
 			if frappe.db.exists("Packed Item", self.doc.voucher_detail_no):
-				frappe.db.set_value(
-					"Packed Item", self.doc.voucher_detail_no, "serial_and_batch_bundle", None
-				)
+				frappe.db.set_value("Packed Item", self.doc.voucher_detail_no, "inventory_bundle", None)
 			else:
 				packed_items = frappe.get_all(
 					"Packed Item",
 					filters={
 						"parent_detail_docname": self.doc.voucher_detail_no,
-						"serial_and_batch_bundle": self.doc.name,
+						"inventory_bundle": self.doc.name,
 					},
 					pluck="name",
 				)
 
 				for packed_item in packed_items:
-					frappe.db.set_value("Packed Item", packed_item, "serial_and_batch_bundle", None)
+					frappe.db.set_value("Packed Item", packed_item, "inventory_bundle", None)
 
 			return
 
 		for voucher in vouchers:
-			if voucher.get("current_serial_and_batch_bundle"):
-				frappe.db.set_value(
-					self.doc.child_table, voucher.name, "current_serial_and_batch_bundle", None
-				)
-			elif voucher.get("rejected_serial_and_batch_bundle"):
-				frappe.db.set_value(
-					self.doc.child_table, voucher.name, "rejected_serial_and_batch_bundle", None
-				)
+			if voucher.get("current_inventory_bundle"):
+				frappe.db.set_value(self.doc.child_table, voucher.name, "current_inventory_bundle", None)
+			elif voucher.get("rejected_inventory_bundle"):
+				frappe.db.set_value(self.doc.child_table, voucher.name, "rejected_inventory_bundle", None)
 
-			frappe.db.set_value(self.doc.child_table, voucher.name, "serial_and_batch_bundle", None)
+			frappe.db.set_value(self.doc.child_table, voucher.name, "inventory_bundle", None)
 
 	def delink_reference_from_batch(self):
 		frappe.db.set_value(
 			"Batch",
-			{"reference_name": self.doc.name, "reference_doctype": "Serial and Batch Bundle"},
+			{"reference_name": self.doc.name, "reference_doctype": "Inventory Bundle"},
 			{"reference_name": None, "reference_doctype": None},
 		)

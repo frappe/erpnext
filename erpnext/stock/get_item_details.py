@@ -218,7 +218,7 @@ def _get_item_details(
 
 	if (
 		frappe.get_single_value("Stock Settings", "auto_create_serial_and_batch_bundle_for_outward")
-		and not ctx.get("serial_and_batch_bundle")
+		and not ctx.get("inventory_bundle")
 		and (ctx.get("use_serial_batch_fields") or ctx.get("doctype") == "POS Invoice")
 	):
 		update_stock(ctx, out, doc, has_locked_rate=bool(source_row))
@@ -449,14 +449,14 @@ def get_batch_no_covering_qty(kwargs, doc, qty):
 		filter_batches(batches, doc, kwargs.item_code, kwargs.warehouse)
 
 	batch_no = next(iter(batches), None)
-	if batch_no and flt(batches[batch_no]) >= flt(qty, frappe.get_precision("Serial and Batch Entry", "qty")):
+	if batch_no and flt(batches[batch_no]) >= flt(qty, frappe.get_precision("Inventory Bundle Entry", "qty")):
 		return batch_no
 
 	return None
 
 
 def filter_batches(batches, doc, item_code, warehouse):
-	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 	for batch_no, stock_qty in get_batch_qty_taken_by_rows(doc, item_code, warehouse):
 		if batch_no in batches:
 			batches[batch_no] = flt(batches[batch_no] - flt(stock_qty, precision), precision)
@@ -465,7 +465,7 @@ def filter_batches(batches, doc, item_code, warehouse):
 
 
 def get_batch_qty_taken_by_rows(doc, item_code, warehouse):
-	"""(batch_no, stock_qty) the warehouse's rows take by batch_no or, without one, by Serial and Batch Bundle."""
+	"""(batch_no, stock_qty) the warehouse's rows take by batch_no or, without one, by Inventory Bundle."""
 	# a later row without a warehouse yet may get this one from set_warehouse, item or POS defaults
 	rows = [
 		row
@@ -475,13 +475,11 @@ def get_batch_qty_taken_by_rows(doc, item_code, warehouse):
 	taken = [(row.get("batch_no"), get_row_stock_qty(row, item_code)) for row in rows if row.get("batch_no")]
 
 	bundles = [
-		row.get("serial_and_batch_bundle")
-		for row in rows
-		if not row.get("batch_no") and row.get("serial_and_batch_bundle")
+		row.get("inventory_bundle") for row in rows if not row.get("batch_no") and row.get("inventory_bundle")
 	]
 	if bundles:
 		entries = frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			filters={"parent": ["in", bundles], "batch_no": ["is", "set"]},
 			fields=["batch_no", "qty"],
 		)

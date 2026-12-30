@@ -1,13 +1,13 @@
 // Copyright (c) 2022, Frappe Technologies Pvt. Ltd. and contributors
 // For license information, please see license.txt
 
-frappe.ui.form.on("Serial and Batch Bundle", {
+frappe.ui.form.on("Inventory Bundle", {
 	setup(frm) {
 		frm.trigger("set_queries");
 	},
 
 	before_submit(frm) {
-		frappe.throw(__("The user cannot submit the Serial and Batch Bundle manually"));
+		frappe.throw(__("The user cannot submit the Inventory Bundle manually"));
 	},
 
 	refresh(frm) {
@@ -168,7 +168,7 @@ frappe.ui.form.on("Serial and Batch Bundle", {
 	set_queries(frm) {
 		frm.set_query("item_code", () => {
 			return {
-				query: "erpnext.stock.doctype.serial_and_batch_bundle.api.item_query",
+				query: "erpnext.stock.doctype.inventory_bundle.api.item_query",
 			};
 		});
 
@@ -256,7 +256,7 @@ frappe.ui.form.on("Serial and Batch Bundle", {
 	},
 });
 
-frappe.ui.form.on("Serial and Batch Entry", {
+frappe.ui.form.on("Inventory Bundle Entry", {
 	entries_add(frm, cdt, cdn) {
 		if (frm.doc.warehouse) {
 			frappe.model.set_value(cdt, cdn, "warehouse", frm.doc.warehouse);

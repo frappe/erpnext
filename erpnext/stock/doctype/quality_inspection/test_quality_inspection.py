@@ -210,7 +210,7 @@ class TestQualityInspection(ERPNextTestSuite):
 	def test_make_quality_inspections_links_serial_id_for_row_number(self):
 		item = "_Test Serialized Item With Series"
 		se = make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=1, basic_rate=100)
-		serial_id = get_serial_nos_from_bundle(se.items[0].serial_and_batch_bundle)[0]
+		serial_id = get_serial_nos_from_bundle(se.items[0].inventory_bundle)[0]
 		frappe.db.set_value("Serial No", serial_id, "serial_no", "QI-Row-Serial")
 		row = {"item_code": item, "serial_no": "QI-Row-Serial", "sample_size": 1, "qty": 1}
 
@@ -569,11 +569,11 @@ class TestQualityInspection(ERPNextTestSuite):
 		)
 
 	def test_batch_qi_links_to_its_batch_row_or_row_without_batch(self):
-		from erpnext.stock.doctype.item.test_item import make_item
-		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			make_serial_batch_bundle,
 		)
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
 		item = make_item(
 			properties={"is_stock_item": 1, "has_batch_no": 1, "inspection_required_before_purchase": 1}
@@ -587,7 +587,7 @@ class TestQualityInspection(ERPNextTestSuite):
 			row = make_purchase_receipt(
 				item_code=item, qty=qty, rejected_qty=1, batch_no=batch_no, do_not_save=True
 			).items[0]
-			row.rejected_serial_and_batch_bundle = make_serial_batch_bundle(
+			row.rejected_inventory_bundle = make_serial_batch_bundle(
 				{
 					"item_code": item,
 					"warehouse": row.rejected_warehouse,
@@ -606,7 +606,7 @@ class TestQualityInspection(ERPNextTestSuite):
 			[
 				make_rejected_row(1, batch, batch_no=other_batch),
 				make_rejected_row(0, other_batch),
-				batch_row | {"serial_and_batch_bundle": None, "use_serial_batch_fields": 1},
+				batch_row | {"inventory_bundle": None, "use_serial_batch_fields": 1},
 				make_rejected_row(1, batch),
 				batch_row,
 				make_rejected_row(0, batch),

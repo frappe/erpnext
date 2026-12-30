@@ -493,12 +493,12 @@ def make_batch_without_batch_wise_valuation(item_code) -> str:
 
 
 def get_batch_of_receipt(purchase_receipt) -> str:
-	bundle = purchase_receipt.items[0].serial_and_batch_bundle
-	return frappe.db.get_value("Serial and Batch Entry", {"parent": bundle}, "batch_no")
+	bundle = purchase_receipt.items[0].inventory_bundle
+	return frappe.db.get_value("Inventory Bundle Entry", {"parent": bundle}, "batch_no")
 
 
 def get_serial_nos_of_entry(stock_entry) -> list[str]:
-	bundle = stock_entry.items[0].serial_and_batch_bundle
+	bundle = stock_entry.items[0].inventory_bundle
 	return frappe.get_all(
-		"Serial and Batch Entry", filters={"parent": bundle}, pluck="serial_no", order_by="idx"
+		"Inventory Bundle Entry", filters={"parent": bundle}, pluck="serial_no", order_by="idx"
 	)

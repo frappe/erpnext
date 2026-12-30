@@ -252,7 +252,7 @@ class TestStockBalanceSnapshot(ERPNextTestSuite):
 		)
 		receipt = self.make_movement(qty=10, basic_rate=100, posting_date=add_days(today(), -10))
 		batch = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "batch_no"
 		)
 		self.issue(3, batch_no=batch)
 		self.assert_snapshot_matches()

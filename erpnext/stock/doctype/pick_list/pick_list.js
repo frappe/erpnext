@@ -26,7 +26,7 @@ frappe.ui.form.on("Pick List", {
 	},
 
 	setup: (frm) => {
-		frm.ignore_doctypes_on_cancel_all = ["Serial and Batch Bundle"];
+		frm.ignore_doctypes_on_cancel_all = ["Inventory Bundle"];
 
 		frm.set_indicator_formatter("item_code", function (doc) {
 			return doc.stock_qty === 0 ? "red" : "green";
@@ -72,7 +72,7 @@ frappe.ui.form.on("Pick List", {
 			};
 		});
 
-		frm.set_query("serial_and_batch_bundle", "locations", (doc, cdt, cdn) => {
+		frm.set_query("inventory_bundle", "locations", (doc, cdt, cdn) => {
 			let row = locals[cdt][cdn];
 			return {
 				filters: {
@@ -187,7 +187,7 @@ frappe.ui.form.on("Pick List", {
 			}
 		}
 
-		let sbb_field = frm.get_docfield("locations", "serial_and_batch_bundle");
+		let sbb_field = frm.get_docfield("locations", "inventory_bundle");
 		if (sbb_field) {
 			sbb_field.get_route_options_for_new_doc = (row) => {
 				return {
@@ -451,7 +451,7 @@ frappe.ui.form.on("Pick List Item", {
 					if (r) {
 						let qty = Math.abs(r.total_qty);
 						frappe.model.set_value(item.doctype, item.name, {
-							serial_and_batch_bundle: r.name,
+							inventory_bundle: r.name,
 							use_serial_batch_fields: 0,
 							qty: qty / flt(item.conversion_factor || 1, precision("conversion_factor", item)),
 						});

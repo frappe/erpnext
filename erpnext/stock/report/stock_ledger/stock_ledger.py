@@ -87,7 +87,7 @@ def execute(filters=None):
 		item_detail = item_details[sle.item_code]
 
 		sle.update(item_detail)
-		bundle_info = bundle_details.get(sle.serial_and_batch_bundle)
+		bundle_info = bundle_details.get(sle.inventory_bundle)
 		if bundle_info and not filters.get("segregate_serial_batch_bundle"):
 			set_bundle_qty_and_value(sle, bundle_info)
 		elif bundle_info:
@@ -289,8 +289,8 @@ def get_segregated_bundle_entries(sle, bundle_details, batch_balance_dict, filte
 def get_serial_batch_bundle_details(sl_entries, filters=None):
 	bundle_details = []
 	for sle in sl_entries:
-		if sle.serial_and_batch_bundle:
-			bundle_details.append(sle.serial_and_batch_bundle)
+		if sle.inventory_bundle:
+			bundle_details.append(sle.inventory_bundle)
 
 	if not bundle_details:
 		return frappe._dict({})
@@ -301,7 +301,7 @@ def get_serial_batch_bundle_details(sl_entries, filters=None):
 
 	_bundle_details = frappe._dict({})
 	batch_entries = frappe.get_all(
-		"Serial and Batch Entry",
+		"Inventory Bundle Entry",
 		filters=query_filers,
 		fields=["parent", "qty", "incoming_rate", "stock_value_difference", "batch_no", "serial_no"],
 		order_by="parent, idx",
@@ -445,10 +445,10 @@ def get_columns(filters):
 				"width": 100,
 			},
 			{
-				"label": _("Serial and Batch Bundle"),
-				"fieldname": "serial_and_batch_bundle",
+				"label": _("Inventory Bundle"),
+				"fieldname": "inventory_bundle",
 				"fieldtype": "Link",
-				"options": "Serial and Batch Bundle",
+				"options": "Inventory Bundle",
 				"width": 150,
 				"hidden": not filters.get("segregate_serial_batch_bundle"),
 			},
@@ -508,7 +508,7 @@ def get_stock_ledger_entries(filters, items):
 			sle.voucher_type,
 			sle.qty_after_transaction,
 			sle.stock_value_difference,
-			sle.serial_and_batch_bundle,
+			sle.inventory_bundle,
 			sle.voucher_no,
 			sle.stock_value,
 			sle.batch_no,
@@ -540,9 +540,7 @@ def get_stock_ledger_entries(filters, items):
 		bundles = get_serial_and_batch_bundles(filters)
 
 		if bundles:
-			query = query.where(
-				(sle.serial_and_batch_bundle.isin(bundles)) | (sle.batch_no == filters.batch_no)
-			)
+			query = query.where((sle.inventory_bundle.isin(bundles)) | (sle.batch_no == filters.batch_no))
 		else:
 			query = query.where(sle.batch_no == filters.batch_no)
 
@@ -552,8 +550,8 @@ def get_stock_ledger_entries(filters, items):
 
 
 def get_serial_and_batch_bundles(filters):
-	SBB = frappe.qb.DocType("Serial and Batch Bundle")
-	SBE = frappe.qb.DocType("Serial and Batch Entry")
+	SBB = frappe.qb.DocType("Inventory Bundle")
+	SBE = frappe.qb.DocType("Inventory Bundle Entry")
 
 	query = (
 		frappe.qb.from_(SBE)
@@ -694,11 +692,11 @@ def get_opening_balance_from_batch(filters, columns, sl_entries):
 			opening_data[field] = 0.0
 
 	table = frappe.qb.DocType("Stock Ledger Entry")
-	sabb_table = frappe.qb.DocType("Serial and Batch Entry")
+	sabb_table = frappe.qb.DocType("Inventory Bundle Entry")
 	query = (
 		frappe.qb.from_(table)
 		.inner_join(sabb_table)
-		.on(table.serial_and_batch_bundle == sabb_table.parent)
+		.on(table.inventory_bundle == sabb_table.parent)
 		.select(
 			Sum(sabb_table.qty).as_("qty"),
 			Sum(sabb_table.stock_value_difference).as_("stock_value"),
