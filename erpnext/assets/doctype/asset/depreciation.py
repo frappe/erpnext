@@ -26,6 +26,7 @@ from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 )
 from erpnext.accounts.doctype.journal_entry.journal_entry import map_reverse_journal_entry
 from erpnext.assets.doctype.asset_activity.asset_activity import add_asset_activity
+from erpnext.assets.doctype.asset_category.asset_category import DEPRECIATING_ASSET_STATUSES
 from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_schedule import (
 	get_asset_depr_schedule_doc,
 	get_asset_depr_schedule_name,
@@ -97,12 +98,13 @@ def get_depreciable_assets_data(date):
 		.where(a.calculate_depreciation == 1)
 		.where(a.docstatus == 1)
 		.where(ads.docstatus == 1)
-		# an asset under maintenance keeps depreciating, and the status follows only the default
-		# finance book, so a fully depreciated asset can still have other books left to post
-		.where(a.status.isin(["Submitted", "Partially Depreciated", "Fully Depreciated", "In Maintenance"]))
-		# a manual Depreciation Entry can finish a book without linking its schedule rows
+		# the status follows only the default finance book, so a fully depreciated asset can
+		# still have other books left to post
+		.where(a.status.isin([*DEPRECIATING_ASSET_STATUSES, "Fully Depreciated"]))
+		# a manual Depreciation Entry can finish a book without linking its schedule rows,
+		# and Out of Order hides a Fully Depreciated status
 		.where(
-			(a.status != "Fully Depreciated")
+			a.status.notin(["Fully Depreciated", "Out of Order"])
 			| (afb.value_after_depreciation > afb.expected_value_after_useful_life)
 		)
 		.where(ds.journal_entry.isnull())
