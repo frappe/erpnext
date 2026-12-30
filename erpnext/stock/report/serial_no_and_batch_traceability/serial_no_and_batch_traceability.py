@@ -629,12 +629,9 @@ class ReportData:
 			# secondary items also go out of a Disassemble entry
 			return self.get_disassembled_goods(sabb_data, [row for row in materials if row.is_finished_item])
 
-		good = (sabb_data.item_code, sabb_data.serial_no or sabb_data.batch_no)
 		for material in materials:
-			# every serial no of the entry went into its secondary items
-			is_whole = material.serial_no and good not in material.goods
 			material.qty = get_material_qty(
-				material, None if is_whole else sabb_data.qty, self.get_mapped_fg_batch_qty(material)
+				material, get_shared_fg_qty(material, sabb_data), self.get_mapped_fg_batch_qty(material)
 			)
 
 		materials += self.get_consumed_materials(sabb_data)
@@ -676,9 +673,10 @@ class ReportData:
 			& (stock_entry.name == entry_name)
 		)
 		shared_fields = get_shared_fields(self.get_entry_goods(entry_name)) if materials else set()
-		goods = {(good.item_code, good.value) for good in get_fg_values(entry_name)} if materials else set()
+		goods = get_fg_values(entry_name) if materials else []
+		fg_keys = get_fg_keys(goods)
 		for material in materials:
-			material.goods = goods
+			material.fg_keys = fg_keys
 			material.shared_fields = shared_fields
 
 		return materials
@@ -852,7 +850,7 @@ class ReportData:
 			]
 
 		return [
-			frappe._dict(material, qty=get_material_qty(material, sabb_data.qty))
+			frappe._dict(material, qty=get_material_qty(material, get_shared_fg_qty(material, sabb_data)))
 			for material in self.consumed_materials[key] or []
 		]
 
@@ -899,7 +897,9 @@ class ReportData:
 		order = frappe.get_lazy_doc("Work Order", work_order)
 		still_to_make = max(order.target_qty - flt(order.produced_qty) - flt(order.process_loss_qty), 0)
 		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		fg_keys = get_fg_keys(goods)
 		for material in materials:
+			material.fg_keys = fg_keys
 			run_qty = produced[starts[material.entry_datetime]]
 			# entries of several stages can cover the same goods, so no more than are still to be made
 			material.fg_completed_qty = max(min(covered_qty[material.run], run_qty + still_to_make), run_qty)
@@ -1963,6 +1963,17 @@ def get_consumption_run_starts(consumed_on, made_on):
 		starts[entry_datetime], previous = start, entry_datetime
 
 	return starts
+
+
+def get_fg_keys(goods):
+	return {(good.item_code, value) for good in goods for value in (good.serial_no, good.batch_no) if value}
+
+
+def get_shared_fg_qty(material, good):
+	"""Qty of the good that shares the material: none for a serial no traced from a secondary item, as the
+	secondary items came from every serial no."""
+	is_finished_good = (good.item_code, good.serial_no or good.batch_no) in material.fg_keys
+	return good.qty if is_finished_good or not material.serial_no else None
 
 
 def get_material_qty(material, fg_qty, mapped_fg_qty=0):
