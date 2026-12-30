@@ -25,6 +25,7 @@ from erpnext.stock.doctype.stock_entry.services.serial_batch import (
 	get_fg_target,
 	get_fg_values,
 	get_raw_material_entries,
+	get_voucher_fg_mapping,
 	set_fg_mapping,
 	set_voucher_fg_mapping,
 )
@@ -2133,6 +2134,20 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			pluck="fg_batch_no",
 		)
 		self.assertEqual(mapped, [self.get_batch(repack, 1)] * 5 + [self.get_batch(repack, 2)] * 5)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_mapping_dialog_gets_the_qty_without_a_batch(self):
+		raw = self.make_batch_item("TRPR")
+		for prefix, quantities, pending in (("TRPA", (4, 2), [4, 4]), ("TRPB", (6,), [0])):
+			receipt = self.make_receipt(self.make_subcontracted_batch_item(prefix, raw), raw)
+			row = receipt.items[0]
+			row.qty, row.rejected_qty, row.rejected_warehouse = 6, 4, "_Test Rejected Warehouse - _TC"
+			self.receive_in_batches(receipt, prefix, quantities)
+			receipt.insert()
+
+			# the rejected units take the accepted batch on submit when there is only one
+			fg_values = get_voucher_fg_mapping("Subcontracting Receipt", receipt.name)["fg_values"]
+			self.assertEqual([row.pending_qty for row in fg_values], pending)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
 	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
