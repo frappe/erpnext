@@ -1736,7 +1736,6 @@ class TestGetItemDetail(ERPNextTestSuite):
 				items=[{"doctype": f"{doctype} Item", "item_code": item_code, "qty": 1, "uom": "Nos"}],
 			)
 
-		# an Auditor can read a Purchase Invoice but not an Item
 		with as_user(make_fenced_user("_test_pricing_auditor@example.com", ["Auditor"])):
 			invoice = context("Purchase Invoice")
 			assert_refused(self, apply_price_list, invoice.copy())
@@ -1744,7 +1743,6 @@ class TestGetItemDetail(ERPNextTestSuite):
 			assert_refused(self, get_batch_based_item_price, invoice.copy(), item_code)
 			assert_refused(self, get_blanket_order_details, frappe._dict(invoice, item_code=item_code))
 
-		# a Manufacturing Manager can only select Items, which is enough to price a BOM
 		for role, doctype in (("Purchase User", "Purchase Order"), ("Manufacturing Manager", "BOM")):
 			with as_user(make_fenced_user("_test_pricing_user@example.com", [role])):
 				children = apply_price_list(context(doctype))["children"]
