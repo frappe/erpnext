@@ -630,6 +630,10 @@ class ReportData:
 			return self.get_disassembled_goods(sabb_data, [row for row in materials if row.is_finished_item])
 
 		for material in materials:
+			if not is_finished_good(sabb_data, material.fg_keys):
+				# a secondary item comes from every material, whichever finished good that is mapped to
+				material.fg_serial_no = material.fg_batch_no = None
+
 			material.qty = get_material_qty(
 				material, get_shared_fg_qty(material, sabb_data), self.get_mapped_fg_batch_qty(material)
 			)
@@ -1976,12 +1980,16 @@ def get_fg_keys(goods, entry_name=None):
 	}
 
 
+def is_finished_good(good, fg_keys):
+	"""Whether the good is one of the finished goods, not a secondary item of their entry."""
+	value_field = "serial_no" if good.serial_no else "batch_no"
+	return (good.reference_name, good.item_code, value_field, good[value_field]) in fg_keys
+
+
 def get_shared_fg_qty(material, good):
 	"""Qty of the good that shares the material: none for a serial no traced from a secondary item, as the
 	secondary items came from every serial no."""
-	value_field = "serial_no" if good.serial_no else "batch_no"
-	key = (good.reference_name, good.item_code, value_field, good[value_field])
-	return good.qty if key in material.fg_keys or not material.serial_no else None
+	return good.qty if is_finished_good(good, material.fg_keys) or not material.serial_no else None
 
 
 def get_material_qty(material, fg_qty, mapped_fg_qty=0):
