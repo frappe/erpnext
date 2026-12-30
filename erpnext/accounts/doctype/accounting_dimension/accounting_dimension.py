@@ -11,7 +11,7 @@ from frappe.custom.doctype.property_setter.property_setter import make_property_
 from frappe.database.schema import validate_column_name
 from frappe.model import core_doctypes_list
 from frappe.model.document import Document
-from frappe.utils import cstr
+from frappe.utils import cint, cstr
 
 from erpnext.accounts.doctype.repost_accounting_ledger.repost_accounting_ledger import (
 	get_allowed_types_from_settings,
@@ -45,6 +45,7 @@ class AccountingDimension(Document):
 		self.set_fieldname_and_label()
 
 	def validate(self):
+		self.validate_fiscal_year_dimension()
 		self.validate_doctype()
 		validate_column_name(self.fieldname)
 		if self.has_value_changed("fieldname"):
@@ -80,6 +81,14 @@ class AccountingDimension(Document):
 
 		if not self.is_new():
 			self.validate_document_type_change()
+
+	def validate_fiscal_year_dimension(self):
+		if self.document_type != "Fiscal Year":
+			return
+		if self.is_new():
+			frappe.throw(_("Not allowed to create accounting dimension for {0}").format(self.document_type))
+		if not self.disabled:
+			frappe.throw(_("Fiscal Year cannot be used as an accounting dimension. Disable this dimension."))
 
 	def validate_document_type_change(self):
 		doctype_before_save = frappe.db.get_value("Accounting Dimension", self.name, "document_type")
@@ -258,6 +267,10 @@ def update_dimension_filter_options(exclude=None):
 def disable_dimension(doc: str):
 	# toggle_disabling rewrites a Custom Field site-wide, so demand the write that configures dimensions
 	frappe.has_permission("Accounting Dimension", "write", throw=True)
+
+	dimension = frappe.parse_json(doc)
+	if dimension.get("document_type") == "Fiscal Year" and not cint(dimension.get("disabled")):
+		frappe.throw(_("Fiscal Year cannot be used as an accounting dimension. Disable this dimension."))
 
 	if frappe.in_test:
 		toggle_disabling(doc=doc)
