@@ -699,6 +699,9 @@ class ReportData:
 
 		return self.outputs_by_value[entry_name]
 
+	def get_finished_outputs(self, entry_name):
+		return [output for output in self.get_entry_outputs(entry_name) if output.is_finished_item]
+
 	def get_entry_outputs(self, entry_name):
 		"""Finished goods and secondary items the entry made, by serial no and batch no."""
 		if entry_name not in self.entry_outputs:
@@ -743,9 +746,12 @@ class ReportData:
 			stock_entry.purpose.isin(["Manufacture", "Repack", "Disassemble"])
 			& (stock_entry.name == entry_name)
 		)
-		outputs = self.get_entry_outputs(entry_name) if materials else []
-		shared_fields = get_shared_fields([output for output in outputs if output.is_finished_item])
+		goods = self.get_finished_outputs(entry_name) if materials else []
+		shared_fields = get_shared_fields(goods)
+		made_qty = sum(flt(good.qty) for good in goods)
 		for material in materials:
+			# an entry without a BOM does not say for how many goods it was
+			material.fg_completed_qty = flt(material.fg_completed_qty) or made_qty
 			material.shared_fields = shared_fields
 
 		return materials
@@ -1710,9 +1716,8 @@ class ReportData:
 
 			mapped_entries = [
 				entry
-				for entry in self.get_entry_outputs(stock_entry)
-				if entry.is_finished_item
-				and (entry.serial_no in serial_nos if entry.serial_no else entry.batch_no in batch_nos)
+				for entry in self.get_finished_outputs(stock_entry)
+				if (entry.serial_no in serial_nos if entry.serial_no else entry.batch_no in batch_nos)
 			]
 
 		self.mapped_fg_entries[(stock_entry, item_code)] = mapped_entries
