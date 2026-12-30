@@ -2094,6 +2094,27 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	def test_auto_mapping_shares_serial_nos_by_the_qty_of_each_batch(self):
+		raw = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRQS-.#####"}
+		).name
+		finished_good = self.make_subcontracted_batch_item("TRQB", raw)
+		receipt = self.make_receipt(finished_good, raw)
+		batches = self.receive_in_batches(receipt, "TRQB", (6, 4))
+		receipt.insert()
+		receipt.reload()
+		filters = {"parent": receipt.supplied_items[0].serial_and_batch_bundle}
+		entries = frappe.get_all("Serial and Batch Entry", filters=filters, order_by="idx", pluck="name")
+		set_voucher_fg_mapping("Subcontracting Receipt", receipt.name, {entries[0]: batches[1]})
+		receipt.submit()
+
+		mapped = frappe.get_all(
+			"Serial and Batch Entry", filters=filters, order_by="idx", pluck="fg_batch_no"
+		)
+		self.assertEqual(mapped, [batches[1], *[batches[0]] * 6, *[batches[1]] * 3])
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
 	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
 	def test_mapped_supplied_serial_nos_trace_to_their_finished_good_batch(self):
 		raw = make_item(
