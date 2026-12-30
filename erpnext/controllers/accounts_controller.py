@@ -4941,6 +4941,21 @@ def update_child_qty_rate(
 				if flt(new_data.get("qty")) < qty_to_check:
 					frappe.throw(_("Cannot reduce quantity than ordered or purchased quantity"))
 
+	def can_edit_stock_qty():
+		return parent_doctype == "Purchase Order" and frappe.db.get_single_value(
+			"Stock Settings", "allow_to_edit_stock_uom_qty_for_purchase"
+		)
+
+	def validate_qty_covers_received_qty(child_item, new_data):
+		precision = child_item.precision("stock_qty")
+		new_stock_qty = flt(flt(new_data.get("qty")) * flt(new_data.get("conversion_factor")), precision)
+		if new_stock_qty < flt(flt(child_item.received_qty) * flt(child_item.conversion_factor), precision):
+			frappe.throw(
+				_("Row #{0}:").format(new_data.get("idx") or child_item.idx)
+				+ _("Cannot set quantity less than received quantity"),
+				title=_("Invalid Qty"),
+			)
+
 	def validate_uom_unchanged_after_fulfilment(child_item, new_data):
 		uom_changed = new_data.get("uom") not in (None, child_item.uom)
 		factor_changed = flt(new_data.get("conversion_factor")) not in (0, flt(child_item.conversion_factor))
@@ -4959,6 +4974,10 @@ def update_child_qty_rate(
 			parent_doctype
 		)
 		if not fulfilled_qty_field or not flt(child_item.get(fulfilled_qty_field)):
+			return
+
+		if not uom_changed and can_edit_stock_qty():
+			validate_qty_covers_received_qty(child_item, new_data)
 			return
 
 		frappe.throw(
