@@ -104,6 +104,11 @@ def add_original_sources(sources, original):
 	return [*original, *sources]
 
 
+def get_source_entry(sources, entry):
+	"""The source that is the Manufacture entry a Disassemble was made against."""
+	return next((source for source in sources if entry and source.reference_name == entry), None)
+
+
 def is_posted_before(source, before):
 	if not (source.posting_datetime and before.posting_datetime):
 		return True
@@ -441,14 +446,13 @@ class ReportData:
 			# consumed before any of it was in stock
 			or [source for source in original if source.reference_name not in self.backward_trace_path]
 		)
-		if before.source_stock_entry:
-			# a Disassemble against a Manufacture entry took apart the goods of that entry, which another
-			# Disassemble may have given back before
+		if maker := get_source_entry(sources, before.source_stock_entry):
+			# the goods of that entry, which another Disassemble may have given back since
 			sources = [
 				source
 				for source in sources
-				if source.reference_name == before.source_stock_entry or source.purpose == "Disassemble"
-			] or sources
+				if source is maker or (source.purpose == "Disassemble" and is_posted_before(maker, source))
+			]
 
 		if value_field == "serial_no":
 			# one unit, which came in last with its latest source
