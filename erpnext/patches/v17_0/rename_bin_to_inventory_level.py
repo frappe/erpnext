@@ -4,11 +4,22 @@ import frappe
 
 
 def execute():
-	if not frappe.db.table_exists("Bin") or frappe.db.table_exists("Inventory Level"):
+	rename_bin()
+	update_custom_reports()
+
+
+def rename_bin():
+	if not frappe.db.table_exists("Bin", cached=False):
 		return
 
-	frappe.rename_doc("DocType", "Bin", "Inventory Level", force=True)
-	update_custom_reports()
+	if frappe.db.table_exists("Inventory Level", cached=False):
+		frappe.throw("Cannot rename Bin: both the Bin and Inventory Level tables exist")
+
+	if frappe.db.exists("DocType", "Bin"):
+		frappe.rename_doc("DocType", "Bin", "Inventory Level", force=True)
+	else:
+		# an earlier run renamed the DocType and stopped before the table
+		frappe.db.rename_table("Bin", "Inventory Level")
 
 
 def update_custom_reports():
