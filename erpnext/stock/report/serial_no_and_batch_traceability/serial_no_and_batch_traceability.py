@@ -7,7 +7,7 @@ import frappe
 from frappe import _
 from frappe.desk.query_report import get_filtered_data
 from frappe.query_builder import Case
-from frappe.query_builder.functions import Coalesce, CombineDatetime
+from frappe.query_builder.functions import Coalesce, CombineDatetime, Min
 from frappe.utils import flt
 from pypika.terms import ExistsCriterion
 
@@ -77,6 +77,15 @@ def hide_unreadable_parties(columns, data):
 			row[party_field] = parties.get(row["reference_name"])
 
 	return data
+
+
+def get_ledger_creation(bundle):
+	ledger = frappe.qb.DocType("Stock Ledger Entry")
+	return (
+		frappe.qb.from_(ledger)
+		.select(Min(ledger.creation))
+		.where((ledger.serial_and_batch_bundle == bundle) & (ledger.is_cancelled == 0))
+	)
 
 
 class ReportData:
@@ -743,14 +752,14 @@ class ReportData:
 			if entry.batch_no == material.fg_batch_no and not entry.serial_no
 		)
 
-	def set_forward_data(self, value, sabb_data, value_field=None):
-		path_key = (value_field, value)
+	def set_forward_data(self, value, sabb_data, value_field=None, after=None):
+		path_key = (value_field, value, after.reference_name if after else None)
 		if path_key in self.forward_trace_path:
 			return
 
 		self.forward_trace_path.add(path_key)
 		try:
-			rows = self.get_sabb_entries(value, value_field=value_field)
+			rows = self.get_sabb_entries(value, value_field=value_field, after=after)
 			stock_entries = self.get_stock_entries(rows)
 			self.load_receipts(rows)
 			untargeted_rows = self.get_untargeted_transfer_rows(rows, stock_entries)
@@ -952,8 +961,9 @@ class ReportData:
 
 		for good in new_goods:
 			if value := good.serial_no or good.batch_no:
+				# the batch may have gone out before this receipt added to it
 				self.set_forward_data(
-					value, good.raw_materials, "serial_no" if good.serial_no else "batch_no"
+					value, good.raw_materials, "serial_no" if good.serial_no else "batch_no", after=good
 				)
 
 	def get_receipt_goods(self, row):
@@ -1015,6 +1025,7 @@ class ReportData:
 					"qty"
 				),
 				Coalesce(sabe.name, item.name).as_("entry"),
+				get_ledger_creation(sabe.parent).as_("ledger_creation"),
 			)
 			.where(item.parent.isin(list(receipts)))
 		).run(as_dict=True)
@@ -1056,7 +1067,7 @@ class ReportData:
 			row["indent"] = 0
 			batch_details[key] = row
 
-	def get_sabb_entries(self, value, type_of_transaction=None, value_field=None):
+	def get_sabb_entries(self, value, type_of_transaction=None, value_field=None, after=None):
 		"""Entries of a serial no or batch. A serial no and a batch can share a name: value_field tells which."""
 		if not type_of_transaction:
 			type_of_transaction = "Outward"
@@ -1070,6 +1081,12 @@ class ReportData:
 			.select(SLE.name)
 			.where((SLE.serial_and_batch_bundle == SABB.name) & (SLE.is_cancelled == 0))
 		)
+
+		if after:
+			posted = posted.where(
+				(SLE.posting_datetime > after.posting_datetime)
+				| ((SLE.posting_datetime == after.posting_datetime) & (SLE.creation > after.ledger_creation))
+			)
 
 		query = (
 			frappe.qb.from_(SABB)
