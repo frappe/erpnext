@@ -1499,6 +1499,33 @@ class TestGetItemDetail(ERPNextTestSuite):
 		self.assertEqual(get_price_list_currency_and_exchange_rate(ctx).plc_conversion_rate, 90)
 
 	@ERPNextTestSuite.change_settings("Currency Exchange Settings", {"disabled": 1})
+	def test_exchange_rate_of_the_previous_price_list_currency_is_not_reused(self):
+		frappe.db.delete("Currency Exchange", {"from_currency": "EUR", "to_currency": "INR"})
+		frappe.db.delete("Currency Exchange", {"from_currency": "INR", "to_currency": "EUR"})
+		price_list = frappe.get_doc(
+			{"doctype": "Price List", "price_list_name": "_Test EUR Selling", "currency": "EUR", "selling": 1}
+		).insert()
+		ctx = frappe._dict(
+			doctype="Sales Invoice",
+			company="_Test Company",
+			currency="EUR",
+			conversion_rate=90,
+			price_list=price_list.name,
+			price_list_currency="INR",
+			plc_conversion_rate=1,
+			transaction_date=today(),
+		)
+
+		self.assertEqual(get_price_list_currency_and_exchange_rate(ctx).plc_conversion_rate, 90)
+
+		ctx.update(currency="INR", conversion_rate=1)
+		self.assertEqual(get_price_list_currency_and_exchange_rate(ctx).plc_conversion_rate, 0)
+
+		# a rate entered for the price list's own currency is kept
+		ctx.update(price_list_currency="EUR", plc_conversion_rate=85)
+		self.assertEqual(get_price_list_currency_and_exchange_rate(ctx).plc_conversion_rate, 85)
+
+	@ERPNextTestSuite.change_settings("Currency Exchange Settings", {"disabled": 1})
 	def test_apply_price_list_returns_currency_when_exchange_rate_is_missing(self):
 		"""The form needs the new price list currency to show the exchange rate field."""
 		self.assert_exchange_rate_can_be_entered()
