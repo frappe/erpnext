@@ -2210,6 +2210,17 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			self.get_material_shares(item_code=fg, batches=[batch]), [(1, 1, False), (1, 1, False)]
 		)
 
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_backward_trace_of_a_by_product_shows_separately_consumed_serial_nos(self):
+		raw, fg, by_product = self.make_rm_item(), self.make_batch_item("TRBC"), self.make_batch_item("TRBY")
+		self.receive(raw, qty=2)
+		order = self.make_work_order(fg, [(raw, 1)], qty=2)
+		self.make_work_order_entry(order, "Material Consumption for Manufacture", 2)
+		batch = self.make_entry_with_scrap(order, by_product)
+		self.assertEqual(
+			self.get_material_shares(item_code=by_product, batches=[batch]), [(1, 1, False), (1, 1, False)]
+		)
+
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
 	def test_backward_trace_of_a_subcontracting_receipt_shares_serial_nos_with_finished_goods_only(self):
 		raw, scrap = self.make_rm_item(), self.make_serial_item("TRSCS")
