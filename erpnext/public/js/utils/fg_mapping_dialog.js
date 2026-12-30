@@ -188,11 +188,22 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 				.map((row) => ({ ...row, fg_value: get_mapped_label(row) }));
 
 			const rows_by_item = {};
-			[...mapped_rows, ...grid.df.data].forEach((row) => {
+			const all_rows = [...mapped_rows, ...grid.df.data];
+			const is_other_part_mapped = (row, label) =>
+				all_rows.some(
+					(other) =>
+						other !== row &&
+						!row.serial_no &&
+						other.parent === row.parent &&
+						other.batch_no === row.batch_no &&
+						other.fg_value === label
+				);
+			all_rows.forEach((row) => {
 				const group_goods = get_group_goods(row.group);
-				// a single finished good serial / batch takes every raw material
+				// a single finished good serial / batch takes every raw material, but one part of a split batch
 				if (group_goods.length === 1 && !group_goods[0].pending_qty) {
-					row.fg_value = group_goods[0].label;
+					const { label } = group_goods[0];
+					if (!is_other_part_mapped(row, label)) row.fg_value = label;
 				} else if (row.serial_no) {
 					(rows_by_item[`${row.group || ""}:${row.item_code}`] ||= []).push(row);
 				}
@@ -246,10 +257,11 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 
 				// without the float error of the subtraction
 				row.qty = flt(row.qty - qty, 9);
-				const { entry, item_code, item_name, fg_item_code, batch_no, group } = row;
+				const { entry, parent, item_code, item_name, fg_item_code, batch_no, group } = row;
 				const data = grid.df.data;
 				data.splice(data.indexOf(row) + 1, 0, {
 					entry,
+					parent,
 					item_code,
 					item_name,
 					fg_item_code,
