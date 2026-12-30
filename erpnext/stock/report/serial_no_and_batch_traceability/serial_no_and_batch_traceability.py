@@ -602,6 +602,9 @@ class ReportData:
 		if not made_qty:
 			return []
 
+		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		# which receipt row a part of the batch came from is not recorded
+		is_part = len(rows) > 1 and flt(sabb_data.qty, precision) < flt(made_qty, precision)
 		materials = [
 			frappe._dict(row) for row in self.get_voucher_materials(sabb_data) if row.receipt_row in rows
 		]
@@ -609,7 +612,7 @@ class ReportData:
 			row = rows[material.receipt_row]
 			material.fg_completed_qty = row.received_qty
 			material.qty = get_material_qty(material, flt(sabb_data.qty) * row.made_qty / made_qty)
-			material.is_estimated = row.makes_other_goods and not is_mapped(material)
+			material.is_estimated = is_part or (row.makes_other_goods and not is_mapped(material))
 
 		return materials
 
