@@ -442,9 +442,12 @@ class ReportData:
 			or [source for source in original if source.reference_name not in self.backward_trace_path]
 		)
 		if before.source_stock_entry:
-			# a Disassemble against a Manufacture entry took apart the goods of that entry
+			# a Disassemble against a Manufacture entry took apart the goods of that entry, which another
+			# Disassemble may have given back before
 			sources = [
-				source for source in sources if source.reference_name == before.source_stock_entry
+				source
+				for source in sources
+				if source.reference_name == before.source_stock_entry or source.purpose == "Disassemble"
 			] or sources
 
 		if value_field == "serial_no":
