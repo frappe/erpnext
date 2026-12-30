@@ -1005,7 +1005,13 @@ def get_available_materials(work_order, stock_entry_doc=None, data=None) -> dict
 
 def get_empty_material(row) -> frappe._dict:
 	return frappe._dict(
-		{"item_details": row, "batch_details": defaultdict(float), "qty": 0, "serial_nos": []}
+		{
+			"item_details": row,
+			"batch_details": defaultdict(float),
+			"qty": 0,
+			"serial_nos": [],
+			"last_moves": {},
+		}
 	)
 
 
@@ -1045,7 +1051,7 @@ def get_bundle_serial_batch(bundle) -> tuple[list, dict]:
 def get_finished_goods_left(item_code, data) -> frappe._dict:
 	"""Batch qty and serial nos of a finished good that the work order made and has not taken apart, in
 	any warehouse."""
-	left = frappe._dict(qty=0, batch_details=defaultdict(float), serial_nos=[])
+	left = frappe._dict(qty=0, batch_details=defaultdict(float), serial_nos=[], last_moves={})
 	for row in get_rows_once(data):
 		if row.item_code != item_code:
 			continue
@@ -1087,7 +1093,7 @@ def get_manufacture_sources(item_code, serial_nos, batches, data, posted_on) -> 
 		for row in data
 		if row.purpose == "Manufacture" and row.item_code == item_code and not row.s_warehouse
 	]
-	made = list(get_rows_once(made))
+	made = sorted(get_rows_once(made), key=lambda row: row.posted_on)
 	posted = {row.name: row.posted_on for row in made}
 	sources = defaultdict(float)
 	if serial_nos:
@@ -1215,7 +1221,11 @@ def _add_inward_material_qty(item_data, row):
 
 def _extend_serial_nos_from_row(item_data, row):
 	known = set(item_data.serial_nos)
-	item_data.serial_nos.extend(serial_no for serial_no in row.serial_nos or [] if serial_no not in known)
+	item_data.serial_nos.extend(
+		serial_no
+		for serial_no in row.serial_nos or []
+		if record_last_move(item_data, row, serial_no) and serial_no not in known
+	)
 
 
 def _deduct_consumed_material_qty(item_data, row):
@@ -1230,8 +1240,19 @@ def _deduct_consumed_material_qty(item_data, row):
 
 def _remove_serial_nos_from_available(item_data, row):
 	for serial_no in row.serial_nos or []:
-		if serial_no in item_data.serial_nos:
+		if record_last_move(item_data, row, serial_no) and serial_no in item_data.serial_nos:
 			item_data.serial_nos.remove(serial_no)
+
+
+def record_last_move(item_data, row, serial_no) -> bool:
+	"""False when a row read before was posted later, as that one decides: a serial no taken apart can be
+	made again by an entry saved earlier. The rows of the current entry have no posting time and always count."""
+	last_move = item_data.last_moves.get(serial_no)
+	if row.posted_on and last_move and last_move > row.posted_on:
+		return False
+
+	item_data.last_moves[serial_no] = row.posted_on or last_move
+	return True
 
 
 def get_stock_entry_data(work_order, stock_entry_doc=None):
