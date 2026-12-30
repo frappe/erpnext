@@ -9,7 +9,7 @@ from frappe.desk.query_report import get_filtered_data
 from frappe.query_builder import Case
 from frappe.query_builder.functions import Coalesce, CombineDatetime, Min
 from frappe.utils import flt
-from pypika.terms import ExistsCriterion
+from pypika.terms import ExistsCriterion, Field
 
 from erpnext.stock.doctype.company_restriction.company_restriction import (
 	get_allowed_companies_condition,
@@ -108,6 +108,7 @@ class ReportData:
 		self.consumed_materials = {}
 		self.work_order_consumption = {}
 		self.component_sources = {}
+		self.inward_entries = {}
 		self.voucher_materials = {}
 		self.has_consumption = {}
 		self.finished_goods = {}
@@ -398,7 +399,7 @@ class ReportData:
 		sources = (
 			self.get_earlier_sources(made, before)
 			or self.get_earlier_sources(original, before)
-			or self.get_earlier_sources(self.get_first_inward_entry(value, value_field), before)
+			or self.get_earlier_sources(self.get_inward_entries(value, value_field), before)[:1]
 			# consumed before any of it was in stock
 			or [source for source in original if source.reference_name not in self.backward_trace_path]
 		)
@@ -412,19 +413,21 @@ class ReportData:
 			if source.reference_name not in self.backward_trace_path and is_posted_before(source, before)
 		]
 
-	def get_first_inward_entry(self, value, value_field):
-		entries = self.get_visible_rows(self.get_sabb_entries(value, "Inward", value_field))[:1]
-		for entry in entries:
-			entry.update(self.get_data_from_sabb(entry))
+	def get_inward_entries(self, value, value_field):
+		key = (value_field, value)
+		if key not in self.inward_entries:
+			self.inward_entries[key] = self.get_visible_rows(
+				self.get_sabb_entries(value, "Inward", value_field)
+			)
 
-		return entries
+		return self.inward_entries[key]
 
 	def load_component_sources(self, value, value_field):
 		# the masters are those of the traced type, and a serial no and a batch can share a name
 		details = self.get_serial_no_batches(value) if value_field == self.value_field else None
 		if not details:
-			inward_data = self.get_visible_rows(self.get_sabb_entries(value, "Inward", value_field))
-			details = inward_data[-1] if inward_data else None
+			inward_data = self.get_inward_entries(value, value_field)
+			details = frappe._dict(inward_data[-1]) if inward_data else None
 
 		if not details:
 			return [], []
@@ -1160,6 +1163,7 @@ class ReportData:
 				SABB.warehouse,
 				SABE.fg_serial_no,
 				SABE.fg_batch_no,
+				get_ledger_creation(SABB.name).as_("ledger_creation"),
 			)
 			.where(
 				(SABB.is_cancelled == 0)
@@ -1168,6 +1172,7 @@ class ReportData:
 				& ExistsCriterion(posted)
 			)
 			.orderby(SABB.posting_datetime)
+			.orderby(Field("ledger_creation"))
 		)
 
 		if value_field:
