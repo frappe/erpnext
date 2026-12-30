@@ -417,6 +417,27 @@ class TestCashFlow(ERPNextTestSuite):
 		for label in ("Net Change in Accounts Receivable", "Net Change in Accounts Payable"):
 			self.assertEqual(changes[label], 0)
 
+	def test_account_type_rows_carry_drilldown_dates(self):
+		"""Each account-type row (e.g. Depreciation) must carry the report's date range so
+		that clicking through to General Ledger opens with From Date/To Date pre-filled,
+		instead of blank, regardless of Filter Based On."""
+		period_start_date = getdate("2026-01-01")
+		period_end_date = getdate("2026-12-31")
+		filters = frappe._dict(
+			company=self.company,
+			period_start_date=period_start_date,
+			period_end_date=period_end_date,
+			filter_based_on="Date Range",
+			periodicity="Yearly",
+			accumulated_values=0,
+		)
+
+		rows = execute(filters)[1]
+		depreciation_row = next(row for row in rows if row.get("section") == "Depreciation")
+
+		self.assertEqual(getdate(depreciation_row["year_start_date"]), period_start_date)
+		self.assertEqual(getdate(depreciation_row["year_end_date"]), period_end_date)
+
 	def test_ifrs_template_counts_short_term_borrowings_once(self):
 		from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
 
