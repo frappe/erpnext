@@ -621,7 +621,7 @@ class DisassembleStockEntry(BaseStockEntry):
 		bundle_data = get_voucher_wise_serial_batch_from_bundle(voucher_no=[self.doc.source_stock_entry])
 		source_rows_by_name = {r.name: r for r in self.get_items_from_manufacture_stock_entry()}
 		used = self.get_serial_batches_used_by_earlier_disassemblies()
-		for row in self.doc.items:
+		for row in self.get_rows_picked_first():
 			if not row.ste_detail:
 				continue
 			source_row = source_rows_by_name.get(row.ste_detail)
@@ -730,6 +730,16 @@ class DisassembleStockEntry(BaseStockEntry):
 
 		return [serial_no for serial_no in serial_nos if serial_no not in used_serial_nos]
 
+	def get_rows_picked_first(self) -> list:
+		"""The finished goods the user picked, then the others, which take what those leave, then the rest."""
+
+		def order(row):
+			if not row.is_finished_item:
+				return 2
+			return 0 if self.get_picked_serial_batch(row) else 1
+
+		return sorted(self.doc.items, key=order)
+
 	def pick_serial_batch(self, row, batch_details, serial_nos):
 		return self.get_finished_good_pick(row, batch_details, serial_nos) or self.get_oldest_serial_batch(
 			row, batch_details, serial_nos
@@ -830,7 +840,7 @@ class DisassembleStockEntry(BaseStockEntry):
 		sources = defaultdict(float)
 		posted_on = get_combine_datetime(self.doc.posting_date, self.doc.posting_time)
 		# finished goods first: their components come back from the Manufacture entries that made them
-		for row in sorted(self.doc.items, key=lambda row: not row.is_finished_item):
+		for row in self.get_rows_picked_first():
 			if row.is_finished_item:
 				if row.item_code not in finished_goods_left:
 					finished_goods_left[row.item_code] = get_finished_goods_left(row.item_code, data)
