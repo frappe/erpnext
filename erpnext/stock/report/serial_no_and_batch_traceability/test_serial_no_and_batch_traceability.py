@@ -2122,28 +2122,31 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
 	def test_backward_trace_of_a_secondary_item_shows_whole_serial_nos(self):
-		raw, by_product = self.make_rm_item(), self.make_batch_item("TRSB")
-		self.receive(raw, qty=2)
-		order = self.make_work_order(self.make_batch_item("TRSG"), [(raw, 1)], qty=2)
-		entry = frappe.get_doc(make_work_order_entry(order.name, "Manufacture", 2))
-		entry.append(
-			"items",
-			{
-				"item_code": by_product,
-				"t_warehouse": "Stores - _TC",
-				"qty": 1,
-				"uom": "Nos",
-				"stock_uom": "Nos",
-				"conversion_factor": 1,
-				"secondary_item_type": "By-Product",
-			},
-		)
-		entry.insert().submit()
+		raw, fg = self.make_rm_item(), self.make_batch_item("TRSG")
+		# a scrapped finished good comes in with a batch of its own
+		for secondary_item in (self.make_batch_item("TRSB"), fg):
+			self.receive(raw, qty=2)
+			order = self.make_work_order(fg, [(raw, 1)], qty=2)
+			entry = frappe.get_doc(make_work_order_entry(order.name, "Manufacture", 2))
+			entry.append(
+				"items",
+				{
+					"item_code": secondary_item,
+					"t_warehouse": "Stores - _TC",
+					"qty": 1,
+					"uom": "Nos",
+					"stock_uom": "Nos",
+					"conversion_factor": 1,
+					"secondary_item_type": "Scrap",
+				},
+			)
+			entry.insert().submit()
+			batch = self.get_batch(entry.reload(), -1)
 
-		self.assertEqual(
-			self.get_material_shares(item_code=by_product, batches=[self.get_item_batch(entry, by_product)]),
-			[(1, 1, False), (1, 1, False)],
-		)
+			self.assertEqual(
+				self.get_material_shares(item_code=secondary_item, batches=[batch]),
+				[(1, 1, False), (1, 1, False)],
+			)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
 	def test_backward_trace_of_mapped_parts_of_a_serial_no_is_exact(self):
