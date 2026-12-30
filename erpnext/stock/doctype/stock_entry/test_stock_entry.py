@@ -5851,6 +5851,38 @@ class TestStockEntry(ERPNextTestSuite):
 			self.get_row_bundle(entries[1], rm_item, get_batch_from_bundle),
 		)
 
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 100}
+	)
+	def test_disassembly_takes_a_serial_no_made_again_by_an_entry_saved_earlier(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+
+		wo, rm_item, fg_item, entries = self.make_disassembly_work_order(
+			{"has_serial_no": 1, "serial_no_series": "DFRM-.#####"}, qty_per_entry=(1, 1)
+		)
+		serial_no = self.get_row_bundle(entries[0], fg_item, get_serial_nos_from_bundle)[0]
+		frappe.get_doc(
+			make_wo_stock_entry(wo.name, "Disassemble", 1, source_stock_entry=entries[0].name)
+		).insert().submit()
+
+		receipt = make_stock_entry(item_code=rm_item, target=wo.source_warehouse, qty=1, basic_rate=100)
+		rm_batch = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		remade = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 1))
+		for row in remade.items:
+			row.use_serial_batch_fields = 1
+			if row.item_code == fg_item:
+				row.serial_no = frappe.db.get_value("Serial No", serial_no, "serial_no")
+			else:
+				row.batch_no = rm_batch
+		remade.insert().submit()
+		# its draft was saved before the entry that first made the serial no
+		remade.db_set("creation", add_days(entries[0].creation, -1), update_modified=False)
+
+		disassembly = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 1)).insert().submit()
+
+		self.assertEqual(self.get_row_bundle(disassembly, fg_item, get_serial_nos_from_bundle), [serial_no])
+		self.assertEqual(self.get_row_bundle(disassembly, rm_item, get_batch_from_bundle), rm_batch)
+
 	def test_disassembly_gives_back_whole_units_of_a_whole_number_component(self):
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
 
