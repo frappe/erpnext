@@ -3020,7 +3020,10 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			)
 		bom.insert().submit()
 		frappe.db.set_value("Item", item, "default_bom", bom.name)
-		self.make_receipt(item, raw, raw_batches=dict.fromkeys(raw_batches, 5)).submit()
+		receipt = self.make_receipt(item, raw, raw_batches=dict.fromkeys(raw_batches, 5))
+		receipt.save()
+		receipt.get_secondary_items()
+		receipt.submit()
 
 		# every supplied batch went into the finished good and into each secondary row
 		estimates = self.get_forward_estimates(raw, raw_batches[0])
