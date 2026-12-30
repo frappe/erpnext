@@ -817,8 +817,10 @@ class TestAsset(AssetSetup):
 
 		self.assertEqual(frappe.db.get_value("Asset", asset.name, "status"), "Sold")
 
-	def test_asset_under_due_maintenance_keeps_depreciating(self):
+	def test_asset_under_maintenance_or_repair_keeps_depreciating(self):
 		from unittest.mock import patch
+
+		from erpnext.assets.doctype.asset_repair.test_asset_repair import create_asset_repair
 
 		asset = create_asset(
 			calculate_depreciation=1,
@@ -846,6 +848,20 @@ class TestAsset(AssetSetup):
 			)
 		)
 		self.assertEqual(frappe.db.get_value("Asset", asset.name, "status"), "In Maintenance")
+
+		create_asset_repair(asset=asset)
+		self.assertEqual(frappe.db.get_value("Asset", asset.name, "status"), "Out of Order")
+
+		post_depreciation_entries(date="2021-11-01")
+
+		self.assertTrue(
+			frappe.db.get_value(
+				"Depreciation Schedule",
+				{"parent": get_asset_depr_schedule_doc(asset.name, "Active").name, "idx": 2},
+				"journal_entry",
+			)
+		)
+		self.assertEqual(frappe.db.get_value("Asset", asset.name, "status"), "Out of Order")
 
 	def test_asset_splitting(self):
 		asset = create_asset(
@@ -2580,6 +2596,8 @@ class TestDepreciationBasics(AssetSetup):
 
 	@ERPNextTestSuite.change_settings("Accounts Settings", {"book_asset_depreciation_entry_automatically": 1})
 	def test_no_depreciation_posted_after_manual_depreciation_entry_writes_off_asset(self):
+		from erpnext.assets.doctype.asset_repair.test_asset_repair import create_asset_repair
+
 		asset = create_asset(
 			item_code="Macbook Pro",
 			calculate_depreciation=1,
@@ -2608,12 +2626,18 @@ class TestDepreciationBasics(AssetSetup):
 		asset.load_from_db()
 		self.assertEqual(asset.status, "Fully Depreciated")
 
+		post_depreciation_entries(date="2020-09-30")
+		self.assertFalse(any(d.journal_entry for d in get_depr_schedule(asset.name, "Active")[6:]))
+
+		# a pending repair hides the Fully Depreciated status
+		create_asset_repair(asset=asset)
+		self.assertEqual(frappe.db.get_value("Asset", asset.name, "status"), "Out of Order")
+
 		post_depreciation_entries(date="2020-12-31")
 
 		asset.load_from_db()
 		self.assertEqual(asset.value_after_depreciation, 0)
-		depr_schedule = get_depr_schedule(asset.name, "Active")
-		self.assertFalse(any(d.journal_entry for d in depr_schedule[6:]))
+		self.assertFalse(any(d.journal_entry for d in get_depr_schedule(asset.name, "Active")[6:]))
 
 	def test_depreciation_schedules_are_set_up_for_multiple_finance_books(self):
 		asset = create_asset(item_code="Macbook Pro", available_for_use_date="2019-12-31", do_not_save=1)
