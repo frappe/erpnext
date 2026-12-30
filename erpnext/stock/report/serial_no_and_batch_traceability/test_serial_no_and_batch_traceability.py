@@ -3025,3 +3025,15 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		# every supplied batch went into the finished good and into each secondary row
 		estimates = self.get_forward_estimates(raw, raw_batches[0])
 		self.assertEqual([is_estimated for _, is_estimated in estimates], [False] * 3)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_finished_good_made_before_the_second_consumption_is_exact(self):
+		consumption = "Material Consumption for Manufacture"
+		_finished_good, raw_batches, fg_batches = self.make_consumption_sequence(
+			"TRLS", [consumption, "Manufacture", consumption, "Manufacture"]
+		)
+		raw = frappe.db.get_value("Batch", raw_batches[0], "item")
+		self.assertEqual(
+			self.get_forward_estimates(raw, raw_batches[0]),
+			sorted(zip(fg_batches, (False, True), strict=True)),
+		)
