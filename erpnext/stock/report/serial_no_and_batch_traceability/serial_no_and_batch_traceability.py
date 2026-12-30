@@ -674,7 +674,7 @@ class ReportData:
 		)
 		shared_fields = get_shared_fields(self.get_entry_goods(entry_name)) if materials else set()
 		goods = get_fg_values(entry_name) if materials else []
-		fg_keys = get_fg_keys(goods)
+		fg_keys = get_fg_keys(goods, entry_name)
 		for material in materials:
 			material.fg_keys = fg_keys
 			material.shared_fields = shared_fields
@@ -1965,15 +1965,21 @@ def get_consumption_run_starts(consumed_on, made_on):
 	return starts
 
 
-def get_fg_keys(goods):
-	return {(good.item_code, value) for good in goods for value in (good.serial_no, good.batch_no) if value}
+def get_fg_keys(goods, entry_name=None):
+	"""Serial nos and batch nos of the finished goods, kept apart as they can share a name, by entry."""
+	return {
+		(good.reference_name or entry_name, good.item_code, value_field, good[value_field])
+		for good in goods
+		for value_field in ("serial_no", "batch_no")
+	}
 
 
 def get_shared_fg_qty(material, good):
 	"""Qty of the good that shares the material: none for a serial no traced from a secondary item, as the
 	secondary items came from every serial no."""
-	is_finished_good = (good.item_code, good.serial_no or good.batch_no) in material.fg_keys
-	return good.qty if is_finished_good or not material.serial_no else None
+	value_field = "serial_no" if good.serial_no else "batch_no"
+	key = (good.reference_name, good.item_code, value_field, good[value_field])
+	return good.qty if key in material.fg_keys or not material.serial_no else None
 
 
 def get_material_qty(material, fg_qty, mapped_fg_qty=0):
