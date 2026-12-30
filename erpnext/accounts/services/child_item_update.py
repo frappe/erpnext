@@ -21,6 +21,7 @@ from erpnext.stock.doctype.packed_item.packed_item import (
 )
 from erpnext.stock.get_item_details import (
 	_get_bin_details,
+	_get_item_details,
 	get_conversion_factor,
 	get_default_bom,
 	get_item_warehouse_,
@@ -142,6 +143,10 @@ class ChildItemUpdater:
 
 				child_item.qty = flt(d.get("qty"))
 				child_item.description = sanitize_html(d.get("description"))
+				uom_changed = bool(d.get("uom")) and d.get("uom") != child_item.uom
+				if not new_child_flag and (uom_changed or not change_state.conversion_factor_unchanged):
+					self._refresh_price_list_rate_for_new_uom(child_item, d)
+
 				update_child_item_rate_and_discount(
 					self.parent_doctype, child_item, d, self.allow_zero_qty, rate_unchanged=rate_unchanged
 				)
@@ -204,6 +209,7 @@ class ChildItemUpdater:
 		parent.flags.ignore_validate_update_after_submit = True
 		parent.set_qty_as_per_stock_uom()
 		parent.calculate_taxes_and_totals()
+		parent.set_rate_of_stock_uom()
 		parent.set_total_in_words()
 
 		if self.parent_doctype == "Sales Order" and not parent.is_subcontracted:
@@ -457,6 +463,60 @@ class ChildItemUpdater:
 			return current_factor
 
 		return flt(get_conversion_factor(child_item.item_code, uom).get("conversion_factor")) or 1
+
+	def _refresh_price_list_rate_for_new_uom(self, child_item, new_data: dict) -> None:
+		"""Look up the price of the row's new UOM on the server, never from the request."""
+		parent = self.parent
+		uom = new_data.get("uom") or child_item.uom
+		conversion_factor = flt(new_data.get("conversion_factor")) or None
+		qty = flt(new_data.get("qty")) or 1
+		details = _get_item_details(
+			frappe._dict(
+				item_code=child_item.item_code,
+				uom=uom,
+				conversion_factor=conversion_factor,
+				qty=qty,
+				coupon_code=parent.get("coupon_code"),
+				customer=parent.get("customer") or parent.get("party_name"),
+				quotation_to=parent.get("quotation_to"),
+				supplier=parent.get("supplier"),
+				company=parent.company,
+				currency=parent.currency,
+				conversion_rate=parent.conversion_rate,
+				price_list=parent.get("selling_price_list") or parent.get("buying_price_list"),
+				price_list_currency=parent.get("price_list_currency"),
+				plc_conversion_rate=parent.get("plc_conversion_rate"),
+				is_internal_customer=parent.get("is_internal_customer"),
+				is_internal_supplier=parent.get("is_internal_supplier"),
+				is_subcontracted=parent.get("is_subcontracted"),
+				ignore_pricing_rule=parent.get("ignore_pricing_rule"),
+				order_type=parent.get("order_type"),
+				tax_category=parent.get("tax_category"),
+				set_warehouse=parent.get("set_warehouse"),
+				warehouse=child_item.get("warehouse"),
+				doctype=parent.doctype,
+				name=parent.name,
+				child_doctype=child_item.doctype,
+			),
+			doc=self._get_pricing_doc(child_item, uom, conversion_factor or 1, qty),
+		)
+
+		child_item.price_list_rate = flt(details.price_list_rate)
+
+	def _get_pricing_doc(self, child_item, uom: str, conversion_factor: float, qty: float) -> dict:
+		"""The parent with the priced row's new qty, so qty-based pricing rules see the new stock qty."""
+		doc = self.parent.as_dict()
+		for row in doc.get(self.child_docname) or []:
+			if row.name == child_item.name:
+				row.update(
+					{
+						"qty": qty,
+						"uom": uom,
+						"conversion_factor": conversion_factor,
+						"stock_qty": qty * conversion_factor,
+					}
+				)
+		return doc
 
 	def _track_blanket_order_change(self, child_item, new_data: dict) -> None:
 		if not child_item.get("blanket_order"):
