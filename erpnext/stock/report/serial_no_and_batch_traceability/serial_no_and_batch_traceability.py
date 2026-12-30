@@ -1515,8 +1515,13 @@ class ReportData:
 
 
 def get_shared_fields(goods):
-	"""Which of the serial no and the batch no differ between the goods: a trace by it finds only some of them."""
-	return {field for field in ("serial_no", "batch_no") if len({good[field] for good in goods}) > 1}
+	"""Which of the serial no and the batch no differ between the goods, or are made by several vouchers: a
+	trace by it gives each voucher and value only a share of the materials."""
+	return {
+		field
+		for field in ("serial_no", "batch_no")
+		if len({(good.reference_name, good[field]) for good in goods}) > 1
+	}
 
 
 def get_made_qty(goods):
