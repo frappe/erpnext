@@ -17,6 +17,7 @@ from erpnext.stock.doctype.inventory_bundle.services.returns import BundleReturn
 from erpnext.stock.doctype.inventory_bundle.services.validation import BundleValidation
 from erpnext.stock.doctype.inventory_bundle.services.valuation import BundleValuation
 from erpnext.stock.doctype.inventory_bundle.services.voucher_link import BundleVoucherLink
+from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.serial_batch_bundle.bundle_entries import parse_serial_nos
 from erpnext.stock.serial_batch_bundle.entry_valuation import (
 	delete_valuation,
@@ -89,9 +90,10 @@ class InventoryBundle(Document):
 		return rows
 
 	def before_insert(self):
-		# a location is written when the stock ledger is posted, a copied bundle must not keep it
+		# these are written when the stock ledger is posted, a copied bundle must not keep them
+		fieldnames = ["inventory_location", *(row.fieldname for row in get_inventory_dimensions())]
 		for row in self.entries:
-			row.inventory_location = None
+			row.update(dict.fromkeys(fieldnames))
 
 	def validate(self):
 		validation = BundleValidation(self)

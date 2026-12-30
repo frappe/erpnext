@@ -12,6 +12,8 @@ ENTRY_DOCTYPES = (LOCATION_DOCTYPE, "Serial and Batch Valuation")
 SERIAL_NO_INDEXES = [(doctype, ["serial_no", "posting_datetime"], None) for doctype in ENTRY_DOCTYPES]
 BATCH_INDEXES = [(doctype, ["warehouse", "batch_no", "posting_datetime"], None) for doctype in ENTRY_DOCTYPES]
 
+DIMENSION_INDEXES = [(LOCATION_DOCTYPE, ["item_code", "warehouse", "posting_datetime"], None)]
+
 ITEM_LOCATION_INDEX = "item_location_qty_index"
 ITEM_LOCATION_BATCH_INDEX = "item_location_batch_qty_index"
 
@@ -101,6 +103,8 @@ def get_indexes_for_settings(settings):
 		indexes += SERIAL_NO_INDEXES
 	if has_batch:
 		indexes += BATCH_INDEXES
+	if cint(settings.get("enable_inventory_dimensions")):
+		indexes += DIMENSION_INDEXES
 	if cint(settings.get("enable_rack_and_bin")):
 		indexes += LOCATION_BATCH_INDEXES if has_batch else LOCATION_INDEXES
 		indexes += LOCATION_SERIAL_NO_INDEXES if has_serial_no else []

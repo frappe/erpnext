@@ -21,6 +21,7 @@ from frappe.utils.background_jobs import enqueue
 from frappe.utils.caching import request_cache
 
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
+from erpnext.stock.services.inventory_dimension_service import join_dimensions
 
 SCOPE_FIELDS = ("warehouse", "item_code", "item_group", "warehouse_type")
 
@@ -613,12 +614,14 @@ class StockClosing:
 	def get_entries(self, doctype, fields, filters, **kwargs):
 		"""Get Stock Ledger Entries for the given filters."""
 
-		for dimension in self.inv_dimensions:
-			if dimension.fieldname not in fields:
-				fields.append(dimension.fieldname)
-
 		table = frappe.qb.DocType(doctype)
 		query = frappe.qb.from_(table).select(*fields).orderby(table.posting_datetime)
+		dimension_fields = [row.fieldname for row in self.inv_dimensions if row.fieldname not in fields]
+		columns = {field: table[field] for field in dimension_fields}
+		if doctype == "Stock Ledger Entry":
+			query, columns = join_dimensions(query, table, dimension_fields)
+
+		query = query.select(*columns.values())
 
 		if filters:
 			for field, value in filters.items():

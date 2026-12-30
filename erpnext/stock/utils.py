@@ -21,6 +21,7 @@ from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
 from erpnext.stock.serial_batch_bundle import BatchNoValuation, SerialNoValuation
 from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_available_serial_nos
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+from erpnext.stock.services.inventory_dimension_service import get_dimension_condition
 from erpnext.stock.valuation import FIFOValuation, LIFOValuation
 
 BarcodeScanResult = dict[str, Any]
@@ -187,7 +188,8 @@ def _get_stock_balance(
 					)
 				)
 			args[field] = value
-			extra_cond += f" and {field} = %({field})s"
+
+		extra_cond = get_dimension_condition(inventory_dimensions_dict)
 
 	last_entry = get_previous_sle(args, extra_cond=extra_cond)
 

@@ -18,11 +18,16 @@ class TestTrackingIndexes(ERPNextTestSuite):
 		"""Dropping a real index commits the test transaction."""
 		self.drop_index = self.enterContext(patch.object(tracking_indexes, "drop_index_if_exists"))
 
-	def get_added_indexes(self, serial_no, batch, rack_and_bin=0, existing=()):
+	def get_added_indexes(self, serial_no, batch, rack_and_bin=0, dimensions=0, existing=()):
 		"""Adding a real index commits the test transaction."""
 		frappe.db.set_single_value(
 			"Stock Settings",
-			{"enable_serial_no": serial_no, "enable_batch": batch, "enable_rack_and_bin": rack_and_bin},
+			{
+				"enable_serial_no": serial_no,
+				"enable_batch": batch,
+				"enable_rack_and_bin": rack_and_bin,
+				"enable_inventory_dimensions": dimensions,
+			},
 		)
 		with (
 			patch.object(
@@ -70,6 +75,12 @@ class TestTrackingIndexes(ERPNextTestSuite):
 		settings = {"enable_rack_and_bin": 1}
 		with patch.object(tracking_indexes, "has_index", lambda doctype, fields, name: name in existing):
 			self.assertEqual(tracking_indexes.get_missing_indexes(settings), [])
+
+	def test_dimension_index_is_added_when_dimensions_are_enabled(self):
+		self.assertEqual(
+			self.get_added_indexes(serial_no=0, batch=0, dimensions=1),
+			[("Inventory Bundle Entry", ["item_code", "warehouse", "posting_datetime"], None)],
+		)
 
 	def test_no_index_is_added_when_tracking_is_disabled(self):
 		self.assertEqual(self.get_added_indexes(serial_no=0, batch=0), [])

@@ -42,7 +42,7 @@ def get_plain_bundle(sle):
 		"Item", sle.item_code, ["item_name", "item_group", "has_serial_no", "has_batch_no"], as_dict=True
 	)
 	return frappe._dict(
-		name=frappe.generate_hash(length=20),
+		name=sle.name or frappe.generate_hash(length=20),
 		company=sle.company,
 		item_code=sle.item_code,
 		warehouse=sle.warehouse,
@@ -57,8 +57,8 @@ def get_plain_bundle(sle):
 	)
 
 
-def insert_bundles(bundles):
-	"""Insert submitted bundles that hold locations only. The voucher has checked the stock already."""
+def insert_bundles(bundles, extra_fields=()):
+	"""Insert submitted bundles that hold locations and dimensions only. The voucher has checked the stock already."""
 	if not bundles:
 		return
 
@@ -82,6 +82,7 @@ def insert_bundles(bundles):
 			"is_outward",
 			*SHARED_FIELDS,
 			*ENTRY_FIELDS,
+			*extra_fields,
 		],
 		[
 			(
@@ -93,7 +94,7 @@ def insert_bundles(bundles):
 				idx,
 				int(entry.qty < 0),
 				*(bundle.get(field) for field in SHARED_FIELDS),
-				*(entry.get(field) for field in ENTRY_FIELDS),
+				*(entry.get(field) for field in (*ENTRY_FIELDS, *extra_fields)),
 			)
 			for bundle in bundles
 			for idx, entry in enumerate(bundle.entries, start=1)
@@ -109,7 +110,7 @@ def delete_bundle_rows(bundle):
 	frappe.clear_document_cache("Inventory Bundle", bundle)
 
 
-def cancel_location_bundles(voucher_type, voucher_no):
+def cancel_plain_bundles(voucher_type, voucher_no):
 	"""The bundles that no Stock Ledger Entry cancels: items without serial and batch nos, and moves."""
 	bundle = frappe.qb.DocType("Inventory Bundle")
 	bundles = (

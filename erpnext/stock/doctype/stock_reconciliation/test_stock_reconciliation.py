@@ -2539,13 +2539,13 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			{"voucher_type": "Stock Reconciliation", "voucher_no": sr.name, "is_cancelled": 0},
 		)
 		self.assertEqual(sle_count, 2)
-		sle = frappe.get_all(
-			"Stock Ledger Entry",
+		entries = frappe.get_all(
+			"Inventory Bundle Entry",
 			{"voucher_type": "Stock Reconciliation", "voucher_no": sr.name, "is_cancelled": 0},
-			["item_code", "id_plant", "actual_qty", "valuation_rate"],
+			["id_plant", "qty"],
 		)
 		self.assertEqual(
-			{row.id_plant: row.actual_qty for row in sle},
+			{row.id_plant: row.qty for row in entries},
 			{plant_a: 5, plant_b: 3},
 		)
 

@@ -66,6 +66,7 @@ from frappe.utils import cint, create_batch, flt, get_datetime, getdate
 
 from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+from erpnext.stock.services.inventory_dimension_service import join_dimensions
 from erpnext.stock.utils import get_stock_value_precision
 
 # Why an entry got the value it did; shown next to the expected values.
@@ -855,7 +856,7 @@ class ValuationDetails:
 def get_ledger_entries(item_warehouses: list[tuple[str, str]], to_date, settings: ValuationSettings) -> dict:
 	"""Active ledger entries of the item-warehouses in posting order, grouped by (item, warehouse)."""
 	sle = frappe.qb.DocType("Stock Ledger Entry")
-	fields = [sle[fieldname] for fieldname in (*LEDGER_FIELDS, *settings.dimension_fields)]
+	fields = [sle[fieldname] for fieldname in LEDGER_FIELDS]
 
 	of_item_warehouses = reduce(
 		operator.or_,
@@ -873,6 +874,8 @@ def get_ledger_entries(item_warehouses: list[tuple[str, str]], to_date, settings
 		.orderby(sle.posting_datetime)
 		.orderby(sle.creation)
 	)
+	query, dimension_columns = join_dimensions(query, sle, settings.dimension_fields)
+	query = query.select(*dimension_columns.values())
 	if to_date:
 		query = query.where(sle.posting_date <= getdate(to_date))
 

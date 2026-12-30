@@ -305,7 +305,7 @@ class TestStockSettings(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, stock_entry.insert)
 
 	def test_inventory_dimensions_setting(self):
-		from erpnext.patches.v17_0.enable_inventory_dimensions import execute
+		from erpnext.patches.v17_0 import enable_inventory_dimensions
 
 		# other tests commit dimensions
 		frappe.db.delete("Inventory Dimension")
@@ -323,7 +323,9 @@ class TestStockSettings(ERPNextTestSuite):
 		# custom fields commit the transaction, so the dimension is written without its controller
 		dimension.name = "Setting Project"
 		dimension.db_insert()
-		execute()
+		# adding an index commits the transaction too
+		with patch.object(enable_inventory_dimensions, "add_indexes_for_enabled_settings"):
+			enable_inventory_dimensions.execute()
 		settings.reload()
 		self.assertTrue(settings.enable_inventory_dimensions)
 		settings.enable_inventory_dimensions = 0

@@ -30,11 +30,11 @@ from frappe.utils import (
 )
 
 import erpnext
-from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.inventory_level.inventory_level import update_bin_columns, update_qty_from_sle
 from erpnext.stock.doctype.stock_entry.services.carried_cost import CarriedCost, get_carrying_entries
 from erpnext.stock.serial_batch_bundle.entry_valuation import save_rates
-from erpnext.stock.services.inventory_location_service import post_locations
+from erpnext.stock.services.inventory_dimension_service import has_dimension_values, post_dimensions
+from erpnext.stock.services.inventory_location_service import cancel_untracked_bundles, post_locations
 from erpnext.stock.utils import (
 	_get_stock_balance,
 	get_combine_datetime,
@@ -273,6 +273,7 @@ def make_sl_entries(
 		if cancelled:
 			validate_cancellation(sl_entries)
 			set_as_cancel(sl_entries[0].get("voucher_type"), sl_entries[0].get("voucher_no"))
+			cancel_untracked_bundles(sl_entries[0].get("voucher_type"), sl_entries[0].get("voucher_no"))
 
 		args = get_args_for_future_sle(sl_entries[0])
 		invalidate_future_sle_cache(args.voucher_type, args.voucher_no)
@@ -301,6 +302,7 @@ def make_sl_entries(
 			sle_doc = make_entry(
 				sle, allow_negative_stock, via_landed_cost_voucher, defer_future_dimension_check=True
 			)
+			post_dimensions(sle_doc)
 			sle_docs.append(sle_doc)
 			args = sle_doc.as_dict()
 			args["posting_datetime"] = get_combine_datetime(args.posting_date, args.posting_time)
@@ -1192,7 +1194,7 @@ class update_entries_after:
 		if sle.voucher_type != "Stock Reconciliation" or sle.is_adjustment_entry:
 			return False
 
-		if sle.has_batch_no or sle.batch_no or sle.serial_no or self.has_inventory_dimensions(sle):
+		if sle.has_batch_no or sle.batch_no or sle.serial_no or has_dimension_values(sle):
 			return False
 
 		if not sle.has_serial_no:
@@ -1674,8 +1676,6 @@ class update_entries_after:
 			elif rate:
 				sle.incoming_rate = rate
 
-		has_dimensions = self.has_inventory_dimensions(sle)
-
 		if self.valuation_method == "Standard Cost":
 			# Inventory is always carried at the standard rate effective on the posting date;
 			# FIFO/Moving Average/serial-batch valuation is bypassed entirely.
@@ -1707,8 +1707,8 @@ class update_entries_after:
 				and not sle.is_adjustment_entry
 				and not sle.batch_no
 				and not sle.has_batch_no
-				and not has_dimensions
 				and not self.is_specific_serial_batch_count(sle)
+				and not has_dimension_values(sle)
 			):
 				# assert
 				self.wh_data.valuation_rate = sle.valuation_rate
@@ -1799,9 +1799,6 @@ class update_entries_after:
 			or key in self.item_wh_reposted_till
 		):
 			self.repost_affected_transaction.add((sle.voucher_type, sle.voucher_no))
-
-	def has_inventory_dimensions(self, sle):
-		return any(sle.get(dimension.get("fieldname")) for dimension in get_inventory_dimensions())
 
 	def update_sle_valuation_fields(self, sle):
 		# Write back only what the repost recomputes. A full db_update would also write the

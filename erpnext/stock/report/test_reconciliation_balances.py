@@ -18,6 +18,7 @@ from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import
 )
 from erpnext.stock.report.stock_balance.stock_balance import execute as stock_balance
 from erpnext.stock.report.stock_ledger.stock_ledger import execute as stock_ledger
+from erpnext.stock.services.inventory_dimension_service import post_dimensions
 from erpnext.tests.utils import ERPNextTestSuite
 
 STORES = "Stores - _TC"
@@ -464,7 +465,10 @@ class TestReconciliationBalances(ERPNextTestSuite):
 		plant_a, _plant_b = make_plant_dimension()
 		item = self.make_stock_item()
 		self.strand_stock_value(item, 500)
-		frappe.db.set_value("Stock Ledger Entry", {"item_code": item}, "id_plant", plant_a)
+		for name in frappe.get_all("Stock Ledger Entry", {"item_code": item}, pluck="name"):
+			entry = frappe.get_doc("Stock Ledger Entry", name)
+			entry.id_plant = plant_a
+			post_dimensions(entry)
 		self.make_adjustment_entry(item, id_plant=plant_a)
 		self.receive(item, 2, days_ago=1)
 

@@ -17,6 +17,7 @@ from erpnext.accounts.report.utils import validate_date_range
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
 from erpnext.stock.report.utils import prepare_serial_batch_report
+from erpnext.stock.services.inventory_dimension_service import join_dimensions
 from erpnext.stock.utils import (
 	is_reposting_item_valuation_in_progress,
 	update_included_uom_in_report,
@@ -531,10 +532,11 @@ def get_stock_ledger_entries(filters, items):
 
 	inventory_dimension_fields = get_inventory_dimension_fields()
 	if inventory_dimension_fields:
+		query, columns = join_dimensions(query, sle, inventory_dimension_fields)
 		for fieldname in inventory_dimension_fields:
-			query = query.select(fieldname)
+			query = query.select(columns[fieldname])
 			if values := filters.get(fieldname):
-				query = query.where(sle[fieldname].isin([values] if isinstance(values, str) else values))
+				query = query.where(columns[fieldname].isin([values] if isinstance(values, str) else values))
 
 	if items:
 		query = query.where(sle.item_code.isin(items))
@@ -812,10 +814,10 @@ def get_opening_balance(filters, columns, sl_entries, inv_dimension_wise_value=N
 			subq = subq.where(sle_doctype[field] == filters.get(field))
 
 	inventory_dimension_fields = get_inventory_dimension_fields()
-	if inventory_dimension_fields:
-		for fieldname in inventory_dimension_fields:
-			if filters.get(fieldname):
-				subq = subq.where(sle_doctype[fieldname].isin(filters.get(fieldname)))
+	filtered_fields = [fieldname for fieldname in inventory_dimension_fields if filters.get(fieldname)]
+	subq, columns = join_dimensions(subq, sle_doctype, filtered_fields)
+	for fieldname in filtered_fields:
+		subq = subq.where(columns[fieldname].isin(filters.get(fieldname)))
 
 	query = (
 		frappe.qb.from_(subq)
@@ -966,11 +968,12 @@ def get_opening_balance_for_inv_dimension(filters, inv_dimension_wise_value, ite
 	if filters.get("company"):
 		query = query.where(sl_doctype.company == filters.company)
 
+	query, columns = join_dimensions(query, sl_doctype, list(inv_dimension_wise_value))
 	for key, value in inv_dimension_wise_value.items():
 		if isinstance(value, list | tuple):
-			query = query.where(sl_doctype[key].isin(value))
+			query = query.where(columns[key].isin(value))
 		else:
-			query = query.where(sl_doctype[key] == value)
+			query = query.where(columns[key] == value)
 
 	return query.run(as_dict=True)
 

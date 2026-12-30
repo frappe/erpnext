@@ -14,6 +14,7 @@ import frappe
 from frappe import _, bold
 from frappe.utils import create_batch, flt
 
+from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.services.inventory_location_balance import (
 	ENTRY,
 	InventoryLocationError,
@@ -22,7 +23,7 @@ from erpnext.stock.services.inventory_location_balance import (
 )
 from erpnext.stock.services.inventory_location_bundles import (
 	LOCATION_MOVE,
-	cancel_location_bundles,
+	cancel_plain_bundles,
 	delete_bundle_rows,
 	get_plain_bundle,
 	insert_bundles,
@@ -49,7 +50,25 @@ def is_location_move(row):
 		and row.s_warehouse == row.t_warehouse
 		and (row.get("inventory_location") or row.get("to_inventory_location"))
 		and is_rack_and_bin_enabled()
+		and not has_dimension_change(row)
 	)
+
+
+def has_dimension_change(row):
+	"""Such a row posts ledger entries, because the reports show the balance per dimension."""
+	for dimension in get_inventory_dimensions():
+		source = dimension.source_fieldname
+		target = source if source.startswith("to_") else f"to_{source}"
+		if row.get(target) and row.get(source) != row.get(target):
+			return True
+
+	return False
+
+
+def cancel_untracked_bundles(voucher_type, voucher_no):
+	"""Cancel the bundles that the cancelled ledger entries of a voucher do not cancel."""
+	if is_rack_and_bin_enabled() or get_inventory_dimensions():
+		cancel_plain_bundles(voucher_type, voucher_no)
 
 
 def post_locations(sles, cancelled=False, skip_validation=False):
@@ -57,9 +76,7 @@ def post_locations(sles, cancelled=False, skip_validation=False):
 	if not sles or not is_rack_and_bin_enabled():
 		return
 
-	if cancelled:
-		cancel_location_bundles(sles[0].voucher_type, sles[0].voucher_no)
-	else:
+	if not cancelled:
 		LocationPosting(sles).post()
 
 	if skip_validation or frappe.flags.recreating_stock_ledger:
@@ -98,7 +115,15 @@ class LocationPosting:
 			]
 		)
 		self.set_locations_in_bundles(serial_batch_sles)
-		insert_bundles([get_plain_bundle(sle) for sle in plain_sles])
+		# an entry with dimensions has a bundle already, with its location
+		dimensions = get_inventory_dimensions()
+		insert_bundles(
+			[
+				get_plain_bundle(sle)
+				for sle in plain_sles
+				if not any(sle.get(dimension.fieldname) for dimension in dimensions)
+			]
+		)
 
 	def set_locations_in_bundles(self, sles):
 		bundles_by_location = defaultdict(list)
@@ -252,7 +277,7 @@ class LocationMoves:
 			return
 
 		lock_bins(self.item_warehouses)
-		cancel_location_bundles(self.doc.doctype, self.doc.name)
+		cancel_plain_bundles(self.doc.doctype, self.doc.name)
 		if not frappe.flags.recreating_stock_ledger:
 			LocationBalance(self.item_warehouses, self.get_bundles()).validate()
 

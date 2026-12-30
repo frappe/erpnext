@@ -30,6 +30,7 @@ from erpnext.stock.serial_batch_bundle.availability.serial_nos import (
 )
 from erpnext.stock.serial_batch_bundle.entry_valuation import update_valuation
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+from erpnext.stock.services.inventory_dimension_service import join_dimensions
 from erpnext.stock.utils import (
 	_get_incoming_rate,
 	_get_stock_balance,
@@ -1385,16 +1386,16 @@ class StockReconciliation(StockController):
 	def get_existing_ledger_entries(self, dimensions):
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 		opening_entry = frappe.qb.DocType("Stock Reconciliation")
-		has_dimension = Criterion.any(IfNull(sle[field], "") != "" for field in dimensions)
+		query, columns = join_dimensions(frappe.qb.from_(sle), sle, dimensions)
+		has_dimension = Criterion.any(IfNull(column, "") != "" for column in columns.values())
 		return (
-			frappe.qb.from_(sle)
-			.left_join(opening_entry)
+			query.left_join(opening_entry)
 			.on(
 				(opening_entry.name == sle.voucher_no)
 				& (sle.voucher_type == "Stock Reconciliation")
 				& (opening_entry.purpose == "Opening Stock")
 			)
-			.select(sle.item_code, sle.warehouse, *[sle[field] for field in dimensions])
+			.select(sle.item_code, sle.warehouse, *columns.values())
 			.distinct()
 			.where(
 				sle.item_code.isin({d.item_code for d in self.items})

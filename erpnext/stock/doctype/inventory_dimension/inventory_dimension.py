@@ -14,6 +14,9 @@ from frappe.utils.caching import request_cache
 # Invoices move stock only when Update Stock is checked
 STOCK_UPDATE_OPTIONAL_DOCTYPES = ("Sales Invoice Item", "Purchase Invoice Item")
 
+# the posted values are kept in these
+LEDGER_DOCTYPES = ("Inventory Bundle Entry", "Stock Closing Balance")
+
 
 class DoNotChangeError(frappe.ValidationError):
 	pass
@@ -52,7 +55,7 @@ class InventoryDimension(Document):
 	# end: auto-generated types
 
 	def onload(self):
-		if not self.is_new() and frappe.db.has_column("Stock Ledger Entry", self.target_fieldname):
+		if not self.is_new() and frappe.db.has_column("Inventory Bundle Entry", self.target_fieldname):
 			self.set_onload("has_stock_ledger", self.has_stock_ledger())
 
 	def has_stock_ledger(self) -> str:
@@ -60,7 +63,9 @@ class InventoryDimension(Document):
 			return
 
 		return frappe.get_all(
-			"Stock Ledger Entry", filters={self.target_fieldname: ("is", "set"), "is_cancelled": 0}, limit=1
+			"Inventory Bundle Entry",
+			filters={self.target_fieldname: ("is", "set"), "is_cancelled": 0},
+			limit=1,
 		)
 
 	def before_insert(self):
@@ -176,7 +181,7 @@ class InventoryDimension(Document):
 			):
 				delete_dimension_custom_field(field.name)
 
-		for doctype in ("Stock Ledger Entry", "Stock Closing Balance"):
+		for doctype in LEDGER_DOCTYPES:
 			for field in frappe.get_all(
 				"Custom Field", filters={"dt": doctype, "fieldname": self.target_fieldname}
 			):
@@ -297,20 +302,15 @@ class InventoryDimension(Document):
 			self.add_transfer_field(self.document_type, dimension_fields)
 			custom_fields.setdefault(self.document_type, dimension_fields)
 
-		for dt in ["Stock Ledger Entry", "Stock Closing Balance"]:
-			if (
-				dimension_fields
-				and not frappe.db.get_value("Custom Field", {"dt": dt, "fieldname": self.target_fieldname})
-				and not field_exists(dt, self.target_fieldname)
-			):
-				dimension_field = dimension_fields[1].copy()
-				dimension_field["fieldname"] = self.target_fieldname
-				custom_fields[dt] = dimension_field
+		# these hold the posted value only, not the source and target of a voucher row
+		for doctype in (*LEDGER_DOCTYPES, "Serial and Batch Valuation"):
+			custom_fields.pop(doctype, None)
+
+		custom_fields.update(self.get_ledger_fields(dimension_fields))
 
 		filter_custom_fields = {}
 		ignore_doctypes = [
 			"Inventory Bundle",
-			"Inventory Bundle Entry",
 			"Pick List Item",
 			"Maintenance Visit Purpose",
 		]
@@ -328,6 +328,25 @@ class InventoryDimension(Document):
 						filter_custom_fields.setdefault(doctype, []).append(field)
 
 		create_dimension_custom_fields(filter_custom_fields)
+
+	def get_ledger_fields(self, dimension_fields):
+		custom_fields = {}
+		for doctype in LEDGER_DOCTYPES:
+			if frappe.db.exists(
+				"Custom Field", {"dt": doctype, "fieldname": self.target_fieldname}
+			) or field_exists(doctype, self.target_fieldname):
+				continue
+
+			custom_fields[doctype] = {**dimension_fields[1], "fieldname": self.target_fieldname}
+			if doctype == "Inventory Bundle Entry":
+				custom_fields[doctype].update(
+					label=_(self.dimension_name),
+					insert_after="inventory_location",
+					depends_on="",
+					read_only=1,
+				)
+
+		return custom_fields
 
 	def add_transfer_field(self, doctype, dimension_fields):
 		if doctype not in [

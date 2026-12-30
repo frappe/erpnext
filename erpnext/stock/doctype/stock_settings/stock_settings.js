@@ -154,7 +154,12 @@ function configure_naming_series(frm, doctype, fieldname) {
 	});
 }
 
-const TRACKING_SETTINGS = ["enable_serial_no", "enable_batch", "enable_rack_and_bin"];
+const TRACKING_SETTINGS = [
+	"enable_serial_no",
+	"enable_batch",
+	"enable_rack_and_bin",
+	"enable_inventory_dimensions",
+];
 
 function get_changed_tracking_settings(frm) {
 	return TRACKING_SETTINGS.filter((field) => cint(frappe.user_defaults?.[field]) !== cint(frm.doc[field]));
@@ -168,6 +173,7 @@ function confirm_tracking_settings(frm) {
 		enable_serial_no: __("Serial No"),
 		enable_batch: __("Batch"),
 		enable_rack_and_bin: __("Rack and Bin"),
+		enable_inventory_dimensions: __("Inventory Dimensions"),
 	};
 	const tracking = frappe.utils.comma_and(enabled.map((field) => names[field]));
 	const message = [
