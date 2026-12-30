@@ -46,11 +46,12 @@ def check_has_serial_no_in_data(data):
 
 
 PARTY_FIELDS = {
-	"Purchase Receipt": "supplier",
-	"Purchase Invoice": "supplier",
-	"Delivery Note": "customer",
-	"Sales Invoice": "customer",
-	"Subcontracting Receipt": "supplier",
+	"Purchase Receipt": ["supplier"],
+	"Purchase Invoice": ["supplier"],
+	"Stock Entry": ["work_order", "subcontracting_inward_order.customer as customer"],
+	"Delivery Note": ["customer"],
+	"Sales Invoice": ["customer"],
+	"Subcontracting Receipt": ["supplier"],
 }
 
 CONSUMPTION = "Material Consumption for Manufacture"
@@ -64,54 +65,21 @@ def hide_unreadable_parties(columns, data):
 	# user permissions first: they drop a row by its party
 	data = get_filtered_data("Serial and Batch Bundle", columns, data, frappe.session.user)
 
-	for doctype, party_field in PARTY_FIELDS.items():
+	for doctype, party_fields in PARTY_FIELDS.items():
 		rows = [row for row in data if row.get("reference_doctype") == doctype]
 		parties = {}
 		if rows and frappe.has_permission(doctype, "read"):
 			names = list({row["reference_name"] for row in rows})
-			vouchers = frappe.get_list(doctype, filters={"name": ("in", names)}, fields=["name", party_field])
-			parties = {voucher.name: voucher.get(party_field) for voucher in vouchers}
+			vouchers = frappe.get_list(
+				doctype, filters={"name": ("in", names)}, fields=["name", *party_fields]
+			)
+			parties = {voucher.pop("name"): voucher for voucher in vouchers}
 
 		for row in rows:
-			row[party_field] = parties.get(row["reference_name"])
-
-	stock_entry_rows = [row for row in data if row.get("reference_doctype") == "Stock Entry"]
-	parties = get_readable_stock_entry_parties({row["reference_name"] for row in stock_entry_rows})
-	for row in stock_entry_rows:
-		row.update(parties.get(row["reference_name"]) or {"work_order": None, "customer": None})
+			row.update({"work_order": None, "supplier": None, "customer": None})
+			row.update(parties.get(row["reference_name"], {}))
 
 	return data
-
-
-def get_readable_stock_entry_parties(names):
-	"""Work order, and the customer of the Subcontracting Inward Order, of each Stock Entry the user can read."""
-	if not names or not frappe.has_permission("Stock Entry", "read"):
-		return {}
-
-	stock_entries = frappe.get_list(
-		"Stock Entry",
-		filters={"name": ("in", list(names))},
-		fields=["name", "work_order", "subcontracting_inward_order"],
-	)
-	inward_orders = {
-		d.get("subcontracting_inward_order") for d in stock_entries if d.get("subcontracting_inward_order")
-	}
-	customers = {}
-	if inward_orders and frappe.has_permission("Subcontracting Inward Order", "read"):
-		inward_order_rows = frappe.get_list(
-			"Subcontracting Inward Order",
-			filters={"name": ("in", list(inward_orders))},
-			fields=["name", "customer"],
-		)
-		customers = {d.name: d.get("customer") for d in inward_order_rows}
-
-	return {
-		d.name: {
-			"work_order": d.get("work_order"),
-			"customer": customers.get(d.get("subcontracting_inward_order")),
-		}
-		for d in stock_entries
-	}
 
 
 def get_ledger_creation(bundle):
@@ -260,34 +228,17 @@ class ReportData:
 		names = defaultdict(set)
 		self.collect_references(sabb_data_details, names)
 
-		parties = self.get_stock_entry_parties(names["Stock Entry"])
-		for doctype, party_field in PARTY_FIELDS.items():
+		parties = {}
+		for doctype, party_fields in PARTY_FIELDS.items():
 			if not names[doctype]:
 				continue
 
 			for d in frappe.get_all(
-				doctype, filters={"name": ("in", list(names[doctype]))}, fields=["name", party_field]
+				doctype, filters={"name": ("in", list(names[doctype]))}, fields=["name", *party_fields]
 			):
-				parties[(doctype, d.name)] = {party_field: d[party_field]}
+				parties[(doctype, d.pop("name"))] = d
 
 		return parties
-
-	def get_stock_entry_parties(self, names):
-		"""Work order, and the customer of the Subcontracting Inward Order, of each Stock Entry."""
-		if not names:
-			return {}
-
-		stock_entry = frappe.qb.DocType("Stock Entry")
-		inward_order = frappe.qb.DocType("Subcontracting Inward Order")
-		rows = (
-			frappe.qb.from_(stock_entry)
-			.left_join(inward_order)
-			.on(inward_order.name == stock_entry.subcontracting_inward_order)
-			.select(stock_entry.name, stock_entry.work_order, inward_order.customer)
-			.where(stock_entry.name.isin(list(names)))
-		).run(as_dict=True)
-
-		return {("Stock Entry", row.pop("name")): row for row in rows}
 
 	def collect_references(self, sabb_data_details, names):
 		for sabb in sabb_data_details.values():
@@ -1698,12 +1649,6 @@ class ReportData:
 					"options": "Work Order",
 					"width": 160,
 				},
-			]
-		)
-
-		# a customer also supplies material, to a Subcontracting Inward Order
-		columns.extend(
-			[
 				{
 					"fieldname": "supplier",
 					"label": _("Supplier"),
