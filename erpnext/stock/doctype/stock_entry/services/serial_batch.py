@@ -696,7 +696,9 @@ def validate_split_batches(doc, entries_by_fg_target, draft_only, skip=()):
 	"""
 	new_targets = {name: target for target, names in entries_by_fg_target.items() for name in names}
 	seen = set()
-	for row in get_voucher_raw_materials(doc, draft_only=draft_only):
+	# two rows can use one bundle, so an entry can come twice
+	entries = {row.name: row for row in get_voucher_raw_materials(doc, draft_only=draft_only)}
+	for row in entries.values():
 		if row.serial_no or not row.batch_no or row.name in skip:
 			continue
 
