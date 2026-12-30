@@ -604,7 +604,7 @@ class ReportData:
 
 		precision = frappe.get_precision("Serial and Batch Entry", "qty")
 		# which receipt row a part of the batch came from is not recorded
-		is_part = len(rows) > 1 and flt(sabb_data.qty, precision) < flt(made_qty, precision)
+		is_part = len(rows) > 1 and flt(sabb_data.qty, precision) != flt(made_qty, precision)
 		materials = [
 			frappe._dict(row) for row in self.get_voucher_materials(sabb_data) if row.receipt_row in rows
 		]
