@@ -805,7 +805,7 @@ class DisassembleStockEntry(BaseStockEntry):
 			if serial_no not in serial_nos:
 				frappe.throw(
 					_("Row #{0}: Serial No {1} was not made by {2}, or was already taken apart").format(
-						row.idx, frappe.bold(serial_no), source
+						row.idx, frappe.bold(SerialBatchIdentity("Serial No").get_label(serial_no)), source
 					)
 				)
 
@@ -813,7 +813,10 @@ class DisassembleStockEntry(BaseStockEntry):
 			if flt(qty, precision) > flt(batch_details.get(batch_no), precision):
 				frappe.throw(
 					_("Row #{0}: only {1} of Batch {2} made by {3} is left to take apart").format(
-						row.idx, flt(batch_details.get(batch_no), precision), frappe.bold(batch_no), source
+						row.idx,
+						flt(batch_details.get(batch_no), precision),
+						frappe.bold(SerialBatchIdentity("Batch").get_label(batch_no)),
+						source,
 					)
 				)
 
