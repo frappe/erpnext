@@ -1735,8 +1735,12 @@ def get_consumption_run_starts(consumed_on, made_on):
 
 
 def get_material_qty(material, fg_qty, mapped_fg_qty=0):
-	if material.serial_no or material.fg_serial_no:
+	if material.serial_no:
 		return abs(flt(material.quantity))
+
+	if material.fg_serial_no:
+		# the finished good is one unit, or the share of it that is traced
+		return abs(flt(material.quantity)) * (flt(fg_qty) or 1)
 
 	if material.fg_batch_no:
 		return abs(flt(material.quantity)) * (
