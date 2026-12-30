@@ -326,6 +326,7 @@ erpnext.buying.PurchaseOrderController = class PurchaseOrderController extends (
 								child_docname: "items",
 								child_doctype: "Purchase Order Detail",
 								cannot_add_row: false,
+								can_edit_stock_qty: this.frm.doc.__onload?.can_edit_stock_qty,
 							});
 						});
 					}
