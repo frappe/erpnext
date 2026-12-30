@@ -2095,7 +2095,14 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
-	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"auto_map_raw_materials_to_finished_goods": 1,
+			"use_serial_batch_fields": 0,
+			"auto_create_serial_and_batch_bundle_for_outward": 1,
+		},
+	)
 	def test_auto_mapping_shares_serial_nos_by_the_qty_of_each_batch(self):
 		raw = make_item(
 			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRQS-.#####"}
