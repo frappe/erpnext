@@ -81,6 +81,7 @@ class ReportData:
 	def __init__(self, filters):
 		self.filters = filters
 		self.doctype_name = self.get_doctype()
+		self.value_field = "serial_no" if self.doctype_name == "Serial No" else "batch_no"
 		self.mapped_fg_entries = {}
 		self.consumed_materials = {}
 		self.work_order_consumption = {}
@@ -102,7 +103,7 @@ class ReportData:
 		result_data = []
 
 		if self.filters.get("traceability_direction") in ["Backward", "Both"]:
-			data = self.split_by_production_entries(self.get_serial_no_batches())
+			data = self.split_by_production_entries(self.get_serial_no_batches(), self.value_field)
 			source_data = self.prepare_source_data(data)
 
 			# Prepare source data with raw materials
@@ -188,12 +189,12 @@ class ReportData:
 			if raw_materials := sabb.get("raw_materials"):
 				self.collect_references(raw_materials, names)
 
-	def split_by_production_entries(self, rows):
-		production_entries = self.get_production_entries([row.serial_no or row.batch_no for row in rows])
+	def split_by_production_entries(self, rows, value_field):
+		production_entries = self.get_production_entries([row[value_field] for row in rows], value_field)
 
 		result = []
 		for row in rows:
-			entries = production_entries.get(row.serial_no or row.batch_no)
+			entries = production_entries.get(row[value_field])
 			if not entries:
 				result.append(row)
 				continue
@@ -203,14 +204,13 @@ class ReportData:
 
 		return result
 
-	def get_production_entries(self, values):
+	def get_production_entries(self, values, value_field):
 		if not values:
 			return {}
 
 		sabb = frappe.qb.DocType("Serial and Batch Bundle")
 		sabe = frappe.qb.DocType("Serial and Batch Entry")
 		stock_entry = frappe.qb.DocType("Stock Entry")
-		value_field = sabe.serial_no if self.doctype_name == "Serial No" else sabe.batch_no
 
 		query = (
 			frappe.qb.from_(sabb)
@@ -218,14 +218,14 @@ class ReportData:
 			.on(sabb.name == sabe.parent)
 			.inner_join(stock_entry)
 			.on(stock_entry.name == sabb.voucher_no)
-			.select(value_field.as_("value"), sabb.voucher_no)
+			.select(sabe[value_field].as_("value"), sabb.voucher_no)
 			.where(
 				(sabb.voucher_type == "Stock Entry")
 				& (sabb.type_of_transaction == "Inward")
 				& (sabb.is_cancelled == 0)
 				& (sabe.docstatus == 1)
 				& (stock_entry.purpose.isin(["Manufacture", "Repack"]))
-				& (value_field.isin(values))
+				& (sabe[value_field].isin(values))
 			)
 			.orderby(sabb.posting_datetime)
 		)
@@ -364,9 +364,8 @@ class ReportData:
 		return [frappe._dict(source) for source in sources]
 
 	def load_component_sources(self, value, value_field):
-		# the masters and production entries are those of the traced type: a serial no and a batch can share a name
-		is_traced_type = value_field == ("serial_no" if self.doctype_name == "Serial No" else "batch_no")
-		details = self.get_serial_no_batches(value) if is_traced_type else None
+		# the masters are those of the traced type, and a serial no and a batch can share a name
+		details = self.get_serial_no_batches(value) if value_field == self.value_field else None
 		if not details:
 			inward_data = self.get_sabb_entries(value, "Inward", value_field)
 			details = inward_data[-1] if inward_data else None
@@ -374,7 +373,7 @@ class ReportData:
 		if not details:
 			return [], []
 
-		made = self.split_by_production_entries([details]) if is_traced_type else [details]
+		made = self.split_by_production_entries([details], value_field)
 		original = [] if details in made else [details]
 		for source in [*made, *original]:
 			source.update(self.get_data_from_sabb(source))
