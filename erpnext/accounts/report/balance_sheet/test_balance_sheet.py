@@ -152,13 +152,12 @@ class TestBalanceSheet(ERPNextTestSuite):
 
 	def test_presentation_currency_does_not_depend_on_unrelated_accounts(self):
 		create_account("USD Loan", f"Loans (Liabilities) - {COMPANY_SHORT_NAME}", COMPANY, "USD")
-		frappe.get_doc(
-			doctype="Currency Exchange",
-			date="2026-12-31",
-			from_currency="USD",
-			to_currency="INR",
-			exchange_rate=85,
-		).insert(ignore_if_duplicate=True)
+		rate_filters = {"date": "2026-12-31", "from_currency": "USD", "to_currency": "INR"}
+		# replace the rate seeded for today when today falls on this date
+		frappe.db.delete("Currency Exchange", rate_filters)
+		currency_exchange = frappe.new_doc("Currency Exchange")
+		currency_exchange.update({**rate_filters, "exchange_rate": 85})
+		currency_exchange.insert()
 		filters = frappe._dict(
 			company=COMPANY,
 			filter_based_on="Date Range",
