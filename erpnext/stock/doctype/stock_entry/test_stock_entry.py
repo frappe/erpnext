@@ -6464,6 +6464,37 @@ class TestStockEntry(ERPNextTestSuite):
 			disassembly.submit()
 			self.assertEqual([row.qty for row in disassembly.items if row.item_code == made.rm_item], [1, 1])
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	def test_disassemblies_by_work_order_and_by_source_keep_the_rates_of_each_entry(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.stock.doctype.stock_entry.services.serial_batch import (
+			get_raw_material_entries,
+			set_fg_mapping,
+		)
+
+		# an unmapped entry of parts at 10 and 30, and a mapped one of a part at 20
+		made = self.make_manufacture_with_component_rows(
+			"DMIX", (1, 1, 1), ({0: 1, 2: 1},), fg_quantities=(2, 0), wo_qty=3
+		)
+		second = self.make_manufacture_of_component_rows(made, ({1: 1},), (0, 1))
+		part = get_raw_material_entries(second.name)[0]
+		set_fg_mapping(second.name, {part.name: made.fg_batches[1]})
+
+		values = []
+		for source in (None, made.manufacture.name, second.name):
+			disassembly = frappe.get_doc(
+				make_wo_stock_entry(made.wo.name, "Disassemble", 1, source_stock_entry=source)
+			)
+			disassembly.insert().submit()
+			values.append(
+				frappe.db.get_value(
+					"Stock Ledger Entry",
+					{"voucher_no": disassembly.name, "item_code": made.rm_item},
+					"stock_value_difference",
+				)
+			)
+		self.assertEqual(values, [10, 30, 20])
+
 	def test_part_returned_for_the_goods_of_another_entry_is_deducted(self):
 		from erpnext.stock.doctype.stock_entry.services.disassembly_components import remaining_by_item
 
