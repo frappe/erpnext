@@ -155,6 +155,7 @@ class ReportData:
 		self.inward_entries = {}
 		self.voucher_materials = {}
 		self.entry_outputs = {}
+		self.outputs_by_value = {}
 		self.has_consumption = {}
 		self.finished_goods = {}
 		self.receipt_entries = {}
@@ -674,11 +675,19 @@ class ReportData:
 	def get_traced_outputs(self, good):
 		"""Outputs of the good's entry with its serial no or batch no."""
 		value_field = "serial_no" if good.serial_no else "batch_no"
-		return [
-			output
-			for output in self.get_entry_outputs(good.reference_name)
-			if output.item_code == good.item_code and output[value_field] == good[value_field]
-		]
+		outputs = self.get_outputs_by_value(good.reference_name)
+		return outputs.get((good.item_code, value_field, good[value_field]), [])
+
+	def get_outputs_by_value(self, entry_name):
+		if entry_name not in self.outputs_by_value:
+			outputs = defaultdict(list)
+			for output in self.get_entry_outputs(entry_name):
+				for value_field in ("serial_no", "batch_no"):
+					outputs[(output.item_code, value_field, output[value_field])].append(output)
+
+			self.outputs_by_value[entry_name] = outputs
+
+		return self.outputs_by_value[entry_name]
 
 	def get_entry_outputs(self, entry_name):
 		"""Finished goods and secondary items the entry made, by serial no and batch no."""
