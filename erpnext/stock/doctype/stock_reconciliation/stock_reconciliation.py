@@ -448,38 +448,17 @@ class StockReconciliation(StockController):
 			if not save and item.use_serial_batch_fields:
 				continue
 
-<<<<<<< HEAD
-			if not item.current_serial_and_batch_bundle:
-				serial_and_batch_bundle = frappe.get_doc(
-					{
-						"doctype": "Serial and Batch Bundle",
-						"company": self.company,
-						"item_code": item.item_code,
-						"warehouse": item.warehouse,
-						"posting_datetime": combine_datetime(self.posting_date, self.posting_time),
-						"voucher_type": self.doctype,
-						"type_of_transaction": "Outward",
-					}
-				)
-			else:
-				serial_and_batch_bundle = frappe.get_doc(
-					"Serial and Batch Bundle", item.current_serial_and_batch_bundle
-				)
-
-				serial_and_batch_bundle.set("entries", [])
-=======
 			serial_and_batch_bundle = frappe.get_doc(
 				{
 					"doctype": "Serial and Batch Bundle",
 					"company": self.company,
 					"item_code": item.item_code,
 					"warehouse": item.warehouse,
-					"posting_datetime": get_combine_datetime(self.posting_date, self.posting_time),
+					"posting_datetime": combine_datetime(self.posting_date, self.posting_time),
 					"voucher_type": self.doctype,
 					"type_of_transaction": "Outward",
 				}
 			)
->>>>>>> 3a3093a (fix(stock): count the current stock when a draft reconciliation with a bundle is submitted (#72994))
 
 			if item_details.has_serial_no:
 				serial_nos_details = get_available_serial_nos(
