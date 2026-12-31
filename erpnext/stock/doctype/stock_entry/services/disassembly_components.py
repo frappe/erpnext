@@ -122,7 +122,7 @@ def get_parts(row) -> list:
 
 def remaining_by_item(rows, selected_source, made, gone=()):
 	consumed = defaultdict(list)
-	returned = defaultdict(list)
+	returned = defaultdict(lambda: defaultdict(list))
 	quantities = defaultdict(float)
 	amounts = defaultdict(float)
 	for row in rows:
@@ -134,7 +134,7 @@ def remaining_by_item(rows, selected_source, made, gone=()):
 		if row.purpose == "Manufacture":
 			consumed[row.item_code].append(row)
 		else:
-			returned[(row.serial_no, row.batch_no)].append(row)
+			returned[(row.serial_no, row.batch_no)][row.target].append(row)
 
 	# rounded per row, as posted
 	values = defaultdict(float)
@@ -245,20 +245,20 @@ def value_remaining_parts(parts, quantity, value):
 
 def deduct_recoveries(part, returned, targets, precision, matches=None):
 	"""Take off what was given back of the same serial / batch no, for the targets only, if any are given."""
-	recoveries = returned.get((part.serial_no, part.batch_no), ())
+	by_target = returned.get((part.serial_no, part.batch_no), {})
+	targets = by_target if targets is None else targets
+	recoveries = [recovery for target in targets for recovery in by_target.get(target, ())]
 	for source in (part.name, None):
 		for recovery in recoveries:
 			if not part.qty:
 				return
-			if (recovery.source_stock_entry or None) != source or not recovery.qty:
-				continue
-			if (targets is not None and recovery.target not in targets) or (
-				matches and not matches(part, recovery)
-			):
+			if (recovery.source_stock_entry or None) != source or (matches and not matches(part, recovery)):
 				continue
 			recovered = min(recovery.qty, part.qty)
 			part.qty = flt(part.qty - recovered, precision)
 			recovery.qty = flt(recovery.qty - recovered, precision)
+			if not recovery.qty:
+				by_target[recovery.target].remove(recovery)
 
 
 def allocate_components(row, parts, sources, made, available, warehouse, unit):
