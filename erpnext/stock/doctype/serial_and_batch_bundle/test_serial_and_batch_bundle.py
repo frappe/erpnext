@@ -2279,6 +2279,7 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 				"has_batch_no": 1,
 				"create_new_batch": 1,
 				"batch_number_series": "SPLIT-VAL-.#####",
+				"stock_uom": "Kg",
 				"is_stock_item": 1,
 				"valuation_method": "FIFO",
 			}
@@ -2289,19 +2290,19 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 
 		return item_code, batches
 
-	def issue_split_batch(self, item_code, split_batch, other_batch):
-		"""Issues 6 of the split batch, 2 of the other one, then 4 of the split batch."""
+	def issue_split_batch(self, item_code, split_batch, other_batch, parts=(6, 4), other_qty=2):
+		"""Issues the first part of the split batch, the other batch, then the second part."""
 		issue = make_stock_entry(
 			item_code=item_code,
-			qty=12,
+			qty=flt(sum(parts) + other_qty, 2),
 			posting_date=add_days(today(), -1),
 			source="_Test Warehouse - _TC",
-			batches=frappe._dict({split_batch: 10, other_batch: 2}),
+			batches=frappe._dict({split_batch: flt(sum(parts), 2), other_batch: other_qty}),
 			do_not_submit=True,
 		)
 		bundle = frappe.get_doc("Serial and Batch Bundle", issue.items[0].serial_and_batch_bundle)
-		bundle.entries[0].update({"qty": -6, "fg_batch_no": split_batch})
-		bundle.append("entries", {"batch_no": split_batch, "qty": -4})
+		bundle.entries[0].update({"qty": -parts[0], "fg_batch_no": split_batch})
+		bundle.append("entries", {"batch_no": split_batch, "qty": -parts[1]})
 		bundle.save()
 		issue.submit()
 
@@ -2372,6 +2373,49 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		self.assertEqual(
 			frappe.get_all("Serial and Batch Entry", entries, pluck="stock_value_difference", order_by="idx"),
 			[-600, -400, -400],
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_negative_stock_for_batch": 1})
+	def test_fractional_split_batch_takes_the_whole_quantity(self):
+		item_code, (split_batch, other_batch, covering_batch) = self.make_fifo_item_with_batches(
+			pooled=[True, True, False]
+		)
+		warehouse = "_Test Warehouse - _TC"
+		for batch_no, qty, rate, target in (
+			(split_batch, 1, 100, warehouse),
+			(split_batch, 1, 100, "_Test Warehouse 1 - _TC"),
+			(other_batch, 0.9, 300, warehouse),
+			(covering_batch, 10, 100, warehouse),
+		):
+			make_stock_entry(
+				item_code=item_code,
+				qty=qty,
+				rate=rate,
+				target=target,
+				batch_no=batch_no,
+				posting_date=add_days(today(), -3),
+			)
+
+		# 0.2 + 0.7 is a little below 0.9 as a float
+		issue = self.issue_split_batch(item_code, split_batch, other_batch, parts=(0.2, 0.7), other_qty=0.5)
+
+		# leaves 0.9 at 300, so the split batch empties the queue
+		make_stock_entry(
+			item_code=item_code,
+			qty=1,
+			source=warehouse,
+			batch_no=split_batch,
+			posting_date=add_days(today(), -2),
+		)
+
+		self.assertEqual(
+			flt(
+				frappe.db.get_value(
+					"Stock Ledger Entry", {"voucher_no": issue.name}, "stock_value_difference"
+				),
+				2,
+			),
+			-328.26,
 		)
 
 	def test_lifo_purchase_return_from_non_batchwise_batch(self):
