@@ -826,7 +826,6 @@ def warehouse_query(doctype, txt, searchfield, start, page_len, filters):
 		readable_bins = frappe.get_list("Bin", fields=["name"], order_by=None, run=False)
 		stock_column = """, case when `tabBin`.name is not null
 			then CONCAT_WS(' : ', 'Actual Qty', round(`tabBin`.actual_qty, 2)) end actual_qty"""
-<<<<<<< HEAD
 		bin_join = (
 			"left join `tabBin` on `tabBin`.warehouse = `tabWarehouse`.name "
 			f"and `tabBin`.name in ({readable_bins}) "
@@ -835,14 +834,6 @@ def warehouse_query(doctype, txt, searchfield, start, page_len, filters):
 		if companies := get_allowed_companies(None, "Bin"):
 			allowed = ", ".join(frappe.db.escape(company, percent=False) for company in companies)
 			bin_join += f" and `tabWarehouse`.company in ({allowed})"
-=======
-		bin_join = "left join `tabBin` on `tabBin`.warehouse = `tabWarehouse`.name {} {}".format(
-			get_filters_cond(
-				doctype, filter_dict.get("Bin"), bin_conditions, ignore_permissions=True
-			).replace("%", "%%"),
-			get_match_cond("Bin"),
-		)
->>>>>>> 399aaf9 (fix(stock): show warehouse stock when a user permission has % in its value (#72954))
 		stock_order = "ifnull(`tabBin`.actual_qty, 0) desc,"
 
 	query = """select `tabWarehouse`.`{warehouse_field}` {stock_column}
@@ -856,7 +847,7 @@ def warehouse_query(doctype, txt, searchfield, start, page_len, filters):
 		""".format(
 		warehouse_field=warehouse_field,
 		stock_column=stock_column,
-		bin_join=bin_join,
+		bin_join=bin_join.replace("%", "%%"),
 		stock_order=stock_order,
 		key=searchfield,
 		fcond=get_filters_cond(doctype, filter_dict.get("Warehouse"), conditions).replace("%", "%%"),
