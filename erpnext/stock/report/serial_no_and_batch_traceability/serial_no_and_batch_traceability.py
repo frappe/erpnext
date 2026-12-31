@@ -808,7 +808,7 @@ class ReportData:
 			return []
 
 		precision = frappe.get_precision("Serial and Batch Entry", "qty")
-		is_whole = flt(sabb_data.qty, precision) >= flt(made_qty, precision)
+		traced_share = min(flt(sabb_data.qty) / made_qty, 1)
 		# which receipt row a part of the batch came from is not recorded
 		is_part = len(rows) > 1 and flt(sabb_data.qty, precision) != flt(made_qty, precision)
 		materials = [
@@ -824,10 +824,10 @@ class ReportData:
 				material.fg_serial_no = material.fg_batch_no = None
 
 			material.fg_completed_qty = row.received_qty
-			fg_qty = min(flt(sabb_data.qty), made_qty) * row.made_qty / made_qty
-			if material.serial_no and row.is_secondary and (is_whole or not row.has_finished_units):
-				# a secondary item came from every serial no
-				fg_qty = None
+			fg_qty = traced_share * row.made_qty
+			if material.serial_no and row.is_secondary and not is_mapped(material):
+				# a secondary item came from every serial no, a part of a batch with finished units has its share
+				fg_qty = traced_share * row.received_qty if row.has_finished_units else None
 			material.qty = get_material_qty(material, fg_qty, row.made_qty)
 			material.is_estimated = is_part or (row.makes_other_goods and not is_mapped(material))
 
