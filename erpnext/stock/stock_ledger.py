@@ -6,7 +6,7 @@ import gc
 import gzip
 import json
 import os
-from collections import defaultdict, deque
+from collections import deque
 from datetime import datetime
 from heapq import heappop, heappush, nsmallest
 from itertools import count
@@ -43,7 +43,7 @@ from erpnext.stock.utils import (
 	get_valuation_method,
 	is_serial_no_wise_valuation_disabled,
 )
-from erpnext.stock.valuation import FIFOValuation, LIFOValuation, round_off_if_near_zero
+from erpnext.stock.valuation import FIFOValuation, LIFOValuation, get_batch_quantities, round_off_if_near_zero
 
 # Number of stock ledger entries whose full row is loaded in memory at a time while
 # reposting. The reposting queue itself only holds the identity/sort keys of the
@@ -1946,10 +1946,7 @@ class update_entries_after:
 		entry_updates = {}
 
 		# the parts of a split batch are valued as one quantity, where the first part stands
-		batch_qty = defaultdict(float)
-		for d in sabb_data:
-			batch_qty[d.batch_no] += flt(d.qty)
-
+		batch_qty = get_batch_quantities(sabb_data)
 		part_rates, row_queue = {}, None
 		for d in sabb_data:
 			if not d.serial_no and d.batch_no in part_rates:

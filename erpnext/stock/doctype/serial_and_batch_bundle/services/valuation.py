@@ -10,7 +10,7 @@ from erpnext.buying.doctype.buying_settings.buying_settings import (
 )
 from erpnext.stock.doctype.serial_and_batch_bundle.services.batch_stock import BundleBatchStock
 from erpnext.stock.serial_batch_bundle import BatchNoValuation, SerialNoValuation
-from erpnext.stock.valuation import FIFOValuation, LIFOValuation
+from erpnext.stock.valuation import FIFOValuation, LIFOValuation, get_batch_quantities
 
 
 class BundleValuation:
@@ -148,9 +148,7 @@ class BundleValuation:
 		val_method = get_valuation_method(self.doc.item_code, self.doc.company)
 
 		# the parts of a split batch take from the same stock
-		batch_qty = defaultdict(float)
-		for d in self.doc.entries:
-			batch_qty[d.batch_no] += flt(d.qty)
+		batch_qty = get_batch_quantities(self.doc.entries)
 
 		changed_entries = []
 		part_rates, row_queue = {}, None
