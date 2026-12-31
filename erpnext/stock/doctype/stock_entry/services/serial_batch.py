@@ -566,7 +566,7 @@ def set_voucher_fg_mapping(voucher_type: str, voucher_no: str, mapping: str | di
 		)
 
 		if is_submitted:
-			query = query.where(
+			query = query.set(sabe.fg_mapped_after_submit, 1).where(
 				(Coalesce(sabe.fg_serial_no, "") == "") & (Coalesce(sabe.fg_batch_no, "") == "")
 			)
 

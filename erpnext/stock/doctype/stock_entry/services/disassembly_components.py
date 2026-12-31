@@ -81,6 +81,7 @@ def get_component_rows(entries) -> list:
 			part.qty,
 			part.fg_serial_no,
 			part.fg_batch_no,
+			part.fg_mapped_after_submit,
 			# additional costs of a recovery are not part of the value consumed
 			Case()
 			.when(
@@ -126,6 +127,9 @@ def remaining_by_item(rows, selected_source, made, gone=()):
 	values = defaultdict(lambda: defaultdict(float))
 	for row in rows:
 		row.target = get_entry_target(row) if row.fg_serial_no or row.fg_batch_no else None
+		# entered later for the trace only: it must not change which run the part was taken from
+		if row.purpose == "Disassemble" and row.fg_mapped_after_submit:
+			row.target = None
 		row.qty = abs(flt(row.qty))
 		sign = 1 if row.purpose == "Manufacture" else -1
 		entry = row.name if row.purpose == "Manufacture" else row.source_stock_entry
