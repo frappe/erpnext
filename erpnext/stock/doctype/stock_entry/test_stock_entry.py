@@ -6581,6 +6581,35 @@ class TestStockEntry(ERPNextTestSuite):
 		self.assertEqual(sum(values), 90)
 		self.assertEqual(frappe.db.get_value("Work Order", made.wo.name, "disassembled_qty"), 4)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	def test_part_of_a_finished_good_its_entry_has_no_more_of_is_given_back(self):
+		from erpnext.stock.doctype.stock_entry.services.serial_batch import (
+			get_raw_material_entries,
+			set_fg_mapping,
+		)
+
+		for by_source in (True, False):
+			with self.subTest(by_source=by_source):
+				# another entry also made the first finished good batch
+				made = self.make_manufacture_with_component_rows(
+					"DPNM", (1, 1, 1), ({0: 1, 1: 1},), fg_quantities=(1, 1), wo_qty=3
+				)
+				(rm_x, rm_y, _rm_z), (fg_a, fg_b) = made.rm_batches, made.fg_batches
+				self.make_manufacture_of_component_rows(made, ({2: 1},), (1, 0))
+				source = made.manufacture.name
+
+				# X comes back for A, and is then mapped to B
+				self.assertEqual(
+					self.disassemble_finished_good_batches(made, {fg_a: 1}, source), {(rm_x, fg_a): 1}
+				)
+				mapping = {rm_x: fg_b, rm_y: fg_a}
+				entries = get_raw_material_entries(source)
+				set_fg_mapping(source, {row.name: mapping[row.batch_no] for row in entries})
+				self.assertEqual(
+					self.disassemble_finished_good_batches(made, {fg_b: 1}, by_source and source),
+					{(rm_y, fg_b): 1},
+				)
+
 	def test_part_returned_for_the_goods_of_another_entry_is_deducted(self):
 		from erpnext.stock.doctype.stock_entry.services.disassembly_components import remaining_by_item
 
