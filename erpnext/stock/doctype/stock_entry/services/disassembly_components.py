@@ -330,6 +330,10 @@ def allocate_components(row, parts, sources, made, available, warehouse, unit):
 
 	for (entry, target), share in shares.items():
 		for part in by_source[entry, None]:
+			if share <= 0:
+				break
+			if not part.qty:
+				continue
 			start = remaining
 			take(part, share, target if len(made.get(entry, ())) == 1 else only_target)
 			share = flt(share - (start - remaining), precision)
