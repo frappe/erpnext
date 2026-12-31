@@ -805,6 +805,7 @@ class ReportData:
 			return []
 
 		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		is_whole = flt(sabb_data.qty, precision) >= flt(made_qty, precision)
 		# which receipt row a part of the batch came from is not recorded
 		is_part = len(rows) > 1 and flt(sabb_data.qty, precision) != flt(made_qty, precision)
 		materials = [
@@ -821,8 +822,8 @@ class ReportData:
 
 			material.fg_completed_qty = row.received_qty
 			fg_qty = min(flt(sabb_data.qty), made_qty) * row.made_qty / made_qty
-			if row.is_secondary and material.serial_no:
-				# it came from every serial no
+			if material.serial_no and row.is_secondary and (is_whole or not row.has_finished_units):
+				# a secondary item came from every serial no
 				fg_qty = None
 			material.qty = get_material_qty(material, fg_qty, row.made_qty)
 			material.is_estimated = is_part or (row.makes_other_goods and not is_mapped(material))
@@ -844,6 +845,7 @@ class ReportData:
 			)
 			# one batch can hold both the finished good and a secondary item of its row
 			row.is_secondary = row.is_secondary or bool(entry.reference_name)
+			row.has_finished_units = row.has_finished_units or not entry.reference_name
 			row.made_qty += abs(flt(entry.made_qty))
 			row.serial_nos.add(entry.serial_no)
 			# a receipt row comes once for each of its accepted and rejected entries
