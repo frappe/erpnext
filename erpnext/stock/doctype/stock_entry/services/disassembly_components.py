@@ -209,7 +209,7 @@ def get_finished_goods(entries) -> tuple[dict, set]:
 		# a serial no made again was taken apart before
 		if flt(left[target], precision) <= 0 or (target[0] == "fg_serial_no" and made_last[target] != entry)
 	}
-	return made, gone
+	return {entry: sorted(targets) for entry, targets in made.items()}, gone
 
 
 def is_same_row(part, recovery) -> bool:
