@@ -165,15 +165,15 @@ def remaining_by_item(rows, selected_source, made, gone=()):
 		value_remaining_parts(parts, flt(quantities[item_code], precision), values[item_code])
 		# no finished good is left to give these back with
 		for part in parts:
-			if part.target in gone:
+			if (part.name, part.target) in gone:
 				part.target = None
 
 	return {item: parts for item, parts in consumed.items() if parts}
 
 
 def get_finished_goods(entries) -> tuple[dict, set]:
-	"""Finished good serial nos, or batch nos when they have none, that each entry made, and those that
-	disassemblies took apart in full."""
+	"""Finished good serial nos, or batch nos when they have none, that each entry made, and the
+	(entry, target) of those that disassemblies took apart in full."""
 	sed = frappe.qb.DocType("Stock Entry Detail")
 	sabb = frappe.qb.DocType("Serial and Batch Bundle")
 	sabe = frappe.qb.DocType("Serial and Batch Entry")
@@ -185,17 +185,27 @@ def get_finished_goods(entries) -> tuple[dict, set]:
 		.on(sabb.name == sabe.parent)
 		.select(sed.parent, sabe.serial_no, sabe.batch_no, sabe.qty)
 		.where(sed.parent.isin(entries) & (sed.is_finished_item == 1) & (sabb.docstatus == 1))
+		.orderby(sabb.posting_datetime)
+		.orderby(sabb.creation)
 	).run(as_dict=True)
 
-	made, left = defaultdict(set), defaultdict(float)
+	made, left, made_last = defaultdict(set), defaultdict(float), {}
 	for row in rows:
 		target = ("fg_serial_no", row.serial_no) if row.serial_no else ("fg_batch_no", row.batch_no)
 		left[target] += row.qty
 		if row.qty > 0:
 			made[row.parent].add(target)
+			made_last[target] = row.parent
 
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
-	return made, {target for target, qty in left.items() if flt(qty, precision) <= 0}
+	gone = {
+		(entry, target)
+		for entry, targets in made.items()
+		for target in targets
+		# a serial no made again was taken apart before
+		if flt(left[target], precision) <= 0 or (target[0] == "fg_serial_no" and made_last[target] != entry)
+	}
+	return made, gone
 
 
 def is_same_row(part, recovery) -> bool:
