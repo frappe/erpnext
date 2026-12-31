@@ -959,11 +959,12 @@ class DisassembleStockEntry(BaseStockEntry):
 		selected = allocate_components(
 			row, parts, sources, made, available, warehouse, units[1] if units else None
 		)
-		# The selected batch can come from a different manufacture row than the draft rate.
-		amount = sum(flt(part.incoming_rate) * qty for part, qty, _target in selected)
-		# Stock Entry rounds the extended amount. Rounding the unit rate here loses value.
-		row.basic_rate = amount / row.transfer_qty
-		row.allow_zero_valuation_rate = not row.basic_rate
+		# without a mapping the row keeps the average rate consumed, or the one entered
+		if any(part.fg_serial_no or part.fg_batch_no for part in parts):
+			amount = sum(flt(part.incoming_rate) * qty for part, qty, _target in selected)
+			# Stock Entry rounds the extended amount. Rounding the unit rate here loses value.
+			row.basic_rate = amount / row.transfer_qty
+			row.allow_zero_valuation_rate = row.allow_zero_valuation_rate or not row.basic_rate
 
 		batch_parts, serial_parts = [], []
 		batches = defaultdict(float)
