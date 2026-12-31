@@ -156,6 +156,7 @@ class ReportData:
 		self.voucher_materials = {}
 		self.entry_outputs = {}
 		self.outputs_by_value = {}
+		self.secondary_item_qty = {}
 		self.has_consumption = {}
 		self.finished_goods = {}
 		self.receipt_entries = {}
@@ -646,11 +647,7 @@ class ReportData:
 	def get_secondary_item_materials(self, sabb_data, materials):
 		"""Everything the run consumed, whichever finished good it is mapped to, shared by the secondary item's
 		own qty. Its serial nos stay whole."""
-		item_qty = sum(
-			flt(output.qty)
-			for output in self.get_entry_outputs(sabb_data.reference_name)
-			if output.item_code == sabb_data.item_code and not output.is_finished_item
-		)
+		item_qty = self.get_secondary_item_qty(sabb_data.reference_name, sabb_data.item_code)
 		value_qty = sum(flt(output.qty) for output in self.get_traced_outputs(sabb_data))
 		# the batch can hold units of another source too
 		traced_qty = min(flt(sabb_data.qty), value_qty)
@@ -669,6 +666,17 @@ class ReportData:
 			material.is_estimated = is_part or flt(run_qty, precision) < flt(covered_qty, precision)
 
 		return materials
+
+	def get_secondary_item_qty(self, entry_name, item_code):
+		key = (entry_name, item_code)
+		if key not in self.secondary_item_qty:
+			self.secondary_item_qty[key] = sum(
+				flt(output.qty)
+				for output in self.get_entry_outputs(entry_name)
+				if output.item_code == item_code and not output.is_finished_item
+			)
+
+		return self.secondary_item_qty[key]
 
 	def is_finished_good(self, good):
 		"""Whether the good is one of the finished goods, not a secondary item, of its entry."""
