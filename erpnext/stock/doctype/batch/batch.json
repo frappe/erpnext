@@ -81,6 +81,7 @@
    "fieldname": "parent_batch",
    "fieldtype": "Link",
    "label": "Parent Batch",
+   "no_copy": 1,
    "options": "Batch",
    "read_only": 1
   },
@@ -111,6 +112,7 @@
    "fieldname": "supplier",
    "fieldtype": "Link",
    "label": "Supplier",
+   "no_copy": 1,
    "options": "Supplier",
    "read_only": 1
   },
@@ -122,6 +124,7 @@
    "fieldname": "reference_doctype",
    "fieldtype": "Link",
    "label": "Source Document Type",
+   "no_copy": 1,
    "options": "DocType",
    "read_only": 1
   },
@@ -129,6 +132,7 @@
    "fieldname": "reference_name",
    "fieldtype": "Dynamic Link",
    "label": "Source Document Name",
+   "no_copy": 1,
    "options": "reference_doctype",
    "read_only": 1
   },
@@ -162,6 +166,7 @@
    "fieldtype": "Float",
    "in_list_view": 1,
    "label": "Batch Quantity",
+   "no_copy": 1,
    "read_only": 1
   },
   {
@@ -181,6 +186,7 @@
    "fieldname": "qty_to_produce",
    "fieldtype": "Float",
    "label": "Qty To Produce",
+   "no_copy": 1,
    "read_only": 1
   },
   {
@@ -191,6 +197,7 @@
    "fieldname": "produced_qty",
    "fieldtype": "Float",
    "label": "Produced Qty",
+   "no_copy": 1,
    "read_only": 1
   },
   {
@@ -219,7 +226,11 @@
  "image_field": "image",
  "links": [],
  "max_attachments": 5,
+<<<<<<< HEAD
  "modified": "2026-10-19 12:00:00.000000",
+=======
+ "modified": "2026-12-24 22:45:00.000000",
+>>>>>>> 8b69027 (fix(stock): do not copy the quantity and source of a batch to its duplicate (#72928))
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Batch",
