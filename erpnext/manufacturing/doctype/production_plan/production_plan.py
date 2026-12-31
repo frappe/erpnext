@@ -456,6 +456,7 @@ class ProductionPlan(Document):
 				so_item.conversion_factor,
 				so_item.description,
 				so_item.name,
+				so_item.idx,
 				so_item.bom_no,
 			)
 			.distinct()
@@ -513,6 +514,8 @@ class ProductionPlan(Document):
 				pi.parent_item,
 				pi.description,
 				so_item.name,
+				so_item.idx,
+				pi.idx.as_("packed_item_idx"),
 			)
 			.distinct()
 			.where(
@@ -546,7 +549,9 @@ class ProductionPlan(Document):
 		packed_items = packed_items_query.run(as_dict=True)
 		_set_packed_item_pending_qty(packed_items)
 
-		self.add_items(items + packed_items)
+		self.add_items(
+			sorted(items + packed_items, key=lambda item: (item.parent, item.idx, item.packed_item_idx or 0))
+		)
 		self.calculate_total_planned_qty()
 
 	def get_mr_items(self):
@@ -601,6 +606,10 @@ class ProductionPlan(Document):
 		self.calculate_total_planned_qty()
 
 	def add_items(self, items):
+		if self.combine_items:
+			# a combined row is linked to a product bundle only if all its lines are
+			items = sorted(items, key=lambda item: bool(item.parent_item))
+
 		refs = {}
 		for data in items:
 			if not data.pending_qty:
