@@ -9943,6 +9943,42 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 		self.assertEqual(wo.reload().produced_qty, 1)
 
+	def test_disassembly_of_a_semi_finished_good_does_not_count_for_the_work_order(self):
+		wo = self.make_car_with_four_wheels_work_order("Stores - _TC")
+		wheel_jc = self.get_semi_fg_job_card(wo, wo.operations[0])
+		self.complete_semi_fg_job_card(wheel_jc, 4, "2024-01-01")
+		wheel_entry = frappe.get_doc(wheel_jc.make_stock_entry_for_semi_fg_item())
+		wheel_entry.submit()
+
+		disassembly = self.disassemble_source_entry(wheel_entry)
+		self.assertFalse(disassembly.work_order)
+		self.assertEqual(
+			{(row.item_code, row.qty) for row in disassembly.items},
+			{("Test JCO Rubber", 1), ("Test JCO Rim", 1), ("Test JCO Wheel", 1)},
+		)
+
+		wo = self.make_car_with_four_wheels_work_order("Stores - _TC")
+		car_entry = self.complete_semi_fg_work_order(wo)[-1]
+		self.assertEqual(self.disassemble_source_entry(car_entry).work_order, wo.name)
+		self.assertEqual(wo.reload().disassembled_qty, 1)
+
+	def disassemble_source_entry(self, source_entry):
+		"""One unit, with the source entry picked on a new entry, which leaves the Work Order blank."""
+		disassembly = frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"purpose": "Disassemble",
+				"company": "_Test Company",
+				"source_stock_entry": source_entry.name,
+				"from_bom": 1,
+				"fg_completed_qty": 1,
+			}
+		)
+		disassembly.set_stock_entry_type()
+		disassembly.get_items()
+		disassembly.insert().submit()
+		return disassembly
+
 	def test_semi_fg_additional_operating_cost_is_booked_once(self):
 		wo = self.make_car_with_four_wheels_work_order("Stores - _TC")
 		wo.db_set("additional_operating_cost", 100)

@@ -6540,6 +6540,47 @@ class TestStockEntry(ERPNextTestSuite):
 		)
 		self.assertEqual([self.disassemble_one(made, entry.name) for entry in (first, second)], [15, 30])
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	def test_disassembly_of_a_source_entry_belongs_to_its_work_order(self):
+		from erpnext.stock.doctype.stock_entry.services.serial_batch import (
+			get_raw_material_entries,
+			set_fg_mapping,
+		)
+
+		# parts at 10 and 20 in one entry, at 30 in the other: one of each comes back before the mapping
+		made = self.make_manufacture_with_component_rows(
+			"DSWO", (1, 1, 2), ({0: 1, 1: 1},), fg_quantities=(2, 0), wo_qty=4
+		)
+		entries = made.manufacture.name, self.make_manufacture_of_component_rows(made, ({2: 2},), (0, 2)).name
+		self.disassemble_finished_good_batches(made, dict.fromkeys(made.fg_batches, 1))
+		for entry, fg_batch in zip(entries, made.fg_batches, strict=True):
+			set_fg_mapping(entry, {part.name: fg_batch for part in get_raw_material_entries(entry)})
+
+		for entry in entries:
+			disassembly = frappe.get_doc(
+				{
+					"doctype": "Stock Entry",
+					"purpose": "Disassemble",
+					"company": "_Test Company",
+					"source_stock_entry": entry,
+					"from_bom": 1,
+					"fg_completed_qty": 1,
+				}
+			)
+			disassembly.set_stock_entry_type()
+			disassembly.get_items()
+			disassembly.insert().submit()
+			self.assertEqual(disassembly.work_order, made.wo.name)
+
+		values = frappe.get_all(
+			"Stock Ledger Entry",
+			{"item_code": made.rm_item, "voucher_detail_no": ("is", "set"), "is_cancelled": 0},
+			pluck="stock_value_difference",
+		)
+		# received at 90, and all of it is back in stock
+		self.assertEqual(sum(values), 90)
+		self.assertEqual(frappe.db.get_value("Work Order", made.wo.name, "disassembled_qty"), 4)
+
 	def test_part_returned_for_the_goods_of_another_entry_is_deducted(self):
 		from erpnext.stock.doctype.stock_entry.services.disassembly_components import remaining_by_item
 
