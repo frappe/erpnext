@@ -34,7 +34,9 @@ class TestConsolidatedFinancialStatement(FrappeTestCase):
 		)
 
 	def setUp(self):
-		self.fiscal_year = get_fiscal_year(today(), company=PARENT_COMPANY)[0]
+		self.fiscal_year, self.year_start_date, self.year_end_date = get_fiscal_year(
+			today(), company=PARENT_COMPANY
+		)
 		make_usd_inr_exchange_rates()
 
 	def run_report(self, **extra):
@@ -126,17 +128,32 @@ class TestConsolidatedFinancialStatement(FrappeTestCase):
 				self.assertAlmostEqual(self.get_change(before, after, label, company), 100, 2)
 		self.assertAlmostEqual(summary_after - summary_before, 100, 2)
 
-	def post_credit_sales(self):
+	def post_credit_sales(self, posting_date=None):
 		self.post_journal_entry(
-			"Debtors - _TCCI", "Sales - _TCCI", 100, party_type="Customer", party="_Test Customer"
+			"Debtors - _TCCI",
+			"Sales - _TCCI",
+			100,
+			posting_date=posting_date,
+			party_type="Customer",
+			party="_Test Customer",
 		)
 		self.post_journal_entry(
 			"Debtors - _TCCU",
 			"Sales - _TCCU",
 			100,
 			company=FOREIGN_CHILD_COMPANY,
+			posting_date=posting_date,
 			party_type="Customer",
 			party="_Test Customer USD",
+		)
+
+	def post_foreign_sale(self, amount):
+		return self.post_journal_entry(
+			"Cash - _TCCU",
+			"Sales - _TCCU",
+			amount,
+			company=FOREIGN_CHILD_COMPANY,
+			posting_date=self.year_start_date,
 		)
 
 	def get_change(self, before, after, account_name, company=PARENT_COMPANY):
@@ -154,15 +171,15 @@ class TestConsolidatedFinancialStatement(FrappeTestCase):
 			self.assertAlmostEqual(self.get_change(before, after, "Net Change in Cash", company), 0, 2)
 
 	def test_cash_flow_working_capital_follows_date_range(self):
-		year_end_date = frappe.db.get_value("Fiscal Year", self.fiscal_year, "year_end_date")
+		self.set_exchange_rate(60, self.year_start_date)
 		filters = {
 			"report": "Cash Flow",
 			"filter_based_on": "Date Range",
-			"period_start_date": add_days(today(), 1),
-			"period_end_date": year_end_date,
+			"period_start_date": add_days(self.year_start_date, 1),
+			"period_end_date": self.year_end_date,
 		}
 		before = self.run_report(**filters)
-		self.post_credit_sales()
+		self.post_credit_sales(posting_date=self.year_start_date)
 		after = self.run_report(**filters)
 
 		change = self.get_change(before, after, "Net Change in Accounts Receivable", CHILD_COMPANY)
@@ -181,24 +198,24 @@ class TestConsolidatedFinancialStatement(FrappeTestCase):
 		return next(flt(card["value"]) for card in summary if card["label"] == label)
 
 	def test_income_is_translated_at_the_transaction_rate(self):
-		self.set_closing_rate(70)
+		self.set_transaction_and_closing_rates(60, 70)
 		filters = {"report": "Profit and Loss Statement", "accumulated_in_group_company": 1}
 		before = self.run_report(**filters)
-		self.post_journal_entry("Cash - _TCCU", "Sales - _TCCU", 100, company=FOREIGN_CHILD_COMPANY)
+		self.post_foreign_sale(100)
 		after = self.run_report(**filters)
 
-		transaction_rate = get_transaction_rate()
+		transaction_rate = get_exchange_rate("USD", "INR", self.year_start_date)
 		self.assertNotEqual(transaction_rate, 70)
 		self.assertAlmostEqual(self.get_change(before, after, "Sales"), 100 * transaction_rate, 2)
 
 	def test_balance_sheet_shows_translation_reserve(self):
-		self.set_closing_rate(70)
+		self.set_transaction_and_closing_rates(60, 70)
 		filters = {"report": "Balance Sheet", "accumulated_in_group_company": 1}
 		before = self.run_report(**filters)
-		self.post_journal_entry("Cash - _TCCU", "Sales - _TCCU", 100, company=FOREIGN_CHILD_COMPANY)
+		self.post_foreign_sale(100)
 		after = self.run_report(**filters)
 
-		transaction_rate = get_transaction_rate()
+		transaction_rate = get_exchange_rate("USD", "INR", self.year_start_date)
 		changes = {
 			label: self.get_change(before, after, label)
 			for label in (
@@ -270,6 +287,10 @@ class TestConsolidatedFinancialStatement(FrappeTestCase):
 		)
 		closing_voucher.submit()
 		return closing_voucher
+
+	def set_transaction_and_closing_rates(self, transaction_rate, closing_rate):
+		self.set_exchange_rate(transaction_rate, self.year_start_date)
+		self.set_exchange_rate(closing_rate, self.year_end_date)
 
 	def set_closing_rate(self, rate):
 		year_end_date = frappe.db.get_value("Fiscal Year", self.fiscal_year, "year_end_date")
