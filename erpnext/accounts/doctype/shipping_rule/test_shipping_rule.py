@@ -199,50 +199,94 @@ class TestShippingRule(ERPNextTestSuite):
 		self.assertEqual(so.taxes[2].row_id, "2")
 		self.assertEqual(so.taxes[2].tax_amount, 5)
 
+	def test_blank_to_value_row_applies_only_from_its_from_value(self):
+		shipping_rule = frappe.new_doc("Shipping Rule")
+		shipping_rule.append("conditions", {"from_value": 500, "to_value": 0, "shipping_amount": 20})
+		shipping_rule.append("conditions", {"from_value": 0, "to_value": 499, "shipping_amount": 50})
 
-def create_shipping_rule(shipping_rule_type, shipping_rule_name):
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(100), 50)
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(499), 50)
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(500), 20)
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(600), 20)
+
+	def test_blank_to_value_row_takes_the_gap_above_the_row_below(self):
+		"""0-499 and 500+ charge 499.50 like 500, in either row order."""
+		rows = [
+			{"from_value": 0, "to_value": 499, "shipping_amount": 50},
+			{"from_value": 500, "to_value": 0, "shipping_amount": 20},
+		]
+		for ordered_rows in (rows, rows[::-1]):
+			shipping_rule = frappe.new_doc("Shipping Rule")
+			for row in ordered_rows:
+				shipping_rule.append("conditions", row)
+
+			self.assertEqual(shipping_rule.get_shipping_amount_from_rules(499), 50)
+			self.assertEqual(shipping_rule.get_shipping_amount_from_rules(499.50), 20)
+
+	def test_blank_to_value_row_takes_every_gap_between_rows(self):
+		"""150 falls between 0-100 and 200-300, below the 500+ row: it is charged like 500."""
+		shipping_rule = frappe.new_doc("Shipping Rule")
+		shipping_rule.append("conditions", {"from_value": 0, "to_value": 100, "shipping_amount": 50})
+		shipping_rule.append("conditions", {"from_value": 200, "to_value": 300, "shipping_amount": 30})
+		shipping_rule.append("conditions", {"from_value": 500, "to_value": 0, "shipping_amount": 20})
+
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(150), 20)
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(400), 20)
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(250), 30)
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(-10), 0)
+
+	def test_blank_to_value_row_alone_starts_at_its_from_value(self):
+		shipping_rule = frappe.new_doc("Shipping Rule")
+		shipping_rule.append("conditions", {"from_value": 500, "to_value": 0, "shipping_amount": 20})
+
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(100), 0)
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(500), 20)
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_net_weight_is_rounded_before_matching_rows(self):
+		"""0.7 + 0.1 kg add up to 0.7999..., which must still reach the row from 0.8 kg."""
+		shipping_rule = create_shipping_rule(
+			"Selling",
+			"_Test Shipping Rule - Weight",
+			conditions=[{"from_value": 0.8, "to_value": 0, "shipping_amount": 20}],
+			calculate_based_on="Net Weight",
+		)
+		so = make_sales_order(qty=1, rate=100, do_not_save=True)
+		so.append("items", so.items[0].as_dict().copy())
+		so.items[0].weight_per_unit = 0.7
+		so.items[1].weight_per_unit = 0.1
+		so.set("taxes", [])
+		so.shipping_rule = shipping_rule.name
+		so.save()
+
+		self.assertNotEqual(so.items[0].total_weight + so.items[1].total_weight, 0.8)
+		shipping = [d for d in so.taxes if d.set_by_shipping_rule]
+		self.assertEqual(len(shipping), 1)
+		self.assertEqual(shipping[0].tax_amount, 20)
+		self.assertEqual(shipping[0].account_head, "_Test Account Shipping Charges - _TC")
+
+
+def create_shipping_rule(
+	shipping_rule_type, shipping_rule_name, conditions=None, calculate_based_on="Net Total"
+):
 	if frappe.db.exists("Shipping Rule", shipping_rule_name):
 		return frappe.get_doc("Shipping Rule", shipping_rule_name)
 
 	sr = frappe.new_doc("Shipping Rule")
 	sr.account = "_Test Account Shipping Charges - _TC"
-	sr.calculate_based_on = "Net Total"
+	sr.calculate_based_on = calculate_based_on
 	sr.company = "_Test Company"
 	sr.cost_center = "_Test Cost Center - _TC"
 	sr.label = shipping_rule_name
 	sr.name = shipping_rule_name
 	sr.shipping_rule_type = shipping_rule_type
 
-	sr.append(
-		"conditions",
-		{
-			"doctype": "Shipping Rule Condition",
-			"from_value": 0,
-			"parentfield": "conditions",
-			"shipping_amount": 50.0,
-			"to_value": 100,
-		},
-	)
-	sr.append(
-		"conditions",
-		{
-			"doctype": "Shipping Rule Condition",
-			"from_value": 101,
-			"parentfield": "conditions",
-			"shipping_amount": 100.0,
-			"to_value": 200,
-		},
-	)
-	sr.append(
-		"conditions",
-		{
-			"doctype": "Shipping Rule Condition",
-			"from_value": 201,
-			"parentfield": "conditions",
-			"shipping_amount": 200.0,
-			"to_value": 2000,
-		},
-	)
+	for condition in conditions or [
+		{"from_value": 0, "to_value": 100, "shipping_amount": 50},
+		{"from_value": 101, "to_value": 200, "shipping_amount": 100},
+		{"from_value": 201, "to_value": 2000, "shipping_amount": 200},
+	]:
+		sr.append("conditions", condition)
 	sr.insert(ignore_permissions=True)
 
 	return sr
