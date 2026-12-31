@@ -2272,6 +2272,108 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		self.assertEqual(sle.stock_value_difference, -1000)
 		self.assertEqual(json.loads(sle.stock_queue), [[10, 100], [5, 200]])
 
+	def make_fifo_item_with_batches(self, pooled):
+		"""Item with one batch per value of `pooled`: valued from the queue, or on its own."""
+		item_code = make_item(
+			properties={
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "SPLIT-VAL-.#####",
+				"is_stock_item": 1,
+				"valuation_method": "FIFO",
+			}
+		).name
+		batches = [frappe.get_doc({"doctype": "Batch", "item": item_code}).insert().name for _ in pooled]
+		for batch_no, is_pooled in zip(batches, pooled, strict=True):
+			frappe.db.set_value("Batch", batch_no, "use_batchwise_valuation", int(not is_pooled))
+
+		return item_code, batches
+
+	def issue_split_batch(self, item_code, split_batch, other_batch):
+		"""Issues 6 of the split batch, 2 of the other one, then 4 of the split batch."""
+		issue = make_stock_entry(
+			item_code=item_code,
+			qty=12,
+			posting_date=add_days(today(), -1),
+			source="_Test Warehouse - _TC",
+			batches=frappe._dict({split_batch: 10, other_batch: 2}),
+			do_not_submit=True,
+		)
+		bundle = frappe.get_doc("Serial and Batch Bundle", issue.items[0].serial_and_batch_bundle)
+		bundle.entries[0].update({"qty": -6, "fg_batch_no": split_batch})
+		bundle.append("entries", {"batch_no": split_batch, "qty": -4})
+		bundle.save()
+		issue.submit()
+
+		return issue
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_negative_stock_for_batch": 1})
+	def test_split_batch_is_valued_as_one_quantity(self):
+		item_code, (split_batch, other_batch) = self.make_fifo_item_with_batches(pooled=[True, True])
+
+		def move(days, qty, **kwargs):
+			make_stock_entry(item_code=item_code, qty=qty, posting_date=add_days(today(), days), **kwargs)
+
+		warehouse = "_Test Warehouse - _TC"
+		move(-3, 10, target=warehouse, rate=200, batch_no=split_batch)
+		move(-3, 10, target="_Test Warehouse 1 - _TC", rate=200, batch_no=split_batch)
+		move(-3, 2, target=warehouse, rate=300, batch_no=other_batch)
+		# a batch valued on its own covers the stock of the item
+		move(-3, 10, target=warehouse, rate=100)
+
+		issue = self.issue_split_batch(item_code, split_batch, other_batch)
+
+		# leaves 6 at 200 and 2 at 300, so 10 of the split batch and then 2 of the other go short
+		move(-2, 4, source=warehouse, batch_no=split_batch)
+
+		sle = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": issue.name},
+			["stock_value_difference", "stock_queue"],
+			as_dict=True,
+		)
+		self.assertEqual(sle.stock_value_difference, -3000)
+		self.assertEqual(json.loads(sle.stock_queue), [[-4, 300]])
+
+	def test_split_batch_around_a_batch_valued_on_its_own(self):
+		item_code, (split_batch, other_batch) = self.make_fifo_item_with_batches(pooled=[True, False])
+		warehouse = "_Test Warehouse - _TC"
+		for batch_no, qty, rate in ((split_batch, 20, 100), (split_batch, 20, 300), (other_batch, 2, 200)):
+			make_stock_entry(
+				item_code=item_code,
+				qty=qty,
+				rate=rate,
+				target=warehouse,
+				batch_no=batch_no,
+				posting_date=add_days(today(), -3),
+			)
+
+		issue = self.issue_split_batch(item_code, split_batch, other_batch)
+		entries = {"parent": issue.items[0].serial_and_batch_bundle}
+		last_part = frappe.db.get_value("Serial and Batch Entry", {**entries, "idx": 3})
+		frappe.db.set_value("Serial and Batch Entry", last_part, "stock_queue", "[[10, 100], [20, 300]]")
+
+		# reposts the issue
+		make_stock_entry(
+			item_code=item_code,
+			qty=1,
+			source=warehouse,
+			batch_no=split_batch,
+			posting_date=add_days(today(), -2),
+		)
+
+		later_issue = make_stock_entry(item_code=item_code, qty=10, source=warehouse, batch_no=split_batch)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry", {"voucher_no": later_issue.name}, "stock_value_difference"
+			),
+			-1200,
+		)
+		self.assertEqual(
+			frappe.get_all("Serial and Batch Entry", entries, pluck="stock_value_difference", order_by="idx"),
+			[-600, -400, -400],
+		)
+
 	def test_lifo_purchase_return_from_non_batchwise_batch(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
