@@ -364,6 +364,11 @@ var update_time_rates = function (frm, cdt, cdn) {
 	let child = frappe.get_doc(cdt, cdn);
 	if (!child.is_billable) {
 		frappe.model.set_value(cdt, cdn, "billing_rate", 0.0);
+	} else if (child.activity_type) {
+		fetch_activity_cost(frm, child.activity_type, (cost) => {
+			frappe.model.set_value(cdt, cdn, "billing_rate", cost.billing_rate);
+			calculate_billing_costing_amount(frm, cdt, cdn);
+		});
 	}
 };
 
