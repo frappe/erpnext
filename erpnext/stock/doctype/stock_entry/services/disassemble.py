@@ -96,6 +96,18 @@ def get_source_balances(source, work_order, exclude=None):
 
 
 class DisassembleStockEntry(BaseStockEntry):
+	def before_validate(self):
+		"""The other returns of its Work Order count too, unless the source entry made a semi-finished good."""
+		source = self.doc.source_stock_entry
+		if not source or self.doc.work_order:
+			return
+
+		work_order = frappe.db.get_value("Stock Entry", source, "work_order")
+		production_item = work_order and frappe.db.get_value("Work Order", work_order, "production_item")
+		finished_good = {"parent": source, "is_finished_item": 1, "item_code": production_item}
+		if production_item and frappe.db.exists("Stock Entry Detail", finished_good):
+			self.doc.work_order = work_order
+
 	def validate(self):
 		self.validate_warehouse()
 
