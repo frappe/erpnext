@@ -2945,9 +2945,23 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			item_code=part, serial_nos=[entry.serial_no], traceability_direction="Backward"
 		)
 		self.assertEqual(
-			[(row["batch_no"], row["qty"]) for row in rows if row.get("indent") == 1],
-			[(fg_batches[1], 0.25)] * 2,
+			[(row["batch_no"], row["qty"], row["is_estimated"]) for row in rows if row.get("indent") == 1],
+			[(fg_batches[1], 0.25, True)] * 2,
 		)
+
+	def test_forward_trace_marks_a_batch_only_partly_mapped_to_the_finished_good(self):
+		raw, finished_good = self.make_batch_item("TRSU"), self.make_batch_item("TRSV")
+		self.receive_batches(raw, 4, count=1)
+		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=4)
+		fg_batch = self.get_fg_batch(self.make_work_order_entry(work_order, "Manufacture", 2))
+		self.make_work_order_entry(work_order, "Manufacture", 2)
+		disassembly = self.make_work_order_entry(work_order, "Disassemble", 4)
+		_mapped, entry = get_raw_material_entries(disassembly.name, is_disassembly=True)
+		frappe.db.set_value("Serial and Batch Entry", entry.name, "fg_batch_no", None)
+
+		# the unmapped part of the raw material batch came out of either finished good
+		[(_raw_batch, is_estimated)] = self.get_forward_estimates(finished_good, fg_batch)
+		self.assertTrue(is_estimated)
 
 	def test_forward_trace_marks_the_unmapped_part_of_a_partly_mapped_disassembly(self):
 		part = make_item(
