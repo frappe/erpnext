@@ -6377,7 +6377,6 @@ class TestStockEntry(ERPNextTestSuite):
 				batch_no=batch,
 				fg_batch_no=target,
 				incoming_rate=rate,
-				value_consumed=qty * rate * (1 if purpose == "Manufacture" else -1),
 				creation=time,
 				posting_datetime=posted or time,
 			)
@@ -6405,48 +6404,6 @@ class TestStockEntry(ERPNextTestSuite):
 			)
 			parts = remaining_by_item(rows, selected_source=None, made={})["Component"]
 			self.assertAlmostEqual(sum(part.qty * part.incoming_rate for part in parts), consumed - returned)
-
-		# of the 1.00 consumed, two of three parts were posted at 0.33 each
-		recoveries = [movement(entry, 1, 1 / 3, 2, "Disassemble") for entry in ("R1", "R2")]
-		for row in recoveries:
-			row.value_consumed = -0.33
-		parts = remaining_by_item([movement("A", 3, 1 / 3, 1), *recoveries], None, made={})["Component"]
-		self.assertAlmostEqual(parts[0].balance.value, 0.34)
-
-	def test_disassembly_gives_back_the_posted_value_of_each_consumed_row(self):
-		from erpnext.stock.doctype.stock_entry.services.disassembly_components import (
-			remaining_by_item,
-			take_value,
-		)
-
-		# the rates add up to 100.015, the rows were posted at 100.01
-		consumed = ((97.005, 97.01), (1.004, 1), (1.003, 1), (1.003, 1))
-		rows = [
-			frappe._dict(
-				name="A",
-				row_name=idx,
-				purpose="Manufacture",
-				item_code="Component",
-				qty=1,
-				batch_no=str(idx),
-				incoming_rate=rate,
-				value_consumed=posted,
-			)
-			for idx, (rate, posted) in enumerate(consumed)
-		]
-		for part in remaining_by_item(rows, selected_source="A", made={})["Component"]:
-			part.qty = 0
-			self.assertEqual(take_value([(part, 1, None)]), consumed[part.row_name][1])
-
-		# one unit at 1.04 and ten at 0.006, each posted at 0.01 when given back alone
-		for idx, (row, qty, rate) in enumerate(((rows[0], 1, 1.04), (rows[1], 10, 0.006))):
-			row.update(row_name="R", batch_no=str(idx), qty=qty, incoming_rate=rate, value_consumed=1.1)
-		given_back = 0
-		for part in remaining_by_item(rows[:2], selected_source="A", made={})["Component"]:
-			while part.qty:
-				part.qty -= 1
-				given_back += flt(take_value([(part, 1, None)]), 2)
-		self.assertAlmostEqual(given_back, 1.1)
 
 	def test_disassembly_takes_later_goods_only_after_all_parts_of_the_earlier_ones(self):
 		from erpnext.stock.doctype.stock_entry.services.disassembly_components import allocate_components
@@ -6520,7 +6477,6 @@ class TestStockEntry(ERPNextTestSuite):
 				batch_no=batch,
 				fg_batch_no=target,
 				incoming_rate=90,
-				value_consumed=qty * 90 * (1 if purpose == "Manufacture" else -1),
 				creation=time,
 				posting_datetime=time,
 			)
@@ -6560,10 +6516,10 @@ class TestStockEntry(ERPNextTestSuite):
 
 		# what B's goods got back is deducted from C, as no other part is left to deduct it from
 		costly = movement("C", "Y", 2, 5, target="FB")
-		costly.update({"incoming_rate": 180, "value_consumed": 360})
+		costly.incoming_rate = 180
 		for row in mapped:
 			row.qty = {"A": 1, "B": 3, "R1": 2, "C": 3, "R2": 4}[row.name]
-			row.update({"incoming_rate": 90, "value_consumed": row.qty * (-90 if row.name[0] == "R" else 90)})
+			row.incoming_rate = 90
 		parts = remaining_by_item([*mapped, costly], selected_source=None, made=made)["Component"]
 		self.assertEqual(
 			[(part.qty, part.incoming_rate) for part in parts], [(0, 90), (0, 90), (1, 90), (2, 180)]

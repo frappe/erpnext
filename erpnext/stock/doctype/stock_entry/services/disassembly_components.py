@@ -81,13 +81,11 @@ def get_component_rows(entries) -> list:
 			part.qty,
 			part.fg_serial_no,
 			part.fg_batch_no,
-			# negative for a recovery, whose additional costs are not part of the value consumed
-			(item.additional_cost + item.landed_cost_voucher_amount - ledger.stock_value_difference).as_(
-				"value_consumed"
-			),
+			# additional costs of a recovery are not part of the value consumed
 			Case()
 			.when(
-				(product.has_serial_no == 1) & (product.use_serial_no_wise_valuation == 0),
+				(se.purpose == "Disassemble")
+				| ((product.has_serial_no == 1) & (product.use_serial_no_wise_valuation == 0)),
 				item.basic_rate,
 			)
 			.else_(part.incoming_rate)
@@ -123,16 +121,18 @@ def get_parts(row) -> list:
 
 def remaining_by_item(rows, selected_source, made, gone=()):
 	consumed = defaultdict(list)
-	recoveries = defaultdict(list)
 	returned = defaultdict(lambda: defaultdict(list))
+	quantities = defaultdict(float)
+	values = defaultdict(float)
 	for row in rows:
 		row.target = get_entry_target(row) if row.fg_serial_no or row.fg_batch_no else None
 		row.qty = abs(flt(row.qty))
+		sign = 1 if row.purpose == "Manufacture" else -1
+		quantities[row.item_code] += sign * row.qty
+		values[row.item_code] += sign * row.qty * flt(row.incoming_rate)
 		if row.purpose == "Manufacture":
 			consumed[row.item_code].append(row)
 		else:
-			row.taken_from = set()
-			recoveries[row.item_code].append(row)
 			returned[(row.serial_no, row.batch_no)][row.target].append(row)
 
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
@@ -159,9 +159,11 @@ def remaining_by_item(rows, selected_source, made, gone=()):
 		# a part mapped only after it was given back, for another finished good or an unknown one
 		for part in parts:
 			deduct_recoveries(part, returned, None, precision)
-		value_remaining_parts(parts, recoveries[item_code])
-		# no finished good is left to give these back with
+		value_remaining_parts(parts, flt(quantities[item_code], precision), values[item_code])
+		is_mapped = any(part.target for part in parts)
 		for part in parts:
+			part.item_is_mapped = is_mapped
+			# no finished good is left to give it back with
 			if (part.name, part.target) in gone:
 				part.target = None
 
@@ -218,67 +220,22 @@ def is_entered_before(part, recovery) -> bool:
 	return part.creation <= recovery.creation
 
 
-def value_remaining_parts(parts, recoveries):
-	"""Set the balance of each part: the value its consumed row posted, less what was given back of it."""
-	taken_from = defaultdict(set)
-	for recovery in recoveries:
-		taken_from[recovery.row_name] |= recovery.taken_from
-	# a recovery by Work Order does not record the row it was given back from: the rows then share a balance
-	by_row = all(recovery.source_row and not recovery.qty for recovery in recoveries) and all(
-		len(rows) == 1 for rows in taken_from.values()
-	)
-
-	posted = {part.row_name: (part.row_name, part.value_consumed) for part in parts}
-	posted.update(
-		{row.row_name: (next(iter(taken_from[row.row_name]), None), row.value_consumed) for row in recoveries}
-	)
-	balances = defaultdict(lambda: frappe._dict(parts=[], value=0))
-	for row_name, value in posted.values():
-		balances[row_name if by_row else None].value += flt(value)
-	for part in parts:
-		part.balance = balances[part.row_name if by_row else None]
-		part.balance.parts.append(part)
-
-	unmatched = sum(recovery.qty for recovery in recoveries)
-	for balance in balances.values():
-		set_rates_left(balance, unmatched)
-
-
-def set_rates_left(balance, unmatched):
-	"""Keep the consumed rates, unless parts were given back at other rates than they were consumed at."""
-	balance.value = max(balance.value, 0)
-	quantity = sum(part.qty for part in balance.parts) - unmatched
-	if flt(quantity, frappe.get_precision("Serial and Batch Entry", "qty")) <= 0:
+def value_remaining_parts(parts, quantity, value):
+	"""Which run a part was given back from is not recorded: keep what is left at the value consumed less the
+	value given back, so that a full reversal gives back all of it."""
+	if quantity <= 0:
 		return
 
-	expected = sum(part.qty * flt(part.incoming_rate) for part in balance.parts)
-	# a smaller difference comes from the rounding of the posted values
-	currency_unit = 10 ** -frappe.get_precision("Stock Entry Detail", "amount")
-	if unmatched or not expected:
+	value = max(value, 0)
+	listed = flt(sum(part.qty for part in parts), frappe.get_precision("Serial and Batch Entry", "qty"))
+	expected = sum(part.qty * flt(part.incoming_rate) for part in parts)
+	if listed != quantity or not expected:
 		# a recovery that matched no part leaves too many: any of them can be the ones left, so at one rate
-		for part in balance.parts:
-			part.incoming_rate = balance.value / quantity
-	elif abs(balance.value - expected) > currency_unit:
-		for part in balance.parts:
-			part.incoming_rate = flt(part.incoming_rate) * balance.value / expected
-
-
-def take_value(selected) -> float:
-	"""Value of the parts at their rates, up to their balance. The parts that empty it take what is left."""
-	precision = frappe.get_precision("Stock Entry Detail", "amount")
-	balances, amounts = {}, defaultdict(float)
-	for part, qty, _target in selected:
-		balances[id(part.balance)] = part.balance
-		amounts[id(part.balance)] += flt(part.incoming_rate) * qty
-
-	total = 0
-	for key, balance in balances.items():
-		amount = flt(amounts[key], precision)
-		if amount > balance.value or not any(part.qty for part in balance.parts):
-			amount = balance.value
-		balance.value -= amount
-		total += amount
-	return total
+		for part in parts:
+			part.incoming_rate = value / quantity
+	elif flt(value - expected, frappe.get_precision("Stock Entry Detail", "amount")):
+		for part in parts:
+			part.incoming_rate = flt(part.incoming_rate) * value / expected
 
 
 def deduct_recoveries(part, returned, targets, precision, matches=None):
@@ -295,7 +252,6 @@ def deduct_recoveries(part, returned, targets, precision, matches=None):
 			recovered = min(recovery.qty, part.qty)
 			part.qty = flt(part.qty - recovered, precision)
 			recovery.qty = flt(recovery.qty - recovered, precision)
-			recovery.taken_from.add(part.row_name)
 			if not recovery.qty:
 				by_target[recovery.target].remove(recovery)
 
