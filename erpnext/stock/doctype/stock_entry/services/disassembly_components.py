@@ -209,7 +209,7 @@ def get_finished_goods(entries) -> tuple[dict, set]:
 		# a serial no made again was taken apart before
 		if flt(left[target], precision) <= 0 or (target[0] == "fg_serial_no" and made_last[target] != entry)
 	}
-	return {entry: sorted(targets) for entry, targets in made.items()}, gone
+	return made, gone
 
 
 def is_same_row(part, recovery) -> bool:
@@ -247,8 +247,8 @@ def value_remaining_parts(parts, quantity, value):
 def deduct_recoveries(part, returned, targets, precision, matches=None):
 	"""Take off what was given back of the same serial / batch no, for the targets only, if any are given."""
 	by_target = returned.get((part.serial_no, part.batch_no), {})
-	targets = by_target if targets is None else targets
-	recoveries = [recovery for target in targets for recovery in by_target.get(target, ())]
+	targets = by_target if targets is None else sorted(by_target.keys() & targets)
+	recoveries = [recovery for target in targets for recovery in by_target[target]]
 	for source in (part.name, None):
 		for recovery in recoveries:
 			if not part.qty:
