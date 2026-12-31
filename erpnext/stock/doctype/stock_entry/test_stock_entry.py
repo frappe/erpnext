@@ -6413,6 +6413,13 @@ class TestStockEntry(ERPNextTestSuite):
 		parts = remaining_by_item([movement("A", 3, 1 / 3, 1), *recoveries], None, made={})["Component"]
 		self.assertAlmostEqual(sum(part.qty * part.incoming_rate for part in parts), 0.34)
 
+		# posted as 2.02, though the rates add up to 2.026
+		rows = [movement("A", 1, 1.004, 1), movement("A", 1, 1.022, 1, batch="Y")]
+		for row in rows:
+			row.value_consumed = 2.02
+		parts = remaining_by_item(rows, selected_source=None, made={})["Component"]
+		self.assertAlmostEqual(sum(part.qty * part.incoming_rate for part in parts), 2.02)
+
 	def test_disassembly_takes_later_goods_only_after_all_parts_of_the_earlier_ones(self):
 		from erpnext.stock.doctype.stock_entry.services.disassembly_components import allocate_components
 
