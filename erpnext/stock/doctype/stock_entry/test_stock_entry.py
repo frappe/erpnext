@@ -7008,6 +7008,25 @@ class TestStockEntry(ERPNextTestSuite):
 
 		self.assertEqual(self.get_parts_given_back(disassembly, rm_item), {(rm_x, fg_a): 1, (rm_y, fg_b): 1})
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	def test_disassembly_gives_back_the_part_of_a_finished_good_taken_apart_without_it(self):
+		from erpnext.stock.doctype.stock_entry.services.serial_batch import (
+			get_raw_material_entries,
+			set_fg_mapping,
+		)
+
+		made = self.make_manufacture_with_component_rows(
+			"DGNE", (1, 1), ({0: 1, 1: 1},), fg_quantities=(1, 1)
+		)
+		(rm_x, rm_y), (fg_a, fg_b) = made.rm_batches, made.fg_batches
+		self.assertEqual(self.disassemble_finished_good_batches(made, {fg_b: 1}), {(rm_x, fg_b): 1})
+
+		# mapped only now: X, already given back for B, into A
+		mapping = {rm_x: fg_a, rm_y: fg_b}
+		entries = get_raw_material_entries(made.manufacture.name)
+		set_fg_mapping(made.manufacture.name, {row.name: mapping[row.batch_no] for row in entries})
+		self.assertEqual(self.disassemble_finished_good_batches(made, {fg_a: 1}), {(rm_y, fg_a): 1})
+
 	def test_disassemblies_of_a_finished_good_give_back_each_part_mapped_to_it_once(self):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
