@@ -6452,6 +6452,22 @@ class TestStockEntry(ERPNextTestSuite):
 		selected = allocate_components(row, parts, sources, {}, available, None, 1)
 		self.assertEqual([(part.batch_no, qty) for part, qty, _target in selected], [("X", 3), ("Y", 1)])
 
+	def test_disassembly_maps_parts_beyond_the_share_of_their_entry(self):
+		from erpnext.stock.doctype.stock_entry.services.disassembly_components import allocate_components
+
+		# A and B each made one finished good, from 1 and from 3 parts
+		parts = [frappe._dict(name="A", batch_no="X", qty=1), frappe._dict(name="B", batch_no="Y", qty=3)]
+		target_a, target_b = ("fg_batch_no", "FA"), ("fg_batch_no", "FB")
+		row = frappe.new_doc("Stock Entry Detail", item_code="Component", transfer_qty=4)
+		available = frappe._dict(batch_nos={"X": 1, "Y": 3}, serial_nos=[])
+		made = {"A": {target_a}, "B": {target_b}}
+		sources = {("A", target_a): 1, ("B", target_b): 1}
+		selected = allocate_components(row, parts, sources, made, available, None, 1)
+		self.assertEqual(
+			[(part.batch_no, qty, target) for part, qty, target in selected],
+			[("X", 1, target_a), ("Y", 2, target_b), ("Y", 1, target_b)],
+		)
+
 	def test_disassemblies_give_back_components_of_each_warehouse(self):
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
 
