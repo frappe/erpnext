@@ -6534,6 +6534,22 @@ class TestStockEntry(ERPNextTestSuite):
 			{(rm_x, made.fg_batch): 1, (rm_y, made.fg_batch): 1},
 		)
 
+	def test_disassembly_counts_the_parts_of_an_entry_without_bundles(self):
+		made = self.make_dated_work_order(2, ((2, 100),))
+		batches = {made.rm_item: made.rm_batches[0], made.fg_item: made.fg_batch}
+		first = made.make_entry("Manufacture", 1, -4, batches)
+		made.make_entry("Manufacture", 1, -3, batches)
+		# as posted before v15
+		for row in first.items:
+			fields = {"serial_and_batch_bundle": None, "batch_no": batches[row.item_code]}
+			row.db_set(fields)
+			frappe.db.set_value("Stock Ledger Entry", {"voucher_detail_no": row.name}, fields)
+
+		disassembly = made.make_entry("Disassemble", 2, -2, {made.fg_item: made.fg_batch})
+		self.assertEqual(
+			self.get_row_bundle(disassembly, made.rm_item, get_batch_from_bundle), made.rm_batches[0]
+		)
+
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
 	)
