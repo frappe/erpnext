@@ -1826,7 +1826,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			[(fg_batch.name, None, 10)],
 		)
 
-	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	@ERPNextTestSuite.change_settings("Buying Settings", {**TRANSFERRED_BACKFLUSH, "allow_multiple_items": 1})
 	def test_forward_trace_adds_up_receipt_rows_that_made_a_batch(self):
 		raw = self.make_batch_item("TRLR")
 		raw_batch = self.get_batch(
