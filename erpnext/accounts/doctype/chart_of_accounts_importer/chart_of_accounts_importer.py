@@ -484,7 +484,11 @@ def unset_existing_data(company):
 	frappe.clear_document_cache("Company", company)
 
 	# import_coa authorizes company replacement; Accounts Manager cannot delete purchase templates.
-	for doctype in ("Sales Taxes and Charges Template", "Purchase Taxes and Charges Template"):
+	for doctype in (
+		"Sales Taxes and Charges Template",
+		"Purchase Taxes and Charges Template",
+		"Item Tax Template",
+	):
 		for name in frappe.get_all(doctype, filters={"company": company}, pluck="name"):
 			frappe.delete_doc(doctype, name, ignore_permissions=True)
 
