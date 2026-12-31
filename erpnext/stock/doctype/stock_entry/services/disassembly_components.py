@@ -134,11 +134,9 @@ def remaining_by_item(rows, selected_source, made, gone=()):
 		if row.purpose == "Manufacture":
 			consumed[row.item_code].append(row)
 		else:
-			key = (row.source_stock_entry or None, row.serial_no, row.batch_no, row.target)
-			returned[key].append(row)
+			returned[(row.serial_no, row.batch_no)].append(row)
 
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
-	returned_targets = list(dict.fromkeys(target for *_source, target in returned))
 	for item_code, parts in consumed.items():
 		if selected_source:
 			# A recovery without a source may have used an identical part from a different run.
@@ -157,11 +155,11 @@ def remaining_by_item(rows, selected_source, made, gone=()):
 		# part since deducted for a later recovery, so any identical part stands in for it
 		for matches in (is_same_row, is_posted_before, is_entered_before, None):
 			for part in parts:
-				targets = [part.target] if part.target else returned_targets
+				targets = [part.target] if part.target else None
 				deduct_recoveries(part, returned, targets, precision, matches)
 		# a part mapped only after it was given back, for another finished good or an unknown one
 		for part in parts:
-			deduct_recoveries(part, returned, returned_targets, precision)
+			deduct_recoveries(part, returned, None, precision)
 		value_remaining_parts(parts, flt(quantities[item_code], precision), values[item_code])
 		# no finished good is left to give these back with
 		for part in parts:
@@ -240,16 +238,21 @@ def value_remaining_parts(parts, quantity, value):
 
 
 def deduct_recoveries(part, returned, targets, precision, matches=None):
-	for target in targets:
-		for source in (part.name, None):
-			for recovery in returned.get((source, part.serial_no, part.batch_no, target), ()):
-				if not part.qty:
-					return
-				if matches and not matches(part, recovery):
-					continue
-				recovered = min(recovery.qty, part.qty)
-				part.qty = flt(part.qty - recovered, precision)
-				recovery.qty = flt(recovery.qty - recovered, precision)
+	"""Take off what was given back of the same serial / batch no, for the targets only, if any are given."""
+	recoveries = returned.get((part.serial_no, part.batch_no), ())
+	for source in (part.name, None):
+		for recovery in recoveries:
+			if not part.qty:
+				return
+			if (recovery.source_stock_entry or None) != source or not recovery.qty:
+				continue
+			if (targets is not None and recovery.target not in targets) or (
+				matches and not matches(part, recovery)
+			):
+				continue
+			recovered = min(recovery.qty, part.qty)
+			part.qty = flt(part.qty - recovered, precision)
+			recovery.qty = flt(recovery.qty - recovered, precision)
 
 
 def allocate_components(row, parts, sources, made, available, warehouse, unit):
@@ -309,6 +312,8 @@ def allocate_components(row, parts, sources, made, available, warehouse, unit):
 	# within an entry, so that its mapped parts do not take the place of another entry's parts
 	for key, share in shares.items():
 		for other in sources:
+			if share <= 0:
+				break
 			if other[0] != key[0]:
 				continue
 			for part in by_source[other]:
