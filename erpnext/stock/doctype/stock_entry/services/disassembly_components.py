@@ -293,6 +293,11 @@ def allocate_components(row, parts, sources, made, available, warehouse, unit):
 		part.qty = flt(part.qty - qty, precision)
 		remaining = flt(remaining - qty, precision)
 
+	def get_target(entry):
+		"""An unmapped part went into the only finished good its entry made."""
+		targets = made.get(entry, ())
+		return next(iter(targets)) if len(targets) == 1 else only_target
+
 	by_source = defaultdict(list)
 	# the parts of the row's own source row first, which have its rate
 	for part in sorted(parts, key=lambda part: part.row_name != row.ste_detail):
@@ -329,14 +334,14 @@ def allocate_components(row, parts, sources, made, available, warehouse, unit):
 				share = flt(share - (start - remaining), precision)
 		shares[key] = share
 
-	for (entry, target), share in shares.items():
+	for (entry, _target), share in shares.items():
 		for part in by_source[entry, None]:
 			if share <= 0:
 				break
 			if not part.qty:
 				continue
 			start = remaining
-			take(part, share, target if len(made.get(entry, ())) == 1 else only_target)
+			take(part, share, get_target(entry))
 			share = flt(share - (start - remaining), precision)
 
 	# a share that rounded to none, or that its entry can not cover, comes from the other entries selected:
@@ -348,7 +353,7 @@ def allocate_components(row, parts, sources, made, available, warehouse, unit):
 				take(part, remaining, part.target)
 		for entry in dict.fromkeys(entry for entry, _target in keys):
 			for part in by_source[entry, None]:
-				take(part, remaining, only_target)
+				take(part, remaining, get_target(entry))
 	for (_entry, target), candidates in by_source.items():
 		if target is None:
 			for part in candidates:
