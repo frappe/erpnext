@@ -677,8 +677,8 @@ class ReportData:
 			for part in self.get_disassembled_parts(sabb_data.reference_name)
 			if part.item_code == sabb_data.item_code
 		]
-		value = sabb_data.serial_no or sabb_data.batch_no
-		value_parts = [part for part in parts if value in (part.serial_no, part.batch_no)]
+		value_field = "serial_no" if sabb_data.serial_no else "batch_no"
+		value_parts = [part for part in parts if part[value_field] == sabb_data[value_field]]
 		if value_parts and all(is_mapped(part) for part in value_parts):
 			return get_mapped_disassembled_goods(sabb_data, goods, parts, value_parts)
 
@@ -1869,31 +1869,39 @@ def get_required_item(material):
 
 
 def get_mapped_disassembled_goods(sabb_data, goods, parts, value_parts):
-	"""Finished goods a part was mapped to: each gets the qty of its share of the part, by the qty of the
-	parts of the item that came out of it, mapped to it or not."""
-	value_entries = {part.entry for part in value_parts}
-	value_qty, item_qty = defaultdict(float), defaultdict(float)
-	for part in parts:
-		fg_value = part.fg_serial_no or part.fg_batch_no
-		item_qty[fg_value] += abs(flt(part.qty))
-		if part.entry in value_entries:
-			value_qty[fg_value] += abs(flt(part.qty))
+	"""Finished goods the traced part is mapped to, each shared by the qty of the parts of the item it gave back:
+	the ones mapped to it, or its share of all of them when some are not mapped."""
+	fg_qty = defaultdict(float)
+	for good in goods:
+		fg_qty[good.serial_no or good.batch_no] += abs(flt(good.quantity or good.row_qty))
 
-	total_qty = sum(value_qty.values())
-	part_qty = sum(abs(flt(part.qty)) for part in parts)
-	unmapped = any(not is_mapped(part) for part in parts)
-	fg_qty = sum(abs(flt(good.quantity)) for good in goods)
+	mapped_qty, value_qty = get_qty_by_finished_good(parts), get_qty_by_finished_good(value_parts)
+	part_qty, total_qty = sum(mapped_qty.values()), sum(value_qty.values())
+	is_partly_mapped = None in mapped_qty
+
 	goods = [good for good in goods if (good.serial_no or good.batch_no) in value_qty]
 	for good in goods:
 		fg_value = good.serial_no or good.batch_no
-		good.fg_completed_qty = item_qty[fg_value]
-		if unmapped:
-			good.fg_completed_qty = max(good.fg_completed_qty, part_qty * abs(flt(good.quantity)) / fg_qty)
-		share = flt(sabb_data.qty) * value_qty[fg_value] / total_qty / good.fg_completed_qty
+		given_qty = mapped_qty[fg_value]
+		if is_partly_mapped:
+			given_qty = max(given_qty, part_qty * fg_qty[fg_value] / sum(fg_qty.values()))
+		share = flt(sabb_data.qty) * value_qty[fg_value] / total_qty / given_qty
 		good.qty = abs(flt(good.quantity)) * share
-		good.is_estimated = sabb_data.get("is_estimated")
 
 	return goods
+
+
+def get_qty_by_finished_good(parts):
+	"""Qty of the parts mapped to each finished good serial / batch no, and to none."""
+	qty = defaultdict(float)
+	for part in parts:
+		qty[get_fg_value(part)] += abs(flt(part.qty))
+
+	return qty
+
+
+def get_fg_value(material):
+	return material.fg_serial_no or material.fg_batch_no or None
 
 
 def is_mapped(material):
