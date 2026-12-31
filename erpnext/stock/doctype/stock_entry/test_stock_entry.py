@@ -6498,14 +6498,16 @@ class TestStockEntry(ERPNextTestSuite):
 		parts = remaining_by_item(mapped, selected_source=None, made=made)["Component"]
 		self.assertEqual({part.incoming_rate for part in parts}, {90})
 
-		# with parts at two rates listed, one too many, all are at the average of the value left
+		# what B's goods got back is deducted from C, as no other part is left to deduct it from
 		costly = movement("C", "Y", 2, 5, target="FB")
 		costly.incoming_rate = 180
 		for row in mapped:
 			row.qty = {"A": 1, "B": 3, "R1": 2, "C": 3, "R2": 4}[row.name]
 			row.incoming_rate = 90
 		parts = remaining_by_item([*mapped, costly], selected_source=None, made=made)["Component"]
-		self.assertEqual({part.incoming_rate for part in parts}, {150})
+		self.assertEqual(
+			[(part.qty, part.incoming_rate) for part in parts], [(0, 90), (0, 90), (1, 90), (2, 180)]
+		)
 
 	def test_additional_costs_of_a_disassembly_are_not_taken_from_the_next(self):
 		made = self.make_dated_work_order(2, ((2, 100),))
