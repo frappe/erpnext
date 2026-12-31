@@ -124,17 +124,23 @@ def remaining_by_item(rows, selected_source, made, gone=()):
 	consumed = defaultdict(list)
 	returned = defaultdict(list)
 	quantities = defaultdict(float)
-	values = defaultdict(float)
+	amounts = defaultdict(float)
 	for row in rows:
 		row.target = get_entry_target(row) if row.fg_serial_no or row.fg_batch_no else None
 		row.qty = abs(flt(row.qty))
 		sign = 1 if row.purpose == "Manufacture" else -1
 		quantities[row.item_code] += sign * row.qty
-		values[row.item_code] += sign * row.qty * flt(row.incoming_rate)
+		amounts[(row.item_code, row.row_name, sign)] += row.qty * flt(row.incoming_rate)
 		if row.purpose == "Manufacture":
 			consumed[row.item_code].append(row)
 		else:
 			returned[(row.serial_no, row.batch_no)].append(row)
+
+	# rounded per row, as posted
+	values = defaultdict(float)
+	amount_precision = frappe.get_precision("Stock Entry Detail", "amount")
+	for (item_code, _row_name, sign), amount in amounts.items():
+		values[item_code] += sign * flt(amount, amount_precision)
 
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
 	for item_code, parts in consumed.items():
