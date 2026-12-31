@@ -652,3 +652,143 @@ class TestCustomerLedgerSummary(ERPNextTestSuite, AccountsTestMixin):
 			frappe.set_user("Administrator")
 
 		self.assertEqual([(row.party, row.invoiced_amount) for row in report], [(self.customer, 1000.0)])
+
+	def test_reconciled_advance_in_separate_account_is_not_counted_twice(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import set_advance_flag
+
+		advance_account = self.create_advance_account()
+		set_advance_flag(self.company, 1, advance_account)
+		filters = {"company": self.company, "from_date": today(), "to_date": today()}
+
+		advances = [self.create_advance_payment(advance_account, amount) for amount in (400, 600)]
+		si = self.create_sales_invoice()
+		expected = (0.0, 1000.0, 1000.0, 0.0)
+		self.assertEqual(self.get_summary_amounts(filters), expected)
+
+		self.reconcile_advances(si, advance_account)
+		self.assertEqual(self.get_reconciled_amount(si), 1000.0)
+		self.assertEqual(self.get_summary_amounts(filters), expected)
+
+		unreconcile = frappe.get_doc(
+			{
+				"doctype": "Unreconcile Payment",
+				"company": self.company,
+				"voucher_type": "Payment Entry",
+				"voucher_no": advances[0].name,
+			}
+		)
+		unreconcile.add_references()
+		unreconcile.save().submit()
+		self.assertEqual(self.get_reconciled_amount(si), 600.0)
+		self.assertEqual(self.get_summary_amounts(filters), expected)
+
+	def test_advance_from_before_the_period_reconciled_within_it(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import set_advance_flag
+
+		advance_account = self.create_advance_account()
+		set_advance_flag(self.company, 1, advance_account)
+
+		self.create_advance_payment(advance_account, 400, posting_date=add_days(today(), -10))
+		si = self.create_sales_invoice()
+		self.reconcile_advances(si, advance_account)
+
+		self.assertEqual(self.get_reconciled_amount(si), 400.0)
+		self.assertEqual(
+			self.get_summary_amounts({"company": self.company, "from_date": today(), "to_date": today()}),
+			(-400.0, 1000.0, 0.0, 600.0),
+		)
+
+	def test_tax_reversed_with_reconciled_advance_is_counted_as_paid(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import set_advance_flag
+		from erpnext.accounts.general_ledger import make_gl_entries
+
+		advance_account = self.create_advance_account()
+		set_advance_flag(self.company, 1, advance_account)
+
+		pe = self.create_advance_payment(advance_account, 400)
+		si = self.create_sales_invoice()
+		self.reconcile_advances(si, advance_account)
+		pe.reload()
+
+		tax_reversal = {"voucher_detail_no": pe.references[0].name, "cost_center": self.cost_center}
+		make_gl_entries(
+			[
+				pe.get_gl_dict(
+					{
+						**tax_reversal,
+						"account": self.debit_to,
+						"party_type": "Customer",
+						"party": self.customer,
+						"against_voucher_type": si.doctype,
+						"against_voucher": si.name,
+						"credit": 72,
+						"credit_in_account_currency": 72,
+					}
+				),
+				pe.get_gl_dict(
+					{
+						**tax_reversal,
+						"account": "_Test Account VAT - _TC",
+						"debit": 72,
+						"debit_in_account_currency": 72,
+					}
+				),
+			]
+		)
+
+		self.assertEqual(
+			self.get_summary_amounts({"company": self.company, "from_date": today(), "to_date": today()}),
+			(0.0, 1000.0, 472.0, 528.0),
+		)
+
+	def create_advance_account(self):
+		from erpnext.accounts.doctype.account.test_account import create_account
+
+		return create_account(
+			account_name="Advances Received",
+			company=self.company,
+			parent_account="Current Liabilities - _TC",
+			account_type="Receivable",
+		)
+
+	def create_advance_payment(self, advance_account, amount, posting_date=None):
+		from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
+
+		pe = create_payment_entry(
+			company=self.company,
+			payment_type="Receive",
+			party_type="Customer",
+			party=self.customer,
+			paid_from=advance_account,
+			paid_to=self.cash,
+			paid_amount=amount,
+		)
+		pe.posting_date = posting_date or today()
+		return pe.save().submit()
+
+	def reconcile_advances(self, si, advance_account):
+		pr = frappe.get_doc("Payment Reconciliation")
+		pr.update(
+			{
+				"company": self.company,
+				"party_type": "Customer",
+				"party": self.customer,
+				"receivable_payable_account": self.debit_to,
+				"default_advance_account": advance_account,
+			}
+		)
+		pr.get_unreconciled_entries()
+		pr.allocate_entries(
+			frappe._dict(
+				invoices=[row.as_dict() for row in pr.invoices if row.invoice_number == si.name],
+				payments=[row.as_dict() for row in pr.payments],
+			)
+		)
+		pr.reconcile()
+
+	def get_reconciled_amount(self, si):
+		return si.grand_total - frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount")
+
+	def get_summary_amounts(self, filters):
+		row = execute({**filters, "party": self.customer})[1][0]
+		return (row.opening_balance, row.invoiced_amount, row.paid_amount, row.closing_balance)

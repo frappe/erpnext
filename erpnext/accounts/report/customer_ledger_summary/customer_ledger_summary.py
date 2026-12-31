@@ -260,6 +260,7 @@ class PartyLedgerSummaryReport:
 		invoice_dr_or_cr = "debit" if self.filters.party_type == "Customer" else "credit"
 		reverse_dr_or_cr = "credit" if self.filters.party_type == "Customer" else "debit"
 
+		advance_transfers = {}
 		self.party_data = frappe._dict({})
 		for gle in self.gl_entries:
 			party_details = self.party_details.get(gle.party)
@@ -285,6 +286,9 @@ class PartyLedgerSummaryReport:
 
 			if gle.posting_date < self.filters.from_date or gle.is_opening == "Yes":
 				self.party_data[gle.party].opening_balance += amount
+			elif gle.voucher_type == "Payment Entry" and gle.voucher_detail_no:
+				key = (gle.party, gle.voucher_no, gle.voucher_detail_no)
+				advance_transfers[key] = advance_transfers.get(key, 0) + amount
 			else:
 				# Cache the party data reference to avoid repeated dictionary lookups
 				party_data = self.party_data[gle.party]
@@ -305,6 +309,12 @@ class PartyLedgerSummaryReport:
 						party_data.invoiced_amount += amount
 					else:
 						party_data.paid_amount -= amount
+
+		for (party, _voucher_no, _voucher_detail_no), net_amount in advance_transfers.items():
+			if net_amount > 0:
+				self.party_data[party].invoiced_amount += net_amount
+			else:
+				self.party_data[party].paid_amount -= net_amount
 
 		out = []
 		for party, row in self.party_data.items():
@@ -344,6 +354,7 @@ class PartyLedgerSummaryReport:
 				gle.party,
 				gle.voucher_type,
 				gle.voucher_no,
+				gle.voucher_detail_no,
 				gle.against_voucher,  # For handling returned invoices (Credit/Debit Notes)
 				gle.debit,
 				gle.credit,
