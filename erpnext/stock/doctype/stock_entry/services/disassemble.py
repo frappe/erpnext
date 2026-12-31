@@ -1030,7 +1030,7 @@ def validate_returned_serial_parts(components, sources):
 				frappe.throw(
 					_(
 						"Some parts mapped to {0} would be left behind. Take the finished goods apart together."
-					).format(frappe.bold(part.fg_serial_no))
+					).format(frappe.bold(SerialBatchIdentity("Serial No").get_label(part.fg_serial_no)))
 				)
 
 

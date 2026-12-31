@@ -331,7 +331,7 @@ def allocate_components(row, parts, sources, made, available, warehouse, unit):
 	if remaining:
 		frappe.throw(
 			_(
-				"Cannot return {0} of {1} without using parts mapped to another finished good. Check the mapping or take the finished goods apart together."
+				"Cannot return {0} of {1}: the parts left are mapped to another finished good, or were already given back. Check the mapping or take the finished goods apart together."
 			).format(remaining, frappe.bold(row.item_code))
 		)
 
