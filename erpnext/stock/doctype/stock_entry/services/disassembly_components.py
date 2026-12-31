@@ -13,14 +13,14 @@ from .serial_batch import get_entry_target
 
 
 def get_remaining_components(doc, sources):
-	"""Load consumed parts once and deduct previous recoveries against their manufacture or work order."""
+	"""Consumed parts of each item less those of previous recoveries, and the finished goods each entry made."""
 	if not sources:
-		return {}
+		return {}, {}
 
 	entries = get_production_entries(doc, sources)
 	rows = [part for row in get_component_rows(entries) for part in get_parts(row)]
-	made = get_fg_targets_made({row.name for row in rows if row.purpose == "Manufacture"})
-	return remaining_by_item(rows, doc.source_stock_entry, made)
+	made, gone = get_finished_goods(entries)
+	return remaining_by_item(rows, doc.source_stock_entry, made, gone), made
 
 
 def get_production_entries(doc, sources) -> list:
@@ -120,7 +120,7 @@ def get_parts(row) -> list:
 	return [frappe._dict(part, serial_no=serial_no, qty=1) for serial_no in serial_nos] or [part]
 
 
-def remaining_by_item(rows, selected_source, made):
+def remaining_by_item(rows, selected_source, made, gone=()):
 	consumed = defaultdict(list)
 	returned = defaultdict(list)
 	quantities = defaultdict(float)
@@ -159,16 +159,21 @@ def remaining_by_item(rows, selected_source, made):
 			for part in parts:
 				targets = [part.target] if part.target else returned_targets
 				deduct_recoveries(part, returned, targets, precision, matches)
+		# a part mapped only after it was given back, for another finished good or an unknown one
+		for part in parts:
+			deduct_recoveries(part, returned, returned_targets, precision)
 		value_remaining_parts(parts, flt(quantities[item_code], precision), values[item_code])
+		# no finished good is left to give these back with
+		for part in parts:
+			if part.target in gone:
+				part.target = None
 
 	return {item: parts for item, parts in consumed.items() if parts}
 
 
-def get_fg_targets_made(entries) -> dict:
-	"""Finished good serial nos, or batch nos when they have none, that each Manufacture entry made."""
-	if not entries:
-		return {}
-
+def get_finished_goods(entries) -> tuple[dict, set]:
+	"""Finished good serial nos, or batch nos when they have none, that each entry made, and those that
+	disassemblies took apart in full."""
 	sed = frappe.qb.DocType("Stock Entry Detail")
 	sabb = frappe.qb.DocType("Serial and Batch Bundle")
 	sabe = frappe.qb.DocType("Serial and Batch Entry")
@@ -178,21 +183,19 @@ def get_fg_targets_made(entries) -> dict:
 		.on(sed.serial_and_batch_bundle == sabb.name)
 		.inner_join(sabe)
 		.on(sabb.name == sabe.parent)
-		.select(sed.parent, sabe.serial_no, sabe.batch_no)
-		.where(
-			sed.parent.isin(list(entries))
-			& (sed.is_finished_item == 1)
-			& (IfNull(sed.t_warehouse, "") != "")
-			& (sabb.docstatus == 1)
-		)
+		.select(sed.parent, sabe.serial_no, sabe.batch_no, sabe.qty)
+		.where(sed.parent.isin(entries) & (sed.is_finished_item == 1) & (sabb.docstatus == 1))
 	).run(as_dict=True)
 
-	made = defaultdict(set)
+	made, left = defaultdict(set), defaultdict(float)
 	for row in rows:
 		target = ("fg_serial_no", row.serial_no) if row.serial_no else ("fg_batch_no", row.batch_no)
-		made[row.parent].add(target)
+		left[target] += row.qty
+		if row.qty > 0:
+			made[row.parent].add(target)
 
-	return made
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	return made, {target for target, qty in left.items() if flt(qty, precision) <= 0}
 
 
 def is_same_row(part, recovery) -> bool:

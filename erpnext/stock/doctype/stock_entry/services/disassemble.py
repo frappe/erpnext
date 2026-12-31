@@ -12,11 +12,7 @@ from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import get_combine_datetime
 
-from .disassembly_components import (
-	allocate_components,
-	get_fg_targets_made,
-	get_remaining_components,
-)
+from .disassembly_components import allocate_components, get_remaining_components
 from .manufacturing import (
 	get_bom_items,
 	get_production_item_details,
@@ -643,8 +639,7 @@ class DisassembleStockEntry(BaseStockEntry):
 				for target, qty in targets.items():
 					sources[(self.doc.source_stock_entry, target)] += qty
 
-		components = get_remaining_components(self.doc, sources)
-		made = get_fg_targets_made([self.doc.source_stock_entry])
+		components, made = get_remaining_components(self.doc, sources)
 		for row, source_row in rows:
 			if not row.is_finished_item:
 				self._apply_bundle_to_disassembly_row(
@@ -895,9 +890,7 @@ class DisassembleStockEntry(BaseStockEntry):
 				).items():
 					sources[source] += qty
 
-		entries = {entry for entry, _target in sources}
-		components = get_remaining_components(self.doc, sources)
-		made = get_fg_targets_made(entries)
+		components, made = get_remaining_components(self.doc, sources)
 		for row in self.doc.items:
 			if row.is_finished_item:
 				continue

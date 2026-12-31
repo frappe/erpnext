@@ -6246,7 +6246,7 @@ class TestStockEntry(ERPNextTestSuite):
 
 		remaining = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 2)).insert()
 		sources = {(entry.name, ("fg_batch_no", finished)): 1 for entry in (first, second)}
-		parts = get_remaining_components(remaining, sources)[raw]
+		parts = get_remaining_components(remaining, sources)[0][raw]
 		self.assertEqual({part.name: part.qty for part in parts}, {first.name: 1, second.name: 1})
 
 	def test_recovery_cannot_use_a_later_manufacture_of_the_same_batch(self):
