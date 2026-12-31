@@ -839,7 +839,7 @@ def warehouse_query(doctype, txt, searchfield, start, page_len, filters):
 	query = """select `tabWarehouse`.`{warehouse_field}` {stock_column}
 		from `tabWarehouse` {bin_join}
 		where
-			`tabWarehouse`.`{key}` like {txt}
+			`tabWarehouse`.`{key}` like %(txt)s
 			{fcond} {mcond}
 		order by {stock_order} `tabWarehouse`.`{warehouse_field}` asc
 		limit
@@ -847,17 +847,16 @@ def warehouse_query(doctype, txt, searchfield, start, page_len, filters):
 		""".format(
 		warehouse_field=warehouse_field,
 		stock_column=stock_column,
-		bin_join=bin_join,
+		bin_join=bin_join.replace("%", "%%"),
 		stock_order=stock_order,
 		key=searchfield,
-		fcond=get_filters_cond(doctype, filter_dict.get("Warehouse"), conditions),
+		fcond=get_filters_cond(doctype, filter_dict.get("Warehouse"), conditions).replace("%", "%%"),
 		mcond=get_match_cond(doctype),
 		start=start,
 		page_len=page_len,
-		txt=frappe.db.escape(f"%{txt}%"),
 	)
 
-	return frappe.db.sql(query)
+	return frappe.db.sql(query, {"txt": f"%{txt}%"})
 
 
 def get_doctype_wise_filters(filters):
