@@ -27,11 +27,11 @@ class InventoryBundleEntry(Document):
 		from frappe.types import DF
 
 		batch_no: DF.Link | None
+		bin: DF.Link | None
 		delivered_qty: DF.Float
 		fg_batch_no: DF.Link | None
 		fg_serial_no: DF.Link | None
 		incoming_rate: DF.Float
-		inventory_location: DF.Link | None
 		is_cancelled: DF.Check
 		is_outward: DF.Check
 		item_code: DF.Link | None
@@ -40,6 +40,7 @@ class InventoryBundleEntry(Document):
 		parenttype: DF.Data
 		posting_datetime: DF.Datetime | None
 		qty: DF.Float
+		rack: DF.Link | None
 		reference_for_reservation: DF.Data | None
 		serial_no: DF.Link | None
 		stock_queue: DF.SmallText | None

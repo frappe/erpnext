@@ -1,7 +1,7 @@
 // Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and contributors
 // For license information, please see license.txt
 
-frappe.query_reports["Inventory Location Balance"] = {
+frappe.query_reports["Rack and Bin Balance"] = {
 	formatter: erpnext.utils.format_serial_batch_number,
 	filters: [
 		{
@@ -22,17 +22,20 @@ frappe.query_reports["Inventory Location Balance"] = {
 			}),
 		},
 		{
-			fieldname: "inventory_location",
-			label: __("Inventory Location"),
+			fieldname: "rack",
+			label: __("Rack"),
 			fieldtype: "Link",
-			options: "Inventory Location",
+			options: "Rack",
+			get_query: () => ({ filters: get_place_filters() }),
+		},
+		{
+			fieldname: "bin",
+			label: __("Bin"),
+			fieldtype: "Link",
+			options: "Bin",
 			get_query: () => {
-				const warehouse = frappe.query_report.get_filter_value("warehouse");
-				return {
-					filters: warehouse
-						? { warehouse }
-						: { company: frappe.query_report.get_filter_value("company") },
-				};
+				const rack = frappe.query_report.get_filter_value("rack");
+				return { filters: { ...get_place_filters(), ...(rack && { rack }) } };
 			},
 		},
 		{
@@ -43,3 +46,8 @@ frappe.query_reports["Inventory Location Balance"] = {
 		},
 	],
 };
+
+function get_place_filters() {
+	const warehouse = frappe.query_report.get_filter_value("warehouse");
+	return warehouse ? { warehouse } : { company: frappe.query_report.get_filter_value("company") };
+}

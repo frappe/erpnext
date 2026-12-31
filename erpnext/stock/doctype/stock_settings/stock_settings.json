@@ -524,7 +524,7 @@
   },
   {
    "default": "0",
-   "description": "Record the quantity in each Inventory Location of a warehouse.",
+   "description": "Record the quantity in each Bin of a warehouse.",
    "fieldname": "enable_rack_and_bin",
    "fieldtype": "Check",
    "label": "Enable Rack and Bin"
@@ -634,7 +634,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-30 21:00:00.000000",
+ "modified": "2026-12-31 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Settings",

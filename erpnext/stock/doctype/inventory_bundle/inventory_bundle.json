@@ -189,7 +189,7 @@
    "fieldname": "type_of_transaction",
    "fieldtype": "Select",
    "label": "Type of Transaction",
-   "options": "\nInward\nOutward\nMaintenance\nAsset Repair\nLocation Move",
+   "options": "\nInward\nOutward\nMaintenance\nAsset Repair\nBin Move",
    "reqd": 1
   },
   {
@@ -251,7 +251,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-30 20:00:00.000000",
+ "modified": "2026-12-31 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Inventory Bundle",

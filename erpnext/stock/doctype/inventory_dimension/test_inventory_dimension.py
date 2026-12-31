@@ -282,43 +282,45 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 	def test_inventory_dimension_for_purchase_receipt_and_delivery_note(self):
 		inv_dimension = create_inventory_dimension(
-			reference_document="Rack", dimension_name="Rack", apply_to_all_doctypes=1
+			reference_document="Pallet Rack", dimension_name="Pallet Rack", apply_to_all_doctypes=1
 		)
 
-		inv_dimension.db_set("fetch_from_parent", "Rack")
+		inv_dimension.db_set("fetch_from_parent", "Pallet Rack")
 
 		self.assertEqual(inv_dimension.type_of_transaction, "Both")
-		self.assertEqual(inv_dimension.fetch_from_parent, "Rack")
+		self.assertEqual(inv_dimension.fetch_from_parent, "Pallet Rack")
 
 		create_custom_field(
-			"Purchase Receipt", dict(fieldname="rack", label="Rack", fieldtype="Link", options="Rack")
+			"Purchase Receipt",
+			dict(fieldname="pallet_rack", label="Pallet Rack", fieldtype="Link", options="Pallet Rack"),
 		)
 
 		create_custom_field(
-			"Delivery Note", dict(fieldname="rack", label="Rack", fieldtype="Link", options="Rack")
+			"Delivery Note",
+			dict(fieldname="pallet_rack", label="Pallet Rack", fieldtype="Link", options="Pallet Rack"),
 		)
 
 		pr_doc = make_purchase_receipt(qty=2, do_not_submit=True)
-		pr_doc.rack = "Rack 1"
+		pr_doc.pallet_rack = "Rack 1"
 		pr_doc.save()
 		pr_doc.submit()
 
 		pr_doc.load_from_db()
 
-		self.assertEqual(pr_doc.items[0].rack, "Rack 1")
-		sle_rack = get_voucher_sl_entries(pr_doc.name, ["rack"])[0].rack
+		self.assertEqual(pr_doc.items[0].pallet_rack, "Rack 1")
+		sle_rack = get_voucher_sl_entries(pr_doc.name, ["pallet_rack"])[0].pallet_rack
 
 		self.assertEqual(sle_rack, "Rack 1")
 
 		dn_doc = create_delivery_note(qty=2, do_not_submit=True)
-		dn_doc.rack = "Rack 1"
+		dn_doc.pallet_rack = "Rack 1"
 		dn_doc.save()
 		dn_doc.submit()
 
 		dn_doc.load_from_db()
 
-		self.assertEqual(dn_doc.items[0].rack, "Rack 1")
-		sle_rack = get_voucher_sl_entries(dn_doc.name, ["rack"])[0].rack
+		self.assertEqual(dn_doc.items[0].pallet_rack, "Rack 1")
+		sle_rack = get_voucher_sl_entries(dn_doc.name, ["pallet_rack"])[0].pallet_rack
 
 		self.assertEqual(sle_rack, "Rack 1")
 
@@ -846,7 +848,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 			apply_to_all_doctypes=0,
 			document_type="Stock Entry Detail",
 			dimension_name="Serial Rack",
-			reference_document="Rack",
+			reference_document="Pallet Rack",
 			validate_negative_stock=0,
 		)
 
@@ -906,7 +908,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		create_inventory_dimension(
 			apply_to_all_doctypes=1,
 			dimension_name="Serial Rack",
-			reference_document="Rack",
+			reference_document="Pallet Rack",
 			validate_negative_stock=0,
 		)
 
@@ -942,7 +944,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		create_inventory_dimension(
 			apply_to_all_doctypes=1,
 			dimension_name="Serial Rack",
-			reference_document="Rack",
+			reference_document="Pallet Rack",
 			validate_negative_stock=0,
 		)
 
@@ -994,7 +996,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 			apply_to_all_doctypes=0,
 			document_type="Stock Entry Detail",
 			dimension_name="Serial Rack",
-			reference_document="Rack",
+			reference_document="Pallet Rack",
 			validate_negative_stock=0,
 		)
 
@@ -1046,7 +1048,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 			apply_to_all_doctypes=0,
 			document_type="Stock Entry Detail",
 			dimension_name="Serial Rack",
-			reference_document="Rack",
+			reference_document="Pallet Rack",
 			validate_negative_stock=0,
 		)
 
@@ -1084,7 +1086,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 			apply_to_all_doctypes=0,
 			document_type="Stock Entry Detail",
 			dimension_name="Serial Rack",
-			reference_document="Rack",
+			reference_document="Pallet Rack",
 			validate_negative_stock=0,
 		)
 
@@ -1161,7 +1163,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		from frappe.utils import add_days
 
 		item_code = make_item(properties={"is_stock_item": 1}).name
-		for dimension_name, validate_negative_stock in (("Inv Site", 1), ("Rack", 0)):
+		for dimension_name, validate_negative_stock in (("Inv Site", 1), ("Pallet Rack", 0)):
 			create_inventory_dimension(
 				apply_to_all_doctypes=1,
 				dimension_name=dimension_name,
@@ -1180,7 +1182,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 					posting_date=add_days(nowdate(), -10),
 					do_not_submit=True,
 				)
-				receipt.items[0].update({"to_inv_site": site, "to_rack": "Rack 1"})
+				receipt.items[0].update({"to_inv_site": site, "to_pallet_rack": "Rack 1"})
 				receipt.submit()
 
 			transfer = make_stock_entry(
@@ -1192,7 +1194,12 @@ class TestInventoryDimension(ERPNextTestSuite):
 				do_not_submit=True,
 			)
 			transfer.items[0].update(
-				{"inv_site": "Site 1", "to_inv_site": "Site 1", "rack": "Rack 1", "to_rack": "Rack 2"}
+				{
+					"inv_site": "Site 1",
+					"to_inv_site": "Site 1",
+					"pallet_rack": "Rack 1",
+					"to_pallet_rack": "Rack 2",
+				}
 			)
 			transfer.submit()
 
@@ -1203,7 +1210,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 				posting_date=add_days(nowdate(), -5),
 				do_not_submit=True,
 			)
-			issue.items[0].update({"inv_site": "Site 1", "rack": "Rack 1"})
+			issue.items[0].update({"inv_site": "Site 1", "pallet_rack": "Rack 1"})
 			issue.submit()
 			self.assertEqual(issue.docstatus, 1)
 
@@ -1213,7 +1220,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		item_code = make_item(properties={"is_stock_item": 1}).name
 		for dimension_name, reference_document, validate_negative_stock in (
 			("SE Site", "Inv Site", 1),
-			("SE Rack", "Rack", 0),
+			("SE Rack", "Pallet Rack", 0),
 		):
 			create_inventory_dimension(
 				apply_to_all_doctypes=0,
@@ -1410,40 +1417,40 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 		inv_dimension_2 = create_inventory_dimension(
 			apply_to_all_doctypes=1,
-			dimension_name="Rack",
-			reference_document="Rack",
-			document_type="Rack",
+			dimension_name="Pallet Rack",
+			reference_document="Pallet Rack",
+			document_type="Pallet Rack",
 			validate_negative_stock=1,
 		)
 		inv_dimension_2.db_set("validate_negative_stock", 1)
 
 		pr_doc = make_purchase_receipt(item_code=item_code, qty=30, do_not_submit=True)
 		pr_doc.items[0].inv_site = "Site 1"
-		pr_doc.items[0].rack = "Rack 1"
+		pr_doc.items[0].pallet_rack = "Rack 1"
 		pr_doc.save()
 		pr_doc.submit()
 
 		pr_doc = make_purchase_receipt(item_code=item_code, qty=15, do_not_submit=True)
 		pr_doc.items[0].inv_site = "Site 1"
-		pr_doc.items[0].rack = "Rack 2"
+		pr_doc.items[0].pallet_rack = "Rack 2"
 		pr_doc.save()
 		pr_doc.submit()
 
 		pr_doc = make_purchase_receipt(item_code=item_code, qty=30, do_not_submit=True)
 		pr_doc.items[0].inv_site = "Site 2"
-		pr_doc.items[0].rack = "Rack 1"
+		pr_doc.items[0].pallet_rack = "Rack 1"
 		pr_doc.save()
 		pr_doc.submit()
 
 		pr_doc = make_purchase_receipt(item_code=item_code, qty=25, do_not_submit=True)
 		pr_doc.items[0].inv_site = "Site 2"
-		pr_doc.items[0].rack = "Rack 2"
+		pr_doc.items[0].pallet_rack = "Rack 2"
 		pr_doc.save()
 		pr_doc.submit()
 
 		dn_doc = create_delivery_note(item_code=item_code, qty=35, do_not_submit=True)
 		dn_doc.items[0].inv_site = "Site 2"
-		dn_doc.items[0].rack = "Rack 1"
+		dn_doc.items[0].pallet_rack = "Rack 1"
 		dn_doc.save()
 		self.assertRaises(InventoryDimensionNegativeStockError, dn_doc.submit)
 
@@ -1508,13 +1515,11 @@ class TestInventoryDimension(ERPNextTestSuite):
 		item_code, warehouse = setup_site_dimension_with_negative_stock_check()
 		frappe.db.set_single_value("Stock Settings", "enable_rack_and_bin", 1)
 		bins = [
-			frappe.get_doc(doctype="Inventory Location", location_code=code, warehouse=warehouse)
-			.insert()
-			.name
+			frappe.get_doc(doctype="Bin", bin_code=code, warehouse=warehouse).insert().name
 			for code in ("DIM-A", "DIM-B")
 		]
 		receipt = make_stock_entry(item_code=item_code, target=warehouse, qty=10, do_not_submit=True)
-		receipt.items[0].update({"to_inv_site": "Site 1", "to_inventory_location": bins[0]})
+		receipt.items[0].update({"to_inv_site": "Site 1", "to_bin": bins[0]})
 		receipt.submit()
 
 		transfer = make_stock_entry(
@@ -1524,8 +1529,8 @@ class TestInventoryDimension(ERPNextTestSuite):
 			{
 				"inv_site": "Site 1",
 				"to_inv_site": "Site 2",
-				"inventory_location": bins[0],
-				"to_inventory_location": bins[1],
+				"bin": bins[0],
+				"to_bin": bins[1],
 			}
 		)
 		transfer.submit()
@@ -1540,7 +1545,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		entries = frappe.get_all(
 			"Inventory Bundle Entry",
 			{"voucher_no": transfer.name},
-			["qty", "inv_site", "inventory_location"],
+			["qty", "inv_site", "bin"],
 			order_by="qty",
 			as_list=True,
 		)

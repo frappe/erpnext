@@ -2,31 +2,24 @@
  "actions": [],
  "allow_import": 1,
  "allow_rename": 1,
- "autoname": "field:location_code",
- "creation": "2026-12-30 20:00:00.000000",
- "description": "A rack, shelf or bin position in a warehouse.",
+ "autoname": "field:rack_code",
+ "creation": "2026-12-31 14:00:00.000000",
+ "description": "A rack in a warehouse. It holds bins.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "location_code",
+  "rack_code",
   "warehouse",
   "company",
-  "column_break_rack",
-  "rack",
-  "shelf",
-  "position",
-  "rules_section",
-  "allow_mixed_items",
-  "allow_mixed_batches",
-  "column_break_rules",
+  "column_break_disabled",
   "disabled"
  ],
  "fields": [
   {
-   "fieldname": "location_code",
+   "fieldname": "rack_code",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Location Code",
+   "label": "Rack Code",
    "reqd": 1,
    "unique": 1
   },
@@ -50,53 +43,12 @@
    "read_only": 1
   },
   {
-   "fieldname": "column_break_rack",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "rack",
-   "fieldtype": "Data",
-   "in_list_view": 1,
-   "in_standard_filter": 1,
-   "label": "Rack"
-  },
-  {
-   "fieldname": "shelf",
-   "fieldtype": "Data",
-   "in_list_view": 1,
-   "label": "Shelf"
-  },
-  {
-   "fieldname": "position",
-   "fieldtype": "Data",
-   "label": "Position"
-  },
-  {
-   "fieldname": "rules_section",
-   "fieldtype": "Section Break",
-   "label": "Rules"
-  },
-  {
-   "default": "1",
-   "description": "Keep more than one item in this location.",
-   "fieldname": "allow_mixed_items",
-   "fieldtype": "Check",
-   "label": "Allow Mixed Items"
-  },
-  {
-   "default": "1",
-   "description": "Keep more than one batch of an item in this location.",
-   "fieldname": "allow_mixed_batches",
-   "fieldtype": "Check",
-   "label": "Allow Mixed Batches"
-  },
-  {
-   "fieldname": "column_break_rules",
+   "fieldname": "column_break_disabled",
    "fieldtype": "Column Break"
   },
   {
    "default": "0",
-   "description": "No more stock can be put into a disabled location.",
+   "description": "No more stock can be put into the bins of a disabled rack.",
    "fieldname": "disabled",
    "fieldtype": "Check",
    "in_standard_filter": 1,
@@ -105,11 +57,16 @@
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 0,
- "links": [],
- "modified": "2026-12-30 20:00:00.000000",
+ "links": [
+  {
+   "link_doctype": "Bin",
+   "link_fieldname": "rack"
+  }
+ ],
+ "modified": "2026-12-31 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
- "name": "Inventory Location",
+ "name": "Rack",
  "naming_rule": "By fieldname",
  "owner": "Administrator",
  "permissions": [
@@ -155,7 +112,7 @@
   }
  ],
  "row_format": "Dynamic",
- "search_fields": "warehouse,rack,shelf,position",
+ "search_fields": "warehouse",
  "sort_field": "creation",
  "sort_order": "DESC",
  "states": [],

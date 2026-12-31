@@ -1,0 +1,165 @@
+{
+ "actions": [],
+ "allow_import": 1,
+ "allow_rename": 1,
+ "autoname": "field:bin_code",
+ "creation": "2026-12-31 14:00:00.000000",
+ "description": "The place in a warehouse where stock is kept.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "bin_code",
+  "warehouse",
+  "company",
+  "column_break_rack",
+  "rack",
+  "shelf",
+  "position",
+  "rules_section",
+  "allow_mixed_items",
+  "allow_mixed_batches",
+  "column_break_rules",
+  "disabled"
+ ],
+ "fields": [
+  {
+   "fieldname": "bin_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Bin Code",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "warehouse",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Warehouse",
+   "link_filters": "[[\"Warehouse\", \"is_group\", \"=\", 0]]",
+   "options": "Warehouse",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fetch_from": "warehouse.company",
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_rack",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "rack",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Rack",
+   "options": "Rack",
+   "link_filters": "[[\"Rack\", \"warehouse\", \"=\", \"eval:doc.warehouse\"], [\"Rack\", \"disabled\", \"=\", 0]]"
+  },
+  {
+   "fieldname": "shelf",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Shelf"
+  },
+  {
+   "fieldname": "position",
+   "fieldtype": "Data",
+   "label": "Position"
+  },
+  {
+   "fieldname": "rules_section",
+   "fieldtype": "Section Break",
+   "label": "Rules"
+  },
+  {
+   "default": "1",
+   "description": "Keep more than one item in this bin.",
+   "fieldname": "allow_mixed_items",
+   "fieldtype": "Check",
+   "label": "Allow Mixed Items"
+  },
+  {
+   "default": "1",
+   "description": "Keep more than one batch of an item in this bin.",
+   "fieldname": "allow_mixed_batches",
+   "fieldtype": "Check",
+   "label": "Allow Mixed Batches"
+  },
+  {
+   "fieldname": "column_break_rules",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "description": "No more stock can be put into a disabled bin.",
+   "fieldname": "disabled",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "Disabled"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-31 14:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Stock",
+ "name": "Bin",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "import": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Stock Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Stock User"
+  },
+  {
+   "read": 1,
+   "role": "Purchase User"
+  },
+  {
+   "read": 1,
+   "role": "Sales User"
+  },
+  {
+   "read": 1,
+   "role": "Accounts User"
+  },
+  {
+   "read": 1,
+   "role": "Manufacturing User"
+  },
+  {
+   "read": 1,
+   "role": "Item Manager"
+  }
+ ],
+ "row_format": "Dynamic",
+ "search_fields": "warehouse,rack,shelf,position",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

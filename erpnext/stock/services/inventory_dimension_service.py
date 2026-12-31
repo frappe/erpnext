@@ -13,7 +13,7 @@ from frappe.query_builder.functions import Coalesce
 from pypika.functions import NullIf
 
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
-from erpnext.stock.services.inventory_location_bundles import ENTRY, get_plain_bundle, insert_bundles
+from erpnext.stock.services.rack_and_bin_bundles import ENTRY, get_plain_bundle, insert_bundles
 
 
 def get_dimension_fieldnames() -> list[str]:

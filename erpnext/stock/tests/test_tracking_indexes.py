@@ -44,10 +44,10 @@ class TestTrackingIndexes(ERPNextTestSuite):
 			self.get_added_indexes(serial_no=0, batch=1), [("Inventory Bundle Entry", BATCH_INDEX, None)]
 		)
 
-	def test_location_indexes_follow_serial_no_and_batch(self):
-		without_batch = ["item_location_qty_index", "location_item_qty_index"]
-		with_batch = ["item_location_batch_qty_index", "location_item_batch_qty_index"]
-		serial_no = ["serial_no_location_qty_index"]
+	def test_bin_indexes_follow_serial_no_and_batch(self):
+		without_batch = ["item_bin_qty_index", "bin_item_qty_index"]
+		with_batch = ["item_bin_batch_qty_index", "bin_item_batch_qty_index"]
+		serial_no = ["serial_no_bin_qty_index"]
 		for has_serial_no, has_batch, expected in (
 			(0, 0, without_batch),
 			(1, 0, without_batch + serial_no),
@@ -67,11 +67,11 @@ class TestTrackingIndexes(ERPNextTestSuite):
 
 		self.assertEqual(
 			[call.args[1] for call in self.drop_index.call_args_list],
-			["item_location_qty_index", "location_item_qty_index"],
+			["item_bin_qty_index", "bin_item_qty_index"],
 		)
 
 	def test_index_without_batch_is_not_added_next_to_the_index_with_it(self):
-		existing = ["item_location_batch_qty_index", "location_item_batch_qty_index"]
+		existing = ["item_bin_batch_qty_index", "bin_item_batch_qty_index"]
 		settings = {"enable_rack_and_bin": 1}
 		with patch.object(tracking_indexes, "has_index", lambda doctype, fields, name: name in existing):
 			self.assertEqual(tracking_indexes.get_missing_indexes(settings), [])

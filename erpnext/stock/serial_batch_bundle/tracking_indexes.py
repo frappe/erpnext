@@ -5,52 +5,52 @@ import frappe
 from frappe.database.utils import drop_index_if_exists
 from frappe.utils import cint
 
-LOCATION_DOCTYPE = "Inventory Bundle Entry"
-ENTRY_DOCTYPES = (LOCATION_DOCTYPE, "Serial and Batch Valuation")
+BUNDLE_ENTRY = "Inventory Bundle Entry"
+ENTRY_DOCTYPES = (BUNDLE_ENTRY, "Serial and Batch Valuation")
 
 # doctype, fields and index name, the default name of an index on many fields is too long
 SERIAL_NO_INDEXES = [(doctype, ["serial_no", "posting_datetime"], None) for doctype in ENTRY_DOCTYPES]
 BATCH_INDEXES = [(doctype, ["warehouse", "batch_no", "posting_datetime"], None) for doctype in ENTRY_DOCTYPES]
 
-DIMENSION_INDEXES = [(LOCATION_DOCTYPE, ["item_code", "warehouse", "posting_datetime"], None)]
+DIMENSION_INDEXES = [(BUNDLE_ENTRY, ["item_code", "warehouse", "posting_datetime"], None)]
 
-ITEM_LOCATION_INDEX = "item_location_qty_index"
-ITEM_LOCATION_BATCH_INDEX = "item_location_batch_qty_index"
+ITEM_BIN_INDEX = "item_bin_qty_index"
+ITEM_BIN_BATCH_INDEX = "item_bin_batch_qty_index"
 
 # the qty is in each index, then a balance is read without reading the entries
-QTY_FIELDS = ["docstatus", "is_cancelled", "qty"]
-LOCATION_INDEXES = [
-	(LOCATION_DOCTYPE, ["item_code", "warehouse", "inventory_location", *QTY_FIELDS], ITEM_LOCATION_INDEX),
+QTY_FIELDS = ["docstatus", "is_cancelled", "posting_datetime", "qty"]
+BIN_INDEXES = [
+	(BUNDLE_ENTRY, ["item_code", "warehouse", "bin", *QTY_FIELDS], ITEM_BIN_INDEX),
 	(
-		LOCATION_DOCTYPE,
-		["inventory_location", "item_code", "warehouse", *QTY_FIELDS],
-		"location_item_qty_index",
+		BUNDLE_ENTRY,
+		["bin", "item_code", "warehouse", *QTY_FIELDS],
+		"bin_item_qty_index",
 	),
 ]
-LOCATION_BATCH_INDEXES = [
+BIN_BATCH_INDEXES = [
 	(
-		LOCATION_DOCTYPE,
-		["item_code", "warehouse", "inventory_location", "batch_no", *QTY_FIELDS],
-		ITEM_LOCATION_BATCH_INDEX,
+		BUNDLE_ENTRY,
+		["item_code", "warehouse", "bin", "batch_no", *QTY_FIELDS],
+		ITEM_BIN_BATCH_INDEX,
 	),
 	(
-		LOCATION_DOCTYPE,
-		["inventory_location", "item_code", "batch_no", "warehouse", *QTY_FIELDS],
-		"location_item_batch_qty_index",
+		BUNDLE_ENTRY,
+		["bin", "item_code", "batch_no", "warehouse", *QTY_FIELDS],
+		"bin_item_batch_qty_index",
 	),
 ]
-LOCATION_SERIAL_NO_INDEXES = [
+BIN_SERIAL_NO_INDEXES = [
 	(
-		LOCATION_DOCTYPE,
-		["serial_no", "inventory_location", "warehouse", *QTY_FIELDS],
-		"serial_no_location_qty_index",
+		BUNDLE_ENTRY,
+		["serial_no", "bin", "warehouse", *QTY_FIELDS],
+		"serial_no_bin_qty_index",
 	),
 ]
 
 # an index with the batch also serves the queries of the index without it
 REPLACED_BY = {
-	ITEM_LOCATION_INDEX: ITEM_LOCATION_BATCH_INDEX,
-	"location_item_qty_index": "location_item_batch_qty_index",
+	ITEM_BIN_INDEX: ITEM_BIN_BATCH_INDEX,
+	"bin_item_qty_index": "bin_item_batch_qty_index",
 }
 
 
@@ -106,15 +106,15 @@ def get_indexes_for_settings(settings):
 	if cint(settings.get("enable_inventory_dimensions")):
 		indexes += DIMENSION_INDEXES
 	if cint(settings.get("enable_rack_and_bin")):
-		indexes += LOCATION_BATCH_INDEXES if has_batch else LOCATION_INDEXES
-		indexes += LOCATION_SERIAL_NO_INDEXES if has_serial_no else []
+		indexes += BIN_BATCH_INDEXES if has_batch else BIN_INDEXES
+		indexes += BIN_SERIAL_NO_INDEXES if has_serial_no else []
 
 	return indexes
 
 
-def get_item_location_index():
-	for index_name in (ITEM_LOCATION_BATCH_INDEX, ITEM_LOCATION_INDEX):
-		if has_index(LOCATION_DOCTYPE, None, index_name):
+def get_item_bin_index():
+	for index_name in (ITEM_BIN_BATCH_INDEX, ITEM_BIN_INDEX):
+		if has_index(BUNDLE_ENTRY, None, index_name):
 			return index_name
 
 

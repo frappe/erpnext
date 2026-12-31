@@ -4,7 +4,13 @@ import frappe
 
 
 def execute():
-	rename_doctype("Bin", "Inventory Level")
+	if is_old_bin() or not frappe.db.table_exists("Bin", cached=False):
+		rename_doctype("Bin", "Inventory Level")
+
+
+def is_old_bin():
+	"""The new Bin is a place in a warehouse. Only the old one holds the qty of an item."""
+	return frappe.db.table_exists("Bin", cached=False) and frappe.db.has_column("Bin", "projected_qty")
 
 
 def rename_doctype(old, new):

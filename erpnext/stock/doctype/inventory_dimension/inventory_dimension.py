@@ -16,6 +16,8 @@ STOCK_UPDATE_OPTIONAL_DOCTYPES = ("Sales Invoice Item", "Purchase Invoice Item")
 
 # the posted values are kept in these
 LEDGER_DOCTYPES = ("Inventory Bundle Entry", "Stock Closing Balance")
+# standard fields of the stock transactions and of Inventory Bundle Entry
+RESERVED_FIELDNAMES = ("rack", "bin")
 
 
 class DoNotChangeError(frappe.ValidationError):
@@ -220,10 +222,10 @@ class InventoryDimension(Document):
 
 	def set_source_and_target_fieldname(self) -> None:
 		if not self.source_fieldname:
-			self.source_fieldname = scrub(self.dimension_name)
+			self.source_fieldname = get_dimension_fieldname(self.dimension_name)
 
 		if not self.target_fieldname:
-			self.target_fieldname = scrub(self.dimension_name)
+			self.target_fieldname = get_dimension_fieldname(self.dimension_name)
 
 	def on_update(self):
 		self.add_custom_fields()
@@ -341,7 +343,7 @@ class InventoryDimension(Document):
 			if doctype == "Inventory Bundle Entry":
 				custom_fields[doctype].update(
 					label=_(self.dimension_name),
-					insert_after="inventory_location",
+					insert_after="bin",
 					depends_on="",
 					read_only=1,
 				)
@@ -394,6 +396,11 @@ class InventoryDimension(Document):
 				),
 			]
 		)
+
+
+def get_dimension_fieldname(dimension_name):
+	fieldname = scrub(dimension_name)
+	return f"custom_{fieldname}" if fieldname in RESERVED_FIELDNAMES else fieldname
 
 
 def field_exists(doctype, fieldname) -> str | None:

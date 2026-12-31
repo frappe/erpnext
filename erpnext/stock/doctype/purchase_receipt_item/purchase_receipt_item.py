@@ -95,7 +95,7 @@ class PurchaseReceiptItem(Document):
 		sample_quantity: DF.Int
 		schedule_date: DF.Date | None
 		inventory_bundle: DF.Link | None
-		inventory_location: DF.Link | None
+		bin: DF.Link | None
 		serial_no: DF.Text | None
 		stock_qty: DF.Float
 		stock_uom: DF.Link

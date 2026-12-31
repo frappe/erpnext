@@ -71,14 +71,14 @@ class StockEntryDetail(Document):
 		scio_detail: DF.Data | None
 		sco_rm_detail: DF.Data | None
 		inventory_bundle: DF.Link | None
-		inventory_location: DF.Link | None
+		bin: DF.Link | None
 		serial_no: DF.Text | None
 		set_basic_rate_manually: DF.Check
 		ste_detail: DF.Data | None
 		stock_uom: DF.Link
 		subcontracted_item: DF.Link | None
 		t_warehouse: DF.Link | None
-		to_inventory_location: DF.Link | None
+		to_bin: DF.Link | None
 		transfer_qty: DF.Float
 		transferred_qty: DF.Float
 		secondary_item_type: DF.Literal["", "Co-Product", "By-Product", "Scrap", "Additional Finished Good"]

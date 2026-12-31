@@ -7,7 +7,7 @@ from frappe.utils import flt, now
 from erpnext.stock.serial_batch_bundle.entry_valuation import delete_valuation
 
 ENTRY = "Inventory Bundle Entry"
-LOCATION_MOVE = "Location Move"
+BIN_MOVE = "Bin Move"
 BUNDLE_FIELDS = (
 	"name",
 	"company",
@@ -34,7 +34,7 @@ SHARED_FIELDS = (
 	"voucher_detail_no",
 	"posting_datetime",
 )
-ENTRY_FIELDS = ("serial_no", "batch_no", "qty", "inventory_location")
+ENTRY_FIELDS = ("serial_no", "batch_no", "qty", "rack", "bin")
 
 
 def get_plain_bundle(sle):
@@ -52,16 +52,17 @@ def get_plain_bundle(sle):
 		voucher_no=sle.voucher_no,
 		voucher_detail_no=sle.voucher_detail_no,
 		posting_datetime=sle.posting_datetime,
-		entries=[frappe._dict(qty=sle.actual_qty, inventory_location=sle.get("inventory_location"))],
+		entries=[frappe._dict(qty=sle.actual_qty, bin=sle.get("bin"))],
 		**item,
 	)
 
 
 def insert_bundles(bundles, extra_fields=()):
-	"""Insert submitted bundles that hold locations and dimensions only. The voucher has checked the stock already."""
+	"""Insert submitted bundles that hold bins and dimensions only. The voucher has checked the stock already."""
 	if not bundles:
 		return
 
+	set_racks([entry for bundle in bundles for entry in bundle.entries])
 	timestamp, user = now(), frappe.session.user
 	audit_fields = ("creation", "modified", "owner", "modified_by", "docstatus")
 	audit_values = (timestamp, timestamp, user, user, 1)
@@ -102,6 +103,21 @@ def insert_bundles(bundles, extra_fields=()):
 	)
 
 
+def set_racks(entries):
+	racks = get_racks({entry.bin for entry in entries if entry.get("bin")})
+	for entry in entries:
+		entry.rack = racks.get(entry.get("bin"))
+
+
+def get_racks(bins):
+	if not bins:
+		return {}
+
+	return dict(
+		frappe.get_all("Bin", filters={"name": ("in", list(bins))}, fields=["name", "rack"], as_list=True)
+	)
+
+
 def delete_bundle_rows(bundle):
 	"""A move row replaces its selection of serial and batch nos by the move itself."""
 	frappe.db.delete(ENTRY, {"parent": bundle})
@@ -110,18 +126,22 @@ def delete_bundle_rows(bundle):
 	frappe.clear_document_cache("Inventory Bundle", bundle)
 
 
-def cancel_plain_bundles(voucher_type, voucher_no):
-	"""The bundles that no Stock Ledger Entry cancels: items without serial and batch nos, and moves."""
+def get_plain_bundles(voucher_type, voucher_no):
+	"""The bundles that no Stock Ledger Entry links: items without serial and batch nos, and moves."""
 	bundle = frappe.qb.DocType("Inventory Bundle")
-	bundles = (
+	return (
 		frappe.qb.from_(bundle)
 		.select(bundle.name)
 		.where((bundle.voucher_type == voucher_type) & (bundle.voucher_no == voucher_no))
 		.where(
-			(bundle.type_of_transaction == LOCATION_MOVE)
+			(bundle.type_of_transaction == BIN_MOVE)
 			| ((bundle.has_serial_no == 0) & (bundle.has_batch_no == 0))
 		)
 	).run(pluck=True)
+
+
+def cancel_plain_bundles(voucher_type, voucher_no):
+	bundles = get_plain_bundles(voucher_type, voucher_no)
 	if not bundles:
 		return
 

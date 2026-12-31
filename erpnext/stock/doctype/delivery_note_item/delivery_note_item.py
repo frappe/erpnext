@@ -78,7 +78,7 @@ class DeliveryNoteItem(Document):
 		received_qty: DF.Float
 		returned_qty: DF.Float
 		inventory_bundle: DF.Link | None
-		inventory_location: DF.Link | None
+		bin: DF.Link | None
 		serial_no: DF.Text | None
 		si_detail: DF.Data | None
 		so_detail: DF.Data | None

@@ -40,7 +40,7 @@ from erpnext.stock.get_item_details import (
 	get_conversion_factor,
 	get_default_cost_center,
 )
-from erpnext.stock.services.inventory_location_service import LocationMoves, is_location_move
+from erpnext.stock.services.rack_and_bin_service import BinMoves, is_bin_move
 from erpnext.stock.stock_ledger import get_previous_sle, get_valuation_rate
 from erpnext.stock.utils import (
 	_get_incoming_rate,
@@ -1538,7 +1538,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		then post the target legs. All gates are taken first to keep their sorted order, and only
 		the second call updates batch qty, for the whole voucher."""
 		source_entries, target_entries = [], []
-		location_moves = LocationMoves(self)
+		bin_moves = BinMoves(self)
 		finished_item_row = self.get_finished_item_row()
 		self.get_sle_for_source_warehouse(source_entries, finished_item_row)
 		self.get_sle_for_target_warehouse(target_entries, finished_item_row)
@@ -1549,7 +1549,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 				allow_negative_stock=allow_negative_stock,
 				via_landed_cost_voucher=via_landed_cost_voucher,
 			)
-			location_moves.cancel()
+			bin_moves.cancel()
 			return
 
 		stock_ledger.make_sl_entries(
@@ -1566,7 +1566,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 			via_landed_cost_voucher=via_landed_cost_voucher,
 		)
 		stock_ledger.run_pending_dimension_checks(self.doctype, self.name)
-		location_moves.post()
+		bin_moves.post()
 
 	def recalculate_for_bundles_picked_while_posting(self) -> bool:
 		"""Reload first: posting wrote the picked bundles and their outgoing rates to the rows."""
@@ -1622,7 +1622,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 	def get_sle_for_source_warehouse(self, sl_entries, finished_item_row):
 		bundle_types = self.get_source_bundle_types() if self.docstatus == 1 else {}
 		for d in self.get("items"):
-			if cstr(d.s_warehouse) and not is_location_move(d):
+			if cstr(d.s_warehouse) and not is_bin_move(d):
 				if d.inventory_bundle and self.docstatus == 1:
 					self.validate_serial_batch_bundle_type(
 						d.inventory_bundle, bundle_types.get(d.inventory_bundle)
@@ -1716,7 +1716,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 	def get_sle_for_target_warehouse(self, sl_entries, finished_item_row):
 		for d in self.get("items"):
-			if cstr(d.t_warehouse) and not is_location_move(d):
+			if cstr(d.t_warehouse) and not is_bin_move(d):
 				sle = self.get_sl_entries(
 					d,
 					{

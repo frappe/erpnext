@@ -59,7 +59,7 @@ class PackedItem(Document):
 		return_against_packed_item: DF.Data | None
 		sales_order_packed_item: DF.Data | None
 		inventory_bundle: DF.Link | None
-		inventory_location: DF.Link | None
+		bin: DF.Link | None
 		serial_no: DF.Text | None
 		target_warehouse: DF.Link | None
 		uom: DF.Link | None

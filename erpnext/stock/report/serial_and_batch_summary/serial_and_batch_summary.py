@@ -12,7 +12,7 @@ from erpnext.accounts.report.utils import get_filter_values, validate_date_range
 from erpnext.stock.report.utils import prepare_serial_batch_report
 from erpnext.stock.serial_batch_bundle import RESERVING_VOUCHER_TYPES
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
-from erpnext.stock.services.inventory_location_bundles import LOCATION_MOVE
+from erpnext.stock.services.rack_and_bin_bundles import BIN_MOVE
 
 
 def execute(filters=None):
@@ -70,7 +70,7 @@ def set_entry_rates(data):
 
 def get_filter_conditions(filters):
 	filter_conditions = [
-		["Inventory Bundle", "type_of_transaction", "!=", LOCATION_MOVE],
+		["Inventory Bundle", "type_of_transaction", "!=", BIN_MOVE],
 		["Inventory Bundle Entry", "docstatus", "=", 1],
 		["Inventory Bundle Entry", "is_cancelled", "=", 0],
 	]

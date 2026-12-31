@@ -258,7 +258,7 @@ class TestStockBalanceSnapshot(ERPNextTestSuite):
 		self.assert_snapshot_matches()
 
 	def test_dimensions_outside_the_ledger_are_refused(self):
-		dimensions = [frappe._dict(fieldname="inventory_location", doctype="Inventory Location")]
+		dimensions = [frappe._dict(fieldname="bin", doctype="Bin")]
 		filters = frappe._dict(self.filters, show_dimension_wise_stock=1)
 		with (
 			patch.object(stock_balance, "get_inventory_dimensions", return_value=dimensions),

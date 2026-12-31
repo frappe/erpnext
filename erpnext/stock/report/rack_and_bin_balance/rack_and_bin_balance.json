@@ -11,14 +11,14 @@
  "idx": 0,
  "is_standard": "Yes",
  "letter_head": null,
- "modified": "2026-12-30 20:00:00.000000",
+ "modified": "2026-12-31 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
- "name": "Inventory Location Balance",
+ "name": "Rack and Bin Balance",
  "owner": "Administrator",
  "prepared_report": 0,
- "ref_doctype": "Inventory Location",
- "report_name": "Inventory Location Balance",
+ "ref_doctype": "Bin",
+ "report_name": "Rack and Bin Balance",
  "report_type": "Script Report",
  "roles": [
   {

@@ -34,7 +34,7 @@ from erpnext.stock.doctype.inventory_level.inventory_level import update_bin_col
 from erpnext.stock.doctype.stock_entry.services.carried_cost import CarriedCost, get_carrying_entries
 from erpnext.stock.serial_batch_bundle.entry_valuation import save_rates
 from erpnext.stock.services.inventory_dimension_service import has_dimension_values, post_dimensions
-from erpnext.stock.services.inventory_location_service import cancel_untracked_bundles, post_locations
+from erpnext.stock.services.rack_and_bin_service import cancel_untracked_bundles, post_bins
 from erpnext.stock.utils import (
 	_get_stock_balance,
 	get_combine_datetime,
@@ -326,7 +326,7 @@ def make_sl_entries(
 
 		validate_future_dimension_balances(sle_docs, defer=defer_dimension_checks)
 		# a landed cost voucher posts the same quantities again
-		post_locations(sle_docs, cancelled=cancelled, skip_validation=via_landed_cost_voucher)
+		post_bins(sle_docs, cancelled=cancelled, skip_validation=via_landed_cost_voucher)
 
 		invalidate_future_sle_cache(sl_entries[0].get("voucher_type"), sl_entries[0].get("voucher_no"))
 

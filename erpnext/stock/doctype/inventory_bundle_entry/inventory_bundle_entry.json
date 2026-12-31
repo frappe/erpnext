@@ -11,7 +11,8 @@
   "column_break_2",
   "qty",
   "warehouse",
-  "inventory_location",
+  "rack",
+  "bin",
   "delivered_qty",
   "finished_good_section",
   "fg_serial_no",
@@ -68,13 +69,22 @@
    "options": "Warehouse"
   },
   {
-   "fieldname": "inventory_location",
+   "fieldname": "rack",
    "fieldtype": "Link",
-   "label": "Inventory Location",
+   "label": "Rack",
    "no_copy": 1,
-   "options": "Inventory Location",
+   "options": "Rack",
    "read_only": 1,
-   "depends_on": "inventory_location"
+   "depends_on": "rack"
+  },
+  {
+   "fieldname": "bin",
+   "fieldtype": "Link",
+   "label": "Bin",
+   "no_copy": 1,
+   "options": "Bin",
+   "read_only": 1,
+   "depends_on": "bin"
   },
   {
    "fieldname": "column_break_2",
@@ -238,7 +248,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-30 20:00:00.000000",
+ "modified": "2026-12-31 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Inventory Bundle Entry",

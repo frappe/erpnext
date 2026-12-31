@@ -3059,11 +3059,11 @@ class BootStrapTestData:
 				}
 			).insert(ignore_permissions=True)
 
-		if not frappe.db.exists("DocType", "Rack"):
+		if not frappe.db.exists("DocType", "Pallet Rack"):
 			frappe.get_doc(
 				{
 					"doctype": "DocType",
-					"name": "Rack",
+					"name": "Pallet Rack",
 					"module": "Stock",
 					"custom": 1,
 					"naming_rule": "By fieldname",
@@ -3332,11 +3332,11 @@ class BootStrapTestData:
 	def make_rack(self):
 		records = [
 			{
-				"doctype": "Rack",
+				"doctype": "Pallet Rack",
 				"rack_name": "Rack 1",
 			},
 			{
-				"doctype": "Rack",
+				"doctype": "Pallet Rack",
 				"rack_name": "Rack 2",
 			},
 		]

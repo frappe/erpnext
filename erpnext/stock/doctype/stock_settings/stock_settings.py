@@ -179,12 +179,12 @@ class StockSettings(Document):
 
 		if frappe.db.exists(
 			"Inventory Bundle Entry",
-			{"inventory_location": ("is", "set"), "docstatus": 1, "is_cancelled": 0},
+			{"bin": ("is", "set"), "docstatus": 1, "is_cancelled": 0},
 		):
 			frappe.throw(
-				_(
-					"Cannot disable {0}, as there are submitted transactions with an Inventory Location."
-				).format(frappe.bold(self.meta.get_label("enable_rack_and_bin")))
+				_("Cannot disable {0}, as there are submitted transactions with a Bin.").format(
+					frappe.bold(self.meta.get_label("enable_rack_and_bin"))
+				)
 			)
 
 	def validate_inventory_dimensions_setting(self):

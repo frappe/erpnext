@@ -55,9 +55,7 @@ class InventoryBundle(Document):
 		returned_against: DF.Data | None
 		total_amount: DF.Float
 		total_qty: DF.Float
-		type_of_transaction: DF.Literal[
-			"", "Inward", "Outward", "Maintenance", "Asset Repair", "Location Move"
-		]
+		type_of_transaction: DF.Literal["", "Inward", "Outward", "Maintenance", "Asset Repair", "Bin Move"]
 		voucher_detail_no: DF.Data | None
 		voucher_no: DF.DynamicLink | None
 		voucher_type: DF.Link
@@ -91,7 +89,7 @@ class InventoryBundle(Document):
 
 	def before_insert(self):
 		# these are written when the stock ledger is posted, a copied bundle must not keep them
-		fieldnames = ["inventory_location", *(row.fieldname for row in get_inventory_dimensions())]
+		fieldnames = ["rack", "bin", *(row.fieldname for row in get_inventory_dimensions())]
 		for row in self.entries:
 			row.update(dict.fromkeys(fieldnames))
 
