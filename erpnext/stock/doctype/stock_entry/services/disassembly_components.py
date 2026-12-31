@@ -232,13 +232,14 @@ def value_remaining_parts(parts, quantity, value):
 		return
 
 	value = max(value, 0)
+	precision = frappe.get_precision("Stock Entry Detail", "amount")
 	listed = flt(sum(part.qty for part in parts), frappe.get_precision("Serial and Batch Entry", "qty"))
 	expected = sum(part.qty * flt(part.incoming_rate) for part in parts)
 	if listed != quantity or not expected:
 		# a recovery that matched no part leaves too many: any of them can be the ones left, so at one rate
 		for part in parts:
 			part.incoming_rate = value / quantity
-	elif flt(value - expected, frappe.get_precision("Stock Entry Detail", "amount")):
+	elif flt(value, precision) != flt(expected, precision):
 		for part in parts:
 			part.incoming_rate = flt(part.incoming_rate) * value / expected
 
