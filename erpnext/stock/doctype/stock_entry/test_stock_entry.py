@@ -7302,6 +7302,41 @@ class TestStockEntry(ERPNextTestSuite):
 		set_voucher_fg_mapping("Stock Entry", disassembly.name, {part.name: serial_no})
 		self.assertEqual(frappe.db.get_value("Serial and Batch Entry", part.name, "fg_serial_no"), serial_no)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	def test_mapping_saved_on_a_disassembly_does_not_change_the_next_one(self):
+		from erpnext.stock.doctype.stock_entry.services.serial_batch import (
+			get_raw_material_entries,
+			set_voucher_fg_mapping,
+		)
+
+		made = self.make_manufacture_with_component_rows(
+			"DMSN", (2, 2), ({0: 1, 1: 2},), fg_quantities=(2, 1), wo_qty=4
+		)
+		(rm_x, rm_y), (fg_a, fg_b) = made.rm_batches, made.fg_batches
+		# a later entry also made A, from X
+		later = self.make_manufacture_of_component_rows(made, ({0: 1},), fg_quantities=(1, 0))
+		[entry] = get_raw_material_entries(later.name)
+		set_voucher_fg_mapping("Stock Entry", later.name, {entry.name: fg_a})
+
+		# X and Y come back from the first entry, unmapped
+		self.assertEqual(
+			self.disassemble_finished_good_batches(made, {fg_a: 1, fg_b: 1}),
+			{(rm_x, None): 1, (rm_y, None): 1},
+		)
+		disassembly = frappe.get_last_doc("Stock Entry", {"purpose": "Disassemble"})
+		part = next(
+			row
+			for row in get_raw_material_entries(disassembly.name, is_disassembly=True)
+			if row.batch_no == rm_x
+		)
+		set_voucher_fg_mapping("Stock Entry", disassembly.name, {part.name: fg_a})
+
+		# the X of the later entry is still there to give back
+		self.assertEqual(
+			self.disassemble_finished_good_batches(made, {fg_a: 1}, source_entry=later.name),
+			{(rm_x, fg_a): 1},
+		)
+
 	def test_disassembly_after_material_transfer_returns_consumed_batches(self):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
