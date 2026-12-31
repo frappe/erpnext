@@ -2,7 +2,6 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import IfNull
 from frappe.utils import flt
 from pypika import Case
 
@@ -99,8 +98,8 @@ def get_component_rows(entries) -> list:
 			& (item.is_finished_item == 0)
 			& ((product.has_serial_no == 1) | (product.has_batch_no == 1))
 			& (
-				((se.purpose == "Manufacture") & (IfNull(item.s_warehouse, "") != ""))
-				| ((se.purpose == "Disassemble") & (IfNull(item.t_warehouse, "") != ""))
+				((se.purpose == "Manufacture") & (ledger.actual_qty < 0))
+				| ((se.purpose == "Disassemble") & (ledger.actual_qty > 0))
 			)
 		)
 		# Match the order used to allocate whole units in get_stock_entry_data.
