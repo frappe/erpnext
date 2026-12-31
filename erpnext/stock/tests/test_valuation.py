@@ -6,7 +6,7 @@ from hypothesis import strategies as st
 
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
-from erpnext.stock.valuation import FIFOValuation, LIFOValuation, round_off_if_near_zero
+from erpnext.stock.valuation import FIFOValuation, LIFOValuation, get_batch_quantities, round_off_if_near_zero
 from erpnext.tests.utils import ERPNextTestSuite
 
 qty_gen = st.floats(min_value=-1e6, max_value=1e6)
@@ -337,6 +337,19 @@ class TestLIFOValuation(ERPNextTestSuite):
 				total_value -= sum(q * r for q, r in consumed)
 			self.assertTotalQty(total_qty)
 			self.assertTotalValue(total_value)
+
+
+class TestBatchQuantities(ERPNextTestSuite):
+	def test_parts_of_a_batch_add_up_to_the_unsplit_quantity(self):
+		for parts, total in (
+			((0.2, 0.7), 0.9),
+			((0.6, 0.3), 0.9),
+			((-4329198.913, -637944.591), -4967143.504),
+			# a single quantity is not changed, not even in its last digit
+			((4387525.924,), 4387525.924),
+		):
+			entries = [frappe._dict(batch_no="B1", qty=qty) for qty in parts]
+			self.assertEqual(get_batch_quantities(entries), {"B1": total})
 
 
 class TestLIFOValuationSLE(ERPNextTestSuite):
