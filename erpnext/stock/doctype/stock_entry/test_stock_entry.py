@@ -6367,7 +6367,9 @@ class TestStockEntry(ERPNextTestSuite):
 	def test_remaining_components_keep_the_value_not_given_back(self):
 		from erpnext.stock.doctype.stock_entry.services.disassembly_components import remaining_by_item
 
-		def movement(entry, qty, rate, time, purpose="Manufacture", batch="X", posted=None, target="F"):
+		def movement(
+			entry, qty, rate, time, purpose="Manufacture", batch="X", posted=None, target="F", source=None
+		):
 			return frappe._dict(
 				name=entry,
 				row_name=(entry, time),
@@ -6379,6 +6381,7 @@ class TestStockEntry(ERPNextTestSuite):
 				incoming_rate=rate,
 				creation=time,
 				posting_datetime=posted or time,
+				source_stock_entry=source,
 			)
 
 		runs_at_three_rates = [movement("A", 2, 10, 1), movement("B", 2, 30, 2), movement("C", 1, 20, 3)]
@@ -6397,6 +6400,18 @@ class TestStockEntry(ERPNextTestSuite):
 			# taken from B, which got its parts for free or not
 			[movement("A", 1, 0, 1), movement("B", 1, 100, 2), movement("R", 1, 100, 3, "Disassemble")],
 			[movement("A", 1, 100, 1), movement("B", 1, 0, 2), movement("R", 1, 0, 3, "Disassemble")],
+			# given back for A at another rate than consumed: in full, and with more value than A consumed
+			[
+				movement("A", 1, 100, 1),
+				movement("B", 1, 100, 2, batch="Y"),
+				movement("R", 1, 60, 3, "Disassemble", source="A"),
+			],
+			[
+				movement("A", 1, 10, 1),
+				movement("A", 1, 20, 1, batch="Y"),
+				movement("B", 1, 20, 2, batch="Z"),
+				movement("R", 1, 40, 3, "Disassemble", source="A"),
+			],
 		):
 			consumed, returned = (
 				sum(row.qty * row.incoming_rate for row in rows if (row.name == "R") == is_return)
@@ -6404,6 +6419,16 @@ class TestStockEntry(ERPNextTestSuite):
 			)
 			parts = remaining_by_item(rows, selected_source=None, made={})["Component"]
 			self.assertAlmostEqual(sum(part.qty * part.incoming_rate for part in parts), consumed - returned)
+
+		# B's part of 600 came back with what A's return left over: its other parts keep their proportion
+		rows = [
+			movement("A", 1, 1000, 1, batch="W"),
+			*(movement("B", 1, rate, 2, batch=batch) for batch, rate in (("X", 50), ("Y", 150), ("Z", 600))),
+			movement("R", 1, 600, 3, "Disassemble", batch="W", source="A"),
+			movement("R", 1, 900, 4, "Disassemble", batch="Z", source="B"),
+		]
+		parts = remaining_by_item(rows, selected_source=None, made={})["Component"]
+		self.assertEqual([part.incoming_rate for part in parts if part.qty], [75, 225])
 
 	def test_disassembly_takes_later_goods_only_after_all_parts_of_the_earlier_ones(self):
 		from erpnext.stock.doctype.stock_entry.services.disassembly_components import allocate_components
@@ -6466,7 +6491,6 @@ class TestStockEntry(ERPNextTestSuite):
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
 	def test_disassemblies_by_work_order_and_by_source_keep_the_rates_of_each_entry(self):
-		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
 		from erpnext.stock.doctype.stock_entry.services.serial_batch import (
 			get_raw_material_entries,
 			set_fg_mapping,
@@ -6480,20 +6504,41 @@ class TestStockEntry(ERPNextTestSuite):
 		part = get_raw_material_entries(second.name)[0]
 		set_fg_mapping(second.name, {part.name: made.fg_batches[1]})
 
-		values = []
-		for source in (None, made.manufacture.name, second.name):
-			disassembly = frappe.get_doc(
-				make_wo_stock_entry(made.wo.name, "Disassemble", 1, source_stock_entry=source)
-			)
-			disassembly.insert().submit()
-			values.append(
-				frappe.db.get_value(
-					"Stock Ledger Entry",
-					{"voucher_no": disassembly.name, "item_code": made.rm_item},
-					"stock_value_difference",
-				)
-			)
-		self.assertEqual(values, [10, 30, 20])
+		sources = (None, made.manufacture.name, second.name)
+		self.assertEqual([self.disassemble_one(made, source) for source in sources], [10, 30, 20])
+
+	def disassemble_one(self, made, source_entry):
+		"""Value given back for one finished good."""
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+
+		disassembly = frappe.get_doc(
+			make_wo_stock_entry(made.wo.name, "Disassemble", 1, source_stock_entry=source_entry)
+		)
+		disassembly.insert().submit()
+		return frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": disassembly.name, "item_code": made.rm_item},
+			"stock_value_difference",
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	def test_part_returned_before_the_mapping_does_not_change_the_value_of_another_entry(self):
+		from erpnext.stock.doctype.stock_entry.services.serial_batch import (
+			get_raw_material_entries,
+			set_fg_mapping,
+		)
+
+		# an entry of parts at 10 and 20, and one of a part at 30
+		made = self.make_manufacture_with_component_rows(
+			"DLMP", (1, 1, 1), ({0: 1, 1: 1},), fg_quantities=(2, 0), wo_qty=3
+		)
+		first, second = made.manufacture, self.make_manufacture_of_component_rows(made, ({2: 1},), (0, 1))
+		self.assertEqual(self.disassemble_one(made, first.name), 15)
+
+		set_fg_mapping(
+			first.name, {row.name: made.fg_batches[0] for row in get_raw_material_entries(first.name)}
+		)
+		self.assertEqual([self.disassemble_one(made, entry.name) for entry in (first, second)], [15, 30])
 
 	def test_part_returned_for_the_goods_of_another_entry_is_deducted(self):
 		from erpnext.stock.doctype.stock_entry.services.disassembly_components import remaining_by_item
