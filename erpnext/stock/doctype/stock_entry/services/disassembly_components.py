@@ -6,6 +6,9 @@ from frappe.query_builder.functions import IfNull
 from frappe.utils import flt
 from pypika import Case
 
+from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+
 from .serial_batch import get_entry_target
 
 
@@ -14,27 +17,50 @@ def get_remaining_components(doc, sources):
 	if not sources:
 		return {}
 
+	entries = get_production_entries(doc, sources)
+	rows = [part for row in get_component_rows(entries) for part in get_parts(row)]
+	made = get_fg_targets_made({row.name for row in rows if row.purpose == "Manufacture"})
+	return remaining_by_item(rows, doc.source_stock_entry, made)
+
+
+def get_production_entries(doc, sources) -> list:
+	"""The Manufacture entries, those of the same work order and the other disassemblies of them."""
+	entries = {entry for entry, _target in sources}
+	others = {"docstatus": 1, "name": ("!=", doc.name)}
+	recoveries = {**others, "purpose": "Disassemble", "source_stock_entry": ("in", list(entries))}
+	entries.update(frappe.get_all("Stock Entry", filters=recoveries, pluck="name"))
+	if doc.work_order:
+		same_order = {
+			**others,
+			"purpose": ("in", ["Manufacture", "Disassemble"]),
+			"work_order": doc.work_order,
+		}
+		entries.update(frappe.get_all("Stock Entry", filters=same_order, pluck="name"))
+
+	return list(entries)
+
+
+def get_component_rows(entries) -> list:
+	"""Serial / batch tracked parts that Manufacture entries consumed and Disassemble entries gave back."""
 	se = frappe.qb.DocType("Stock Entry")
 	item = frappe.qb.DocType("Stock Entry Detail")
 	part = frappe.qb.DocType("Serial and Batch Entry")
 	product = frappe.qb.DocType("Item")
 	ledger = frappe.qb.DocType("Stock Ledger Entry")
-	entries = list({entry for entry, _target in sources})
-	manufacture = se.name.isin(entries)
-	recovery = se.source_stock_entry.isin(entries)
-	if doc.work_order:
-		manufacture |= se.work_order == doc.work_order
-		recovery |= se.work_order == doc.work_order
-
-	rows = (
+	return (
 		frappe.qb.from_(se)
 		.join(item)
 		.on(item.parent == se.name)
 		.join(product)
 		.on(product.name == item.item_code)
 		.join(ledger)
-		.on((ledger.serial_and_batch_bundle == item.serial_and_batch_bundle) & (ledger.is_cancelled == 0))
-		.join(part)
+		.on(
+			(ledger.voucher_type == "Stock Entry")
+			& (ledger.voucher_no == se.name)
+			& (ledger.voucher_detail_no == item.name)
+			& (ledger.is_cancelled == 0)
+		)
+		.left_join(part)
 		.on(part.parent == item.serial_and_batch_bundle)
 		.select(
 			se.name,
@@ -46,6 +72,11 @@ def get_remaining_components(doc, sources):
 			item.ste_detail.as_("source_row"),
 			item.item_code,
 			item.s_warehouse,
+			item.serial_no.as_("row_serial_nos"),
+			item.batch_no.as_("row_batch_no"),
+			item.transfer_qty,
+			item.basic_rate,
+			part.name.as_("part"),
 			part.serial_no,
 			part.batch_no,
 			part.qty,
@@ -62,13 +93,12 @@ def get_remaining_components(doc, sources):
 			.as_("incoming_rate"),
 		)
 		.where(
-			(se.docstatus == 1)
-			& (se.name != doc.name)
+			se.name.isin(entries)
 			& (item.is_finished_item == 0)
-			& (part.docstatus == 1)
+			& ((product.has_serial_no == 1) | (product.has_batch_no == 1))
 			& (
-				((se.purpose == "Manufacture") & manufacture & (IfNull(item.s_warehouse, "") != ""))
-				| ((se.purpose == "Disassemble") & recovery & (IfNull(item.t_warehouse, "") != ""))
+				((se.purpose == "Manufacture") & (IfNull(item.s_warehouse, "") != ""))
+				| ((se.purpose == "Disassemble") & (IfNull(item.t_warehouse, "") != ""))
 			)
 		)
 		# Match the order used to allocate whole units in get_stock_entry_data.
@@ -77,8 +107,17 @@ def get_remaining_components(doc, sources):
 		.orderby(part.idx)
 	).run(as_dict=True)
 
-	made = get_fg_targets_made({row.name for row in rows if row.purpose == "Manufacture"})
-	return remaining_by_item(rows, doc.source_stock_entry, made)
+
+def get_parts(row) -> list:
+	"""The part of the row, or the ones in its serial / batch fields: rows posted before v15 have no bundle."""
+	if row.part:
+		return [row]
+
+	part = frappe._dict(row, batch_no=row.row_batch_no, qty=row.transfer_qty, incoming_rate=row.basic_rate)
+	serial_nos = SerialBatchIdentity("Serial No").resolve(
+		row.item_code, get_serial_nos(row.row_serial_nos), ignore_permissions=True
+	)
+	return [frappe._dict(part, serial_no=serial_no, qty=1) for serial_no in serial_nos] or [part]
 
 
 def remaining_by_item(rows, selected_source, made):
