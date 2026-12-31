@@ -7,6 +7,7 @@ import frappe
 from frappe.utils import flt, getdate
 from frappe.utils.data import today
 
+from erpnext.accounts.report import utils as report_utils
 from erpnext.accounts.report.balance_sheet.balance_sheet import execute, execute_snapshot_report
 from erpnext.accounts.report.financial_statements import (
 	build_period_list,
@@ -158,6 +159,8 @@ class TestBalanceSheet(ERPNextTestSuite):
 		currency_exchange = frappe.new_doc("Currency Exchange")
 		currency_exchange.update({**rate_filters, "exchange_rate": 85})
 		currency_exchange.insert()
+		vars(report_utils)["__exchange_rates"].clear()
+		self.addCleanup(vars(report_utils)["__exchange_rates"].clear)
 		filters = frappe._dict(
 			company=COMPANY,
 			filter_based_on="Date Range",
