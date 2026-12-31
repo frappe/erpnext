@@ -280,7 +280,7 @@ def make_installation_note(
 			returned = set(get_returned_serial_nos(obj, source_parent))
 			serial_ids = [s for s in serial_ids if s not in returned]
 		target.serial_no = "\n".join(SerialBatchIdentity("Serial No").get_numbers(obj.item_code, serial_ids))
-		target.serial_and_batch_bundle = None
+		target.inventory_bundle = None
 
 	doclist = get_mapped_doc(
 		"Delivery Note",
@@ -632,7 +632,7 @@ def make_inter_company_transaction(doctype: str, source_name: str, target_doc=No
 		if source.get("use_serial_batch_fields"):
 			target.set("use_serial_batch_fields", 1)
 
-		if (source.get("serial_no") or source.get("batch_no")) and not source.get("serial_and_batch_bundle"):
+		if (source.get("serial_no") or source.get("batch_no")) and not source.get("inventory_bundle"):
 			target.set("use_serial_batch_fields", 1)
 
 		set_transit_dimensions(source, target)

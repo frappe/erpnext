@@ -18,7 +18,7 @@
   "amount",
   "stock_uom",
   "batch_and_serial_no_section",
-  "serial_and_batch_bundle",
+  "inventory_bundle",
   "use_serial_batch_fields",
   "column_break_13",
   "serial_batch_entries_section",
@@ -154,11 +154,11 @@
   },
   {
    "depends_on": "eval:doc.use_serial_batch_fields === 0 || doc.docstatus === 1",
-   "fieldname": "serial_and_batch_bundle",
+   "fieldname": "inventory_bundle",
    "fieldtype": "Link",
-   "label": "Serial and Batch Bundle",
+   "label": "Inventory Bundle",
    "no_copy": 1,
-   "options": "Serial and Batch Bundle",
+   "options": "Inventory Bundle",
    "print_hide": 1
   },
   {
@@ -196,7 +196,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-07-18 10:00:00.000000",
+ "modified": "2026-12-30 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Assets",
  "name": "Asset Capitalization Stock Item",

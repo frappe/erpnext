@@ -861,7 +861,7 @@ class GrossProfitGenerator:
 				packed_item_row.warehouse = packed_item.warehouse
 				packed_item_row.delivered_warehouse = None
 				packed_item_row.qty = packed_item.total_qty * -1 * billed_share
-				packed_item_row.serial_and_batch_bundle = packed_item.serial_and_batch_bundle
+				packed_item_row.inventory_bundle = packed_item.inventory_bundle
 				buying_amount += self.get_buying_amount(packed_item_row, packed_item.item_code)
 
 		return flt(buying_amount, self.currency_precision)
@@ -1080,7 +1080,7 @@ class GrossProfitGenerator:
 
 	def get_average_buying_rate(self, row, item_code):
 		args = row
-		key = (item_code, row.warehouse, row.posting_date, row.posting_time, row.serial_and_batch_bundle)
+		key = (item_code, row.warehouse, row.posting_date, row.posting_time, row.inventory_bundle)
 		if key not in self.average_buying_rate:
 			args.update(
 				{
@@ -1092,8 +1092,8 @@ class GrossProfitGenerator:
 				}
 			)
 
-			if row.serial_and_batch_bundle:
-				args.update({"serial_and_batch_bundle": row.serial_and_batch_bundle})
+			if row.inventory_bundle:
+				args.update({"inventory_bundle": row.inventory_bundle})
 
 			average_buying_rate = _get_incoming_rate(args)
 			self.average_buying_rate[key] = flt(average_buying_rate)
@@ -1222,7 +1222,7 @@ class GrossProfitGenerator:
 			SalesInvoiceItem.name.as_("item_row"),
 			SalesInvoice.is_return,
 			SalesInvoiceItem.cost_center,
-			SalesInvoiceItem.serial_and_batch_bundle,
+			SalesInvoiceItem.inventory_bundle,
 			SalesInvoiceItem.delivered_by_supplier,
 		)
 
@@ -1447,7 +1447,7 @@ class GrossProfitGenerator:
 				"is_return": row.is_return,
 				"cost_center": row.cost_center,
 				"invoice": row.parent,
-				"serial_and_batch_bundle": row.serial_and_batch_bundle,
+				"inventory_bundle": row.inventory_bundle,
 			}
 		)
 
@@ -1511,7 +1511,7 @@ class GrossProfitGenerator:
 				pki.rate,
 				(pki.rate * pki.qty).as_("base_amount"),
 				pki.parent_detail_docname,
-				pki.serial_and_batch_bundle,
+				pki.inventory_bundle,
 			)
 			.where(pki.docstatus == 1)
 		)

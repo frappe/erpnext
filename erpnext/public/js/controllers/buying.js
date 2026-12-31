@@ -471,7 +471,7 @@ erpnext.buying = {
 								}
 
 								let update_values = {
-									serial_and_batch_bundle: r.name,
+									inventory_bundle: r.name,
 									use_serial_batch_fields: 0,
 									qty:
 										qty /
@@ -514,7 +514,7 @@ erpnext.buying = {
 								}
 
 								let update_values = {
-									rejected_serial_and_batch_bundle: r.name,
+									rejected_inventory_bundle: r.name,
 									use_serial_batch_fields: 0,
 									rejected_qty:
 										qty /

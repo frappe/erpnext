@@ -39,7 +39,11 @@ frappe.ui.form.on("Stock Settings", {
 		toggle_serial_and_batch_naming_series(frm);
 	},
 
-	enable_serial_and_batch_no_for_item(frm) {
+	enable_serial_no(frm) {
+		toggle_serial_and_batch_naming_series(frm);
+	},
+
+	enable_batch(frm) {
 		toggle_serial_and_batch_naming_series(frm);
 	},
 
@@ -48,15 +52,16 @@ frappe.ui.form.on("Stock Settings", {
 	},
 
 	configure_series(frm) {
-		configure_naming_series(frm, "Serial and Batch Bundle", "naming_series_preview");
+		configure_naming_series(frm, "Inventory Bundle", "naming_series_preview");
+	},
+
+	before_save(frm) {
+		return confirm_tracking_settings(frm);
 	},
 
 	after_save(frm) {
 		// user_defaults are loaded at boot, so reload to apply the changed setting across forms
-		if (
-			cint(frappe.user_defaults?.enable_serial_and_batch_no_for_item) !==
-			cint(frm.doc.enable_serial_and_batch_no_for_item)
-		) {
+		if (get_changed_tracking_settings(frm).length) {
 			window.location.reload();
 		}
 	},
@@ -109,14 +114,14 @@ frappe.ui.form.on("Stock Settings", {
 
 function toggle_serial_and_batch_naming_series(frm) {
 	const display =
-		frm.doc.enable_serial_and_batch_no_for_item &&
+		(frm.doc.enable_serial_no || frm.doc.enable_batch) &&
 		frm.doc.set_serial_and_batch_bundle_naming_based_on_naming_series;
 
 	frm.set_df_property("naming_series_preview", "hidden", !display);
 	frm.set_df_property("configure_series", "hidden", !display);
 
 	if (display) {
-		frm.naming_controller.load_master_series("Serial and Batch Bundle", "naming_series_preview");
+		frm.naming_controller.load_master_series("Inventory Bundle", "naming_series_preview");
 	} else {
 		frm.doc.naming_series_preview = "";
 		frm.refresh_field("naming_series_preview");
@@ -132,7 +137,7 @@ function get_transactions(frm) {
 		{ label: __("Material Request"), doctype: "Material Request" },
 		{ label: __("Pick List"), doctype: "Pick List" },
 		{ label: __("Stock Reconciliation"), doctype: "Stock Reconciliation" },
-		{ label: __("Serial and Batch Bundle"), doctype: "Serial and Batch Bundle" },
+		{ label: __("Inventory Bundle"), doctype: "Inventory Bundle" },
 	];
 
 	if (frm.doc.item_naming_by !== "Naming Series") {
@@ -146,5 +151,51 @@ function configure_naming_series(frm, doctype, fieldname) {
 	frm.naming_controller.show_naming_series_dialog(doctype, ({ naming_series_options }) => {
 		frm.doc[fieldname] = naming_series_options;
 		frm.refresh_field(fieldname);
+	});
+}
+
+const TRACKING_SETTINGS = [
+	"enable_serial_no",
+	"enable_batch",
+	"enable_rack_and_bin",
+	"enable_inventory_dimensions",
+];
+
+function get_changed_tracking_settings(frm) {
+	return TRACKING_SETTINGS.filter((field) => cint(frappe.user_defaults?.[field]) !== cint(frm.doc[field]));
+}
+
+function confirm_tracking_settings(frm) {
+	const enabled = get_changed_tracking_settings(frm).filter((field) => cint(frm.doc[field]));
+	if (!enabled.length) return;
+
+	const names = {
+		enable_serial_no: __("Serial No"),
+		enable_batch: __("Batch"),
+		enable_rack_and_bin: __("Rack and Bin"),
+		enable_inventory_dimensions: __("Inventory Dimensions"),
+	};
+	const tracking = frappe.utils.comma_and(enabled.map((field) => names[field]));
+	const message = [
+		__("After you save, the system prepares your stock data for {0} in the background.", [
+			tracking.bold(),
+		]),
+		__(
+			"If you have a lot of stock data, this can take several minutes, and stock transactions can be slow or wait until it is complete. We recommend that you do this outside working hours."
+		),
+	].join("<br><br>");
+
+	return new Promise((resolve) => {
+		const dialog = frappe.confirm(
+			message,
+			resolve,
+			() => {
+				frappe.validated = false;
+				resolve();
+			},
+			__("Turn On"),
+			__("Cancel")
+		);
+		dialog.set_title(__("Turn on {0}?", [tracking]));
 	});
 }

@@ -1,142 +1,45 @@
 {
  "actions": [],
- "autoname": "hash",
- "creation": "2013-01-10 16:34:25",
+ "allow_import": 1,
+ "allow_rename": 1,
+ "autoname": "field:bin_code",
+ "creation": "2026-12-31 14:00:00.000000",
+ "description": "The place in a warehouse where stock is kept.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "item_and_warehouse_section",
-  "item_code",
-  "column_break_yreo",
+  "bin_code",
   "warehouse",
-  "available__future_inventory_section",
-  "actual_qty",
-  "planned_qty",
-  "column_break_sbzf",
-  "indented_qty",
-  "ordered_qty",
-  "reserved_inventory_section",
-  "reserved_qty",
-  "reserved_qty_for_production",
-  "column_break_qwho",
-  "reserved_qty_for_sub_contract",
-  "reserved_qty_for_production_plan",
-  "section_break_stag",
-  "projected_qty",
-  "column_break_xn5j",
-  "reserved_stock",
-  "section_break_pmrs",
-  "stock_uom",
   "company",
-  "column_break_0slj",
-  "valuation_rate",
-  "stock_value"
+  "column_break_rack",
+  "rack",
+  "shelf",
+  "position",
+  "rules_section",
+  "allow_mixed_items",
+  "allow_mixed_batches",
+  "column_break_rules",
+  "disabled"
  ],
  "fields": [
   {
+   "fieldname": "bin_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Bin Code",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
    "fieldname": "warehouse",
    "fieldtype": "Link",
-   "in_filter": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Warehouse",
-   "oldfieldname": "warehouse",
-   "oldfieldtype": "Link",
+   "link_filters": "[[\"Warehouse\", \"is_group\", \"=\", 0]]",
    "options": "Warehouse",
-   "read_only": 1,
    "reqd": 1,
-   "search_index": 1
-  },
-  {
-   "fieldname": "item_code",
-   "fieldtype": "Link",
-   "in_filter": 1,
-   "in_list_view": 1,
-   "in_standard_filter": 1,
-   "label": "Item Code",
-   "oldfieldname": "item_code",
-   "oldfieldtype": "Link",
-   "options": "Item",
-   "read_only": 1,
-   "reqd": 1
-  },
-  {
-   "default": "0.00",
-   "fieldname": "reserved_qty",
-   "fieldtype": "Float",
-   "in_list_view": 1,
-   "label": "Reserved Qty",
-   "oldfieldname": "reserved_qty",
-   "oldfieldtype": "Currency",
-   "read_only": 1
-  },
-  {
-   "default": "0.00",
-   "fieldname": "actual_qty",
-   "fieldtype": "Float",
-   "in_filter": 1,
-   "in_list_view": 1,
-   "label": "Actual Qty",
-   "oldfieldname": "actual_qty",
-   "oldfieldtype": "Currency",
-   "read_only": 1
-  },
-  {
-   "default": "0.00",
-   "fieldname": "ordered_qty",
-   "fieldtype": "Float",
-   "in_list_view": 1,
-   "label": "Ordered Qty",
-   "oldfieldname": "ordered_qty",
-   "oldfieldtype": "Currency",
-   "read_only": 1
-  },
-  {
-   "default": "0.00",
-   "fieldname": "indented_qty",
-   "fieldtype": "Float",
-   "label": "Requested Qty",
-   "oldfieldname": "indented_qty",
-   "oldfieldtype": "Currency",
-   "read_only": 1
-  },
-  {
-   "fieldname": "planned_qty",
-   "fieldtype": "Float",
-   "label": "Planned Qty",
-   "oldfieldname": "planned_qty",
-   "oldfieldtype": "Currency",
-   "read_only": 1
-  },
-  {
-   "fieldname": "projected_qty",
-   "fieldtype": "Float",
-   "label": "Projected Qty",
-   "oldfieldname": "projected_qty",
-   "oldfieldtype": "Currency",
-   "read_only": 1
-  },
-  {
-   "fieldname": "reserved_qty_for_production",
-   "fieldtype": "Float",
-   "label": "Reserved Qty for Production",
-   "read_only": 1
-  },
-  {
-   "fieldname": "reserved_qty_for_sub_contract",
-   "fieldtype": "Float",
-   "label": "Reserved Qty for Subcontract",
-   "read_only": 1
-  },
-  {
-   "fieldname": "stock_uom",
-   "fieldtype": "Link",
-   "in_filter": 1,
-   "label": "UOM",
-   "oldfieldname": "stock_uom",
-   "oldfieldtype": "Data",
-   "options": "UOM",
-   "read_only": 1
+   "set_only_once": 1
   },
   {
    "fetch_from": "warehouse.company",
@@ -147,103 +50,83 @@
    "read_only": 1
   },
   {
-   "fieldname": "valuation_rate",
-   "fieldtype": "Float",
-   "label": "Valuation Rate",
-   "oldfieldname": "valuation_rate",
-   "oldfieldtype": "Currency",
-   "read_only": 1
-  },
-  {
-   "fieldname": "stock_value",
-   "fieldtype": "Float",
-   "label": "Stock Value",
-   "oldfieldname": "stock_value",
-   "oldfieldtype": "Currency",
-   "read_only": 1
-  },
-  {
-   "fieldname": "reserved_qty_for_production_plan",
-   "fieldtype": "Float",
-   "label": "Reserved Qty for Production Plan",
-   "read_only": 1
-  },
-  {
-   "fieldname": "section_break_stag",
-   "fieldtype": "Section Break"
-  },
-  {
-   "fieldname": "column_break_yreo",
+   "fieldname": "column_break_rack",
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "column_break_xn5j",
-   "fieldtype": "Column Break"
+   "fieldname": "rack",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Rack",
+   "options": "Rack",
+   "link_filters": "[[\"Rack\", \"warehouse\", \"=\", \"eval:doc.warehouse\"], [\"Rack\", \"disabled\", \"=\", 0]]"
   },
   {
-   "fieldname": "section_break_pmrs",
-   "fieldtype": "Section Break"
+   "fieldname": "shelf",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Shelf"
   },
   {
-   "fieldname": "column_break_0slj",
+   "fieldname": "position",
+   "fieldtype": "Data",
+   "label": "Position"
+  },
+  {
+   "fieldname": "rules_section",
+   "fieldtype": "Section Break",
+   "label": "Rules"
+  },
+  {
+   "default": "1",
+   "description": "Keep more than one item in this bin.",
+   "fieldname": "allow_mixed_items",
+   "fieldtype": "Check",
+   "label": "Allow Mixed Items"
+  },
+  {
+   "default": "1",
+   "description": "Keep more than one batch of an item in this bin.",
+   "fieldname": "allow_mixed_batches",
+   "fieldtype": "Check",
+   "label": "Allow Mixed Batches"
+  },
+  {
+   "fieldname": "column_break_rules",
    "fieldtype": "Column Break"
   },
   {
    "default": "0",
-   "fieldname": "reserved_stock",
-   "fieldtype": "Float",
-   "label": "Reserved Stock",
-   "read_only": 1
-  },
-  {
-   "fieldname": "item_and_warehouse_section",
-   "fieldtype": "Section Break",
-   "label": "Item and Warehouse"
-  },
-  {
-   "fieldname": "available__future_inventory_section",
-   "fieldtype": "Section Break",
-   "label": "Available / Future Inventory"
-  },
-  {
-   "fieldname": "column_break_sbzf",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "reserved_inventory_section",
-   "fieldtype": "Section Break",
-   "label": "Reserved Inventory"
-  },
-  {
-   "fieldname": "column_break_qwho",
-   "fieldtype": "Column Break"
+   "description": "No more stock can be put into a disabled bin.",
+   "fieldname": "disabled",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "Disabled"
   }
  ],
- "hide_toolbar": 1,
- "icon": "archive",
- "idx": 1,
- "in_create": 1,
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-02-05 17:34:44.541175",
+ "modified": "2026-12-31 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Bin",
- "naming_rule": "Random",
+ "naming_rule": "By fieldname",
  "owner": "Administrator",
  "permissions": [
   {
+   "create": 1,
+   "delete": 1,
    "email": 1,
+   "export": 1,
+   "import": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Sales User"
-  },
-  {
-   "email": 1,
-   "print": 1,
-   "read": 1,
-   "report": 1,
-   "role": "Purchase User"
+   "role": "Stock Manager",
+   "share": 1,
+   "write": 1
   },
   {
    "email": 1,
@@ -254,25 +137,29 @@
   },
   {
    "read": 1,
-   "report": 1,
-   "role": "Stock Manager"
+   "role": "Purchase User"
   },
   {
    "read": 1,
-   "report": 1,
-   "role": "Purchase Manager"
+   "role": "Sales User"
   },
   {
    "read": 1,
-   "report": 1,
-   "role": "Sales Manager"
+   "role": "Accounts User"
+  },
+  {
+   "read": 1,
+   "role": "Manufacturing User"
+  },
+  {
+   "read": 1,
+   "role": "Item Manager"
   }
  ],
- "quick_entry": 1,
  "row_format": "Dynamic",
- "search_fields": "item_code,warehouse",
+ "search_fields": "warehouse,rack,shelf,position",
  "sort_field": "creation",
- "sort_order": "ASC",
+ "sort_order": "DESC",
  "states": [],
- "title_field": "item_code"
+ "track_changes": 1
 }

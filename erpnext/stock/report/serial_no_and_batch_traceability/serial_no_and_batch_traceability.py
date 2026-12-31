@@ -170,8 +170,8 @@ class ReportData:
 		if not values:
 			return {}
 
-		sabb = frappe.qb.DocType("Serial and Batch Bundle")
-		sabe = frappe.qb.DocType("Serial and Batch Entry")
+		sabb = frappe.qb.DocType("Inventory Bundle")
+		sabe = frappe.qb.DocType("Inventory Bundle Entry")
 		stock_entry = frappe.qb.DocType("Stock Entry")
 		value_field = sabe.serial_no if self.doctype_name == "Serial No" else sabe.batch_no
 
@@ -193,7 +193,7 @@ class ReportData:
 			.orderby(sabb.posting_datetime)
 		)
 
-		if condition := get_allowed_companies_condition(sabb.company, "Serial and Batch Bundle"):
+		if condition := get_allowed_companies_condition(sabb.company, "Inventory Bundle"):
 			query = query.where(condition)
 
 		production_entries = defaultdict(list)
@@ -222,8 +222,8 @@ class ReportData:
 		return source_data
 
 	def get_data_from_sabb(self, row):
-		sabb = frappe.qb.DocType("Serial and Batch Bundle")
-		sabb_entry = frappe.qb.DocType("Serial and Batch Entry")
+		sabb = frappe.qb.DocType("Inventory Bundle")
+		sabb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 
 		query = (
 			frappe.qb.from_(sabb)
@@ -247,7 +247,7 @@ class ReportData:
 		else:
 			query = query.where(sabb_entry.serial_no == row.serial_no)
 
-		if condition := get_allowed_companies_condition(sabb.company, "Serial and Batch Bundle"):
+		if condition := get_allowed_companies_condition(sabb.company, "Inventory Bundle"):
 			query = query.where(condition)
 
 		results = query.run(as_dict=True)
@@ -427,17 +427,14 @@ class ReportData:
 	def get_materials(self, sabb_data):
 		stock_entry = frappe.qb.DocType("Stock Entry")
 		stock_entry_detail = frappe.qb.DocType("Stock Entry Detail")
-		sabb_entry = frappe.qb.DocType("Serial and Batch Entry")
+		sabb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 
 		query = (
 			frappe.qb.from_(stock_entry)
 			.inner_join(stock_entry_detail)
 			.on(stock_entry.name == stock_entry_detail.parent)
 			.left_join(sabb_entry)
-			.on(
-				(stock_entry_detail.serial_and_batch_bundle == sabb_entry.parent)
-				& (sabb_entry.docstatus == 1)
-			)
+			.on((stock_entry_detail.inventory_bundle == sabb_entry.parent) & (sabb_entry.docstatus == 1))
 			.select(
 				stock_entry_detail.s_warehouse.as_("warehouse"),
 				stock_entry_detail.item_code,
@@ -520,8 +517,8 @@ class ReportData:
 		if not type_of_transaction:
 			type_of_transaction = "Outward"
 
-		SABB = frappe.qb.DocType("Serial and Batch Bundle")
-		SABE = frappe.qb.DocType("Serial and Batch Entry")
+		SABB = frappe.qb.DocType("Inventory Bundle")
+		SABE = frappe.qb.DocType("Inventory Bundle Entry")
 
 		query = (
 			frappe.qb.from_(SABB)
@@ -550,7 +547,7 @@ class ReportData:
 
 		query = query.where((SABE.serial_no == value) | (SABE.batch_no == value))
 
-		if condition := get_allowed_companies_condition(SABB.company, "Serial and Batch Bundle"):
+		if condition := get_allowed_companies_condition(SABB.company, "Inventory Bundle"):
 			query = query.where(condition)
 
 		return query.run(as_dict=True)
@@ -579,7 +576,7 @@ class ReportData:
 			key = (fg_item.item_code, row.reference_name, fg_value)
 
 			if key not in batch_details:
-				serial_no, batch_no = self.get_serial_batch_no(fg_item.serial_and_batch_bundle)
+				serial_no, batch_no = self.get_serial_batch_no(fg_item.inventory_bundle)
 				if fg_value:
 					serial_no, batch_no = row.fg_serial_no, row.fg_batch_no
 					fg_item.qty = sum(abs(entry.qty) for entry in fg_entries) or fg_item.qty
@@ -623,7 +620,7 @@ class ReportData:
 				"name",
 				"item_code",
 				"item_name",
-				"serial_and_batch_bundle",
+				"inventory_bundle",
 				"qty",
 				"parenttype as reference_doctype",
 				"parent as reference_name",
@@ -638,12 +635,12 @@ class ReportData:
 			return self.mapped_fg_entries[(stock_entry, item_code)]
 
 		sed = frappe.qb.DocType("Stock Entry Detail")
-		sabe = frappe.qb.DocType("Serial and Batch Entry")
+		sabe = frappe.qb.DocType("Inventory Bundle Entry")
 
 		mapped_values = (
 			frappe.qb.from_(sed)
 			.inner_join(sabe)
-			.on(sed.serial_and_batch_bundle == sabe.parent)
+			.on(sed.inventory_bundle == sabe.parent)
 			.select(sabe.fg_serial_no, sabe.fg_batch_no)
 			.distinct()
 			.where(
@@ -662,7 +659,7 @@ class ReportData:
 			fg_entries = (
 				frappe.qb.from_(sed)
 				.inner_join(sabe)
-				.on(sed.serial_and_batch_bundle == sabe.parent)
+				.on(sed.inventory_bundle == sabe.parent)
 				.select(sed.name.as_("detail_name"), sabe.serial_no, sabe.batch_no, sabe.qty)
 				.where((sed.parent == stock_entry) & (sed.is_finished_item == 1))
 			).run(as_dict=True)
@@ -677,10 +674,10 @@ class ReportData:
 		self.mapped_fg_entries[(stock_entry, item_code)] = mapped_entries
 		return mapped_entries
 
-	def get_serial_batch_no(self, serial_and_batch_bundle):
+	def get_serial_batch_no(self, inventory_bundle):
 		sabb_details = frappe.get_all(
-			"Serial and Batch Entry",
-			filters={"parent": serial_and_batch_bundle},
+			"Inventory Bundle Entry",
+			filters={"parent": inventory_bundle},
 			fields=["batch_no", "serial_no"],
 		)
 

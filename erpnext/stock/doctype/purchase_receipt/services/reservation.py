@@ -27,7 +27,7 @@ class PurchaseReceiptStockReservation:
 		):
 			return
 
-		doc.reload()  # reload to get the Serial and Batch Bundle Details
+		doc.reload()  # reload to get the Inventory Bundle Details
 
 		so_items_details_map = {}
 		for item in doc.items:
@@ -39,7 +39,7 @@ class PurchaseReceiptStockReservation:
 					"qty_to_reserve": item.stock_qty,
 					"from_voucher_no": item.parent,
 					"from_voucher_detail_no": item.name,
-					"serial_and_batch_bundle": item.serial_and_batch_bundle,
+					"inventory_bundle": item.inventory_bundle,
 				}
 				so_items_details_map.setdefault(item.sales_order, []).append(item_details)
 

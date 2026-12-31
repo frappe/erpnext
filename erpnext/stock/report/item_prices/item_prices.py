@@ -233,7 +233,7 @@ def get_valuation_rate():
 
 	item_val_rate_map = {}
 
-	bin = frappe.qb.DocType("Bin")
+	bin = frappe.qb.DocType("Inventory Level")
 	query = (
 		frappe.qb.from_(bin)
 		.select(

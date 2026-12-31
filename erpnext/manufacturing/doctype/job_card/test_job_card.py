@@ -3146,10 +3146,10 @@ class TestJobCard(ERPNextTestSuite):
 
 	def test_batch_split_operation_creates_child_batches(self):
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
-		from erpnext.stock.doctype.item.test_item import make_item
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			get_batch_from_bundle,
 		)
+		from erpnext.stock.doctype.item.test_item import make_item
 
 		original_value = frappe.db.get_single_value(
 			"Stock Settings", "auto_create_serial_and_batch_bundle_for_outward"
@@ -3228,7 +3228,7 @@ class TestJobCard(ERPNextTestSuite):
 		self.assertEqual(flt(work_order.operations[0].weight_per_piece), 10.0)
 
 		source_entry = make_stock_entry(item_code=rm, target=warehouse, qty=100, basic_rate=100)
-		parent_batch = get_batch_from_bundle(source_entry.items[0].serial_and_batch_bundle)
+		parent_batch = get_batch_from_bundle(source_entry.items[0].inventory_bundle)
 
 		job_card = frappe.get_doc(
 			"Job Card", frappe.db.get_value("Job Card", {"work_order": work_order.name}, "name")
@@ -3252,8 +3252,8 @@ class TestJobCard(ERPNextTestSuite):
 		self.assertEqual(flt(fg_row.transfer_qty), 50.0)
 
 		entries = frappe.get_all(
-			"Serial and Batch Entry",
-			filters={"parent": fg_row.serial_and_batch_bundle},
+			"Inventory Bundle Entry",
+			filters={"parent": fg_row.inventory_bundle},
 			fields=["batch_no", "qty"],
 		)
 
@@ -3894,8 +3894,8 @@ class TestJobCard(ERPNextTestSuite):
 
 		me_a.reload()
 		sfg_fg_row = next(r for r in me_a.items if r.is_finished_item and r.item_code == sfg)
-		self.assertTrue(sfg_fg_row.serial_and_batch_bundle)
-		produced_batches = get_batches_from_bundle(sfg_fg_row.serial_and_batch_bundle)
+		self.assertTrue(sfg_fg_row.inventory_bundle)
+		produced_batches = get_batches_from_bundle(sfg_fg_row.inventory_bundle)
 
 		# Operation B -> consumes the SFG; its batch should be auto-pulled from Operation A
 		jc_b = frappe.get_doc(
@@ -3917,10 +3917,10 @@ class TestJobCard(ERPNextTestSuite):
 
 		sfg_consume_row = next(r for r in me_b.items if r.item_code == sfg and r.s_warehouse)
 		self.assertTrue(
-			sfg_consume_row.serial_and_batch_bundle,
+			sfg_consume_row.inventory_bundle,
 			"Previous operation's batch was not auto-pulled into the semi-finished consumption row",
 		)
-		consumed_batches = get_batches_from_bundle(sfg_consume_row.serial_and_batch_bundle)
+		consumed_batches = get_batches_from_bundle(sfg_consume_row.inventory_bundle)
 		self.assertEqual(set(consumed_batches.keys()), set(produced_batches.keys()))
 
 	def test_manufacture_entry_process_loss_not_taken_from_previous_operation(self):
@@ -4566,7 +4566,7 @@ class TestJobCard(ERPNextTestSuite):
 		me_a.reload()
 
 		sfg_fg_row = next(r for r in me_a.items if r.is_finished_item and r.item_code == sfg)
-		produced_batches = get_batches_from_bundle(sfg_fg_row.serial_and_batch_bundle)
+		produced_batches = get_batches_from_bundle(sfg_fg_row.inventory_bundle)
 
 		se = frappe.new_doc("Stock Entry")
 		se.company = "_Test Company"
@@ -4586,9 +4586,9 @@ class TestJobCard(ERPNextTestSuite):
 		)
 		set_previous_operation_serial_batch(se, row)
 
-		self.assertTrue(row.serial_and_batch_bundle)
+		self.assertTrue(row.inventory_bundle)
 		self.assertEqual(
-			abs(frappe.db.get_value("Serial and Batch Bundle", row.serial_and_batch_bundle, "total_qty")),
+			abs(frappe.db.get_value("Inventory Bundle", row.inventory_bundle, "total_qty")),
 			5.0,
 		)
 
@@ -4597,7 +4597,7 @@ class TestJobCard(ERPNextTestSuite):
 		se.reload()
 
 		row = se.items[0]
-		consumed_batches = get_batches_from_bundle(row.serial_and_batch_bundle)
+		consumed_batches = get_batches_from_bundle(row.inventory_bundle)
 		self.assertEqual(set(consumed_batches.keys()), set(produced_batches.keys()))
 		self.assertEqual(abs(sum(consumed_batches.values())), 5.0)
 

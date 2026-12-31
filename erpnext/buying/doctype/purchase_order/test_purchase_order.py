@@ -1423,7 +1423,7 @@ class TestPurchaseOrder(ERPNextTestSuite):
 
 	def test_ordered_qty_for_closing_po(self):
 		bin = frappe.get_all(
-			"Bin",
+			"Inventory Level",
 			filters={"item_code": "_Test Item", "warehouse": "_Test Warehouse - _TC"},
 			fields=["ordered_qty"],
 		)
@@ -3093,7 +3093,9 @@ class TestPurchaseOrder(ERPNextTestSuite):
 		from erpnext.stock.doctype.material_request.test_material_request import make_material_request
 
 		def bin_qty(item_code, warehouse, field):
-			return frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, field)
+			return frappe.db.get_value(
+				"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, field
+			)
 
 		def keep_only_second_row(doc):
 			row = doc.items[1]
@@ -3326,11 +3328,19 @@ def create_pr_against_po(po, received_qty=4):
 
 
 def get_ordered_qty(item_code="_Test Item", warehouse="_Test Warehouse - _TC"):
-	return flt(frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "ordered_qty"))
+	return flt(
+		frappe.db.get_value(
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "ordered_qty"
+		)
+	)
 
 
 def get_requested_qty(item_code="_Test Item", warehouse="_Test Warehouse - _TC"):
-	return flt(frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "indented_qty"))
+	return flt(
+		frappe.db.get_value(
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "indented_qty"
+		)
+	)
 
 
 def make_sales_order_for_fractional_box():

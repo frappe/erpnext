@@ -83,7 +83,7 @@ class TestStockLedgerReport(ERPNextTestSuite):
 	def test_stock_user_can_view_rows_with_serial_nos_as_text(self):
 		item = "_Test Serialized Item With Series"
 		entry = make_stock_entry(item_code=item, qty=1, to_warehouse=WAREHOUSE, basic_rate=100)
-		serial_no = get_serial_nos_from_bundle(entry.items[0].serial_and_batch_bundle)[0]
+		serial_no = get_serial_nos_from_bundle(entry.items[0].inventory_bundle)[0]
 		frappe.db.set_value("Stock Ledger Entry", {"voucher_no": entry.name}, "serial_no", serial_no)
 
 		with self.set_user(create_user("_test_stock_ledger_user@example.com", "Stock User").name):

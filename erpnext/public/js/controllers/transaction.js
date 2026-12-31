@@ -41,7 +41,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		this.barcode_scanner = new erpnext.utils.BarcodeScanner({ frm: this.frm });
 
 		this.set_fields_onload_for_line_item();
-		this.frm.ignore_doctypes_on_cancel_all = ["Serial and Batch Bundle"];
+		this.frm.ignore_doctypes_on_cancel_all = ["Inventory Bundle"];
 
 		frappe.flags.hide_serial_batch_dialog = true;
 		frappe.ui.form.on(this.frm.doctype + " Item", "rate", function (frm, cdt, cdn) {
@@ -229,8 +229,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			},
 		});
 
-		if (this.frm.fields_dict["items"].grid.get_field("serial_and_batch_bundle")) {
-			this.frm.set_query("serial_and_batch_bundle", "items", function (doc, cdt, cdn) {
+		if (this.frm.fields_dict["items"].grid.get_field("inventory_bundle")) {
+			this.frm.set_query("inventory_bundle", "items", function (doc, cdt, cdn) {
 				let item_row = locals[cdt][cdn];
 				return {
 					filters: {
@@ -892,7 +892,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 							use_serial_batch_fields: item.use_serial_batch_fields,
 							against_blanket_order: item.against_blanket_order,
 							blanket_order: item.blanket_order,
-							serial_and_batch_bundle: item.serial_and_batch_bundle,
+							inventory_bundle: item.inventory_bundle,
 						},
 					},
 
@@ -3609,7 +3609,7 @@ erpnext.show_serial_batch_selector = function (frm, item_row, callback, on_close
 	new erpnext.SerialBatchPackageSelector(frm, item_row, (r) => {
 		if (r) {
 			let update_values = {
-				serial_and_batch_bundle: r.name,
+				inventory_bundle: r.name,
 				qty: erpnext.stock.get_sbie_row_qty(frm.doc, item_row, "qty", Math.abs(r.total_qty)),
 			};
 

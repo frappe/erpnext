@@ -2319,7 +2319,7 @@ class TestBOM(ERPNextTestSuite):
 			}
 		).insert()
 
-		# the source warehouse has no Bin, so the last valuation rate is used
+		# the source warehouse has no Inventory Level, so the last valuation rate is used
 		self.assertEqual(bom.items[0].rate, 50)
 
 	def test_valuation_rate_ignores_stock_of_other_company(self):
@@ -2943,7 +2943,7 @@ def reset_item_valuation_rate(item_code, warehouse_list=None, qty=None, rate=Non
 		# balance in one warehouse can cancel the reset qty elsewhere and make the
 		# average collapse to 0, which is a source of flaky BOM-cost failures.
 		warehouse_list = frappe.get_all(
-			"Bin", filters={"item_code": item_code, "actual_qty": ["!=", 0]}, pluck="warehouse"
+			"Inventory Level", filters={"item_code": item_code, "actual_qty": ["!=", 0]}, pluck="warehouse"
 		)
 
 		if not warehouse_list:

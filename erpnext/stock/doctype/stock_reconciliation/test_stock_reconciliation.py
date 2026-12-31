@@ -12,14 +12,14 @@ from frappe.utils import add_days, cstr, flt, nowdate, nowtime
 
 from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
 from erpnext.accounts.utils import get_stock_and_account_balance
-from erpnext.stock.doctype.item.test_item import create_item
-from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	get_batch_from_bundle,
 	get_serial_nos_from_bundle,
 	get_serial_numbers_from_bundle,
 	make_serial_batch_bundle,
 )
+from erpnext.stock.doctype.item.test_item import create_item
+from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.stock_reconciliation.stock_reconciliation import (
 	EmptyStockReconciliationItemsError,
 	StockReconciliation,
@@ -212,9 +212,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			item_code=serial_item_code, warehouse=serial_warehouse, qty=5, rate=200
 		)
 
-		serial_nos = frappe.get_doc(
-			"Serial and Batch Bundle", sr.items[0].serial_and_batch_bundle
-		).get_serial_nos()
+		serial_nos = frappe.get_doc("Inventory Bundle", sr.items[0].inventory_bundle).get_serial_nos()
 		self.assertEqual(len(serial_nos), 5)
 
 		args = {
@@ -223,7 +221,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			"qty": -5,
 			"posting_date": add_days(sr.posting_date, 1),
 			"posting_time": nowtime(),
-			"serial_and_batch_bundle": sr.items[0].serial_and_batch_bundle,
+			"inventory_bundle": sr.items[0].inventory_bundle,
 		}
 
 		valuation_rate = _get_incoming_rate(args)
@@ -235,7 +233,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			item_code=serial_item_code, warehouse=serial_warehouse, qty=5, rate=300, serial_no=serial_nos
 		)
 
-		sn_doc = frappe.get_doc("Serial and Batch Bundle", sr.items[0].serial_and_batch_bundle)
+		sn_doc = frappe.get_doc("Inventory Bundle", sr.items[0].inventory_bundle)
 
 		self.assertEqual(len(sn_doc.get_serial_nos()), 5)
 
@@ -245,7 +243,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			"qty": -5,
 			"posting_date": add_days(sr.posting_date, 1),
 			"posting_time": nowtime(),
-			"serial_and_batch_bundle": sr.items[0].serial_and_batch_bundle,
+			"inventory_bundle": sr.items[0].inventory_bundle,
 		}
 
 		valuation_rate = _get_incoming_rate(args)
@@ -283,7 +281,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		sr.submit()
 		sr.load_from_db()
 
-		batch_no = get_batch_from_bundle(sr.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(sr.items[0].inventory_bundle)
 		self.assertTrue(batch_no)
 		to_delete_records.append(sr.name)
 
@@ -296,7 +294,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			"warehouse": warehouse,
 			"posting_date": nowdate(),
 			"posting_time": nowtime(),
-			"serial_and_batch_bundle": sr1.items[0].serial_and_batch_bundle,
+			"inventory_bundle": sr1.items[0].inventory_bundle,
 		}
 
 		valuation_rate = _get_incoming_rate(args)
@@ -329,9 +327,9 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 		sr = create_stock_reconciliation(item_code=item.item_code, warehouse=warehouse, qty=1, rate=100)
 
-		batch_no = get_batch_from_bundle(sr.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(sr.items[0].inventory_bundle)
 
-		serial_nos = get_serial_nos_from_bundle(sr.items[0].serial_and_batch_bundle)
+		serial_nos = get_serial_nos_from_bundle(sr.items[0].inventory_bundle)
 		self.assertEqual(len(serial_nos), 1)
 		self.assertEqual(frappe.db.get_value("Serial No", serial_nos[0], "batch_no"), batch_no)
 
@@ -364,13 +362,13 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		stock_reco = create_stock_reconciliation(
 			item_code=item.item_code, warehouse=warehouse, qty=1, rate=100
 		)
-		batch_no = get_batch_from_bundle(stock_reco.items[0].serial_and_batch_bundle)
-		reco_serial_no = get_serial_nos_from_bundle(stock_reco.items[0].serial_and_batch_bundle)[0]
+		batch_no = get_batch_from_bundle(stock_reco.items[0].inventory_bundle)
+		reco_serial_no = get_serial_nos_from_bundle(stock_reco.items[0].inventory_bundle)[0]
 
 		stock_entry = make_stock_entry(
 			item_code=item.item_code, target=warehouse, qty=1, basic_rate=100, batch_no=batch_no
 		)
-		serial_no_2 = get_serial_nos_from_bundle(stock_entry.items[0].serial_and_batch_bundle)[0]
+		serial_no_2 = get_serial_nos_from_bundle(stock_entry.items[0].inventory_bundle)[0]
 
 		# Check Batch qty after 2 transactions
 		batch_qty = get_batch_qty(batch_no, warehouse, item.item_code)
@@ -553,7 +551,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertFalse(repost_exists, msg="Negative stock validation not working on reco cancellation")
 
 	def test_intermediate_sr_bin_update(self):
-		"""Bin should show correct qty even for backdated entries.
+		"""Inventory Level should show correct qty even for backdated entries.
 
 		-------------------------------------------
 		| creation | Var | Doc  | Qty | balance qty
@@ -578,14 +576,14 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			item_code=item_code, warehouse=warehouse, qty=5, rate=120, posting_date=add_days(nowdate(), 12)
 		)
 		old_bin_qty = frappe.db.get_value(
-			"Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"
 		)
 
 		create_stock_reconciliation(
 			item_code=item_code, warehouse=warehouse, qty=11, rate=100, posting_date=add_days(nowdate(), 11)
 		)
 		new_bin_qty = frappe.db.get_value(
-			"Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"
 		)
 
 		self.assertEqual(old_bin_qty + 1, new_bin_qty)
@@ -596,7 +594,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 		doc = frappe.get_doc(
 			{
-				"doctype": "Serial and Batch Bundle",
+				"doctype": "Inventory Bundle",
 				"item_code": "Testing Batch Item 1",
 				"warehouse": "_Test Warehouse - _TC",
 				"voucher_type": "Stock Reconciliation",
@@ -625,7 +623,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		warehouse = "_Test Warehouse - _TC"
 
 		se1 = make_stock_entry(item_code=item_code, target=warehouse, qty=10, basic_rate=700)
-		serial_nos = get_serial_nos_from_bundle(se1.items[0].serial_and_batch_bundle)
+		serial_nos = get_serial_nos_from_bundle(se1.items[0].inventory_bundle)
 		# reduce 1 item
 		serial_nos.pop()
 		new_serial_nos = serial_nos
@@ -642,7 +640,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(len(active_sr_no), 10)
 
 	def test_cancel_blocked_when_removed_serial_no_is_received_again(self):
-		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.inventory_bundle import (
 			SerialNoExistsInFutureTransactionError,
 		)
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
@@ -705,7 +703,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(sorted(active_serial_nos), sorted(serial_nos[1:]))
 
 	def test_backdated_entry_before_later_serial_no_movement_is_blocked(self):
-		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.inventory_bundle import (
 			SerialNoExistsInFutureTransactionError,
 		)
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
@@ -733,7 +731,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertIn("You cannot post this backdated transaction", str(error.exception))
 
 	def test_backdated_entry_before_reconciliation_names_the_reconciliation(self):
-		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.inventory_bundle import (
 			SerialNoExistsInFutureTransactionError,
 		)
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
@@ -778,7 +776,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			posting_date=add_days(nowdate(), -10),
 		)
 
-		return item, get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		return item, get_serial_nos_from_bundle(receipt.items[0].inventory_bundle)
 
 	def test_serial_no_creation_and_inactivation(self):
 		item = create_item("_TestItemCreatedWithStockReco", is_stock_item=1)
@@ -879,7 +877,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			item_code=item_code, posting_time="09:00:00", target=warehouse, qty=100, basic_rate=700
 		)
 
-		batch_no = get_batch_from_bundle(se1.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se1.items[0].inventory_bundle)
 
 		# Removed 50 Qty, Balace Qty 50
 		make_stock_entry(
@@ -902,8 +900,8 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		)
 
 		stock_reco.reload()
-		stock_reco_sabb = stock_reco.items[0].serial_and_batch_bundle
-		posting_datetime = frappe.db.get_value("Serial and Batch Bundle", stock_reco_sabb, "posting_datetime")
+		stock_reco_sabb = stock_reco.items[0].inventory_bundle
+		posting_datetime = frappe.db.get_value("Inventory Bundle", stock_reco_sabb, "posting_datetime")
 		self.assertEqual(
 			posting_datetime, get_combine_datetime(stock_reco.posting_date, stock_reco.posting_time)
 		)
@@ -1122,7 +1120,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		).name
 		warehouse = "_Test Warehouse - _TC"
 		pr = make_purchase_receipt(item_code=item_code, warehouse=warehouse, qty=2, rate=100)
-		batch_no = get_batch_from_bundle(pr.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(pr.items[0].inventory_bundle)
 
 		reco = create_stock_reconciliation(
 			item_code=item_code,
@@ -1167,7 +1165,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			rate=100,
 			posting_date=add_days(nowdate(), -5),
 		)
-		batch_no = get_batch_from_bundle(pr.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(pr.items[0].inventory_bundle)
 
 		# Reconcile the batch to 10 @ 500 => difference 5000 - 1000 = 4000
 		reco = create_stock_reconciliation(
@@ -1217,7 +1215,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			rate=100,
 			posting_date=add_days(nowdate(), -5),
 		)
-		serial_nos = get_serial_numbers_from_bundle(pr.items[0].serial_and_batch_bundle)
+		serial_nos = get_serial_numbers_from_bundle(pr.items[0].inventory_bundle)
 
 		# Reconcile the serial nos to 5 @ 500 => difference 2500 - 500 = 2000
 		reco = create_stock_reconciliation(
@@ -1289,7 +1287,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			serial_batch_bundle = frappe.get_all(
 				"Stock Ledger Entry",
 				{"item_code": item_code, "warehouse": warehouse, "is_cancelled": 0, "voucher_no": _reco.name},
-				"serial_and_batch_bundle",
+				"inventory_bundle",
 			)
 
 			self.assertEqual(len(serial_batch_bundle), 1)
@@ -1299,7 +1297,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			serial_batch_bundle = frappe.get_all(
 				"Stock Ledger Entry",
 				{"item_code": item_code, "warehouse": warehouse, "is_cancelled": 0, "voucher_no": _reco.name},
-				"serial_and_batch_bundle",
+				"inventory_bundle",
 			)
 
 			self.assertEqual(len(serial_batch_bundle), 0)
@@ -1322,7 +1320,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		)
 		pr1.reload()
 
-		serial_nos = sorted(get_serial_nos_from_bundle(pr1.items[0].serial_and_batch_bundle))[:5]
+		serial_nos = sorted(get_serial_nos_from_bundle(pr1.items[0].inventory_bundle))[:5]
 
 		# Step - 2: Create a Stock Reconciliation
 		sr1 = create_stock_reconciliation(
@@ -1380,7 +1378,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			basic_rate=100,
 			posting_date=add_days(nowdate(), -2),
 		)
-		batch1 = get_batch_from_bundle(se1.items[0].serial_and_batch_bundle)
+		batch1 = get_batch_from_bundle(se1.items[0].inventory_bundle)
 
 		se2 = make_stock_entry(
 			item_code=item.name,
@@ -1389,7 +1387,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			basic_rate=100,
 			posting_date=add_days(nowdate(), -2),
 		)
-		batch2 = get_batch_from_bundle(se2.items[0].serial_and_batch_bundle)
+		batch2 = get_batch_from_bundle(se2.items[0].inventory_bundle)
 
 		se3 = make_stock_entry(
 			item_code=item.name,
@@ -1398,7 +1396,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			basic_rate=100,
 			posting_date=add_days(nowdate(), -2),
 		)
-		batch3 = get_batch_from_bundle(se3.items[0].serial_and_batch_bundle)
+		batch3 = get_batch_from_bundle(se3.items[0].inventory_bundle)
 
 		se3 = make_stock_entry(
 			item_code=item.name,
@@ -1484,9 +1482,9 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		)
 
 		sr.reload()
-		self.assertTrue(sr.items[0].serial_and_batch_bundle)
-		self.assertFalse(sr.items[0].current_serial_and_batch_bundle)
-		batch = get_batch_from_bundle(sr.items[0].serial_and_batch_bundle)
+		self.assertTrue(sr.items[0].inventory_bundle)
+		self.assertFalse(sr.items[0].current_inventory_bundle)
+		batch = get_batch_from_bundle(sr.items[0].inventory_bundle)
 
 		se1 = make_stock_entry(
 			item_code=item.name,
@@ -1496,12 +1494,12 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			posting_date=add_days(nowdate(), -2),
 		)
 
-		batch1 = get_batch_from_bundle(se1.items[0].serial_and_batch_bundle)
+		batch1 = get_batch_from_bundle(se1.items[0].inventory_bundle)
 		self.assertNotEqual(batch1, batch)
 
 		sr.reload()
-		self.assertTrue(sr.items[0].serial_and_batch_bundle)
-		self.assertFalse(sr.items[0].current_serial_and_batch_bundle)
+		self.assertTrue(sr.items[0].inventory_bundle)
+		self.assertFalse(sr.items[0].current_inventory_bundle)
 
 	def make_item_with_reserved_stock(self, properties):
 		"""Receive 3 units of a new item and reserve 1 for a Sales Order."""
@@ -1532,7 +1530,10 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 				self.assertEqual(sr.items[0].current_qty, 3)
 				self.assertEqual(
-					frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"), 3
+					frappe.db.get_value(
+						"Inventory Level", {"item_code": item, "warehouse": warehouse}, "actual_qty"
+					),
+					3,
 				)
 				self.assertEqual(
 					frappe.db.get_value(
@@ -1559,7 +1560,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		)
 
 		self.assertEqual(sr.docstatus, 1)
-		self.assertEqual(len(get_serial_nos_from_bundle(sr.items[0].current_serial_and_batch_bundle)), 3)
+		self.assertEqual(len(get_serial_nos_from_bundle(sr.items[0].current_inventory_bundle)), 3)
 
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings", {"enable_stock_reservation": 1, "use_serial_batch_fields": 1}
@@ -1663,7 +1664,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 				posting_date=nowdate(),
 			)
 
-			batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+			batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 			batches.append(frappe._dict({"batch_no": batch_no, "qty": qty}))
 
 		sr = create_stock_reconciliation(
@@ -1679,8 +1680,8 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(sr.difference_amount, 98900.0)
 
 		self.assertTrue(sr.items[0].current_valuation_rate)
-		current_sabb = sr.items[0].current_serial_and_batch_bundle
-		doc = frappe.get_doc("Serial and Batch Bundle", current_sabb)
+		current_sabb = sr.items[0].current_inventory_bundle
+		doc = frappe.get_doc("Inventory Bundle", current_sabb)
 		for row in doc.entries:
 			self.assertEqual(row.batch_no, batches[0].batch_no)
 			self.assertEqual(row.qty, batches[0].qty * -1)
@@ -1695,9 +1696,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 		sr.cancel()
 
-		for row in frappe.get_all(
-			"Serial and Batch Bundle", fields=["docstatus"], filters={"voucher_no": sr.name}
-		):
+		for row in frappe.get_all("Inventory Bundle", fields=["docstatus"], filters={"voucher_no": sr.name}):
 			self.assertEqual(row.docstatus, 2)
 
 	def test_not_reconcile_all_serial_nos(self):
@@ -1724,7 +1723,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 				posting_date=nowdate(),
 			)
 
-			serial_nos.extend(get_serial_nos_from_bundle(se.items[0].serial_and_batch_bundle))
+			serial_nos.extend(get_serial_nos_from_bundle(se.items[0].inventory_bundle))
 
 		sr = create_stock_reconciliation(
 			item_code=item.name,
@@ -1736,13 +1735,13 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		)
 
 		sr.reload()
-		current_sabb = sr.items[0].current_serial_and_batch_bundle
-		doc = frappe.get_doc("Serial and Batch Bundle", current_sabb)
+		current_sabb = sr.items[0].current_inventory_bundle
+		doc = frappe.get_doc("Inventory Bundle", current_sabb)
 		for row in doc.entries:
 			self.assertEqual(row.serial_no, serial_nos[row.idx - 1])
 
-		sabb = sr.items[0].serial_and_batch_bundle
-		doc = frappe.get_doc("Serial and Batch Bundle", sabb)
+		sabb = sr.items[0].inventory_bundle
+		doc = frappe.get_doc("Inventory Bundle", sabb)
 		for row in doc.entries:
 			self.assertEqual(row.qty, 1)
 			self.assertAlmostEqual(row.incoming_rate, 1000.00)
@@ -1778,7 +1777,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 		self.assertEqual(sr.docstatus, 1)
 		self.assertEqual(sr.items[0].current_qty, 0)
-		self.assertFalse(sr.items[0].current_serial_and_batch_bundle)
+		self.assertFalse(sr.items[0].current_inventory_bundle)
 		self.assertEqual(get_stock_balance(item.name, warehouse), 5)
 
 	def test_stock_reco_with_legacy_batch(self):
@@ -1950,7 +1949,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			basic_rate=100,
 		)
 
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		se = make_stock_entry(
 			posting_date="2024-11-01",
@@ -1977,7 +1976,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			}
 		)
 
-		sabb_doc = frappe.get_doc("Serial and Batch Bundle", doc.serial_and_batch_bundle)
+		sabb_doc = frappe.get_doc("Inventory Bundle", doc.inventory_bundle)
 		for row in sabb_doc.entries:
 			row.db_set("qty", -20)
 
@@ -2000,8 +1999,8 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		sr.submit()
 		sr.reload()
 
-		self.assertTrue(sr.items[0].current_serial_and_batch_bundle)
-		self.assertFalse(sr.items[0].serial_and_batch_bundle)
+		self.assertTrue(sr.items[0].current_inventory_bundle)
+		self.assertFalse(sr.items[0].inventory_bundle)
 
 	def test_stock_reco_batch_item_current_valuation(self):
 		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
@@ -2028,7 +2027,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			basic_rate=100,
 		)
 
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		sr = create_stock_reconciliation(
 			item_code=item_code, warehouse=warehouse, qty=0, rate=100, do_not_save=1
@@ -2149,7 +2148,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(sr.items[0].current_qty, 0)
 		self.assertEqual(sr.items[0].current_valuation_rate, 0)
 
-		batch_no = get_batch_from_bundle(sr.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(sr.items[0].inventory_bundle)
 		stock_ledgers = frappe.get_all(
 			"Stock Ledger Entry",
 			filters={"voucher_no": sr.name, "is_cancelled": 0},
@@ -2208,7 +2207,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			use_serial_batch_fields=1,
 		)
 
-		serial_no = get_serial_nos_from_bundle(se.items[0].serial_and_batch_bundle)[0]
+		serial_no = get_serial_nos_from_bundle(se.items[0].inventory_bundle)[0]
 		status = frappe.get_value(
 			"Serial No",
 			serial_no,
@@ -2288,7 +2287,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 				rate=100,
 				posting_date=add_days(nowdate(), -3),
 			)
-			bundle = pr.items[0].serial_and_batch_bundle
+			bundle = pr.items[0].inventory_bundle
 			batch_wise_serial_nos[get_batch_from_bundle(bundle)] = get_serial_nos_from_bundle(bundle)
 
 		first_batch, second_batch = batch_wise_serial_nos
@@ -2327,7 +2326,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		reco.load_from_db()
 		self.assertEqual(reco.items[0].current_qty, 3)
 		self.assertEqual(
-			sorted(get_serial_nos_from_bundle(reco.items[0].current_serial_and_batch_bundle)),
+			sorted(get_serial_nos_from_bundle(reco.items[0].current_inventory_bundle)),
 			sorted(serial_nos),
 		)
 		self.assertEqual(get_batch_qty(second_batch, warehouse, item_code), 2)
@@ -2379,7 +2378,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			purpose="Opening Stock",
 		)
 
-		batch_no = get_batch_from_bundle(reco.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(reco.items[0].inventory_bundle)
 
 		make_stock_entry(
 			item_code=item_code,
@@ -2466,7 +2465,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 		sr.reload()
 
-		batch_no = get_batch_from_bundle(sr.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(sr.items[0].inventory_bundle)
 
 		sr1 = create_stock_reconciliation(
 			item_code=item_code,
@@ -2479,17 +2478,17 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 		sr1.reload()
 
-		current_serial_and_batch_bundle = sr1.items[0].current_serial_and_batch_bundle
-		serial_and_batch_bundle = sr1.items[0].serial_and_batch_bundle
+		current_inventory_bundle = sr1.items[0].current_inventory_bundle
+		inventory_bundle = sr1.items[0].inventory_bundle
 
-		self.assertTrue(current_serial_and_batch_bundle)
-		self.assertTrue(serial_and_batch_bundle)
+		self.assertTrue(current_inventory_bundle)
+		self.assertTrue(inventory_bundle)
 
 		sr1.cancel()
 
-		for sabb in [serial_and_batch_bundle, current_serial_and_batch_bundle]:
+		for sabb in [inventory_bundle, current_inventory_bundle]:
 			docstatus = frappe.db.get_value(
-				"Serial and Batch Bundle",
+				"Inventory Bundle",
 				sabb,
 				"docstatus",
 			)
@@ -2540,13 +2539,13 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			{"voucher_type": "Stock Reconciliation", "voucher_no": sr.name, "is_cancelled": 0},
 		)
 		self.assertEqual(sle_count, 2)
-		sle = frappe.get_all(
-			"Stock Ledger Entry",
+		entries = frappe.get_all(
+			"Inventory Bundle Entry",
 			{"voucher_type": "Stock Reconciliation", "voucher_no": sr.name, "is_cancelled": 0},
-			["item_code", "id_plant", "actual_qty", "valuation_rate"],
+			["id_plant", "qty"],
 		)
 		self.assertEqual(
-			{row.id_plant: row.actual_qty for row in sle},
+			{row.id_plant: row.qty for row in entries},
 			{plant_a: 5, plant_b: 3},
 		)
 
@@ -2573,7 +2572,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			purpose="Opening Stock",
 		)
 
-		serial_no = get_serial_nos_from_bundle(reco.items[0].serial_and_batch_bundle)[0]
+		serial_no = get_serial_nos_from_bundle(reco.items[0].inventory_bundle)[0]
 
 		create_delivery_note(
 			item_code=item_code, warehouse=warehouse, qty=1, rate=100, posting_date=nowdate()
@@ -2592,7 +2591,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(frappe.get_value("Serial No", serial_no, "status"), "Delivered")
 
 	def test_get_items_for_stock_reco_from_bin(self):
-		"""get_items_for_stock_reco Bin branch (comma-join -> inner_join, ifnull(disabled) ->
+		"""get_items_for_stock_reco Inventory Level branch (comma-join -> inner_join, ifnull(disabled) ->
 		disabled==0|isnull, warehouse-subtree EXISTS -> isin) must surface a stocked item."""
 		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
@@ -2656,7 +2655,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			warehouse=warehouse,
 			qty=5,
 			rate=0,
-			batch_no=get_batch_from_bundle(se.items[0].serial_and_batch_bundle),
+			batch_no=get_batch_from_bundle(se.items[0].inventory_bundle),
 			reconcile_all_serial_batch=0,
 			do_not_save=1,
 		)
@@ -2685,7 +2684,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		warehouse = "_Test Warehouse - _TC"
 
 		se = make_stock_entry(item_code=item_code, target=warehouse, qty=5, basic_rate=50)
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		sr = create_stock_reconciliation(
 			item_code=item_code, warehouse=warehouse, qty=0, rate=0, do_not_save=1
@@ -2718,7 +2717,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		warehouse = "_Test Warehouse - _TC"
 
 		emptied = make_stock_entry(item_code=item_code, target=warehouse, qty=5, basic_rate=50)
-		emptied_batch = get_batch_from_bundle(emptied.items[0].serial_and_batch_bundle)
+		emptied_batch = get_batch_from_bundle(emptied.items[0].inventory_bundle)
 		make_stock_entry(item_code=item_code, target=warehouse, qty=5, basic_rate=50)
 		make_stock_entry(
 			item_code=item_code,
@@ -2756,7 +2755,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		warehouse = "_Test Warehouse - _TC"
 
 		receipt = make_stock_entry(item_code=item_code, target=warehouse, qty=10, basic_rate=100)
-		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(receipt.items[0].inventory_bundle)
 		issue = make_stock_entry(
 			item_code=item_code, source=warehouse, qty=10, batch_no=batch_no, use_serial_batch_fields=1
 		)
@@ -3000,10 +2999,10 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(flt(get_stock_reco_qty_shift(args)), 0.0)
 
 	def test_backdated_batch_transfer_into_a_reconciled_warehouse_is_blocked(self):
-		from erpnext.stock.doctype.item.test_item import make_item
-		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.inventory_bundle import (
 			SerialNoExistsInFutureTransactionError,
 		)
+		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 
 		item = make_item(properties={"valuation_method": "Moving Average", "has_batch_no": 1}).name
@@ -3062,7 +3061,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		receipt = make_stock_entry(
 			item_code=item, target=warehouse, qty=10, basic_rate=100, posting_date=add_days(nowdate(), -10)
 		)
-		first_batch = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		first_batch = get_batch_from_bundle(receipt.items[0].inventory_bundle)
 		reconciliation = create_stock_reconciliation(
 			item_code=item,
 			warehouse=warehouse,
@@ -3084,7 +3083,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			backdated_receipt = make_stock_entry(
 				item_code=item, target=warehouse, qty=4, basic_rate=200, posting_date=add_days(nowdate(), -9)
 			)
-			second_batch = get_batch_from_bundle(backdated_receipt.items[0].serial_and_batch_bundle)
+			second_batch = get_batch_from_bundle(backdated_receipt.items[0].inventory_bundle)
 
 			balances = frappe.get_all(
 				"Stock Ledger Entry",
@@ -3139,7 +3138,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			warehouse=warehouse,
 			qty=4,
 			rate=120,
-			batch_no=get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle),
+			batch_no=get_batch_from_bundle(receipt.items[0].inventory_bundle),
 			posting_date=add_days(nowdate(), -7),
 		)
 
@@ -3357,7 +3356,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		first = create_stock_reconciliation(
 			item_code=item.name, qty=10, rate=100, posting_date=add_days(nowdate(), -2)
 		)
-		batch_no = get_batch_from_bundle(first.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(first.items[0].inventory_bundle)
 
 		sr = create_stock_reconciliation(item_code=item.name, batch_no=batch_no, qty=5, do_not_submit=True)
 
@@ -3385,7 +3384,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			item_code=item.name,
 			source="_Test Warehouse - _TC",
 			qty=4,
-			batch_no=get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle),
+			batch_no=get_batch_from_bundle(receipt.items[0].inventory_bundle),
 			posting_date=posting_date,
 			posting_time="17:00:00",
 		)
@@ -3557,7 +3556,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			item_code=empty_batch_item.name,
 			source=warehouse,
 			qty=5,
-			batch_no=get_batch_from_bundle(empty_receipt.items[0].serial_and_batch_bundle),
+			batch_no=get_batch_from_bundle(empty_receipt.items[0].inventory_bundle),
 			posting_date=posting_date,
 			posting_time="10:00:00",
 		)
@@ -3629,7 +3628,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 				],
 			}
 		)
-		self.assertRaisesRegex(frappe.ValidationError, "Please add Serial and Batch Bundle", sr.insert)
+		self.assertRaisesRegex(frappe.ValidationError, "Please add Inventory Bundle", sr.insert)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
 	def test_zero_qty_batch_row_requires_bundle_when_warehouse_has_stock(self):
@@ -3670,7 +3669,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 				],
 			}
 		)
-		self.assertRaisesRegex(frappe.ValidationError, "Please add Serial and Batch Bundle", sr.insert)
+		self.assertRaisesRegex(frappe.ValidationError, "Please add Inventory Bundle", sr.insert)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
 	def test_empty_serial_standard_cost_row_from_get_items_is_removed(self):
@@ -3792,7 +3791,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			warehouse=warehouse,
 			qty=1,
 			rate=120,
-			serial_no=get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)[:1],
+			serial_no=get_serial_nos_from_bundle(receipt.items[0].inventory_bundle)[:1],
 			reconcile_all_serial_batch=0,
 			posting_date=add_days(nowdate(), -2),
 		)
@@ -3819,7 +3818,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		).name
 		warehouse = "_Test Warehouse - _TC"
 		receipt = make_stock_entry(item_code=item, target=warehouse, qty=2, basic_rate=100)
-		issued_serial_no = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)[0]
+		issued_serial_no = get_serial_nos_from_bundle(receipt.items[0].inventory_bundle)[0]
 		make_stock_entry(item_code=item, source=warehouse, qty=1, serial_no=[issued_serial_no])
 
 		sr = create_stock_reconciliation(
@@ -3851,7 +3850,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		receipt = make_stock_entry(
 			item_code=item, target=warehouse, qty=2, basic_rate=100, posting_date=add_days(nowdate(), -3)
 		)
-		serial_a, serial_b = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		serial_a, serial_b = get_serial_nos_from_bundle(receipt.items[0].inventory_bundle)
 		found_serial = (
 			frappe.get_doc(
 				{
@@ -3893,7 +3892,8 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			1,
 		)
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"), 1
+			frappe.db.get_value("Inventory Level", {"item_code": item, "warehouse": warehouse}, "actual_qty"),
+			1,
 		)
 
 
@@ -4004,7 +4004,7 @@ def create_stock_reconciliation(**args):
 			"valuation_rate": args.rate,
 			"serial_no": args.serial_no if args.use_serial_batch_fields else None,
 			"batch_no": args.batch_no if args.use_serial_batch_fields else None,
-			"serial_and_batch_bundle": bundle_id,
+			"inventory_bundle": bundle_id,
 			"use_serial_batch_fields": args.use_serial_batch_fields,
 		},
 	)

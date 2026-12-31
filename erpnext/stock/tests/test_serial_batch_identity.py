@@ -13,16 +13,16 @@ from erpnext.selling.page.point_of_sale.point_of_sale import (
 	search_by_term,
 	search_for_serial_or_batch_or_barcode_number,
 )
+from erpnext.stock.doctype.inventory_bundle.api import get_serial_batch_numbers, get_serial_batch_scan
+from erpnext.stock.doctype.inventory_bundle.services.future_transactions import (
+	BundleFutureTransactions,
+)
+from erpnext.stock.doctype.inventory_bundle.services.returns import BundleReturn
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.pick_list.pick_list import (
 	get_items_with_location_and_quantity,
 	get_pick_list_holders,
 )
-from erpnext.stock.doctype.serial_and_batch_bundle.api import get_serial_batch_numbers, get_serial_batch_scan
-from erpnext.stock.doctype.serial_and_batch_bundle.services.future_transactions import (
-	BundleFutureTransactions,
-)
-from erpnext.stock.doctype.serial_and_batch_bundle.services.returns import BundleReturn
 from erpnext.stock.doctype.serial_no.serial_no import auto_fetch_serial_number, get_pos_reserved_serial_nos
 from erpnext.stock.doctype.stock_entry.services.disassemble import (
 	DisassembleStockEntry,
@@ -231,12 +231,12 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 			item_code=self.item.name,
 			serial_no="Ignored-Text",
 			rejected_serial_no="Ignored-Text",
-			serial_and_batch_bundle="Accepted-Bundle",
-			rejected_serial_and_batch_bundle="Rejected-Bundle",
+			inventory_bundle="Accepted-Bundle",
+			rejected_inventory_bundle="Rejected-Bundle",
 		)
 		for field, bundle in (
-			("serial_and_batch_bundle", "Accepted-Bundle"),
-			("rejected_serial_and_batch_bundle", "Rejected-Bundle"),
+			("inventory_bundle", "Accepted-Bundle"),
+			("rejected_inventory_bundle", "Rejected-Bundle"),
 		):
 			serial = self.make_number("Serial No", bundle)
 			with (
@@ -254,7 +254,7 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 		other_serial = self.make_number("Serial No", "Returned-001", self.other_item.name)
 		original = frappe._dict(item_code=self.item.name, serial_no="returned-001")
 		bundle = frappe.get_doc(
-			doctype="Serial and Batch Bundle",
+			doctype="Inventory Bundle",
 			item_code=self.item.name,
 			has_serial_no=1,
 			voucher_type="Delivery Note",
@@ -275,10 +275,10 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 		serial = self.make_number("Serial No", "Returned-001")
 		invalid_serial = self.make_number("Serial No", "Other-002")
 		original = frappe._dict(
-			item_code=self.item.name, serial_no="Ignored-Text", serial_and_batch_bundle="Original-Bundle"
+			item_code=self.item.name, serial_no="Ignored-Text", inventory_bundle="Original-Bundle"
 		)
 		bundle = frappe.get_doc(
-			doctype="Serial and Batch Bundle",
+			doctype="Inventory Bundle",
 			item_code=self.item.name,
 			has_serial_no=1,
 			voucher_type="Purchase Receipt",
@@ -288,7 +288,7 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 		with (
 			patch.object(BundleReturn, "get_orignal_document_data", return_value=[original]),
 			patch(
-				"erpnext.stock.doctype.serial_and_batch_bundle.services.returns.get_serial_nos_from_bundle",
+				"erpnext.stock.doctype.inventory_bundle.services.returns.get_serial_nos_from_bundle",
 				return_value=[serial.name],
 			),
 		):
@@ -389,7 +389,7 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 			self.assertEqual(creation.call_args.args[0]["serial_nos"], [serial.name])
 			self.assertEqual(creation.call_args.args[0]["type_of_transaction"], "Outward")
 			self.assertEqual(creation.call_args.args[0]["qty"], -1)
-		self.assertEqual(row.current_serial_and_batch_bundle, "Test-Bundle")
+		self.assertEqual(row.current_inventory_bundle, "Test-Bundle")
 
 	def test_reconciliation_excludes_unchanged_serial_ids(self):
 		kept = self.make_number("Serial No", "Keep-001")
@@ -397,7 +397,7 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 		self.make_number("Serial No", "Keep-001", self.other_item.name)
 		row = frappe._dict(item_code=self.item.name, current_serial_no="Keep-001\nRemove-002")
 		bundle = frappe.get_doc(
-			doctype="Serial and Batch Bundle",
+			doctype="Inventory Bundle",
 			item_code=self.item.name,
 			has_serial_no=1,
 			voucher_type="Stock Reconciliation",
@@ -405,7 +405,7 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 			entries=[{"serial_no": kept.name}, {"serial_no": removed.name}],
 		)
 		with patch(
-			"erpnext.stock.doctype.serial_and_batch_bundle.services.future_transactions.get_stock_reco_details",
+			"erpnext.stock.doctype.inventory_bundle.services.future_transactions.get_stock_reco_details",
 			return_value=row,
 		):
 			for numbers, expected in (
@@ -463,9 +463,9 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 		third = self.make_number("Serial No", "Pick-003")
 		warehouse = "_Test Warehouse - _TC"
 		frappe.get_doc(
-			doctype="Serial and Batch Entry",
+			doctype="Inventory Bundle Entry",
 			parent="Picked-Bundle",
-			parenttype="Serial and Batch Bundle",
+			parenttype="Inventory Bundle",
 			parentfield="entries",
 			serial_no=second.name,
 			qty=1,
@@ -487,7 +487,7 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 			frappe._dict(
 				item_code=self.item.name,
 				warehouse=warehouse,
-				serial_and_batch_bundle="Picked-Bundle",
+				inventory_bundle="Picked-Bundle",
 				serial_no="Ignored-Text",
 				picked_qty=1,
 			),
@@ -613,20 +613,20 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 		serial = self.make_number("Serial No", "Delivered-001")
 		batch = self.make_number("Batch", "Delivered-Batch")
 		bundle = frappe.get_doc(
-			doctype="Serial and Batch Bundle",
+			doctype="Inventory Bundle",
 			item_code=self.item.name,
 			entries=[{"serial_no": serial.name, "batch_no": batch.name, "qty": -1}],
 		)
 		row = frappe._dict(
 			item_code=self.item.name,
-			serial_and_batch_bundle="Delivered-Bundle",
+			inventory_bundle="Delivered-Bundle",
 			serial_no="Different-Selection",
 		)
 		with patch("frappe.get_doc", return_value=bundle) as lookup:
 			self.assertEqual(
 				get_delivered_serial_batch_for_reservation(row), ([serial.name], {batch.name: 1})
 			)
-		lookup.assert_called_once_with("Serial and Batch Bundle", "Delivered-Bundle")
+		lookup.assert_called_once_with("Inventory Bundle", "Delivered-Bundle")
 		self.assertEqual(bundle.entries[0].serial_no, serial.name)
 
 	def test_serial_filter_uses_each_rows_item_and_physical_number(self):
@@ -739,7 +739,7 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 					voucher_no="Receipt",
 					consumed_qty=1,
 					serial_no="SUPPLIER-001" if receipt_text else None,
-					serial_and_batch_bundle=None if receipt_text else "Receipt Bundle",
+					inventory_bundle=None if receipt_text else "Receipt Bundle",
 				)
 				transfer_bundles = (
 					{}
@@ -959,16 +959,16 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 		self.make_number("Serial No", serial.name)
 		batch = self.make_number("Batch", "Subcontracting-Batch")
 		frappe.get_doc(
-			doctype="Serial and Batch Entry",
+			doctype="Inventory Bundle Entry",
 			parent="_Identity Subcontracting Bundle",
-			parenttype="Serial and Batch Bundle",
+			parenttype="Inventory Bundle",
 			parentfield="entries",
 			serial_no=serial.name,
 			batch_no=batch.name,
 		).db_insert()
 		row = frappe._dict(
 			item_code=self.item.name,
-			serial_and_batch_bundle="_Identity Subcontracting Bundle",
+			inventory_bundle="_Identity Subcontracting Bundle",
 			serial_no="Ignored-Text",
 			batch_no="Ignored-Batch",
 		)
@@ -998,7 +998,7 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 				)
 				reservation.db_insert()
 				frappe.get_doc(
-					doctype="Serial and Batch Entry",
+					doctype="Inventory Bundle Entry",
 					parent=reservation.name,
 					parenttype="Stock Reservation Entry",
 					parentfield="sb_entries",
@@ -1204,7 +1204,7 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 			serial.db_set("work_order", "_Identity Work Order")
 		service = ManufactureStockEntry(frappe._dict(work_order="_Identity Work Order"))
 		service._wo_doc = frappe._dict(has_serial_no=1)
-		row = frappe._dict(item_code=self.item.name, serial_and_batch_bundle="_Identity Finished Bundle")
+		row = frappe._dict(item_code=self.item.name, inventory_bundle="_Identity Finished Bundle")
 		for serial in serials:
 			with patch(
 				"erpnext.stock.doctype.stock_entry.services.manufacturing.get_serial_nos_from_bundle",
@@ -1214,7 +1214,7 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 					service.check_invalid_serial_batch_nos_for_finished_good_item(row),
 					serial.item_code != self.item.name,
 				)
-		self.assertEqual(row.serial_and_batch_bundle, "_Identity Finished Bundle")
+		self.assertEqual(row.inventory_bundle, "_Identity Finished Bundle")
 
 	def test_manufacture_consumes_batches_in_number_order(self):
 		first_by_id = self.make_number("Batch", "Consume-B")
@@ -1441,9 +1441,9 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 		serial = self.make_number("Serial No", "POS-Bundled")
 		for bundle in ("Identity-POS-Sale-Bundle", "Identity-POS-Return-Bundle"):
 			frappe.get_doc(
-				doctype="Serial and Batch Entry",
+				doctype="Inventory Bundle Entry",
 				parent=bundle,
-				parenttype="Serial and Batch Bundle",
+				parenttype="Inventory Bundle",
 				parentfield="entries",
 				serial_no=serial.name,
 				qty=1,
@@ -1454,7 +1454,7 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 			parenttype="POS Invoice",
 			parentfield="items",
 			item_code=self.item.name,
-			serial_and_batch_bundle="Identity-POS-Sale-Bundle",
+			inventory_bundle="Identity-POS-Sale-Bundle",
 			serial_no="Ignored-Text",
 		).db_insert()
 		doc = frappe.get_doc(
@@ -1464,13 +1464,13 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 			items=[
 				{
 					"item_code": self.item.name,
-					"serial_and_batch_bundle": "Identity-POS-Return-Bundle",
+					"inventory_bundle": "Identity-POS-Return-Bundle",
 					"qty": -1,
 				}
 			],
 		)
 		doc.validate_return_items_qty()
-		self.assertEqual(doc.items[0].serial_and_batch_bundle, "Identity-POS-Return-Bundle")
+		self.assertEqual(doc.items[0].inventory_bundle, "Identity-POS-Return-Bundle")
 
 	def test_pos_screen_reservation_lookup_requires_item_permission(self):
 		with self.set_user("Guest"), self.assertRaises(frappe.PermissionError):
@@ -1590,7 +1590,7 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 		serial = self.make_number("Serial No", "POS-001")
 		row = frappe._dict(
 			serial_no="POS-001",
-			serial_and_batch_bundle="POS-Bundle",
+			inventory_bundle="POS-Bundle",
 			parent_docname="POS-Sale",
 			child_docname="POS-Row",
 		)
@@ -1712,16 +1712,16 @@ class TestSerialBatchIdentity(ERPNextTestSuite):
 		for serial in (first, second):
 			frappe.get_doc(
 				{
-					"doctype": "Serial and Batch Entry",
+					"doctype": "Inventory Bundle Entry",
 					"parent": "Test-Identity-Bundle",
-					"parenttype": "Serial and Batch Bundle",
+					"parenttype": "Inventory Bundle",
 					"parentfield": "entries",
 					"serial_no": serial.name,
 				}
 			).db_insert()
 		doc = self.make_receipt("second-002\nFIRST-001")
 		row = doc.items[0]
-		row.serial_and_batch_bundle = "Test-Identity-Bundle"
+		row.inventory_bundle = "Test-Identity-Bundle"
 		service = SerialBatchBundleService(doc)
 		service.validate_serial_nos_and_batches_with_bundle(row)
 		self.assertEqual(row.serial_no, "second-002\nFIRST-001")

@@ -36,7 +36,7 @@ from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_sched
 	get_asset_depr_schedule_doc,
 )
 from erpnext.assets.doctype.asset_repair import asset_repair as asset_repair_module
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	get_serial_nos_from_bundle,
 	make_serial_batch_bundle,
 )
@@ -299,7 +299,7 @@ class TestAssetRepair(ERPNextTestSuite):
 		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_serialized_item
 
 		stock_entry = make_serialized_item(self)
-		bundle_id = stock_entry.get("items")[0].serial_and_batch_bundle
+		bundle_id = stock_entry.get("items")[0].inventory_bundle
 		serial_nos = get_serial_nos_from_bundle(bundle_id)
 		serial_no = serial_nos[0]
 
@@ -1019,7 +1019,7 @@ def create_asset_repair(**args):
 				"warehouse": warehouse,
 				"valuation_rate": args.rate if args.get("rate") is not None else 100,
 				"consumed_quantity": args.qty or 1,
-				"serial_and_batch_bundle": bundle,
+				"inventory_bundle": bundle,
 			},
 		)
 

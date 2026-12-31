@@ -530,7 +530,7 @@ class FIFOSlots:
 		if row.voucher_type != "Stock Reconciliation" or row.get("is_adjustment_entry"):
 			return
 
-		if row.has_serial_no and (not row.batch_no or row.serial_no or row.serial_and_batch_bundle):
+		if row.has_serial_no and (not row.batch_no or row.serial_no or row.inventory_bundle):
 			if row.voucher_detail_no in self.stock_reco_voucher_wise_count:
 				# Legacy reconciliation with a single SLE has qty_after_transaction and
 				# stock_value_difference without an outward entry, so reset the queue first.
@@ -589,15 +589,15 @@ class FIFOSlots:
 		bundle_serial_nos = row.pop("bundle_serial_nos", None)
 		bundle_batch_nos = row.pop("bundle_batch_nos", None)
 
-		if row.serial_and_batch_bundle:
+		if row.inventory_bundle:
 			if row.has_serial_no:
 				serial_nos = bundle_serial_nos
 				if serial_nos is None:
-					serial_nos = sorted(get_serial_nos_from_bundle(row.serial_and_batch_bundle))
+					serial_nos = sorted(get_serial_nos_from_bundle(row.inventory_bundle))
 			elif row.has_batch_no:
 				batch_nos = bundle_batch_nos
 				if batch_nos is None:
-					batch_nos = self._get_bundle_batch_nos(row.serial_and_batch_bundle)
+					batch_nos = self._get_bundle_batch_nos(row.inventory_bundle)
 
 		return self.uppercase_serial_nos(serial_nos), batch_nos
 
@@ -1251,7 +1251,7 @@ class FIFOSlots:
 
 	def _get_stock_ledger_query(self):
 		sle = frappe.qb.DocType("Stock Ledger Entry")
-		entry = frappe.qb.DocType("Serial and Batch Entry")
+		entry = frappe.qb.DocType("Serial and Batch Valuation")
 		batch = frappe.qb.DocType("Batch")
 		item = self._get_item_query()  # used as derived table in sle query
 
@@ -1261,7 +1261,7 @@ class FIFOSlots:
 			.on(sle.item_code == item.name)
 			# bundle entries stream with their entry, so they are never all held at once
 			.left_join(entry)
-			.on(entry.parent == sle.serial_and_batch_bundle)
+			.on(entry.inventory_bundle == sle.inventory_bundle)
 			.left_join(batch)
 			.on(entry.batch_no == batch.name)
 			.select(
@@ -1283,7 +1283,7 @@ class FIFOSlots:
 				sle.serial_no,
 				sle.batch_no,
 				sle.qty_after_transaction,
-				sle.serial_and_batch_bundle,
+				sle.inventory_bundle,
 				sle.warehouse,
 				sle.is_adjustment_entry,
 				sle.name.as_("sle_name"),
@@ -1358,7 +1358,7 @@ class FIFOSlots:
 			yield row
 
 	def _get_bundle_batch_nos(self, bundle: str) -> list:
-		entry = frappe.qb.DocType("Serial and Batch Entry")
+		entry = frappe.qb.DocType("Serial and Batch Valuation")
 		batch = frappe.qb.DocType("Batch")
 
 		rows = (
@@ -1371,7 +1371,7 @@ class FIFOSlots:
 				Abs(entry.qty),
 				Abs(entry.stock_value_difference),
 			)
-			.where(entry.parent == bundle)
+			.where(entry.inventory_bundle == bundle)
 			.orderby(entry.idx)
 			.run()
 		)

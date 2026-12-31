@@ -123,6 +123,13 @@ before_migrate = "erpnext.setup.utils.validate_payments_compatibility"
 never_skip_patches = [
 	"erpnext.patches.v16_0.update_serial_batch_entries",
 	"erpnext.patches.v16_0.move_sub_assembly_rate_setting_to_bom_item",
+	"erpnext.patches.v17_0.rename_bin_to_inventory_level",
+	"erpnext.patches.v17_0.rename_serial_and_batch_bundle_to_inventory_bundle",
+	"erpnext.patches.v17_0.rename_custom_rack_and_dimension_fields",
+	"erpnext.patches.v17_0.move_rates_to_serial_and_batch_valuation",
+	"erpnext.patches.v17_0.move_inventory_dimensions_to_inventory_bundle_entry",
+	"erpnext.patches.v17_0.split_serial_and_batch_setting",
+	"erpnext.patches.v17_0.enable_inventory_dimensions",
 ]
 
 boot_session = "erpnext.startup.boot.boot_session"

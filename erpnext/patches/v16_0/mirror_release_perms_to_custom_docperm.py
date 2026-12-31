@@ -21,7 +21,7 @@ GRANTS = {
 	"Payment Term": {
 		"Manufacturing Manager": ("select",),
 	},
-	"Serial and Batch Bundle": {
+	"Inventory Bundle": {
 		"Sales User": ("select",),
 	},
 	"POS Invoice": {

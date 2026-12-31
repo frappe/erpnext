@@ -73,6 +73,7 @@
   "weight_uom",
   "warehouse_and_reference",
   "warehouse",
+  "bin",
   "target_warehouse",
   "quality_inspection",
   "col_break4",
@@ -86,7 +87,7 @@
   "pick_list_item",
   "section_break_40",
   "pick_serial_and_batch",
-  "serial_and_batch_bundle",
+  "inventory_bundle",
   "use_serial_batch_fields",
   "column_break_eaoe",
   "serial_batch_entries_section",
@@ -520,6 +521,16 @@
    "width": "100px"
   },
   {
+   "depends_on": "eval:cint(frappe.user_defaults?.enable_rack_and_bin)",
+   "fieldname": "bin",
+   "fieldtype": "Link",
+   "label": "Bin",
+   "link_filters": "[[\"Bin\", \"warehouse\", \"=\", \"eval:doc.warehouse\"], [\"Bin\", \"disabled\", \"=\", 0]]",
+   "no_copy": 1,
+   "options": "Bin",
+   "print_hide": 1
+  },
+  {
    "depends_on": "eval:parent.is_internal_customer || doc.target_warehouse",
    "fieldname": "target_warehouse",
    "fieldtype": "Link",
@@ -895,11 +906,11 @@
   },
   {
    "depends_on": "eval:doc.use_serial_batch_fields === 0 || doc.docstatus === 1",
-   "fieldname": "serial_and_batch_bundle",
+   "fieldname": "inventory_bundle",
    "fieldtype": "Link",
-   "label": "Serial and Batch Bundle",
+   "label": "Inventory Bundle",
    "no_copy": 1,
-   "options": "Serial and Batch Bundle",
+   "options": "Inventory Bundle",
    "print_hide": 1,
    "search_index": 1
   },
@@ -1007,7 +1018,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-10 12:00:00.000000",
+ "modified": "2026-12-31 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Delivery Note Item",

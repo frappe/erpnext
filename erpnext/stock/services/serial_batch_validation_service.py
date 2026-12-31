@@ -21,21 +21,21 @@ class SerialBatchValidationService:
 
 		sbb_list = []
 		for item in self.doc.get(table_name):
-			if item.get("serial_and_batch_bundle"):
-				sbb_list.append(item.get("serial_and_batch_bundle"))
+			if item.get("inventory_bundle"):
+				sbb_list.append(item.get("inventory_bundle"))
 
-			if item.get("rejected_serial_and_batch_bundle"):
-				sbb_list.append(item.get("rejected_serial_and_batch_bundle"))
+			if item.get("rejected_inventory_bundle"):
+				sbb_list.append(item.get("rejected_inventory_bundle"))
 
 		if sbb_list:
 			SLE = frappe.qb.DocType("Stock Ledger Entry")
 			data = (
 				frappe.qb.from_(SLE)
-				.select(SLE.voucher_type, SLE.voucher_no, SLE.serial_and_batch_bundle)
+				.select(SLE.voucher_type, SLE.voucher_no, SLE.inventory_bundle)
 				.where(
 					(SLE.docstatus == 1)
-					& (SLE.serial_and_batch_bundle.notnull())
-					& (SLE.serial_and_batch_bundle.isin(sbb_list))
+					& (SLE.inventory_bundle.notnull())
+					& (SLE.inventory_bundle.isin(sbb_list))
 				)
 				.limit(1)
 			).run(as_dict=True)
@@ -43,8 +43,8 @@ class SerialBatchValidationService:
 			if data:
 				data = data[0]
 				frappe.throw(
-					_("Serial and Batch Bundle {0} is already used in {1} {2}.").format(
-						frappe.bold(data.serial_and_batch_bundle), data.voucher_type, data.voucher_no
+					_("Inventory Bundle {0} is already used in {1} {2}.").format(
+						frappe.bold(data.inventory_bundle), data.voucher_type, data.voucher_no
 					)
 				)
 
@@ -54,7 +54,7 @@ class SerialBatchValidationService:
 		bundle_details = self.get_bundle_details()
 
 		for row in self.doc.items:
-			for fieldname in ("serial_and_batch_bundle", "rejected_serial_and_batch_bundle"):
+			for fieldname in ("inventory_bundle", "rejected_inventory_bundle"):
 				bundle = row.get(fieldname)
 				if not bundle:
 					continue
@@ -63,11 +63,11 @@ class SerialBatchValidationService:
 				if sabb_details and sabb_details.company != self.doc.company:
 					frappe.throw(
 						_(
-							"Row #{0}: Company {1} does not match with the company {2} in Serial and Batch Bundle {3}."
+							"Row #{0}: Company {1} does not match with the company {2} in Inventory Bundle {3}."
 						).format(row.idx, self.doc.company, sabb_details.company, bundle)
 					)
 
-			sabb_details = bundle_details.get(row.get("serial_and_batch_bundle"))
+			sabb_details = bundle_details.get(row.get("inventory_bundle"))
 			if not sabb_details:
 				continue
 
@@ -78,8 +78,8 @@ class SerialBatchValidationService:
 			if sabb_details.warehouse != warehouse:
 				frappe.throw(
 					_(
-						"Row #{0}: Warehouse {1} does not match with the warehouse {2} in Serial and Batch Bundle {3}."
-					).format(row.idx, warehouse, sabb_details.warehouse, row.serial_and_batch_bundle)
+						"Row #{0}: Warehouse {1} does not match with the warehouse {2} in Inventory Bundle {3}."
+					).format(row.idx, warehouse, sabb_details.warehouse, row.inventory_bundle)
 				)
 
 			if self.doc.doctype == "Stock Reconciliation":
@@ -87,8 +87,8 @@ class SerialBatchValidationService:
 
 			if sabb_details.has_serial_no and doc_before_save and doc_before_save.get("items"):
 				prev_row = doc_before_save.get("items", {"idx": row.idx})
-				if prev_row and prev_row[0].serial_and_batch_bundle != row.serial_and_batch_bundle:
-					sabb_doc = frappe.get_doc("Serial and Batch Bundle", row.serial_and_batch_bundle)
+				if prev_row and prev_row[0].inventory_bundle != row.inventory_bundle:
+					sabb_doc = frappe.get_doc("Inventory Bundle", row.inventory_bundle)
 					sabb_doc.validate_serial_no_status()
 
 	def get_bundle_details(self):
@@ -96,14 +96,14 @@ class SerialBatchValidationService:
 		bundles = [
 			row.get(fieldname)
 			for row in self.doc.items
-			for fieldname in ("serial_and_batch_bundle", "rejected_serial_and_batch_bundle")
+			for fieldname in ("inventory_bundle", "rejected_inventory_bundle")
 			if row.get(fieldname)
 		]
 		if not bundles:
 			return {}
 
 		details = frappe.get_all(
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			filters={"name": ("in", bundles)},
 			fields=["name", "company", "type_of_transaction", "warehouse", "has_serial_no"],
 		)
@@ -188,9 +188,7 @@ class SerialBatchValidationService:
 			rows = (self.doc.get("items") or []) + (self.doc.get("packed_items") or [])
 
 		row_idx_by_bundle = {
-			d.serial_and_batch_bundle: d.idx
-			for d in rows
-			if d.get("serial_and_batch_bundle") and flt(d.get(qty_field)) > 0
+			d.inventory_bundle: d.idx for d in rows if d.get("inventory_bundle") and flt(d.get(qty_field)) > 0
 		}
 		if not row_idx_by_bundle:
 			return
@@ -236,7 +234,7 @@ class SerialBatchValidationService:
 			if outstanding > 0:
 				reservations[key].append(row)
 
-		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 		# Reservations are current, so check from now, or from the voucher's time if it is later.
 		from_datetime = max(
 			get_combine_datetime(self.doc.posting_date, self.doc.posting_time), now_datetime()
@@ -295,14 +293,14 @@ class SerialBatchValidationService:
 
 	def get_outward_batch_rows(self):
 		"""Rows taking each (batch, warehouse) pair the voucher reduces, net of its inward entries."""
-		# Through the bundle: Serial and Batch Entry has no index on voucher_no.
-		bundle = frappe.qb.DocType("Serial and Batch Bundle")
-		entry = frappe.qb.DocType("Serial and Batch Entry")
+		# Through the bundle: Inventory Bundle Entry has no index on voucher_no.
+		bundle = frappe.qb.DocType("Inventory Bundle")
+		entry = frappe.qb.DocType("Inventory Bundle Entry")
 
 		entries = (
 			frappe.qb.from_(bundle)
 			.join(entry)
-			.on((entry.parent == bundle.name) & (entry.parenttype == "Serial and Batch Bundle"))
+			.on((entry.parent == bundle.name) & (entry.parenttype == "Inventory Bundle"))
 			.select(entry.batch_no, entry.warehouse, bundle.voucher_detail_no, Sum(entry.qty).as_("qty"))
 			.where(
 				(bundle.voucher_type == self.doc.doctype)
@@ -321,12 +319,12 @@ class SerialBatchValidationService:
 			if flt(row.qty) < 0:
 				outward_rows[key].add(row.voucher_detail_no)
 
-		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 		return {key: outward_rows[key] for key, qty in net_qty.items() if flt(qty, precision) < 0}
 
 	def get_reserved_batches(self, batches):
 		doctype = frappe.qb.DocType("Stock Reservation Entry")
-		child_doc = frappe.qb.DocType("Serial and Batch Entry")
+		child_doc = frappe.qb.DocType("Inventory Bundle Entry")
 
 		return (
 			frappe.qb.from_(doctype)
@@ -355,11 +353,11 @@ def get_lowest_batch_qty_after(batch_no, warehouse, from_datetime):
 	)
 
 	sle = frappe.qb.DocType("Stock Ledger Entry")
-	entry = frappe.qb.DocType("Serial and Batch Entry")
+	entry = frappe.qb.DocType("Inventory Bundle Entry")
 	future_qtys = (
 		frappe.qb.from_(sle)
 		.join(entry)
-		.on(sle.serial_and_batch_bundle == entry.parent)
+		.on(sle.inventory_bundle == entry.parent)
 		.select(Sum(entry.qty))
 		.where(
 			(sle.is_cancelled == 0)
@@ -380,8 +378,8 @@ def get_lowest_batch_qty_after(batch_no, warehouse, from_datetime):
 
 
 def get_unusable_outward_bundle_batches(bundles, posting_date):
-	bundle = frappe.qb.DocType("Serial and Batch Bundle")
-	entry = frappe.qb.DocType("Serial and Batch Entry")
+	bundle = frappe.qb.DocType("Inventory Bundle")
+	entry = frappe.qb.DocType("Inventory Bundle Entry")
 	batch = frappe.qb.DocType("Batch")
 
 	return (

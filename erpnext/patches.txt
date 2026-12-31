@@ -263,6 +263,9 @@ erpnext.patches.v15_0.unset_incorrect_additional_discount_percentage
 erpnext.patches.v16_0.convert_commission_rate_to_percent
 erpnext.patches.v16_0.convert_hide_currency_symbol_to_check
 erpnext.patches.v16_0.deduplicate_bank_account_balances
+erpnext.patches.v17_0.rename_bin_to_inventory_level
+erpnext.patches.v17_0.rename_serial_and_batch_bundle_to_inventory_bundle
+erpnext.patches.v17_0.rename_custom_rack_and_dimension_fields
 
 [post_model_sync]
 erpnext.patches.v15_0.rename_gross_purchase_amount_to_net_purchase_amount
@@ -447,6 +450,8 @@ erpnext.patches.v16_0.add_new_stock_entry_types
 erpnext.patches.v15_0.set_asset_status_if_not_already_set
 erpnext.patches.v15_0.toggle_legacy_controller_for_period_closing
 erpnext.patches.v16_0.update_serial_batch_entries #11-01-2026 10:00:00
+erpnext.patches.v17_0.move_rates_to_serial_and_batch_valuation
+erpnext.patches.v17_0.move_inventory_dimensions_to_inventory_bundle_entry
 erpnext.patches.v16_0.set_company_wise_warehouses
 erpnext.patches.v16_0.set_valuation_method_on_companies
 erpnext.patches.v15_0.migrate_old_item_wise_tax_detail_data_to_table
@@ -611,3 +616,5 @@ erpnext.patches.v16_0.recalculate_purchase_receipt_billing_without_receipt_neutr
 erpnext.patches.v17_0.unflag_unpacked_product_bundle_rows
 erpnext.patches.v16_0.backfill_under_withheld_purchase_invoices
 erpnext.patches.v17_0.move_company_default_accounts_to_child_table
+erpnext.patches.v17_0.split_serial_and_batch_setting
+erpnext.patches.v17_0.enable_inventory_dimensions

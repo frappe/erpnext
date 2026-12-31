@@ -247,10 +247,10 @@ class TestStockClosingEntry(ERPNextTestSuite):
 			company=COMPANY,
 		)
 		batch_no = frappe.db.get_value(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			{
 				"parent": frappe.db.get_value(
-					"Stock Ledger Entry", {"voucher_no": receipt.name}, "serial_and_batch_bundle"
+					"Stock Ledger Entry", {"voucher_no": receipt.name}, "inventory_bundle"
 				)
 			},
 			"batch_no",

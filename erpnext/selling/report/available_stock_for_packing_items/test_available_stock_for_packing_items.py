@@ -17,9 +17,9 @@ class TestAvailableStockForPackingItems(ERPNextTestSuite):
 	"""Cover the MIN-over-components / per-warehouse logic of the rewritten report.
 
 	The report computes, for each (active Product Bundle, warehouse):
-	    packable bundles = MIN over components of (Bin.projected_qty / qty per bundle)
+	    packable bundles = MIN over components of (Inventory Level.projected_qty / qty per bundle)
 	and drops rows where that MIN is 0. We use freshly created component items so the
-	only Bin rows and the only bundle referencing them are the ones built here -- this
+	only Inventory Level rows and the only bundle referencing them are the ones built here -- this
 	keeps the asserted number exact and makes the test fail if the conversion breaks.
 	"""
 
@@ -42,20 +42,22 @@ class TestAvailableStockForPackingItems(ERPNextTestSuite):
 		).name
 
 	def set_bin_projected_qty(self, item_code, warehouse, projected_qty):
-		"""Create (if needed) the Bin for (item, warehouse) and pin projected_qty.
+		"""Create (if needed) the Inventory Level for (item, warehouse) and pin projected_qty.
 
-		Bin recomputes projected_qty from actual/ordered/... on save, so after the
-		Bin exists we force the exact value with db.set_value (no controller recompute).
+		Inventory Level recomputes projected_qty from actual/ordered/... on save, so after the
+		Inventory Level exists we force the exact value with db.set_value (no controller recompute).
 		This is precisely the column the report reads back.
 		"""
-		name = frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse})
+		name = frappe.db.get_value("Inventory Level", {"item_code": item_code, "warehouse": warehouse})
 		if not name:
 			company = frappe.db.get_value("Warehouse", warehouse, "company")
-			bin_doc = frappe.get_doc(doctype="Bin", item_code=item_code, warehouse=warehouse, company=company)
+			bin_doc = frappe.get_doc(
+				doctype="Inventory Level", item_code=item_code, warehouse=warehouse, company=company
+			)
 			bin_doc.flags.ignore_permissions = True
 			bin_doc.insert()
 			name = bin_doc.name
-		frappe.db.set_value("Bin", name, "projected_qty", projected_qty)
+		frappe.db.set_value("Inventory Level", name, "projected_qty", projected_qty)
 		return name
 
 	def make_active_bundle(self, parent, components):
@@ -146,7 +148,7 @@ class TestAvailableStockForPackingItems(ERPNextTestSuite):
 		comp_b = self.make_component()
 		parent = self.make_bundle_parent()
 
-		# comp_a is plentiful, comp_b is absent in the warehouse (no Bin) -> MIN == 0 -> dropped.
+		# comp_a is plentiful, comp_b is absent in the warehouse (no Inventory Level) -> MIN == 0 -> dropped.
 		self.set_bin_projected_qty(comp_a, WAREHOUSE, 50)
 		self.make_active_bundle(parent, [(comp_a, 2), (comp_b, 1)])
 

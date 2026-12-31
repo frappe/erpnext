@@ -295,8 +295,8 @@ class POSInvoiceMergeLog(Document):
 					# validate_returned_items refuses a return priced above its original
 					if si_item.sales_invoice_item:
 						si_item.rate = reversed_row.rate
-				if item.serial_and_batch_bundle:
-					si_item.serial_and_batch_bundle = item.serial_and_batch_bundle
+				if item.inventory_bundle:
+					si_item.inventory_bundle = item.inventory_bundle
 				items.append(si_item)
 				old_new_item_map[item.name] = si_item
 
@@ -463,8 +463,8 @@ class POSInvoiceMergeLog(Document):
 		sle_table = frappe.qb.DocType("Stock Ledger Entry")
 		query = (
 			frappe.qb.update(sle_table)
-			.set(sle_table.serial_and_batch_bundle, None)
-			.where(sle_table.serial_and_batch_bundle.isin(bundles) & sle_table.is_cancelled == 1)
+			.set(sle_table.inventory_bundle, None)
+			.where(sle_table.inventory_bundle.isin(bundles) & sle_table.is_cancelled == 1)
 		)
 
 		query.run()
@@ -480,9 +480,9 @@ class POSInvoiceMergeLog(Document):
 				filters={
 					"docstatus": 1,
 					"parent": ["in", pos_invoices],
-					"serial_and_batch_bundle": ["is", "set"],
+					"inventory_bundle": ["is", "set"],
 				},
-				pluck="serial_and_batch_bundle",
+				pluck="inventory_bundle",
 			)
 
 		return []

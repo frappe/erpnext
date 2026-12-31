@@ -118,13 +118,13 @@ def set_permitted_batch_qty(batches):
 
 def get_batch_qty_in_warehouses(batch_nos, warehouses):
 	sle = frappe.qb.DocType("Stock Ledger Entry")
-	entry = frappe.qb.DocType("Serial and Batch Entry")
+	entry = frappe.qb.DocType("Inventory Bundle Entry")
 	condition = (sle.is_cancelled == 0) & (sle.warehouse.isin(warehouses))
 
 	bundle_qty = (
 		frappe.qb.from_(sle)
 		.inner_join(entry)
-		.on(entry.parent == sle.serial_and_batch_bundle)
+		.on(entry.parent == sle.inventory_bundle)
 		.select(entry.batch_no, Sum(entry.qty))
 		.where(condition & (entry.batch_no.isin(batch_nos)))
 		.groupby(entry.batch_no)
@@ -133,7 +133,7 @@ def get_batch_qty_in_warehouses(batch_nos, warehouses):
 	ledger_qty = (
 		frappe.qb.from_(sle)
 		.select(sle.batch_no, Sum(sle.actual_qty))
-		.where(condition & (sle.batch_no.isin(batch_nos)) & (IfNull(sle.serial_and_batch_bundle, "") == ""))
+		.where(condition & (sle.batch_no.isin(batch_nos)) & (IfNull(sle.inventory_bundle, "") == ""))
 		.groupby(sle.batch_no)
 	).run()
 

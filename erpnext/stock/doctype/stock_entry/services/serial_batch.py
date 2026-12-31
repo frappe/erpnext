@@ -41,7 +41,7 @@ class StockEntrySABB(BaseStockEntry):
 				continue
 
 			self.add_picked_entries(bundle_doc, already_picked_serial_nos, already_picked_batches)
-			row.serial_and_batch_bundle = bundle_doc.name
+			row.inventory_bundle = bundle_doc.name
 
 	def add_picked_entries(self, bundle_doc, already_picked_serial_nos, already_picked_batches):
 		already_picked_serial_nos.extend(entry.serial_no for entry in bundle_doc.entries if entry.serial_no)
@@ -55,7 +55,7 @@ class StockEntrySABB(BaseStockEntry):
 				{
 					"item_code": row.item_code,
 					"warehouse": row.s_warehouse,
-					"serial_and_batch_bundle": row.serial_and_batch_bundle,
+					"inventory_bundle": row.inventory_bundle,
 					"type_of_transaction": "Outward",
 					"ignore_serial_nos": already_picked_serial_nos,
 					"already_picked_batches": already_picked_batches,
@@ -65,7 +65,7 @@ class StockEntrySABB(BaseStockEntry):
 				serial_nos=serial_nos.get(row.name), batch_nos=batch_nos.get(row.name)
 			)
 
-		if not row.serial_and_batch_bundle and frappe.get_single_value(
+		if not row.inventory_bundle and frappe.get_single_value(
 			"Stock Settings", "auto_create_serial_and_batch_bundle_for_outward"
 		):
 			return SerialBatchCreation(
@@ -103,7 +103,7 @@ class StockEntrySABB(BaseStockEntry):
 		rows = [
 			(row, get_entered_serial_nos_and_batch(row))
 			for row in self.doc.items
-			if not row.serial_and_batch_bundle or is_bundle_resized(row)
+			if not row.inventory_bundle or is_bundle_resized(row)
 		]
 		# rows with serial nos entered take first, then rows with a batch, so other rows do not take those
 		for row, entered in sorted(rows, key=lambda pair: (not pair[1][0], not pair[1][1])):
@@ -134,7 +134,7 @@ class StockEntrySABB(BaseStockEntry):
 			return reserved
 
 		table = frappe.qb.DocType("Stock Reservation Entry")
-		child_table = frappe.qb.DocType("Serial and Batch Entry")
+		child_table = frappe.qb.DocType("Inventory Bundle Entry")
 		only_pending = self.doc.purpose != "Subcontracting Return"
 		available = child_table.qty - child_table.delivered_qty if only_pending else child_table.delivered_qty
 		query = (
@@ -160,15 +160,15 @@ class StockEntrySABB(BaseStockEntry):
 	def take_bundled_entries(self, reserved):
 		"""Take from reserved what rows with a bundle of the row qty already hold."""
 		rows = {
-			row.serial_and_batch_bundle: row
+			row.inventory_bundle: row
 			for row in self.doc.items
-			if row.serial_and_batch_bundle and not is_bundle_resized(row)
+			if row.inventory_bundle and not is_bundle_resized(row)
 		}
 		if not rows:
 			return
 
 		for entry in frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			filters={"parent": ["in", list(rows)]},
 			fields=["parent", "serial_no", "batch_no", "qty"],
 			order_by="idx",
@@ -233,7 +233,7 @@ class StockEntrySABB(BaseStockEntry):
 
 		new_items_to_add = []
 		for d in self.doc.items:
-			if d.serial_and_batch_bundle or d.serial_no or d.batch_no:
+			if d.inventory_bundle or d.serial_no or d.batch_no:
 				continue
 
 			key = (d.item_code, d.s_warehouse)
@@ -303,8 +303,8 @@ class StockEntrySABB(BaseStockEntry):
 
 def is_bundle_resized(row):
 	"""The row has a bundle whose total qty is not the row qty."""
-	return bool(row.serial_and_batch_bundle) and abs(row.transfer_qty) != abs(
-		frappe.get_cached_value("Serial and Batch Bundle", row.serial_and_batch_bundle, "total_qty")
+	return bool(row.inventory_bundle) and abs(row.transfer_qty) != abs(
+		frappe.get_cached_value("Inventory Bundle", row.inventory_bundle, "total_qty")
 	)
 
 
@@ -320,7 +320,7 @@ def get_entered_serial_nos_and_batch(row):
 def take_reserved_entries(entries, qty, serial_nos=None, batch_no=None):
 	"""Take serial nos and batch qty up to qty from reserved entries, only of serial_nos / batch_no if given."""
 	taken_serial_nos, taken_batches = [], frappe._dict()
-	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 	for entry in entries:
 		if flt(qty, precision) <= 0:
 			break
@@ -356,7 +356,7 @@ def create_serial_and_batch_bundle(parent_doc, row, child, type_of_transaction=N
 def _make_bundle_doc(parent_doc, child, type_of_transaction):
 	return frappe.get_doc(
 		{
-			"doctype": "Serial and Batch Bundle",
+			"doctype": "Inventory Bundle",
 			"voucher_type": "Stock Entry",
 			"company": parent_doc.company,
 			"item_code": child.item_code,
@@ -399,7 +399,7 @@ def _append_serial_batch_entries(doc, row, child, precision):
 
 
 def _append_batch_entries(doc, row):
-	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 	doc.has_batch_no = 1
 	for batch_no, qty in row.batches_to_be_consume.items():
 		if flt(qty, precision) > 0:
@@ -484,7 +484,7 @@ def get_fg_mapping(stock_entry: str):
 def set_fg_mapping(stock_entry: str, mapping: str | dict):
 	"""Link raw material serial / batch entries to the finished good serial / batch they went into.
 
-	mapping: {raw material Serial and Batch Entry name: target}, where target is
+	mapping: {raw material Inventory Bundle Entry name: target}, where target is
 	{"fg_field": "fg_serial_no" / "fg_batch_no", "value": ...}, or just the value when it is unambiguous
 	"""
 	doc = get_stock_entry_for_fg_mapping(stock_entry, "write")
@@ -529,7 +529,7 @@ def set_fg_mapping(stock_entry: str, mapping: str | dict):
 
 		entries_by_fg_target[fg_target].append(entry_name)
 
-	sabe = frappe.qb.DocType("Serial and Batch Entry")
+	sabe = frappe.qb.DocType("Inventory Bundle Entry")
 	for (fg_field, fg_value), entry_names in entries_by_fg_target.items():
 		query = (
 			frappe.qb.update(sabe)
@@ -594,7 +594,7 @@ def set_fg_mapping_on_submit(doc):
 				mapped_count[target] += 1
 				entries_by_fg_target[target].append(row.name)
 
-	sabe = frappe.qb.DocType("Serial and Batch Entry")
+	sabe = frappe.qb.DocType("Inventory Bundle Entry")
 	for (fg_field, fg_value), entry_names in entries_by_fg_target.items():
 		(frappe.qb.update(sabe).set(sabe[fg_field], fg_value).where(sabe.name.isin(entry_names))).run()
 
@@ -644,15 +644,15 @@ def get_stock_entry_for_fg_mapping(stock_entry, permission_type):
 def get_fg_values(stock_entry):
 	"""Serial nos of serialized finished goods and batch nos of the other batch tracked finished goods."""
 	sed = frappe.qb.DocType("Stock Entry Detail")
-	sabb = frappe.qb.DocType("Serial and Batch Bundle")
-	sabe = frappe.qb.DocType("Serial and Batch Entry")
+	sabb = frappe.qb.DocType("Inventory Bundle")
+	sabe = frappe.qb.DocType("Inventory Bundle Entry")
 	serial_no = frappe.qb.DocType("Serial No")
 	batch = frappe.qb.DocType("Batch")
 
 	fg_entries = (
 		frappe.qb.from_(sed)
 		.inner_join(sabb)
-		.on(sed.serial_and_batch_bundle == sabb.name)
+		.on(sed.inventory_bundle == sabb.name)
 		.inner_join(sabe)
 		.on(sabb.name == sabe.parent)
 		.left_join(serial_no)
@@ -698,13 +698,13 @@ def get_fg_values(stock_entry):
 
 def get_raw_material_entries(stock_entry, draft_only=False, for_update=False):
 	sed = frappe.qb.DocType("Stock Entry Detail")
-	sabb = frappe.qb.DocType("Serial and Batch Bundle")
-	sabe = frappe.qb.DocType("Serial and Batch Entry")
+	sabb = frappe.qb.DocType("Inventory Bundle")
+	sabe = frappe.qb.DocType("Inventory Bundle Entry")
 
 	query = (
 		frappe.qb.from_(sed)
 		.inner_join(sabb)
-		.on(sed.serial_and_batch_bundle == sabb.name)
+		.on(sed.inventory_bundle == sabb.name)
 		.inner_join(sabe)
 		.on(sabb.name == sabe.parent)
 		.select(

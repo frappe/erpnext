@@ -202,7 +202,7 @@ def set_serial_batch_for_bundle_reservation(target, use_serial_batch_fields, pac
 def set_reserved_serial_and_batch(row, sre_list, use_serial_batch_fields):
 	"""Carry the undelivered serial/batch of the reservations onto a delivery row."""
 	if not use_serial_batch_fields:
-		row.serial_and_batch_bundle = get_ssb_bundle_for_voucher(sre_list).name
+		row.inventory_bundle = get_ssb_bundle_for_voucher(sre_list).name
 		return
 
 	# A single field can't hold multiple batches, so fall back to a bundle in that case.
@@ -216,7 +216,7 @@ def set_reserved_serial_and_batch(row, sre_list, use_serial_batch_fields):
 		row.batch_no = batch_nos[0]
 	elif len(batch_nos) > 1:
 		row.use_serial_batch_fields = 0
-		row.serial_and_batch_bundle = get_ssb_bundle_for_voucher(sre_list).name
+		row.inventory_bundle = get_ssb_bundle_for_voucher(sre_list).name
 
 
 @frappe.whitelist()

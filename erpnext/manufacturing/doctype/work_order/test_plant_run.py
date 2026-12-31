@@ -287,7 +287,7 @@ class TestPlantRun(ERPNextTestSuite):
 		entry = frappe.get_doc("Stock Entry", run.consume(job_card.name, quantities, picks))
 
 		row = next(row for row in entry.items if row.item_code == "_Test Ketchup Sugar")
-		bundle = frappe.get_doc("Serial and Batch Bundle", row.serial_and_batch_bundle)
+		bundle = frappe.get_doc("Inventory Bundle", row.inventory_bundle)
 		self.assertEqual(
 			sorted((entry.batch_no, entry.qty) for entry in bundle.entries),
 			sorted([(first, -(qty - 100)), (second, -100)]),
@@ -326,7 +326,7 @@ class TestPlantRun(ERPNextTestSuite):
 		entry.insert()
 		entry.submit()
 
-		bundle = frappe.get_doc("Serial and Batch Bundle", entry.items[0].serial_and_batch_bundle)
+		bundle = frappe.get_doc("Inventory Bundle", entry.items[0].inventory_bundle)
 		self.assertEqual(sorted(row.serial_no for row in bundle.entries), serial_nos[1:])
 
 	def test_next_stage_waits_while_its_machine_is_busy(self):

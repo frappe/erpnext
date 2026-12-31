@@ -171,7 +171,7 @@ class TestStockAgeingClosingBalance(ERPNextTestSuite):
 		second = self.receive(item, 10, 140, -50)
 		first_batch, second_batch = (
 			frappe.db.get_value(
-				"Serial and Batch Entry", {"parent": doc.items[0].serial_and_batch_bundle}, "batch_no"
+				"Inventory Bundle Entry", {"parent": doc.items[0].inventory_bundle}, "batch_no"
 			)
 			for doc in (first, second)
 		)

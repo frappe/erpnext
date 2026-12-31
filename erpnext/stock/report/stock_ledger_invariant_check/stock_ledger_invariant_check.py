@@ -28,7 +28,7 @@ SLE_FIELDS = (
 	"stock_value_difference",
 	"valuation_rate",
 	"voucher_detail_no",
-	"serial_and_batch_bundle",
+	"inventory_bundle",
 	"is_adjustment_entry",
 )
 
@@ -58,7 +58,7 @@ def is_reco_balance_entry(sle):
 	return (
 		sle.voucher_type == "Stock Reconciliation"
 		and not sle.batch_no
-		and not sle.serial_and_batch_bundle
+		and not sle.inventory_bundle
 		and not sle.is_adjustment_entry
 	)
 
@@ -136,9 +136,7 @@ def maintains_fifo_queue(sle, valuation_method):
 	if valuation_method == "Moving Average":
 		return False
 
-	return not (
-		sle.serial_and_batch_bundle or sle.serial_no or (sle.batch_no and sle.use_batchwise_valuation)
-	)
+	return not (sle.inventory_bundle or sle.serial_no or (sle.batch_no and sle.use_batchwise_valuation))
 
 
 def add_fifo_fields(sle, prev_sle, currency_precision=None):
@@ -219,10 +217,10 @@ def get_columns():
 			"options": "Batch",
 		},
 		{
-			"fieldname": "serial_and_batch_bundle",
+			"fieldname": "inventory_bundle",
 			"fieldtype": "Link",
-			"label": _("Serial and Batch Bundle"),
-			"options": "Serial and Batch Bundle",
+			"label": _("Inventory Bundle"),
+			"options": "Inventory Bundle",
 		},
 		{
 			"fieldname": "use_batchwise_valuation",

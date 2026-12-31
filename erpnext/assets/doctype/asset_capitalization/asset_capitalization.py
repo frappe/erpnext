@@ -137,7 +137,7 @@ class AssetCapitalization(StockController):
 			"GL Entry",
 			"Stock Ledger Entry",
 			"Repost Item Valuation",
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			"Asset",
 			"Asset Movement",
 		)
@@ -221,7 +221,7 @@ class AssetCapitalization(StockController):
 	def is_valued_from_shared_queue(self, row):
 		"""Rows without serial or batch nos, and serial no rows of an item without serial no wise valuation,
 		take their rate from the item's shared FIFO/LIFO queue."""
-		if not (row.serial_no or row.batch_no or row.serial_and_batch_bundle):
+		if not (row.serial_no or row.batch_no or row.inventory_bundle):
 			return True
 
 		item = frappe.get_cached_value(
@@ -412,7 +412,7 @@ class AssetCapitalization(StockController):
 				"voucher_no": self.name,
 				"company": self.company,
 				"allow_zero_valuation": cint(item.get("allow_zero_valuation_rate")),
-				"serial_and_batch_bundle": item.serial_and_batch_bundle,
+				"inventory_bundle": item.inventory_bundle,
 			}
 		)
 
@@ -448,7 +448,7 @@ class AssetCapitalization(StockController):
 		for d in self.stock_items:
 			sle = self.get_sl_entries(
 				d,
-				{"actual_qty": -flt(d.stock_qty), "serial_and_batch_bundle": d.serial_and_batch_bundle},
+				{"actual_qty": -flt(d.stock_qty), "inventory_bundle": d.inventory_bundle},
 			)
 			sl_entries.append(sle)
 
@@ -717,7 +717,7 @@ def _get_consumed_stock_item_details(ctx: ItemDetailsCtx) -> frappe._dict:
 				"company": ctx.company,
 				"serial_no": ctx.serial_no,
 				"batch_no": ctx.batch_no,
-				"serial_and_batch_bundle": ctx.serial_and_batch_bundle,
+				"inventory_bundle": ctx.inventory_bundle,
 			}
 		)
 		out.update(_get_warehouse_details(incoming_rate_args))

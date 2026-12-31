@@ -89,14 +89,14 @@ class SerialAndBatchWiseStockBalanceReport(StockBalanceReport):
 	def get_serial_batch_query(self):
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 		item_table = frappe.qb.DocType("Item")
-		bundle_entry = frappe.qb.DocType("Serial and Batch Entry")
+		bundle_entry = frappe.qb.DocType("Serial and Batch Valuation")
 
 		query = (
 			frappe.qb.from_(sle)
 			.inner_join(item_table)
 			.on(sle.item_code == item_table.name)
 			.left_join(bundle_entry)
-			.on(bundle_entry.parent == sle.serial_and_batch_bundle)
+			.on(bundle_entry.inventory_bundle == sle.inventory_bundle)
 			.select(
 				sle.item_code,
 				sle.warehouse,

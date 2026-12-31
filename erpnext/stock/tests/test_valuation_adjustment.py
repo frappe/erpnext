@@ -99,12 +99,12 @@ class ValuationFixTestCase(ERPNextTestSuite):
 
 		if bundle_value is not None:
 			# the bundle carries the same wrong value, and the rate it makes
-			bundle = frappe.db.get_value("Stock Ledger Entry", sle, "serial_and_batch_bundle")
+			bundle = frappe.db.get_value("Stock Ledger Entry", sle, "inventory_bundle")
 			entry = frappe.db.get_value(
-				"Serial and Batch Entry", {"parent": bundle}, ["name", "qty"], as_dict=True
+				"Inventory Bundle Entry", {"parent": bundle}, ["name", "qty"], as_dict=True
 			)
 			frappe.db.set_value(
-				"Serial and Batch Entry",
+				"Serial and Batch Valuation",
 				entry.name,
 				{"stock_value_difference": bundle_value, "incoming_rate": abs(bundle_value / entry.qty)},
 				update_modified=False,
@@ -246,7 +246,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 			item_code=item, warehouse=WAREHOUSE, qty=qty, rate=rate, posting_date=posting_date
 		)
 		return frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "batch_no"
 		)
 
 	def make_batch_issued_at_wrong_value(self) -> str:
@@ -342,7 +342,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 		)
 		make_stock_entry(item_code=item, target=WAREHOUSE, qty=2, rate=200, posting_date=last_year(58))
 		serial_no = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "serial_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "serial_no"
 		)
 		issue = make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=1, serial_no=[serial_no], posting_date=last_year(50)
@@ -407,7 +407,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 			item_code=item, target=WAREHOUSE, qty=3, basic_rate=100, posting_date=last_year(60)
 		)
 		serial_no = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "serial_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "serial_no"
 		)
 		issue = make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=1, serial_no=[serial_no], posting_date=last_year(50)
@@ -452,14 +452,16 @@ class TestFixingWrongLedgers(ValuationFixTestCase):
 		item = self.make_wrong_balance_qty()
 		self.fix_by_repost(item)
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"), 6
+			frappe.db.get_value("Inventory Level", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"),
+			6,
 		)
 
 	def test_wrong_balance_qty_fixed_by_adjustment_entry(self):
 		item = self.make_wrong_balance_qty()
 		self.fix_by_adjustment_entry(item)
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"), 6
+			frappe.db.get_value("Inventory Level", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"),
+			6,
 		)
 
 	def test_batch_issued_at_wrong_value_fixed_by_repost(self):
@@ -539,7 +541,7 @@ class TestFixingWrongLedgers(ValuationFixTestCase):
 			item_code=item, target=WAREHOUSE, qty=50, rate=33.3333, posting_date=last_year(60)
 		)
 		serial_no = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "serial_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "serial_no"
 		)
 		issue = make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=1, serial_no=[serial_no], posting_date=last_year(50)
@@ -587,7 +589,8 @@ class TestFixingWrongLedgers(ValuationFixTestCase):
 
 		self.assertEqual([(row.qty, row.valuation_rate) for row in adjustment.items], [(2, 100)])
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"), 2
+			frappe.db.get_value("Inventory Level", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"),
+			2,
 		)
 
 	def test_standard_cost_balance_qty_wrong_fixed_by_repost(self):
@@ -600,7 +603,8 @@ class TestFixingWrongLedgers(ValuationFixTestCase):
 		# the stock is counted back in at the standard rate on the date
 		self.assertEqual([(row.qty, row.valuation_rate) for row in adjustment.items], [(6, 100)])
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"), 5
+			frappe.db.get_value("Inventory Level", {"item_code": item, "warehouse": WAREHOUSE}, "actual_qty"),
+			5,
 		)
 
 	def test_standard_cost_serial_no_issued_at_wrong_value_fixed_by_repost(self):

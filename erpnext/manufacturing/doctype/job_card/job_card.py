@@ -128,7 +128,7 @@ class JobCard(Document):
 		secondary_items: DF.Table[JobCardSecondaryItem]
 		semi_fg_bom: DF.Link | None
 		sequence_id: DF.Int
-		serial_and_batch_bundle: DF.Link | None
+		inventory_bundle: DF.Link | None
 		serial_no: DF.SmallText | None
 		skip_material_transfer: DF.Check
 		skip_semi_finished_goods: DF.Check
@@ -2699,7 +2699,7 @@ def get_actual_qty_map(rows):
 	if not rows:
 		return {}
 
-	bin_table = frappe.qb.DocType("Bin")
+	bin_table = frappe.qb.DocType("Inventory Level")
 	stock = (
 		frappe.qb.from_(bin_table)
 		.select(bin_table.item_code, bin_table.warehouse, bin_table.actual_qty)

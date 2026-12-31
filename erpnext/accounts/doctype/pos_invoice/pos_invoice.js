@@ -25,7 +25,7 @@ erpnext.selling.POSInvoiceController = class POSInvoiceController extends erpnex
 		this.frm.ignore_doctypes_on_cancel_all = [
 			"POS Invoice Merge Log",
 			"POS Closing Entry",
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 		];
 
 		if (doc.__islocal && doc.is_pos && frappe.get_route_str() !== "point-of-sale") {

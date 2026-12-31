@@ -25,6 +25,7 @@ from erpnext.stock.report.stock_ageing.stock_ageing import (
 	get_average_age,
 	normalize_fifo_queue,
 )
+from erpnext.stock.services.inventory_dimension_service import join_dimensions
 from erpnext.stock.utils import add_additional_uom_columns
 from erpnext.stock.valuation_adjustment import AdjustmentNetting
 
@@ -217,7 +218,7 @@ class StockBalanceReport:
 				sle.stock_value,
 				sle.batch_no,
 				sle.serial_no,
-				sle.serial_and_batch_bundle,
+				sle.inventory_bundle,
 				sle.has_serial_no,
 				sle.voucher_detail_no,
 				sle.is_adjustment_entry,
@@ -502,7 +503,7 @@ class StockBalanceReport:
 		if (
 			entry.voucher_type == "Stock Reconciliation"
 			and self.is_reconciled_balance(entry)
-			and (not entry.batch_no or entry.serial_no or entry.serial_and_batch_bundle)
+			and (not entry.batch_no or entry.serial_no or entry.inventory_bundle)
 			and len(group_by_key) == 2
 		):
 			if entry.serial_no and entry.voucher_detail_no in self.stock_reco_voucher_wise_count:
@@ -606,12 +607,14 @@ class StockBalanceReport:
 		return tuple(group_by_key)
 
 	def apply_inventory_dimensions_filters(self, query, sle) -> str:
-		inventory_dimension_fields = self.get_inventory_dimension_fields()
-		if inventory_dimension_fields:
-			for fieldname in inventory_dimension_fields:
-				query = query.select(fieldname)
-				if self.filters.get(fieldname):
-					query = query.where(sle[fieldname].isin(self.filters.get(fieldname)))
+		if not self.inventory_dimensions:
+			return query
+
+		query, columns = join_dimensions(query, sle, self.inventory_dimensions)
+		for fieldname in self.inventory_dimensions:
+			query = query.select(columns[fieldname])
+			if self.filters.get(fieldname):
+				query = query.where(columns[fieldname].isin(self.filters.get(fieldname)))
 
 		return query
 

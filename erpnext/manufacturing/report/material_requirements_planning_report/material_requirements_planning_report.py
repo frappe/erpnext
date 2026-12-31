@@ -198,7 +198,7 @@ class MaterialRequirementsPlanningReport:
 
 		_bin_details = frappe._dict({})
 
-		doctype = frappe.qb.DocType("Bin")
+		doctype = frappe.qb.DocType("Inventory Level")
 		query = (
 			frappe.qb.from_(doctype)
 			.select(
@@ -1350,7 +1350,9 @@ def get_reserved_for_production_by_warehouse(items, warehouses=None):
 	return {
 		(row.item_code, row.warehouse): flt(row.reserved_qty_for_production)
 		for row in frappe.get_all(
-			"Bin", filters=filters, fields=["item_code", "warehouse", "reserved_qty_for_production"]
+			"Inventory Level",
+			filters=filters,
+			fields=["item_code", "warehouse", "reserved_qty_for_production"],
 		)
 	}
 

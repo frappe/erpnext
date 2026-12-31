@@ -320,7 +320,7 @@ class StockController(AccountsController):
 	def validate_future_batch_quantity(self):
 		"""Block a batch taken out from going negative later. Call once the voucher's ledger is posted."""
 		bundles = frappe.get_all(
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			filters={
 				"voucher_type": self.doctype,
 				"voucher_no": self.name,
@@ -332,7 +332,7 @@ class StockController(AccountsController):
 			pluck="name",
 		)
 		for bundle in bundles:
-			frappe.get_doc("Serial and Batch Bundle", bundle).validate_future_batch_quantity()
+			frappe.get_doc("Inventory Bundle", bundle).validate_future_batch_quantity()
 
 	def set_use_serial_batch_fields(self):
 		from erpnext.stock.services.serial_batch_bundle_service import SerialBatchBundleService
@@ -370,7 +370,7 @@ class StockController(AccountsController):
 
 	def make_package_for_transfer(
 		self,
-		serial_and_batch_bundle,
+		inventory_bundle,
 		warehouse,
 		type_of_transaction=None,
 		do_not_submit=None,
@@ -384,7 +384,7 @@ class StockController(AccountsController):
 		from erpnext.stock.services.serial_batch_bundle_service import SerialBatchBundleService
 
 		return SerialBatchBundleService(self).make_package_for_transfer(
-			serial_and_batch_bundle,
+			inventory_bundle,
 			warehouse,
 			type_of_transaction,
 			do_not_submit,
@@ -1000,7 +1000,7 @@ class StockController(AccountsController):
 			return
 
 		entries = frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			filters={
 				"voucher_detail_no": ("in", list(cancelled)),
 				"docstatus": 2,
@@ -1090,14 +1090,14 @@ class StockController(AccountsController):
 	def get_usage_query(self, parent, child, qty_field: str, field: str):
 		"""Rows of the submitted and cancelled `parent` vouchers, with their bundle entries, oldest first.
 		Each row counts on the reservation's `field`."""
-		bundle_entry = frappe.qb.DocType("Serial and Batch Entry")
+		bundle_entry = frappe.qb.DocType("Inventory Bundle Entry")
 		submitted_at, cancelled_at = get_ledger_entry_times(child.name, parent.docstatus)
 		return (
 			frappe.qb.from_(child)
 			.join(parent)
 			.on(parent.name == child.parent)
 			.left_join(bundle_entry)
-			.on(bundle_entry.parent == child.serial_and_batch_bundle)
+			.on(bundle_entry.parent == child.inventory_bundle)
 			.select(
 				child.name,
 				child.parent.as_("voucher"),
@@ -1541,7 +1541,7 @@ def make_bundle_for_material_transfer(**kwargs):
 	if isinstance(kwargs, dict):
 		kwargs = frappe._dict(kwargs)
 
-	bundle_doc = frappe.get_doc("Serial and Batch Bundle", kwargs.serial_and_batch_bundle)
+	bundle_doc = frappe.get_doc("Inventory Bundle", kwargs.inventory_bundle)
 
 	if not kwargs.type_of_transaction:
 		kwargs.type_of_transaction = "Inward"
@@ -1559,7 +1559,7 @@ def make_bundle_for_material_transfer(**kwargs):
 	bundle_doc.is_cancelled = 0
 
 	if kwargs.include_bundle:
-		for entry in frappe.get_doc("Serial and Batch Bundle", kwargs.include_bundle).entries:
+		for entry in frappe.get_doc("Inventory Bundle", kwargs.include_bundle).entries:
 			bundle_doc.append("entries", entry.as_dict(no_default_fields=True))
 
 	if kwargs.exclude_serial_nos:
@@ -1612,7 +1612,7 @@ def make_bundle_for_material_transfer(**kwargs):
 def remove_batch_qty(bundle_doc, batch_qty):
 	"""Take the given qty of each batch off the bundle entries, dropping the entries used up."""
 	batch_qty = defaultdict(float, batch_qty)
-	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 
 	keep = []
 	for row in bundle_doc.entries:
@@ -1628,7 +1628,7 @@ def remove_batch_qty(bundle_doc, batch_qty):
 
 def keep_entries_up_to_qty(bundle_doc, qty, from_last_entry=False):
 	"""Keep the first, or last, entries that add up to the qty, so the package moves only that part."""
-	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 	qty_left = abs(flt(qty))
 	entries = reversed(bundle_doc.entries) if from_last_entry else bundle_doc.entries
 

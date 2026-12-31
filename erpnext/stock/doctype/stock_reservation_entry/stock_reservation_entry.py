@@ -27,7 +27,7 @@ class StockReservationEntry(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
-		from erpnext.stock.doctype.serial_and_batch_entry.serial_and_batch_entry import SerialandBatchEntry
+		from erpnext.stock.doctype.inventory_bundle_entry.inventory_bundle_entry import InventoryBundleEntry
 
 		amended_from: DF.Link | None
 		available_qty: DF.Float
@@ -52,7 +52,7 @@ class StockReservationEntry(Document):
 		project: DF.Link | None
 		reservation_based_on: DF.Literal["Qty", "Serial and Batch"]
 		reserved_qty: DF.Float
-		sb_entries: DF.Table[SerialandBatchEntry]
+		sb_entries: DF.Table[InventoryBundleEntry]
 		status: DF.Literal[
 			"Draft",
 			"Partially Reserved",
@@ -238,7 +238,9 @@ class StockReservationEntry(Document):
 		self.spread_used_qty([row for row in sres if row.name not in open_qty], counted_qty)
 
 		for warehouse in {row.warehouse for row in sres}:
-			frappe.get_cached_doc("Bin", get_or_make_bin(self.item_code, warehouse)).update_reserved_stock()
+			frappe.get_cached_doc(
+				"Inventory Level", get_or_make_bin(self.item_code, warehouse)
+			).update_reserved_stock()
 
 	def spread_used_qty(self, sres: list, counted_qty: float = 0) -> None:
 		"""Spread the used qty of reservations taken from the source row, less `counted_qty`, over these reservations oldest first."""
@@ -660,10 +662,10 @@ class StockReservationEntry(Document):
 			)
 
 	def update_reserved_stock_in_bin(self) -> None:
-		"""Updates `Reserved Stock` in Bin."""
+		"""Updates `Reserved Stock` in Inventory Level."""
 
 		bin_name = get_or_make_bin(self.item_code, self.warehouse)
-		bin_doc = frappe.get_cached_doc("Bin", bin_name)
+		bin_doc = frappe.get_cached_doc("Inventory Level", bin_name)
 		bin_doc.update_reserved_stock()
 
 	def update_status(self, status: str | None = None, update_modified: bool = True) -> None:
@@ -952,9 +954,9 @@ def get_available_qty_to_reserve(
 		# Lock the rows being aggregated so a concurrent reservation can't change them mid-transaction.
 		# MariaDB carries the lock on the aggregate query itself (its gap locks also serialize two
 		# FIRST reservations, when no SRE rows exist yet); postgres has no gap locks, so gate on the
-		# Bin row (exists once there is stock), then lock the matching SREs in a plain SELECT.
+		# Inventory Level row (exists once there is stock), then lock the matching SREs in a plain SELECT.
 		if frappe.db.db_type == "postgres":
-			bin_table = frappe.qb.DocType("Bin")
+			bin_table = frappe.qb.DocType("Inventory Level")
 			(
 				frappe.qb.from_(bin_table)
 				.select(bin_table.name)
@@ -1003,7 +1005,7 @@ def get_available_serial_nos_to_reserve(
 		available_serial_nos_list = [tuple(d.values()) for d in available_serial_nos]
 
 		sre = frappe.qb.DocType("Stock Reservation Entry")
-		sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+		sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 		query = (
 			frappe.qb.from_(sre)
 			.left_join(sb_entry)
@@ -1228,7 +1230,7 @@ def get_sre_reserved_serial_nos_details(
 	"""Returns a dict of `Serial No` reserved in Stock Reservation Entry. The dict is like {serial_no: sre_name, ...}"""
 
 	sre = frappe.qb.DocType("Stock Reservation Entry")
-	sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+	sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 	query = (
 		frappe.qb.from_(sre)
 		.inner_join(sb_entry)
@@ -1254,7 +1256,7 @@ def get_sre_reserved_batch_nos_details(item_code: str, warehouse: str, batch_nos
 	"""Returns a dict of `Batch Qty` reserved in Stock Reservation Entry. The dict is like {batch_no: qty, ...}"""
 
 	sre = frappe.qb.DocType("Stock Reservation Entry")
-	sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+	sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 	query = (
 		frappe.qb.from_(sre)
 		.inner_join(sb_entry)
@@ -1311,10 +1313,10 @@ def get_sre_details_for_voucher(voucher_type: str, voucher_no: str) -> list[dict
 
 
 def get_serial_batch_entries_for_voucher(sre_names: list[str]) -> list[dict]:
-	"""Returns a list of `Serial and Batch Entries` for the provided voucher."""
+	"""Returns a list of `Inventory Bundle Entries` for the provided voucher."""
 
 	sre = frappe.qb.DocType("Stock Reservation Entry")
-	sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+	sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 
 	return (
 		frappe.qb.from_(sre)
@@ -1332,12 +1334,12 @@ def get_serial_batch_entries_for_voucher(sre_names: list[str]) -> list[dict]:
 
 
 def get_ssb_bundle_for_voucher(sre_list) -> object:
-	"""Returns a new `Serial and Batch Bundle` against the provided SRE."""
+	"""Returns a new `Inventory Bundle` against the provided SRE."""
 
 	sb_entries = get_serial_batch_entries_for_voucher([sre.name for sre in sre_list])
 
 	if sb_entries:
-		bundle = frappe.new_doc("Serial and Batch Bundle")
+		bundle = frappe.new_doc("Inventory Bundle")
 		bundle.type_of_transaction = "Outward"
 		bundle.voucher_type = "Delivery Note"
 		bundle.posting_date = nowdate()
@@ -1363,7 +1365,7 @@ def get_ssb_bundle_for_voucher(sre_list) -> object:
 
 def merge_batch_entries(sb_entries: list[dict]) -> list[dict]:
 	"""One entry per batch, as a bundle holds a batch once; several reservations can hold the same batch."""
-	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 	merged = {}
 	for entry in sb_entries:
 		key = (entry.serial_no or None, entry.batch_no)
@@ -1380,7 +1382,7 @@ def round_to_ledger_qty(sb_entries: list[dict]) -> list[dict]:
 
 	Each entry is the step between rounded running totals, so it stays within one unit of its reserved qty.
 	"""
-	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 	running_qty = rounded_before = 0
 	for entry in sb_entries:
 		running_qty += flt(entry.qty)
@@ -1393,7 +1395,7 @@ def round_to_ledger_qty(sb_entries: list[dict]) -> list[dict]:
 
 def get_qty_up_to_rounding(qty: float, full_qty: float) -> float:
 	"""``full_qty`` when ``qty`` falls short of it by less than one unit of its precision."""
-	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 	# rounded to the stored decimals, so float noise does not make a full unit look smaller
 	return full_qty if flt(full_qty - qty, 9) < 10**-precision else qty
 
@@ -1586,7 +1588,7 @@ class StockReservation:
 
 	def set_serial_batch(self, sre, serial_batch_bundles, picked_qty):
 		bundle_details = frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			fields=["name", "serial_no", "batch_no", "qty"],
 			filters={"parent": ("in", serial_batch_bundles)},
 			order_by="creation",
@@ -1850,7 +1852,7 @@ class StockReservation:
 			docnames = [docnames]
 
 		sre = frappe.qb.DocType("Stock Reservation Entry")
-		sabb_entry = frappe.qb.DocType("Serial and Batch Entry")
+		sabb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 
 		query = (
 			frappe.qb.from_(sre)
@@ -2018,7 +2020,7 @@ def create_stock_reservation_entries_for_so_items(
 			)
 			so_item.from_voucher_no = item.get("from_voucher_no")
 			so_item.from_voucher_detail_no = item.get("from_voucher_detail_no")
-			so_item.serial_and_batch_bundle = item.get("serial_and_batch_bundle")
+			so_item.inventory_bundle = item.get("inventory_bundle")
 
 			items.append(so_item)
 
@@ -2167,10 +2169,10 @@ def create_stock_reservation_entries_for_so_items(
 			sre.from_voucher_no = item.from_voucher_no
 			sre.from_voucher_detail_no = item.from_voucher_detail_no
 
-		if item.get("serial_and_batch_bundle"):
+		if item.get("inventory_bundle"):
 			sre.reservation_based_on = "Serial and Batch"
 			set_reserved_serial_batch_entries(
-				sre, item.serial_and_batch_bundle, qty_to_be_reserved, has_serial_no, has_batch_no
+				sre, item.inventory_bundle, qty_to_be_reserved, has_serial_no, has_batch_no
 			)
 
 		sre.save()
@@ -2186,7 +2188,7 @@ def create_stock_reservation_entries_for_so_items(
 
 def set_reserved_serial_batch_entries(sre, bundle, qty_to_reserve, has_serial_no, has_batch_no):
 	picked_qty = 0
-	for entry in frappe.get_doc("Serial and Batch Bundle", bundle).entries:
+	for entry in frappe.get_doc("Inventory Bundle", bundle).entries:
 		if picked_qty >= qty_to_reserve:
 			break
 
@@ -2357,7 +2359,7 @@ def get_serial_batch_open_qty(sre_names: list[str]) -> dict[str, float]:
 	if not sre_names:
 		return {}
 
-	sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+	sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 	open_qty = defaultdict(float)
 	for parent, qty in (
 		frappe.qb.from_(sb_entry)
@@ -2419,7 +2421,7 @@ def move_serial_batch_delivered_qty(
 def get_open_serial_batch_entries(sre_names: list[str], release: bool) -> list[dict]:
 	"""Rows of these reservations with qty still to deliver, oldest reservation first, or to give back, newest first, locked until the transaction ends."""
 	sre = frappe.qb.DocType("Stock Reservation Entry")
-	sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+	sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 	open_qty = sb_entry.delivered_qty if release else sb_entry.qty - sb_entry.delivered_qty
 	return (
 		frappe.qb.from_(sb_entry)
@@ -2473,7 +2475,7 @@ def add_serial_batch_delivered_qty(deltas: dict[str, float]) -> None:
 	for name, delta in deltas.items():
 		rows_by_delta[delta].append(name)
 
-	sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+	sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 	for delta, names in rows_by_delta.items():
 		frappe.qb.update(sb_entry).set(sb_entry.delivered_qty, sb_entry.delivered_qty + delta).where(
 			sb_entry.name.isin(names)
@@ -2482,7 +2484,7 @@ def add_serial_batch_delivered_qty(deltas: dict[str, float]) -> None:
 
 def get_reserved_materials(voucher_no):
 	doctype = frappe.qb.DocType("Stock Reservation Entry")
-	serial_batch_doc = frappe.qb.DocType("Serial and Batch Entry")
+	serial_batch_doc = frappe.qb.DocType("Inventory Bundle Entry")
 	serial_no = frappe.qb.DocType("Serial No")
 
 	query = (

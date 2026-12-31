@@ -230,6 +230,30 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Rack",
+   "link_to": "Rack",
+   "link_type": "DocType",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Bin",
+   "link_to": "Bin",
+   "link_type": "DocType",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
    "indent": 0,
    "keep_closed": 0,
    "label": "Unit of Measure (UOM)",
@@ -276,8 +300,8 @@
    "collapsible": 1,
    "indent": 0,
    "keep_closed": 0,
-   "label": "Serial and Batch Bundle",
-   "link_to": "Serial and Batch Bundle",
+   "label": "Inventory Bundle",
+   "link_to": "Inventory Bundle",
    "link_type": "DocType",
    "show_arrow": 0,
    "type": "Link"
@@ -463,6 +487,17 @@
    "collapsible": 1,
    "indent": 0,
    "keep_closed": 0,
+   "label": "Rack and Bin Balance",
+   "link_to": "Rack and Bin Balance",
+   "link_type": "Report",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
    "label": "Item Shortage Report",
    "link_to": "Item Shortage Report",
    "link_type": "Report",
@@ -625,7 +660,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-07-03 16:45:15.295668",
+ "modified": "2026-12-31 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "module_onboarding": "Stock Onboarding",

@@ -32,16 +32,16 @@ def get_data(filters):
 
 
 def get_bundles(data):
-	bundles = [d.serial_and_batch_bundle for d in data if d.serial_and_batch_bundle]
+	bundles = [d.inventory_bundle for d in data if d.inventory_bundle]
 	bundle_dict = frappe._dict()
 	serial_nos_data = frappe.get_all(
-		"Serial and Batch Entry",
-		fields=["parent", "serial_no", "incoming_rate", "qty"],
-		filters={"parent": ("in", bundles), "serial_no": ("is", "set")},
+		"Serial and Batch Valuation",
+		fields=["inventory_bundle", "serial_no", "incoming_rate", "qty"],
+		filters={"inventory_bundle": ("in", bundles), "serial_no": ("is", "set")},
 	)
 
 	for entry in serial_nos_data:
-		bundle_dict.setdefault(entry.parent, []).append(entry)
+		bundle_dict.setdefault(entry.inventory_bundle, []).append(entry)
 
 	return bundle_dict
 
@@ -49,11 +49,11 @@ def get_bundles(data):
 def prepare_serial_nos(data, bundles):
 	serial_no_wise_data = {}
 	for row in data:
-		if not row.serial_nos and not row.serial_and_batch_bundle:
+		if not row.serial_nos and not row.inventory_bundle:
 			continue
 
-		if row.serial_and_batch_bundle:
-			for bundle in bundles.get(row.serial_and_batch_bundle, []):
+		if row.inventory_bundle:
+			for bundle in bundles.get(row.inventory_bundle, []):
 				sle = copy.deepcopy(row)
 				sle.serial_no = bundle.serial_no
 				sle.qty = bundle.qty
@@ -118,7 +118,7 @@ def get_stock_ledger_entries(report_filters):
 		"voucher_no",
 		"item_code",
 		"serial_no as serial_nos",
-		"serial_and_batch_bundle",
+		"inventory_bundle",
 		"actual_qty",
 		"posting_date",
 		"posting_time",
@@ -128,7 +128,7 @@ def get_stock_ledger_entries(report_filters):
 	]
 
 	filters = {"is_cancelled": 0}
-	or_filters = {"serial_no": ("is", "set"), "serial_and_batch_bundle": ("is", "set")}
+	or_filters = {"serial_no": ("is", "set"), "inventory_bundle": ("is", "set")}
 
 	if report_filters.get("item_code"):
 		filters["item_code"] = report_filters.get("item_code")

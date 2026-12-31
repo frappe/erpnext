@@ -165,7 +165,7 @@ def scope_scan_result(result, pos_profile):
 
 
 def check_pos_profile_access(pos_profile: str | None) -> None:
-	"""The POS Profile is what entitles a caller to POS data — see the Bin/Item analysis on
+	"""The POS Profile is what entitles a caller to POS data — see the Inventory Level/Item analysis on
 	pos_invoice.get_stock_availability. Record-level when a profile is named, so a Company User
 	Permission applies too."""
 	if isinstance(pos_profile, str) and pos_profile:
@@ -265,7 +265,7 @@ def get_items(
 		query = query.where(item_group_condition)
 
 	if hide_unavailable_items:
-		bin_dt = frappe.qb.DocType("Bin")
+		bin_dt = frappe.qb.DocType("Inventory Level")
 		query = (
 			query.left_join(bin_dt)
 			.on(bin_dt.item_code == item.name)

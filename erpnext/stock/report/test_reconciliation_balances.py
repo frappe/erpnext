@@ -6,11 +6,11 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, flt, today
 
-from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	get_batch_from_bundle,
 	get_serial_nos_from_bundle,
 )
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 	create_stock_reconciliation,
@@ -18,6 +18,7 @@ from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import
 )
 from erpnext.stock.report.stock_balance.stock_balance import execute as stock_balance
 from erpnext.stock.report.stock_ledger.stock_ledger import execute as stock_ledger
+from erpnext.stock.services.inventory_dimension_service import post_dimensions
 from erpnext.tests.utils import ERPNextTestSuite
 
 STORES = "Stores - _TC"
@@ -196,9 +197,9 @@ class TestReconciliationBalances(ERPNextTestSuite):
 
 	def test_reconciliation_of_a_batch(self):
 		item = self.make_batch_item()
-		first_batch = get_batch_from_bundle(self.receive(item, 10).items[0].serial_and_batch_bundle)
+		first_batch = get_batch_from_bundle(self.receive(item, 10).items[0].inventory_bundle)
 		second_batch = get_batch_from_bundle(
-			self.receive(item, 5, rate=200, days_ago=4).items[0].serial_and_batch_bundle
+			self.receive(item, 5, rate=200, days_ago=4).items[0].inventory_bundle
 		)
 		self.reconcile(item, 6, batch_no=first_batch, reconcile_all_serial_batch=0)
 
@@ -209,9 +210,9 @@ class TestReconciliationBalances(ERPNextTestSuite):
 
 	def test_reconciliation_of_all_batches_in_batch_filtered_ledger(self):
 		item = self.make_batch_item()
-		first_batch = get_batch_from_bundle(self.receive(item, 10).items[0].serial_and_batch_bundle)
+		first_batch = get_batch_from_bundle(self.receive(item, 10).items[0].inventory_bundle)
 		second_batch = get_batch_from_bundle(
-			self.receive(item, 5, rate=200, days_ago=4).items[0].serial_and_batch_bundle
+			self.receive(item, 5, rate=200, days_ago=4).items[0].inventory_bundle
 		)
 		self.reconcile(item, 6, batch_no=first_batch)
 
@@ -228,12 +229,12 @@ class TestReconciliationBalances(ERPNextTestSuite):
 	def test_batch_filtered_ledger_after_entries_without_a_bundle(self):
 		item = self.make_batch_item()
 		receipts = [self.receive(item, qty, days_ago=days_ago) for qty, days_ago in ((10, 5), (5, 4))]
-		batch = get_batch_from_bundle(receipts[0].items[0].serial_and_batch_bundle)
+		batch = get_batch_from_bundle(receipts[0].items[0].inventory_bundle)
 		for receipt in receipts:
 			frappe.db.set_value(
 				"Stock Ledger Entry",
 				{"voucher_no": receipt.name},
-				{"batch_no": batch, "serial_and_batch_bundle": None},
+				{"batch_no": batch, "inventory_bundle": None},
 			)
 		make_stock_entry(
 			item_code=item,
@@ -254,7 +255,7 @@ class TestReconciliationBalances(ERPNextTestSuite):
 
 	def test_reconciliation_of_a_batch_in_segregated_ledger(self):
 		item = self.make_batch_item()
-		batch = get_batch_from_bundle(self.receive(item, 10).items[0].serial_and_batch_bundle)
+		batch = get_batch_from_bundle(self.receive(item, 10).items[0].inventory_bundle)
 		self.reconcile(item, 6, batch_no=batch, reconcile_all_serial_batch=0)
 
 		rows = self.get_ledger_rows(item, segregate_serial_batch_bundle=1)
@@ -265,7 +266,7 @@ class TestReconciliationBalances(ERPNextTestSuite):
 	def test_reconciliation_of_serial_nos(self):
 		item = self.make_serial_item()
 		receipt = self.receive(item, 5)
-		serial_nos = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		serial_nos = get_serial_nos_from_bundle(receipt.items[0].inventory_bundle)
 		self.reconcile(item, 3, serial_no=serial_nos[:3])
 
 		self.assertReportsMatchLedger(item, 3, 300)
@@ -299,7 +300,7 @@ class TestReconciliationBalances(ERPNextTestSuite):
 	def test_reconciliation_of_serial_nos_in_a_batch(self):
 		item = self.make_serial_item(has_batch_no=1, create_new_batch=1, batch_number_series="RBSB-.#####")
 		receipt = self.receive(item, 4)
-		bundle = receipt.items[0].serial_and_batch_bundle
+		bundle = receipt.items[0].inventory_bundle
 		self.reconcile(
 			item, 2, batch_no=get_batch_from_bundle(bundle), serial_no=get_serial_nos_from_bundle(bundle)[:2]
 		)
@@ -373,9 +374,7 @@ class TestReconciliationBalances(ERPNextTestSuite):
 		plant_a, plant_b = make_plant_dimension()
 		item = self.make_batch_item()
 		batches = {
-			plant: get_batch_from_bundle(
-				self.receive_into_plant(item, 10, plant).items[0].serial_and_batch_bundle
-			)
+			plant: get_batch_from_bundle(self.receive_into_plant(item, 10, plant).items[0].inventory_bundle)
 			for plant in (plant_a, plant_b)
 		}
 		self.reconcile_plant(item, 4, plant_a, batch_no=batches[plant_a], use_serial_batch_fields=1)
@@ -393,8 +392,8 @@ class TestReconciliationBalances(ERPNextTestSuite):
 			from_warehouse=warehouse,
 			qty=10,
 			posting_date=add_days(today(), -9),
-			batch_no=get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
-			if receipt.items[0].serial_and_batch_bundle
+			batch_no=get_batch_from_bundle(receipt.items[0].inventory_bundle)
+			if receipt.items[0].inventory_bundle
 			else None,
 			use_serial_batch_fields=1,
 		)
@@ -466,7 +465,10 @@ class TestReconciliationBalances(ERPNextTestSuite):
 		plant_a, _plant_b = make_plant_dimension()
 		item = self.make_stock_item()
 		self.strand_stock_value(item, 500)
-		frappe.db.set_value("Stock Ledger Entry", {"item_code": item}, "id_plant", plant_a)
+		for name in frappe.get_all("Stock Ledger Entry", {"item_code": item}, pluck="name"):
+			entry = frappe.get_doc("Stock Ledger Entry", name)
+			entry.id_plant = plant_a
+			post_dimensions(entry)
 		self.make_adjustment_entry(item, id_plant=plant_a)
 		self.receive(item, 2, days_ago=1)
 
@@ -504,7 +506,7 @@ class TestReconciliationBalances(ERPNextTestSuite):
 
 	def test_batch_reconciliation_before_a_stock_closing(self):
 		item = self.make_batch_item()
-		batch = get_batch_from_bundle(self.receive(item, 10, days_ago=20).items[0].serial_and_batch_bundle)
+		batch = get_batch_from_bundle(self.receive(item, 10, days_ago=20).items[0].inventory_bundle)
 		self.receive(item, 5, rate=200, days_ago=20)
 		self.reconcile(item, 6, batch_no=batch, reconcile_all_serial_batch=0, days_ago=18)
 		self.close_stock(15)
@@ -521,7 +523,7 @@ class TestReconciliationBalances(ERPNextTestSuite):
 		self.reconcile(
 			item,
 			3,
-			serial_no=get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)[:3],
+			serial_no=get_serial_nos_from_bundle(receipt.items[0].inventory_bundle)[:3],
 			days_ago=18,
 		)
 		self.close_stock(15)

@@ -79,7 +79,7 @@ class TestStockEntryType(ERPNextTestSuite):
 		expected_purpose="Manufacture",
 	):
 		with (
-			self.change_settings("Stock Settings", {"enable_serial_and_batch_no_for_item": 1}),
+			self.change_settings("Stock Settings", {"enable_serial_no": 1, "enable_batch": 1}),
 			self.change_settings(
 				"Manufacturing Settings",
 				{
@@ -98,7 +98,7 @@ class TestStockEntryType(ERPNextTestSuite):
 			)
 			_complete_job_card(job_card, sum(receipt_qtys), hour)
 
-			transferred = _get_bundle_entries(transfer.items[0].serial_and_batch_bundle, fields)
+			transferred = _get_bundle_entries(transfer.items[0].inventory_bundle, fields)
 
 			first = job_card.build_manufacture_stock_entry()
 			first.for_quantity = first_qty
@@ -115,8 +115,8 @@ class TestStockEntryType(ERPNextTestSuite):
 
 			first_rm = next(row for row in first.stock_entry.items if row.item_code == rm_code)
 			second_rm = next(row for row in second.items if row.item_code == rm_code)
-			picked = _get_bundle_entries(first_rm.serial_and_batch_bundle, fields) + _get_bundle_entries(
-				second_rm.serial_and_batch_bundle, fields
+			picked = _get_bundle_entries(first_rm.inventory_bundle, fields) + _get_bundle_entries(
+				second_rm.inventory_bundle, fields
 			)
 			if "batch_no" in fields:
 				self.assertEqual(_get_batch_totals(picked), _get_batch_totals(transferred))
@@ -134,7 +134,7 @@ class TestStockEntryType(ERPNextTestSuite):
 			hour=8,
 		)
 
-	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_serial_and_batch_no_for_item": 1})
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_serial_no": 1, "enable_batch": 1})
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"enable_operations_and_job_cards": 1})
 	def test_job_card_counts_same_time_transfers(self):
 		from erpnext.manufacturing.doctype.job_card.mapper import make_stock_entry as make_transfer_entry
@@ -161,7 +161,7 @@ class TestStockEntryType(ERPNextTestSuite):
 		serial_nos = []
 		for transfer in reversed(drafts):
 			transfer.submit().reload()
-			entry = _get_bundle_entries(transfer.items[0].serial_and_batch_bundle, ["serial_no"])[0]
+			entry = _get_bundle_entries(transfer.items[0].inventory_bundle, ["serial_no"])[0]
 			serial_nos.append(entry.serial_no)
 
 		self.assertEqual(drafts[0].posting_date, drafts[1].posting_date)
@@ -196,7 +196,7 @@ class TestStockEntryType(ERPNextTestSuite):
 			hour=10,
 		)
 
-	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_serial_and_batch_no_for_item": 1})
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_serial_no": 1, "enable_batch": 1})
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings",
 		{
@@ -222,11 +222,11 @@ class TestStockEntryType(ERPNextTestSuite):
 			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "TJCRB-.####"},
 			receipt_qtys=[1],
 		)
-		original_batch = next(iter(get_batch_nos(transfer.items[0].serial_and_batch_bundle)))
+		original_batch = next(iter(get_batch_nos(transfer.items[0].inventory_bundle)))
 		make_stock_return_entry(job_card.name).submit()
 
 		receipt = make_stock_entry(item_code=rm_code, target="Stores - _TC", qty=1, basic_rate=100)
-		replacement_batch = next(iter(get_batch_nos(receipt.items[0].serial_and_batch_bundle)))
+		replacement_batch = next(iter(get_batch_nos(receipt.items[0].inventory_bundle)))
 		self.assertNotEqual(replacement_batch, original_batch)
 		replacement = make_transfer_entry(job_card.name)
 		replacement.items[0].use_serial_batch_fields = 1
@@ -236,7 +236,7 @@ class TestStockEntryType(ERPNextTestSuite):
 		_complete_job_card(job_card, 1, hour=14)
 		output = frappe.get_doc(job_card.make_stock_entry_for_semi_fg_item(auto_submit=True))
 		raw_material = next(row for row in output.items if row.item_code == rm_code)
-		picked = _get_bundle_entries(raw_material.serial_and_batch_bundle, ["batch_no", "qty"])
+		picked = _get_bundle_entries(raw_material.inventory_bundle, ["batch_no", "qty"])
 		self.assertEqual(_get_batch_totals(picked), {replacement_batch: -1})
 
 	def test_job_card_material_consumption_picks_remaining_serial_nos(self):
@@ -255,7 +255,7 @@ class TestStockEntryType(ERPNextTestSuite):
 
 def _get_bundle_entries(bundle, fields):
 	return frappe.get_all(
-		"Serial and Batch Entry",
+		"Inventory Bundle Entry",
 		filters={"parent": bundle},
 		fields=fields,
 		order_by="idx",

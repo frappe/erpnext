@@ -173,11 +173,13 @@ class TestStockUtilities(ERPNextTestSuite, StockTestMixin):
 			return
 
 		item_warehouse = ("_Test Item", "_Test Warehouse - _TC")
-		if not frappe.db.exists("Bin", {"item_code": item_warehouse[0], "warehouse": item_warehouse[1]}):
+		if not frappe.db.exists(
+			"Inventory Level", {"item_code": item_warehouse[0], "warehouse": item_warehouse[1]}
+		):
 			bin_name = get_or_make_bin(*item_warehouse)
 			frappe.db.commit()  # nosemgrep
 			self.addCleanup(frappe.db.commit)  # nosemgrep
-			self.addCleanup(frappe.db.delete, "Bin", bin_name)
+			self.addCleanup(frappe.db.delete, "Inventory Level", bin_name)
 
 		locked = threading.Event()
 		thread = threading.Thread(
@@ -246,7 +248,7 @@ class TestStockUtilities(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(item_scan_with_ctx["default_warehouse"], warehouse_2.name)
 
 	def test_get_latest_stock_qty(self):
-		"""get_latest_stock_qty (Sum(actual_qty) over Bin; the warehouse-subtree EXISTS converted to
+		"""get_latest_stock_qty (Sum(actual_qty) over Inventory Level; the warehouse-subtree EXISTS converted to
 		a qb subquery) must reflect received stock for a non-group warehouse."""
 		from frappe.utils import flt
 
@@ -263,7 +265,7 @@ class TestStockUtilities(ERPNextTestSuite, StockTestMixin):
 
 	def test_get_stock_value_from_bin(self):
 		"""get_stock_value_from_bin (comma-join -> inner_join, `ifnull(disabled,0)=0` ->
-		`disabled==0 | isnull`) must sum the Bin stock_value for an item."""
+		`disabled==0 | isnull`) must sum the Inventory Level stock_value for an item."""
 		from frappe.utils import flt
 
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
@@ -608,7 +610,7 @@ def hold_bin_lock(site, sites_path, bin_name, waiter_id, locked):
 	frappe.init(site, sites_path=sites_path)
 	frappe.connect()
 	try:
-		bin = frappe.qb.DocType("Bin")
+		bin = frappe.qb.DocType("Inventory Level")
 		frappe.qb.from_(bin).select(bin.name).where(bin.name == bin_name).for_update().run()
 		locked.set()
 		wait_until_connection_waits_for_lock(waiter_id)

@@ -65,13 +65,13 @@ from erpnext.controllers.taxes_and_totals import get_itemised_tax_breakup_data
 from erpnext.exceptions import InvalidAccountCurrency, InvalidCurrency
 from erpnext.selling.doctype.customer.test_customer import get_customer_dict
 from erpnext.stock.doctype.delivery_note.mapper import make_sales_invoice
-from erpnext.stock.doctype.item.test_item import create_item
-from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	get_batch_from_bundle,
 	get_serial_nos_from_bundle,
 	make_serial_batch_bundle,
 )
+from erpnext.stock.doctype.item.test_item import create_item
+from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.stock_entry.test_stock_entry import (
 	get_qty_after_transaction,
 	make_stock_entry,
@@ -2169,7 +2169,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 		make_stock_entry(item="_Packed Item New 1", target="_Test Warehouse - _TC", qty=120, rate=100)
 
 		bin_details = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": "_Packed Item New 1", "warehouse": "_Test Warehouse - _TC"},
 			["actual_qty", "projected_qty", "ordered_qty"],
 			as_dict=1,
@@ -2309,14 +2309,14 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		se = make_serialized_item(self)
 		se.load_from_db()
-		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].serial_and_batch_bundle)
+		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].inventory_bundle)
 
 		si = frappe.copy_doc(self.globalTestRecords["Sales Invoice"][0])
 		si.update_stock = 1
 		si.get("items")[0].item_code = "_Test Serialized Item With Series"
 		si.get("items")[0].qty = 1
 		si.get("items")[0].warehouse = se.get("items")[0].t_warehouse
-		si.get("items")[0].serial_and_batch_bundle = make_serial_batch_bundle(
+		si.get("items")[0].inventory_bundle = make_serial_batch_bundle(
 			frappe._dict(
 				{
 					"item_code": si.get("items")[0].item_code,
@@ -2343,7 +2343,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 	def test_serialized_cancel(self):
 		si = self.test_serialized()
 		si.reload()
-		serial_nos = get_serial_nos_from_bundle(si.get("items")[0].serial_and_batch_bundle)
+		serial_nos = get_serial_nos_from_bundle(si.get("items")[0].inventory_bundle)
 
 		si.cancel()
 
@@ -2361,14 +2361,14 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		se = make_serialized_item(self)
 		se.load_from_db()
-		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].serial_and_batch_bundle)[0]
+		serial_nos = get_serial_nos_from_bundle(se.get("items")[0].inventory_bundle)[0]
 
 		dn = create_delivery_note(item=se.get("items")[0].item_code, serial_no=[serial_nos])
 		dn.submit()
 		dn.load_from_db()
 
-		serial_nos = get_serial_nos_from_bundle(dn.get("items")[0].serial_and_batch_bundle)[0]
-		self.assertTrue(get_serial_nos_from_bundle(se.get("items")[0].serial_and_batch_bundle)[0])
+		serial_nos = get_serial_nos_from_bundle(dn.get("items")[0].inventory_bundle)[0]
+		self.assertTrue(get_serial_nos_from_bundle(se.get("items")[0].inventory_bundle)[0])
 
 		si = make_sales_invoice(dn.name)
 		si.save()
@@ -4927,7 +4927,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 					"posting_date": si.posting_date,
 					"posting_time": si.posting_time,
 					"qty": -1 * flt(d.get("stock_qty")),
-					"serial_and_batch_bundle": d.serial_and_batch_bundle,
+					"inventory_bundle": d.inventory_bundle,
 					"company": si.company,
 					"voucher_type": "Sales Invoice",
 					"voucher_no": si.name,
@@ -6048,7 +6048,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			item_code="_Test Serialized Item With Series", update_stock=True, is_return=True, qty=-1
 		)
 		si.reload()
-		self.assertTrue(get_serial_nos_from_bundle(si.items[0].serial_and_batch_bundle))
+		self.assertTrue(get_serial_nos_from_bundle(si.items[0].inventory_bundle))
 
 	def test_credit_note_returns_packed_serial_and_batch_items(self):
 		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
@@ -6073,13 +6073,13 @@ class TestSalesInvoice(ERPNextTestSuite):
 		for row, returned_row in zip(si.packed_items, credit_note.packed_items, strict=True):
 			if row.item_code == batch_item:
 				self.assertEqual(
-					get_batch_from_bundle(returned_row.serial_and_batch_bundle),
-					get_batch_from_bundle(row.serial_and_batch_bundle),
+					get_batch_from_bundle(returned_row.inventory_bundle),
+					get_batch_from_bundle(row.inventory_bundle),
 				)
 			else:
 				self.assertEqual(
-					sorted(get_serial_nos_from_bundle(returned_row.serial_and_batch_bundle)),
-					sorted(get_serial_nos_from_bundle(row.serial_and_batch_bundle)),
+					sorted(get_serial_nos_from_bundle(returned_row.inventory_bundle)),
+					sorted(get_serial_nos_from_bundle(row.inventory_bundle)),
 				)
 
 	def test_sales_invoice_with_disabled_account(self):
@@ -6191,11 +6191,11 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		pr = make_purchase_receipt(qty=1, item_code=item.name)
 
-		batch_no = get_batch_from_bundle(pr.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(pr.items[0].inventory_bundle)
 		si = create_sales_invoice(qty=1, item_code=item.name, update_stock=1, batch_no=batch_no)
 
 		si.load_from_db()
-		batch_no = get_batch_from_bundle(si.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(si.items[0].inventory_bundle)
 		self.assertTrue(batch_no)
 
 		frappe.db.set_value("Batch", batch_no, "expiry_date", add_days(today(), -1))
@@ -7333,7 +7333,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BATCH-TCNSOB.####"},
 		)
 		se = make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=10, basic_rate=31.09)
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 		make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=10, basic_rate=50)
 
 		# sell the whole first batch, then return part of it without a reference to the invoice
@@ -7363,7 +7363,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			posting_date=posting_date,
 			posting_time="09:00:00",
 		)
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		# same posting time, submitted in the reverse of the order they were drafted
 		args = {
@@ -7479,7 +7479,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			use_serial_batch_fields=True,
 		)
 
-		se_batch = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		se_batch = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		# without use serial and batch fields
 		si = create_sales_invoice(
@@ -7492,12 +7492,12 @@ class TestSalesInvoice(ERPNextTestSuite):
 		)
 
 		si.reload()
-		si_batch = get_batch_from_bundle(si.items[0].serial_and_batch_bundle)
+		si_batch = get_batch_from_bundle(si.items[0].inventory_bundle)
 
 		self.assertEqual(se_batch, si_batch)
 		self.assertEqual(si.items[0].use_serial_batch_fields, 0)
 
-		serial_and_batch_bundle = si.items[0].serial_and_batch_bundle
+		inventory_bundle = si.items[0].inventory_bundle
 		change_in_value = frappe.db.get_value(
 			"Stock Ledger Entry",
 			{
@@ -7505,7 +7505,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 				"voucher_no": si.name,
 				"item_code": item_code,
 				"warehouse": "_Test Warehouse - _TC",
-				"serial_and_batch_bundle": serial_and_batch_bundle,
+				"inventory_bundle": inventory_bundle,
 			},
 			"stock_value_difference",
 		)
@@ -7526,7 +7526,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		self.assertEqual(si.items[0].use_serial_batch_fields, 1)
 
-		serial_and_batch_bundle = si.items[0].serial_and_batch_bundle
+		inventory_bundle = si.items[0].inventory_bundle
 		change_in_value = frappe.db.get_value(
 			"Stock Ledger Entry",
 			{
@@ -7534,7 +7534,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 				"voucher_no": si.name,
 				"item_code": item_code,
 				"warehouse": "_Test Warehouse - _TC",
-				"serial_and_batch_bundle": serial_and_batch_bundle,
+				"inventory_bundle": inventory_bundle,
 			},
 			"stock_value_difference",
 		)
@@ -7566,7 +7566,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 		)
 
 		# fetch batch no from bundle
-		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		si = create_sales_invoice(
 			posting_date=add_days(nowdate(), 3),
@@ -7837,7 +7837,7 @@ def create_sales_invoice(**args):
 			"cost_center": args.cost_center or "_Test Cost Center - _TC",
 			"conversion_factor": args.get("conversion_factor", 1),
 			"incoming_rate": args.incoming_rate or 0,
-			"serial_and_batch_bundle": bundle_id,
+			"inventory_bundle": bundle_id,
 			"allow_zero_valuation_rate": args.allow_zero_valuation_rate or 0,
 			"use_serial_batch_fields": args.use_serial_batch_fields or 0,
 		},

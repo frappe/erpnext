@@ -33,7 +33,7 @@ def get_columns():
 
 
 def get_data():
-	bin_table = frappe.qb.DocType("Bin")
+	bin_table = frappe.qb.DocType("Inventory Level")
 	item = frappe.qb.DocType("Item")
 	query = (
 		frappe.qb.from_(bin_table)

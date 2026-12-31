@@ -252,10 +252,19 @@ class TestStockBalanceSnapshot(ERPNextTestSuite):
 		)
 		receipt = self.make_movement(qty=10, basic_rate=100, posting_date=add_days(today(), -10))
 		batch = frappe.db.get_value(
-			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+			"Inventory Bundle Entry", {"parent": receipt.items[0].inventory_bundle}, "batch_no"
 		)
 		self.issue(3, batch_no=batch)
 		self.assert_snapshot_matches()
+
+	def test_dimensions_outside_the_ledger_are_refused(self):
+		dimensions = [frappe._dict(fieldname="bin", doctype="Bin")]
+		filters = frappe._dict(self.filters, show_dimension_wise_stock=1)
+		with (
+			patch.object(stock_balance, "get_inventory_dimensions", return_value=dimensions),
+			patch(LATEST_SYNC, side_effect=AssertionError("Sync opened")),
+		):
+			self.assertRaises(frappe.ValidationError, stock_balance.execute_snapshot_report, filters)
 
 	def test_ageing_columns_are_refused(self):
 		filters = frappe._dict(self.filters, show_stock_ageing_data=1)
@@ -272,6 +281,10 @@ class TestStockBalanceSnapshot(ERPNextTestSuite):
 @patch.object(live_tests, "execute", execute_from_snapshot)
 class TestStockBalanceFromSnapshot(live_tests.TestStockBalance):
 	"""The live Stock Balance tests, with the report read from a snapshot of the ledger. A snapshot
-	refuses ageing columns."""
+	refuses ageing columns and dimensions that are not in the ledger."""
 
 	test_show_stock_ageing_data_adds_ageing_columns = None
+	test_dimension_rows_use_the_pool_rate = None
+	test_dimension_wise_stock_keeps_stranded_pool_value = None
+	test_dimension_wise_stock_of_an_opening_reconciliation = None
+	test_reconciliation_without_dimension_in_dimension_wise_stock = None

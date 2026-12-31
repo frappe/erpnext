@@ -9,7 +9,7 @@ SQL_FILTERED_SERIALS = 50
 
 
 def is_legacy(row):
-	return not row.serial_and_batch_bundle and bool(row.batch_no or row.serial_no)
+	return not row.inventory_bundle and bool(row.batch_no or row.serial_no)
 
 
 def parse_serials(row):
@@ -61,7 +61,7 @@ def has_legacy_rows(item_code, warehouse):
 
 	first = (
 		frappe.qb.from_(sle)
-		.select(sle.serial_and_batch_bundle, sle.batch_no, sle.serial_no)
+		.select(sle.inventory_bundle, sle.batch_no, sle.serial_no)
 		.where(in_warehouse & (sle.creation == first_created))
 		.limit(1)
 		.run(as_dict=True)
@@ -79,7 +79,7 @@ def legacy_condition(sle, item_code, warehouse, row, inclusive=True):
 		(sle.item_code == item_code)
 		& (sle.warehouse == warehouse)
 		& (sle.is_cancelled == 0)
-		& sle.serial_and_batch_bundle.isnull()
+		& sle.inventory_bundle.isnull()
 		& (
 			(sle.posting_datetime < row.posting_datetime)
 			| ((sle.posting_datetime == row.posting_datetime) & creation)
@@ -94,9 +94,9 @@ def has_serial(sle, serial_no):
 
 def focus_condition(sle, focus):
 	if focus.field == "batch_no":
-		return sle.serial_and_batch_bundle.isnull() & (sle.batch_no == focus.name)
+		return sle.inventory_bundle.isnull() & (sle.batch_no == focus.name)
 
-	return sle.serial_and_batch_bundle.isnull() & has_serial(sle, focus.name)
+	return sle.inventory_bundle.isnull() & has_serial(sle, focus.name)
 
 
 def get_totals(item_code, warehouse, row, field, names=None, inclusive=True):
@@ -150,7 +150,7 @@ def get_serial_rows(item_code, warehouse, row, wanted=None, inclusive=True):
 		frappe.qb.from_(sle)
 		.select(sle.name, sle.voucher_type, sle.voucher_no, sle.posting_date, sle.posting_datetime)
 		.select(sle.creation, sle.actual_qty, sle.stock_value_difference, sle.serial_no, sle.batch_no)
-		.select(sle.serial_and_batch_bundle)
+		.select(sle.inventory_bundle)
 		.where(legacy_condition(sle, item_code, warehouse, row, inclusive))
 		.where(sle.serial_no.isnotnull() & (sle.serial_no != ""))
 	)

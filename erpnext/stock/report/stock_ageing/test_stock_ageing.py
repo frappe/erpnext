@@ -260,7 +260,7 @@ class TestStockAgeing(ERPNextTestSuite):
 		self.assertEqual(queue[1][0], 10.0)
 
 	def test_item_filter_supports_multi_select_values(self):
-		bundle = frappe.qb.DocType("Serial and Batch Bundle")
+		bundle = frappe.qb.DocType("Inventory Bundle")
 		query = frappe.qb.from_(bundle).select(bundle.name)
 
 		filtered_query = FIFOSlots(frappe._dict(item_code=["Item A"]), [])._apply_filter(
@@ -362,7 +362,7 @@ class TestStockAgeing(ERPNextTestSuite):
 				has_batch_no=False,
 				serial_no=None,
 				batch_no=None,
-				serial_and_batch_bundle=None,
+				inventory_bundle=None,
 			)
 
 		filters = frappe._dict(company="_Test Company", to_date="2026-02-15", ranges=["30", "60", "90"])
@@ -2183,7 +2183,7 @@ class TestStockAgeing(ERPNextTestSuite):
 				has_serial_no=False,
 				serial_no=None,
 				batch_no=None,
-				serial_and_batch_bundle="SABB-00001294",
+				inventory_bundle="SABB-00001294",
 			),
 		]
 
@@ -2197,10 +2197,10 @@ class TestStockAgeing(ERPNextTestSuite):
 	def test_batchwise_valuation_stock_reconciliation_with_bundle(self):
 		from frappe.utils import add_days, getdate, nowdate
 
-		from erpnext.stock.doctype.item.test_item import make_item
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			get_batch_from_bundle,
 		)
+		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
 		)
@@ -2227,7 +2227,7 @@ class TestStockAgeing(ERPNextTestSuite):
 			posting_date=add_days(base_date, -2),
 			posting_time="10:00:00",
 		)
-		batch_no = get_batch_from_bundle(opening_reco.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(opening_reco.items[0].inventory_bundle)
 		frappe.db.set_value("Batch", batch_no, "use_batchwise_valuation", 1)
 
 		create_stock_reconciliation(
@@ -2262,10 +2262,10 @@ class TestStockAgeing(ERPNextTestSuite):
 
 		from frappe.utils import add_days, nowdate
 
-		from erpnext.stock.doctype.item.test_item import make_item
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			get_batch_from_bundle,
 		)
+		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
 		)
@@ -2292,7 +2292,7 @@ class TestStockAgeing(ERPNextTestSuite):
 			posting_date=add_days(base_date, -2),
 			posting_time="10:00:00",
 		)
-		batch_no = get_batch_from_bundle(reco.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(reco.items[0].inventory_bundle)
 		frappe.db.set_value("Batch", batch_no, "use_batchwise_valuation", 1)
 
 		create_stock_reconciliation(
@@ -2359,7 +2359,7 @@ class TestStockAgeing(ERPNextTestSuite):
 			rate=100,
 			posting_date=add_days(base_date, -5),
 		)
-		serial_nos = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		serial_nos = get_serial_nos_from_bundle(receipt.items[0].inventory_bundle)
 		make_stock_entry(
 			item_code=item_code,
 			source=warehouse,

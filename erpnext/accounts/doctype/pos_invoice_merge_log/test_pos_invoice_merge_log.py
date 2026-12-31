@@ -21,10 +21,10 @@ from erpnext.accounts.doctype.pos_invoice.pos_invoice import make_sales_return
 from erpnext.accounts.doctype.pos_invoice.test_pos_invoice import create_pos_invoice
 from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import create_opening_entry
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
-from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	get_serial_nos_from_bundle,
 )
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.tests.assertions import assert_raises_with_savepoint
 from erpnext.tests.permission_test_utils import make_fenced_user
@@ -200,7 +200,7 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 				self.assertEqual(consolidated_return.posting_time, credit_note.posting_time)
 				self.assertEqual(
 					frappe.db.get_value(
-						"Bin",
+						"Inventory Level",
 						{"item_code": item.name, "warehouse": "_Test Warehouse - _TC"},
 						"actual_qty",
 					),
@@ -236,7 +236,7 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 				closing_entry.cancel()
 				self.assertEqual(
 					frappe.db.get_value(
-						"Bin",
+						"Inventory Level",
 						{"item_code": item.name, "warehouse": "_Test Warehouse - _TC"},
 						"actual_qty",
 					),
@@ -783,7 +783,7 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_serialized_item
 
 		se = make_serialized_item(self)
-		serial_no = get_serial_nos_from_bundle(se.get("items")[0].serial_and_batch_bundle)[0]
+		serial_no = get_serial_nos_from_bundle(se.get("items")[0].inventory_bundle)[0]
 
 		pos_inv = create_pos_invoice(
 			item_code="_Test Serialized Item With Series",

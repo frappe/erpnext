@@ -31,6 +31,7 @@ from erpnext.controllers.sales_and_purchase_return import get_sales_invoice_item
 from erpnext.selling.doctype.product_bundle.product_bundle import get_active_product_bundle
 from erpnext.stock.serial_batch_bundle import get_serial_batch_list_from_item
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+from erpnext.stock.services.rack_and_bin_service import is_rack_and_bin_enabled
 from erpnext.stock.stock_ledger import is_negative_stock_allowed
 from erpnext.stock.utils import get_bin_qty_map
 from erpnext.utilities import payment_app_import_guard
@@ -241,6 +242,7 @@ class POSInvoice(SalesInvoice):
 		self.validate_dropship_item()
 		self.validate_serialised_or_batched_item()
 		self.validate_stock_availablility()
+		self.validate_no_bins()
 		self.validate_return_items_qty()
 		self.set_status()
 		self.validate_pos()
@@ -309,7 +311,7 @@ class POSInvoice(SalesInvoice):
 			frappe.throw(msg, title=_("Not Allowed"))
 
 	def on_cancel(self):
-		self.ignore_linked_doctypes = ["Payment Ledger Entry", "Serial and Batch Bundle"]
+		self.ignore_linked_doctypes = ["Payment Ledger Entry", "Inventory Bundle"]
 		# run on cancel method of selling controller
 		super(SalesInvoice, self).on_cancel()
 		if not self.is_return and self.loyalty_program:
@@ -383,21 +385,21 @@ class POSInvoice(SalesInvoice):
 
 	def delink_serial_and_batch_bundle(self):
 		for row in self.items:
-			if row.serial_and_batch_bundle:
+			if row.inventory_bundle:
 				if not self.consolidated_invoice:
 					frappe.db.set_value(
-						"Serial and Batch Bundle",
-						row.serial_and_batch_bundle,
+						"Inventory Bundle",
+						row.inventory_bundle,
 						{"is_cancelled": 1, "voucher_no": ""},
 					)
 
-				frappe.get_doc("Serial and Batch Bundle", row.serial_and_batch_bundle).cancel()
-				row.db_set("serial_and_batch_bundle", None)
+				frappe.get_doc("Inventory Bundle", row.inventory_bundle).cancel()
+				row.db_set("inventory_bundle", None)
 
 	def submit_serial_batch_bundle(self, table_name):
 		for item in self.get(table_name):
-			if item.serial_and_batch_bundle:
-				doc = frappe.get_doc("Serial and Batch Bundle", item.serial_and_batch_bundle)
+			if item.inventory_bundle:
+				doc = frappe.get_doc("Inventory Bundle", item.inventory_bundle)
 
 				if doc.docstatus == 0:
 					doc.flags.ignore_voucher_validation = True
@@ -422,6 +424,20 @@ class POSInvoice(SalesInvoice):
 						_("Payment related to {0} is not completed").format(pay.mode_of_payment)
 					)
 
+	def validate_no_bins(self):
+		"""A POS Invoice posts its stock later, when it is consolidated, and cannot ask for a location then."""
+		if not is_rack_and_bin_enabled():
+			return
+
+		warehouses = {row.warehouse for row in self.items + (self.get("packed_items") or []) if row.warehouse}
+		warehouse = frappe.db.get_value("Bin", {"warehouse": ("in", list(warehouses))}, "warehouse")
+		if warehouse:
+			frappe.throw(
+				_("Warehouse {0} has Bins. Select a warehouse without them for POS.").format(
+					frappe.bold(warehouse)
+				)
+			)
+
 	def validate_stock_availablility(self):
 		if self.is_return or frappe.get_cached_doc("Stock Settings").allow_negative_stock:
 			return
@@ -431,7 +447,7 @@ class POSInvoice(SalesInvoice):
 		):
 			return
 
-		rows = [d for d in self.get("items") if d.item_code and not d.serial_and_batch_bundle]
+		rows = [d for d in self.get("items") if d.item_code and not d.inventory_bundle]
 		if not rows:
 			return
 
@@ -511,13 +527,13 @@ class POSInvoice(SalesInvoice):
 			error_msg = ""
 			serial_no_missing = not d.serial_no and not (auto_picks_serial_nos and d.get("has_batch_no"))
 			if d.get("has_serial_no") and (
-				(not d.use_serial_batch_fields and not d.serial_and_batch_bundle)
+				(not d.use_serial_batch_fields and not d.inventory_bundle)
 				or (d.use_serial_batch_fields and serial_no_missing)
 			):
 				error_msg = f"Row #{d.idx}: Please select Serial No. for item {bold(d.item_code)}"
 
 			elif d.get("has_batch_no") and (
-				(not d.use_serial_batch_fields and not d.serial_and_batch_bundle)
+				(not d.use_serial_batch_fields and not d.inventory_bundle)
 				or (d.use_serial_batch_fields and not d.batch_no)
 			):
 				error_msg = f"Row #{d.idx}: Please select Batch No. for item {bold(d.item_code)}"
@@ -533,7 +549,7 @@ class POSInvoice(SalesInvoice):
 		for row in frappe.get_all(
 			"POS Invoice Item",
 			filters={"parent": self.return_against},
-			fields=["item_code", "serial_no", "batch_no", "serial_and_batch_bundle"],
+			fields=["item_code", "serial_no", "batch_no", "inventory_bundle"],
 		):
 			original_items.setdefault(row.item_code, []).append(row)
 
@@ -988,7 +1004,7 @@ class POSInvoice(SalesInvoice):
 @frappe.whitelist()
 def get_stock_availability(item_code: str | None, warehouse: str):
 	# The POS Profile is what entitles a caller to POS stock figures, and it is the only boundary
-	# that fits: `Item` read and `Bin` read both exclude Accounts Manager, `Item` select is granted
+	# that fits: `Item` read and `Inventory Level` read both exclude Accounts Manager, `Item` select is granted
 	# to every desk user by `Desk User`, and `POS Invoice` read is granted to `All`.
 	frappe.has_permission("POS Profile", throw=True)
 
@@ -1057,7 +1073,7 @@ def get_bin_qty(item_code, warehouse):
 def get_bin_data(item_code, warehouse):
 	return (
 		frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": item_code, "warehouse": warehouse},
 			["actual_qty", "reserved_stock"],
 			as_dict=True,

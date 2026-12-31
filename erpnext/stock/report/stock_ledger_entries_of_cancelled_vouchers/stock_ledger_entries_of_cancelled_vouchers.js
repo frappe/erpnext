@@ -61,7 +61,7 @@ frappe.query_reports["Stock Ledger Entries of Cancelled Vouchers"] = {
 
 			frappe.confirm(
 				__(
-					"All Stock Ledger Entries and Serial and Batch Bundles of the selected vouchers will be cancelled and reposting will be queued. Continue?"
+					"All Stock Ledger Entries and Inventory Bundles of the selected vouchers will be cancelled and reposting will be queued. Continue?"
 				),
 				() => {
 					frappe.call({

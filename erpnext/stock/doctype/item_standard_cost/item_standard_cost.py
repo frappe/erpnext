@@ -267,7 +267,7 @@ class ItemStandardCost(Document):
 	def get_revaluation_posting_time(self):
 		"""Post the revaluation after the day's last stock movement.
 
-		The reconciliation asserts the current on-hand quantity (Bin.actual_qty). If it were posted
+		The reconciliation asserts the current on-hand quantity (Inventory Level.actual_qty). If it were posted
 		before later same-day movements, it would backdate that quantity ahead of them and corrupt the
 		qty/value timeline. Using the time of the last SLE on the effective date (the reconciliation
 		sorts after it on creation) keeps the snapshot at the correct point; if there is no movement
@@ -291,7 +291,7 @@ class ItemStandardCost(Document):
 		return get_datetime(last_datetime).strftime("%H:%M:%S.%f") if last_datetime else nowtime()
 
 	def get_warehouse_wise_balance(self):
-		bin_table = frappe.qb.DocType("Bin")
+		bin_table = frappe.qb.DocType("Inventory Level")
 		warehouse = frappe.qb.DocType("Warehouse")
 		return (
 			frappe.qb.from_(bin_table)

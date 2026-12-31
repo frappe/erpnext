@@ -19,7 +19,7 @@ class TestPointOfSaleGetItems(ERPNextTestSuite):
 		# falls inside its own (lft, rgt) subtree, which is what get_items filters on.
 		self.item_group = "_Test Item Group"
 
-		# A non-stock sales item keeps get_stock_availability cheap (no Bin needed)
+		# A non-stock sales item keeps get_stock_availability cheap (no Inventory Level needed)
 		# and keeps the item out of the hide_unavailable_items branch.
 		self.item_code = "_Test POS Item " + random_string(10)
 		item = frappe.get_doc(
@@ -59,7 +59,7 @@ class TestPointOfSaleGetItems(ERPNextTestSuite):
 
 	def _make_stock_item(self):
 		# Fresh stock item in the filtered item group so it passes the
-		# item_group.isin(subquery) clause and reaches the Bin left-join.
+		# item_group.isin(subquery) clause and reaches the Inventory Level left-join.
 		item_code = "_Test POS Stock Item " + random_string(10)
 		frappe.get_doc(
 			{
@@ -135,9 +135,9 @@ class TestPointOfSaleGetItems(ERPNextTestSuite):
 		self.assertNotIn(self.item_code, item_codes)
 
 	def test_hide_unavailable_items_filters_on_bin_actual_qty(self):
-		# Covers the hide_unavailable_items branch: the Bin left-join only keeps a
+		# Covers the hide_unavailable_items branch: the Inventory Level left-join only keeps a
 		# stock item when bin.warehouse == profile warehouse AND bin.actual_qty > 0.
-		# A second stock item with no Bin row (no stock) must be hidden.
+		# A second stock item with no Inventory Level row (no stock) must be hidden.
 		warehouse = frappe.db.get_value("POS Profile", self.pos_profile, "warehouse")
 		frappe.db.set_value("POS Profile", self.pos_profile, "hide_unavailable_items", 1)
 
@@ -145,16 +145,18 @@ class TestPointOfSaleGetItems(ERPNextTestSuite):
 		out_of_stock_item = self._make_stock_item()
 
 		# Material Receipt gives in_stock_item actual_qty > 0 in the profile warehouse;
-		# out_of_stock_item gets no Bin row at all.
+		# out_of_stock_item gets no Inventory Level row at all.
 		make_stock_entry(item_code=in_stock_item, target=warehouse, qty=5, basic_rate=100)
 
 		# Sanity-check the precondition the branch keys off of.
 		self.assertGreater(
-			frappe.db.get_value("Bin", {"item_code": in_stock_item, "warehouse": warehouse}, "actual_qty")
+			frappe.db.get_value(
+				"Inventory Level", {"item_code": in_stock_item, "warehouse": warehouse}, "actual_qty"
+			)
 			or 0,
 			0,
 		)
-		self.assertFalse(frappe.db.exists("Bin", {"item_code": out_of_stock_item}))
+		self.assertFalse(frappe.db.exists("Inventory Level", {"item_code": out_of_stock_item}))
 
 		in_stock_codes = self._get_item_codes(in_stock_item)
 		self.assertIn(in_stock_item, in_stock_codes)

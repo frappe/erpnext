@@ -131,7 +131,7 @@ def make_comparison_row(item_code: str, warehouse: str, entry, expected, toleran
 			"warehouse": warehouse,
 			"voucher_type": entry.voucher_type,
 			"voucher_no": entry.voucher_no,
-			"serial_and_batch_bundle": entry.serial_and_batch_bundle,
+			"inventory_bundle": entry.inventory_bundle,
 			"batch_no": entry.batch_no,
 			"actual_qty": entry.actual_qty,
 			"qty_after_transaction": entry.qty_after_transaction,
@@ -172,7 +172,7 @@ def set_differences(row, tolerance: float) -> None:
 
 
 def get_item_warehouses(filters) -> list[dict]:
-	bin = frappe.qb.DocType("Bin")
+	bin = frappe.qb.DocType("Inventory Level")
 	item = frappe.qb.DocType("Item")
 	warehouse = frappe.qb.DocType("Warehouse")
 
@@ -259,10 +259,10 @@ def get_columns() -> list[dict]:
 			"width": 150,
 		},
 		{
-			"fieldname": "serial_and_batch_bundle",
+			"fieldname": "inventory_bundle",
 			"fieldtype": "Link",
-			"label": _("Serial and Batch Bundle"),
-			"options": "Serial and Batch Bundle",
+			"label": _("Inventory Bundle"),
+			"options": "Inventory Bundle",
 			"width": 150,
 		},
 		{

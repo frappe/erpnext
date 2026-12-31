@@ -12,11 +12,11 @@ from erpnext.assets.doctype.asset.test_asset import (
 	create_fixed_asset_item,
 	set_depreciation_settings_in_company,
 )
-from erpnext.stock.doctype.item.test_item import create_item
-from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	make_serial_batch_bundle,
 )
+from erpnext.stock.doctype.item.test_item import create_item
+from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.tests.permission_test_utils import (
 	as_user,
@@ -458,7 +458,7 @@ class TestAssetCapitalization(ERPNextTestSuite):
 			receipt = make_purchase_receipt(
 				item_code=item.item_code, qty=2, rate=rate, company=company, warehouse=warehouse
 			)
-			names = get_serial_nos(receipt.items[0].serial_and_batch_bundle)
+			names = get_serial_nos(receipt.items[0].inventory_bundle)
 			serial_nos.append(
 				"\n".join(frappe.db.get_value("Serial No", name, "serial_no") for name in names)
 			)
@@ -747,7 +747,7 @@ def create_asset_capitalization(**args):
 				"item_code": args.stock_item or "Capitalization Source Stock Item",
 				"warehouse": source_warehouse,
 				"stock_qty": flt(args.stock_qty) or 1,
-				"serial_and_batch_bundle": bundle,
+				"inventory_bundle": bundle,
 			},
 		)
 

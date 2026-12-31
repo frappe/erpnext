@@ -17,6 +17,7 @@ from erpnext.accounts.report.utils import validate_date_range
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
 from erpnext.stock.report.utils import prepare_serial_batch_report
+from erpnext.stock.services.inventory_dimension_service import join_dimensions
 from erpnext.stock.utils import (
 	is_reposting_item_valuation_in_progress,
 	update_included_uom_in_report,
@@ -87,7 +88,7 @@ def execute(filters=None):
 		item_detail = item_details[sle.item_code]
 
 		sle.update(item_detail)
-		bundle_info = bundle_details.get(sle.serial_and_batch_bundle)
+		bundle_info = bundle_details.get(sle.inventory_bundle)
 		if bundle_info and not filters.get("segregate_serial_batch_bundle"):
 			set_bundle_qty_and_value(sle, bundle_info)
 		elif bundle_info:
@@ -289,25 +290,32 @@ def get_segregated_bundle_entries(sle, bundle_details, batch_balance_dict, filte
 def get_serial_batch_bundle_details(sl_entries, filters=None):
 	bundle_details = []
 	for sle in sl_entries:
-		if sle.serial_and_batch_bundle:
-			bundle_details.append(sle.serial_and_batch_bundle)
+		if sle.inventory_bundle:
+			bundle_details.append(sle.inventory_bundle)
 
 	if not bundle_details:
 		return frappe._dict({})
 
-	query_filers = {"parent": ("in", bundle_details)}
+	query_filers = {"inventory_bundle": ("in", bundle_details)}
 	if filters.get("batch_no"):
 		query_filers["batch_no"] = filters.batch_no
 
 	_bundle_details = frappe._dict({})
 	batch_entries = frappe.get_all(
-		"Serial and Batch Entry",
+		"Serial and Batch Valuation",
 		filters=query_filers,
-		fields=["parent", "qty", "incoming_rate", "stock_value_difference", "batch_no", "serial_no"],
-		order_by="parent, idx",
+		fields=[
+			"inventory_bundle",
+			"qty",
+			"incoming_rate",
+			"stock_value_difference",
+			"batch_no",
+			"serial_no",
+		],
+		order_by="inventory_bundle, idx",
 	)
 	for entry in batch_entries:
-		_bundle_details.setdefault(entry.parent, []).append(entry)
+		_bundle_details.setdefault(entry.inventory_bundle, []).append(entry)
 
 	return _bundle_details
 
@@ -445,10 +453,10 @@ def get_columns(filters):
 				"width": 100,
 			},
 			{
-				"label": _("Serial and Batch Bundle"),
-				"fieldname": "serial_and_batch_bundle",
+				"label": _("Inventory Bundle"),
+				"fieldname": "inventory_bundle",
 				"fieldtype": "Link",
-				"options": "Serial and Batch Bundle",
+				"options": "Inventory Bundle",
 				"width": 150,
 				"hidden": not filters.get("segregate_serial_batch_bundle"),
 			},
@@ -508,7 +516,7 @@ def get_stock_ledger_entries(filters, items):
 			sle.voucher_type,
 			sle.qty_after_transaction,
 			sle.stock_value_difference,
-			sle.serial_and_batch_bundle,
+			sle.inventory_bundle,
 			sle.voucher_no,
 			sle.stock_value,
 			sle.batch_no,
@@ -524,10 +532,11 @@ def get_stock_ledger_entries(filters, items):
 
 	inventory_dimension_fields = get_inventory_dimension_fields()
 	if inventory_dimension_fields:
+		query, columns = join_dimensions(query, sle, inventory_dimension_fields)
 		for fieldname in inventory_dimension_fields:
-			query = query.select(fieldname)
+			query = query.select(columns[fieldname])
 			if values := filters.get(fieldname):
-				query = query.where(sle[fieldname].isin([values] if isinstance(values, str) else values))
+				query = query.where(columns[fieldname].isin([values] if isinstance(values, str) else values))
 
 	if items:
 		query = query.where(sle.item_code.isin(items))
@@ -540,9 +549,7 @@ def get_stock_ledger_entries(filters, items):
 		bundles = get_serial_and_batch_bundles(filters)
 
 		if bundles:
-			query = query.where(
-				(sle.serial_and_batch_bundle.isin(bundles)) | (sle.batch_no == filters.batch_no)
-			)
+			query = query.where((sle.inventory_bundle.isin(bundles)) | (sle.batch_no == filters.batch_no))
 		else:
 			query = query.where(sle.batch_no == filters.batch_no)
 
@@ -552,8 +559,8 @@ def get_stock_ledger_entries(filters, items):
 
 
 def get_serial_and_batch_bundles(filters):
-	SBB = frappe.qb.DocType("Serial and Batch Bundle")
-	SBE = frappe.qb.DocType("Serial and Batch Entry")
+	SBB = frappe.qb.DocType("Inventory Bundle")
+	SBE = frappe.qb.DocType("Inventory Bundle Entry")
 
 	query = (
 		frappe.qb.from_(SBE)
@@ -694,11 +701,11 @@ def get_opening_balance_from_batch(filters, columns, sl_entries):
 			opening_data[field] = 0.0
 
 	table = frappe.qb.DocType("Stock Ledger Entry")
-	sabb_table = frappe.qb.DocType("Serial and Batch Entry")
+	sabb_table = frappe.qb.DocType("Serial and Batch Valuation")
 	query = (
 		frappe.qb.from_(table)
 		.inner_join(sabb_table)
-		.on(table.serial_and_batch_bundle == sabb_table.parent)
+		.on(table.inventory_bundle == sabb_table.inventory_bundle)
 		.select(
 			Sum(sabb_table.qty).as_("qty"),
 			Sum(sabb_table.stock_value_difference).as_("stock_value"),
@@ -807,10 +814,10 @@ def get_opening_balance(filters, columns, sl_entries, inv_dimension_wise_value=N
 			subq = subq.where(sle_doctype[field] == filters.get(field))
 
 	inventory_dimension_fields = get_inventory_dimension_fields()
-	if inventory_dimension_fields:
-		for fieldname in inventory_dimension_fields:
-			if filters.get(fieldname):
-				subq = subq.where(sle_doctype[fieldname].isin(filters.get(fieldname)))
+	filtered_fields = [fieldname for fieldname in inventory_dimension_fields if filters.get(fieldname)]
+	subq, columns = join_dimensions(subq, sle_doctype, filtered_fields)
+	for fieldname in filtered_fields:
+		subq = subq.where(columns[fieldname].isin(filters.get(fieldname)))
 
 	query = (
 		frappe.qb.from_(subq)
@@ -961,11 +968,12 @@ def get_opening_balance_for_inv_dimension(filters, inv_dimension_wise_value, ite
 	if filters.get("company"):
 		query = query.where(sl_doctype.company == filters.company)
 
+	query, columns = join_dimensions(query, sl_doctype, list(inv_dimension_wise_value))
 	for key, value in inv_dimension_wise_value.items():
 		if isinstance(value, list | tuple):
-			query = query.where(sl_doctype[key].isin(value))
+			query = query.where(columns[key].isin(value))
 		else:
-			query = query.where(sl_doctype[key] == value)
+			query = query.where(columns[key] == value)
 
 	return query.run(as_dict=True)
 

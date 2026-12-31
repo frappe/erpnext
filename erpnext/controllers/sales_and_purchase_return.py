@@ -1086,19 +1086,19 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 			if default_warehouse_for_sales_return:
 				target_doc.warehouse = default_warehouse_for_sales_return
 
-		if not source_doc.use_serial_batch_fields and source_doc.serial_and_batch_bundle:
+		if not source_doc.use_serial_batch_fields and source_doc.inventory_bundle:
 			target_doc.serial_no = None
 			target_doc.batch_no = None
 
 		if (
 			(source_doc.serial_no or source_doc.batch_no)
-			and not source_doc.serial_and_batch_bundle
+			and not source_doc.inventory_bundle
 			and not source_doc.use_serial_batch_fields
 		):
 			target_doc.set("use_serial_batch_fields", 1)
 
 		if (
-			source_doc.serial_and_batch_bundle
+			source_doc.inventory_bundle
 			and source_doc.use_serial_batch_fields
 			and not has_complete_serial_batch_fields(source_doc)
 		):
@@ -1291,7 +1291,7 @@ def get_rate_for_return(
 					"posting_date": sle.get("posting_date"),
 					"posting_time": sle.get("posting_time"),
 					"qty": sle.actual_qty,
-					"serial_and_batch_bundle": sle.get("serial_and_batch_bundle"),
+					"inventory_bundle": sle.get("inventory_bundle"),
 					"company": sle.company,
 					"voucher_type": sle.voucher_type,
 					"voucher_no": sle.voucher_no,
@@ -1371,8 +1371,8 @@ def get_delivered_packed_item_rates(voucher_type, voucher_no, packed_items) -> d
 	packed_item = DocType("Packed Item")
 	sle = DocType("Stock Ledger Entry")
 	# a component's packed rows of one bundle row differ by bundle, else by warehouse
-	same_location = (sle.serial_and_batch_bundle == packed_item.serial_and_batch_bundle) | (
-		(IfNull(packed_item.serial_and_batch_bundle, "") == "") & (sle.warehouse == packed_item.warehouse)
+	same_location = (sle.inventory_bundle == packed_item.inventory_bundle) | (
+		(IfNull(packed_item.inventory_bundle, "") == "") & (sle.warehouse == packed_item.warehouse)
 	)
 	rates = (
 		frappe.qb.from_(packed_item)
@@ -1506,10 +1506,10 @@ def get_returned_serial_nos(child_doc, parent_doc, serial_no_field=None, ignore_
 	from erpnext.stock.serial_batch_bundle import get_serial_nos
 
 	if not serial_no_field:
-		serial_no_field = "serial_and_batch_bundle"
+		serial_no_field = "inventory_bundle"
 
 	old_field = "serial_no"
-	if serial_no_field == "rejected_serial_and_batch_bundle":
+	if serial_no_field == "rejected_inventory_bundle":
 		old_field = "rejected_serial_no"
 
 	return_ref_field = frappe.scrub(child_doc.doctype)
@@ -1531,7 +1531,7 @@ def get_returned_serial_nos(child_doc, parent_doc, serial_no_field=None, ignore_
 		[parent_doc.doctype, "docstatus", "=", 1],
 	]
 
-	if serial_no_field == "rejected_serial_and_batch_bundle":
+	if serial_no_field == "rejected_inventory_bundle":
 		filters.append([child_doc.doctype, "rejected_qty", ">", 0])
 
 	# Required for POS Invoice
@@ -1562,7 +1562,7 @@ def get_returned_batches(child_doc, parent_doc, batch_no_field=None, ignore_vouc
 
 	old_field = "batch_no"
 	if not batch_no_field:
-		batch_no_field = "serial_and_batch_bundle"
+		batch_no_field = "inventory_bundle"
 
 	return_ref_field = frappe.scrub(child_doc.doctype)
 	if child_doc.doctype == "Delivery Note Item":
@@ -1581,7 +1581,7 @@ def get_returned_batches(child_doc, parent_doc, batch_no_field=None, ignore_vouc
 		[parent_doc.doctype, "docstatus", "=", 1],
 	]
 
-	if batch_no_field == "rejected_serial_and_batch_bundle":
+	if batch_no_field == "rejected_inventory_bundle":
 		filters.append([child_doc.doctype, "rejected_qty", ">", 0])
 
 	# Required for POS Invoice
@@ -1590,7 +1590,7 @@ def get_returned_batches(child_doc, parent_doc, batch_no_field=None, ignore_vouc
 
 	ids = []
 	for row in frappe.get_all(parent_doc.doctype, fields=fields, filters=filters):
-		ids.append(row.get("serial_and_batch_bundle"))
+		ids.append(row.get("inventory_bundle"))
 		if row.get(old_field) and not row.get(batch_no_field):
 			batches.setdefault(row.get(old_field), row.get("stock_qty"))
 
@@ -1619,24 +1619,18 @@ def get_available_serial_batches(field, doctype, reference_ids, is_rejected=Fals
 
 def get_serial_batches_based_on_bundle(doctype, field, _bundle_ids):
 	available_dict = frappe._dict({})
-	batch_serial_nos = frappe.get_all(
-		"Serial and Batch Bundle",
-		fields=[
-			"`tabSerial and Batch Entry`.`serial_no`",
-			"`tabSerial and Batch Entry`.`batch_no`",
-			"`tabSerial and Batch Entry`.`qty`",
-			"`tabSerial and Batch Entry`.`incoming_rate`",
-			"`tabSerial and Batch Bundle`.`voucher_detail_no`",
-			"`tabSerial and Batch Bundle`.`voucher_type`",
-			"`tabSerial and Batch Bundle`.`voucher_no`",
-			"`tabSerial and Batch Bundle`.`item_code`",
-		],
-		filters=[
-			["Serial and Batch Bundle", "name", "in", _bundle_ids],
-			["Serial and Batch Entry", "docstatus", "=", 1],
-		],
-		order_by="`tabSerial and Batch Bundle`.`creation`, `tabSerial and Batch Entry`.`idx`",
-	)
+	bundle = frappe.qb.DocType("Inventory Bundle")
+	valuation = frappe.qb.DocType("Serial and Batch Valuation")
+	batch_serial_nos = (
+		frappe.qb.from_(bundle)
+		.join(valuation)
+		.on(valuation.inventory_bundle == bundle.name)
+		.select(valuation.serial_no, valuation.batch_no, valuation.qty, valuation.incoming_rate)
+		.select(bundle.voucher_detail_no, bundle.voucher_type, bundle.voucher_no, bundle.item_code)
+		.where(bundle.name.isin(_bundle_ids) & (valuation.docstatus == 1))
+		.orderby(bundle.creation)
+		.orderby(valuation.idx)
+	).run(as_dict=True)
 
 	for row in batch_serial_nos:
 		key = row.voucher_detail_no
@@ -1687,15 +1681,15 @@ def get_serial_batches_based_on_bundle(doctype, field, _bundle_ids):
 
 
 def get_serial_and_batch_bundle(field, doctype, reference_ids, is_rejected=False):
-	filters = {"docstatus": 1, "name": ("in", reference_ids), "serial_and_batch_bundle": ("is", "set")}
+	filters = {"docstatus": 1, "name": ("in", reference_ids), "inventory_bundle": ("is", "set")}
 	if doctype == "Packed Item":
 		filters = get_filters_for_packed_item(field, reference_ids)
 
-	pluck_field = "serial_and_batch_bundle"
+	pluck_field = "inventory_bundle"
 	if is_rejected:
-		del filters["serial_and_batch_bundle"]
-		filters["rejected_serial_and_batch_bundle"] = ("is", "set")
-		pluck_field = "rejected_serial_and_batch_bundle"
+		del filters["inventory_bundle"]
+		filters["rejected_inventory_bundle"] = ("is", "set")
+		pluck_field = "rejected_inventory_bundle"
 
 	_bundle_ids = frappe.get_all(
 		doctype,
@@ -1719,19 +1713,19 @@ def get_serial_and_batch_bundle(field, doctype, reference_ids, is_rejected=False
 			frappe.get_all(
 				doctype,
 				filters=filters,
-				pluck="serial_and_batch_bundle",
+				pluck="inventory_bundle",
 			)
 		)
 	else:
-		fields = ["serial_and_batch_bundle"]
+		fields = ["inventory_bundle"]
 
 		if is_rejected:
-			fields.append("rejected_serial_and_batch_bundle")
+			fields.append("rejected_inventory_bundle")
 
 			if doctype == "Purchase Receipt Item":
 				fields.append("return_qty_from_rejected_warehouse")
 
-		del filters["rejected_serial_and_batch_bundle"]
+		del filters["rejected_inventory_bundle"]
 		data = frappe.get_all(
 			doctype,
 			fields=fields,
@@ -1739,16 +1733,16 @@ def get_serial_and_batch_bundle(field, doctype, reference_ids, is_rejected=False
 		)
 
 		for d in data:
-			if not d.get("serial_and_batch_bundle") and not d.get("rejected_serial_and_batch_bundle"):
+			if not d.get("inventory_bundle") and not d.get("rejected_inventory_bundle"):
 				continue
 
 			if is_rejected:
 				if d.get("return_qty_from_rejected_warehouse"):
-					_bundle_ids.append(d.get("serial_and_batch_bundle"))
+					_bundle_ids.append(d.get("inventory_bundle"))
 				else:
-					_bundle_ids.append(d.get("rejected_serial_and_batch_bundle"))
+					_bundle_ids.append(d.get("rejected_inventory_bundle"))
 			else:
-				_bundle_ids.append(d.get("serial_and_batch_bundle"))
+				_bundle_ids.append(d.get("inventory_bundle"))
 
 	return _bundle_ids
 
@@ -1766,7 +1760,7 @@ def get_filters_for_packed_item(field, reference_ids):
 	if names:
 		reference_ids.extend(names)
 
-	return {"docstatus": 1, field: ("in", reference_ids), "serial_and_batch_bundle": ("is", "set")}
+	return {"docstatus": 1, field: ("in", reference_ids), "inventory_bundle": ("is", "set")}
 
 
 def filter_serial_batches(parent_doc, data, row, warehouse_field=None, qty_field=None):
@@ -1849,7 +1843,7 @@ def remove_picked_serial_batches(data, picked, parent_doc):
 		data.serial_nos.pop(serial_no, None)
 
 	sign = -1 if parent_doc.get("is_internal_customer") else 1
-	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 	for batch_no, qty in picked.batches.items():
 		data.batches[batch_no] = flt(data.batches[batch_no] - sign * qty, precision)
 

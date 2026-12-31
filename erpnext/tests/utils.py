@@ -261,7 +261,9 @@ class BootStrapTestData:
 		stock_settings.auto_indent = 1
 		stock_settings.auto_insert_price_list_rate_if_missing = 1
 		stock_settings.update_price_list_based_on = "Rate"
-		stock_settings.enable_serial_and_batch_no_for_item = 1
+		stock_settings.enable_serial_no = 1
+		stock_settings.enable_batch = 1
+		stock_settings.enable_inventory_dimensions = 1
 		stock_settings.save()
 
 	def update_manufacturing_settings(self):
@@ -3057,11 +3059,11 @@ class BootStrapTestData:
 				}
 			).insert(ignore_permissions=True)
 
-		if not frappe.db.exists("DocType", "Rack"):
+		if not frappe.db.exists("DocType", "Pallet Rack"):
 			frappe.get_doc(
 				{
 					"doctype": "DocType",
-					"name": "Rack",
+					"name": "Pallet Rack",
 					"module": "Stock",
 					"custom": 1,
 					"naming_rule": "By fieldname",
@@ -3330,11 +3332,11 @@ class BootStrapTestData:
 	def make_rack(self):
 		records = [
 			{
-				"doctype": "Rack",
+				"doctype": "Pallet Rack",
 				"rack_name": "Rack 1",
 			},
 			{
-				"doctype": "Rack",
+				"doctype": "Pallet Rack",
 				"rack_name": "Rack 2",
 			},
 		]

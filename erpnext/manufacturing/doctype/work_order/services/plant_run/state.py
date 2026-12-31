@@ -235,14 +235,14 @@ class PlantRunState:
 	def get_entries(self):
 		entry = frappe.qb.DocType("Stock Entry")
 		detail = frappe.qb.DocType("Stock Entry Detail")
-		bundle = frappe.qb.DocType("Serial and Batch Entry")
+		bundle = frappe.qb.DocType("Inventory Bundle Entry")
 		batch = frappe.qb.DocType("Batch")
 		rows = (
 			frappe.qb.from_(entry)
 			.join(detail)
 			.on(detail.parent == entry.name)
 			.left_join(bundle)
-			.on(bundle.parent == detail.serial_and_batch_bundle)
+			.on(bundle.parent == detail.inventory_bundle)
 			.left_join(batch)
 			.on(batch.name == bundle.batch_no)
 			.select(
@@ -357,7 +357,7 @@ def get_stock(warehouses):
 		return {}
 
 	bins = frappe.get_all(
-		"Bin",
+		"Inventory Level",
 		filters={"warehouse": ("in", warehouses), "actual_qty": ("!=", 0)},
 		fields=["item_code", "warehouse", "actual_qty"],
 	)

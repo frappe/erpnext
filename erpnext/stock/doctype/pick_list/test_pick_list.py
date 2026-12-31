@@ -7,6 +7,11 @@ from frappe import _dict
 from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
 from erpnext.selling.doctype.sales_order.mapper import create_pick_list
 from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
+	get_batch_from_bundle,
+	get_serial_nos_from_bundle,
+	make_serial_batch_bundle,
+)
 from erpnext.stock.doctype.item.test_item import create_item, make_item
 from erpnext.stock.doctype.packed_item.test_packed_item import create_product_bundle
 from erpnext.stock.doctype.pick_list.mapper import (
@@ -16,11 +21,6 @@ from erpnext.stock.doctype.pick_list.mapper import (
 	create_stock_entry,
 )
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
-	get_batch_from_bundle,
-	get_serial_nos_from_bundle,
-	make_serial_batch_bundle,
-)
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.doctype.stock_reconciliation.stock_reconciliation import (
@@ -325,7 +325,7 @@ class TestPickList(ERPNextTestSuite):
 						"valuation_rate": 100,
 						"reconcile_all_serial_batch": 1,
 						"qty": 5,
-						"serial_and_batch_bundle": make_serial_batch_bundle(
+						"inventory_bundle": make_serial_batch_bundle(
 							frappe._dict(
 								{
 									"item_code": "_Test Serialized Item",
@@ -380,9 +380,7 @@ class TestPickList(ERPNextTestSuite):
 		self.assertEqual(pick_list.locations[0].item_code, "_Test Serialized Item")
 		self.assertEqual(pick_list.locations[0].warehouse, "_Test Warehouse - _TC")
 		self.assertEqual(pick_list.locations[0].qty, 5)
-		self.assertCountEqual(
-			get_serial_nos_from_bundle(pick_list.locations[0].serial_and_batch_bundle), serial_ids
-		)
+		self.assertCountEqual(get_serial_nos_from_bundle(pick_list.locations[0].inventory_bundle), serial_ids)
 
 	def test_pick_list_shows_batch_no_for_batched_item(self):
 		# check if oldest batch no is picked
@@ -399,7 +397,7 @@ class TestPickList(ERPNextTestSuite):
 		pr1 = make_purchase_receipt(item_code="Batched Item", qty=1, rate=100.0)
 
 		pr1.load_from_db()
-		oldest_batch_no = get_batch_from_bundle(pr1.items[0].serial_and_batch_bundle)
+		oldest_batch_no = get_batch_from_bundle(pr1.items[0].inventory_bundle)
 
 		pr2 = make_purchase_receipt(item_code="Batched Item", qty=2, rate=100.0)
 
@@ -538,8 +536,8 @@ class TestPickList(ERPNextTestSuite):
 		pr1 = make_purchase_receipt(item_code="Batched and Serialised Item", qty=2, rate=100.0)
 
 		pr1.load_from_db()
-		oldest_batch_no = get_batch_from_bundle(pr1.items[0].serial_and_batch_bundle)
-		oldest_serial_nos = get_serial_nos_from_bundle(pr1.items[0].serial_and_batch_bundle)
+		oldest_batch_no = get_batch_from_bundle(pr1.items[0].inventory_bundle)
+		oldest_serial_nos = get_serial_nos_from_bundle(pr1.items[0].inventory_bundle)
 
 		make_purchase_receipt(item_code="Batched and Serialised Item", qty=2, rate=100.0)
 
@@ -562,11 +560,9 @@ class TestPickList(ERPNextTestSuite):
 		pick_list.submit()
 		pick_list.reload()
 
+		self.assertEqual(get_batch_from_bundle(pick_list.locations[0].inventory_bundle), oldest_batch_no)
 		self.assertEqual(
-			get_batch_from_bundle(pick_list.locations[0].serial_and_batch_bundle), oldest_batch_no
-		)
-		self.assertEqual(
-			get_serial_nos_from_bundle(pick_list.locations[0].serial_and_batch_bundle), oldest_serial_nos
+			get_serial_nos_from_bundle(pick_list.locations[0].inventory_bundle), oldest_serial_nos
 		)
 
 	def test_pick_list_for_items_from_multiple_sales_orders(self):
@@ -1058,7 +1054,7 @@ class TestPickList(ERPNextTestSuite):
 		pick_list = make_work_order_pick_list_with_reserved_serials()
 		sre_name = frappe.db.get_value("Stock Reservation Entry", {"voucher_no": pick_list.work_order})
 		reserved_serial_nos = frappe.get_all(
-			"Serial and Batch Entry", filters={"parent": sre_name}, pluck="serial_no"
+			"Inventory Bundle Entry", filters={"parent": sre_name}, pluck="serial_no"
 		)
 
 		self.assertEqual(
@@ -1194,7 +1190,7 @@ class TestPickList(ERPNextTestSuite):
 		reserving_order.create_stock_reservation_entries(notify=False)
 		sre_name = frappe.db.get_value("Stock Reservation Entry", {"voucher_no": reserving_order.name})
 		reserved_serial_nos = frappe.get_all(
-			"Serial and Batch Entry", filters={"parent": sre_name}, pluck="serial_no"
+			"Inventory Bundle Entry", filters={"parent": sre_name}, pluck="serial_no"
 		)
 		sales_order = make_sales_order(item_code=item, warehouse="_Test Warehouse - _TC", qty=1, rate=100)
 		pick_list = create_pick_list(sales_order.name)
@@ -1273,7 +1269,7 @@ class TestPickList(ERPNextTestSuite):
 		]
 		sre_name = frappe.db.get_value("Stock Reservation Entry", {"voucher_no": work_orders[0].name})
 		reserved_serial_nos = frappe.get_all(
-			"Serial and Batch Entry", filters={"parent": sre_name}, pluck="serial_no"
+			"Inventory Bundle Entry", filters={"parent": sre_name}, pluck="serial_no"
 		)
 
 		pick_list = create_pick_list_from_wo(work_orders[1].name, None, 2)
@@ -1471,9 +1467,9 @@ class TestPickList(ERPNextTestSuite):
 		delivery_note = create_delivery_note(pick_list.name)
 		delivery_note.submit()
 
-		batch_no = get_batch_from_bundle(stock_entry.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(stock_entry.items[0].inventory_bundle)
 		self.assertEqual(
-			get_batches_from_bundle(delivery_note.packed_items[0].serial_and_batch_bundle), {batch_no: -4}
+			get_batches_from_bundle(delivery_note.packed_items[0].inventory_bundle), {batch_no: -4}
 		)
 
 	@ERPNextTestSuite.change_settings(
@@ -1495,7 +1491,7 @@ class TestPickList(ERPNextTestSuite):
 		)
 		pick_list.pick_manually = 1
 		pick_list.locations[0].serial_no = "\n".join(serial_nos[3:])
-		pick_list.locations[0].serial_and_batch_bundle = None
+		pick_list.locations[0].inventory_bundle = None
 		self.assert_delivers_picked_serial_nos(component, pick_list)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
@@ -1536,7 +1532,7 @@ class TestPickList(ERPNextTestSuite):
 		delivery_note.submit()
 
 		delivered_serial_nos = SerialBatchIdentity("Serial No").get_numbers(
-			component, get_serial_nos_from_bundle(delivery_note.packed_items[0].serial_and_batch_bundle)
+			component, get_serial_nos_from_bundle(delivery_note.packed_items[0].inventory_bundle)
 		)
 		self.assertEqual(
 			sorted(delivered_serial_nos), sorted(get_serial_nos(pick_list.locations[0].serial_no))
@@ -1894,7 +1890,7 @@ class TestPickList(ERPNextTestSuite):
 		receipt = make_stock_entry(
 			item=component, to_warehouse="_Test Warehouse - _TC", qty=1, basic_rate=100
 		)
-		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(receipt.items[0].inventory_bundle)
 		make_stock_entry(
 			item=component, to_warehouse="_Test Warehouse 1 - _TC", qty=2, basic_rate=200, batch_no=batch_no
 		)
@@ -2412,17 +2408,17 @@ class TestPickList(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
 	def test_reduced_hold_keeps_its_picked_serials_away_from_other_picks(self):
 		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
-		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_holders
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			get_serial_numbers_from_bundle,
 		)
+		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_holders
 
 		warehouse = "_Test Warehouse - _TC"
 		item = make_item(
 			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "PL-HOLD-SN-.####"}
 		).name
 		stock_entry = make_stock_entry(item=item, to_warehouse=warehouse, qty=50, basic_rate=100)
-		serial_nos = get_serial_numbers_from_bundle(stock_entry.items[0].serial_and_batch_bundle)
+		serial_nos = get_serial_numbers_from_bundle(stock_entry.items[0].inventory_bundle)
 		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=30, rate=100)
 		first_pick = create_pick_list(sales_order.name)
 		first_pick.locations[0].update(
@@ -3295,8 +3291,8 @@ class TestPickList(ERPNextTestSuite):
 		).name
 
 		stock_entry = make_stock_entry(item=item, to_warehouse=warehouse, qty=2, basic_rate=100)
-		batch_no = get_batch_from_bundle(stock_entry.items[0].serial_and_batch_bundle)
-		serial_nos = get_serial_nos_from_bundle(stock_entry.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(stock_entry.items[0].inventory_bundle)
+		serial_nos = get_serial_nos_from_bundle(stock_entry.items[0].inventory_bundle)
 		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=2, rate=100)
 
 		pick_list = frappe.get_doc(
@@ -3325,7 +3321,7 @@ class TestPickList(ERPNextTestSuite):
 
 		from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 
-		pick_list.locations[0].serial_and_batch_bundle = (
+		pick_list.locations[0].inventory_bundle = (
 			SerialBatchCreation(
 				{
 					"item_code": item,
@@ -3349,14 +3345,14 @@ class TestPickList(ERPNextTestSuite):
 				"use_serial_batch_fields": 0,
 				"batch_no": None,
 				"serial_no": None,
-				"serial_and_batch_bundle": pick_list.locations[0].serial_and_batch_bundle,
+				"inventory_bundle": pick_list.locations[0].inventory_bundle,
 			}
 		)
 		pick_list.reload()
 		pick_list_item = pick_list.locations[0]
 
 		self.assertFalse(pick_list_item.use_serial_batch_fields)
-		self.assertTrue(pick_list_item.serial_and_batch_bundle)
+		self.assertTrue(pick_list_item.inventory_bundle)
 
 		sales_invoice = create_delivery(pick_list.name, target="Sales Invoice")
 		sales_invoice_item = sales_invoice.items[0]
@@ -3364,17 +3360,15 @@ class TestPickList(ERPNextTestSuite):
 		self.assertEqual(sales_invoice_item.against_pick_list, pick_list.name)
 		self.assertEqual(sales_invoice_item.pick_list_item, pick_list_item.name)
 		self.assertFalse(sales_invoice_item.use_serial_batch_fields)
-		self.assertTrue(sales_invoice_item.serial_and_batch_bundle)
-		self.assertNotEqual(
-			sales_invoice_item.serial_and_batch_bundle, pick_list_item.serial_and_batch_bundle
+		self.assertTrue(sales_invoice_item.inventory_bundle)
+		self.assertNotEqual(sales_invoice_item.inventory_bundle, pick_list_item.inventory_bundle)
+		self.assertEqual(
+			get_batch_from_bundle(sales_invoice_item.inventory_bundle),
+			get_batch_from_bundle(pick_list_item.inventory_bundle),
 		)
 		self.assertEqual(
-			get_batch_from_bundle(sales_invoice_item.serial_and_batch_bundle),
-			get_batch_from_bundle(pick_list_item.serial_and_batch_bundle),
-		)
-		self.assertEqual(
-			set(get_serial_nos_from_bundle(sales_invoice_item.serial_and_batch_bundle)),
-			set(get_serial_nos_from_bundle(pick_list_item.serial_and_batch_bundle)),
+			set(get_serial_nos_from_bundle(sales_invoice_item.inventory_bundle)),
+			set(get_serial_nos_from_bundle(pick_list_item.inventory_bundle)),
 		)
 
 	def test_sales_invoice_from_sales_order_pick_list_updates_sales_order(self):
@@ -3489,7 +3483,7 @@ class TestPickList(ERPNextTestSuite):
 		pl.locations[0].picked_qty = 1
 		pl.locations[0].serial_no = get_serial_nos(pl.locations[0].serial_no)[0]
 		pl.submit()
-		self.assertEqual(len(get_serial_nos_from_bundle(pl.locations[0].serial_and_batch_bundle)), 1)
+		self.assertEqual(len(get_serial_nos_from_bundle(pl.locations[0].inventory_bundle)), 1)
 
 		dn = create_delivery_note(pl.name)
 		dn.submit()
@@ -3514,9 +3508,7 @@ class TestPickList(ERPNextTestSuite):
 		pl.locations[0].picked_qty = 2
 		pl.submit()
 
-		bundle_qty = frappe.db.get_value(
-			"Serial and Batch Bundle", pl.locations[0].serial_and_batch_bundle, "total_qty"
-		)
+		bundle_qty = frappe.db.get_value("Inventory Bundle", pl.locations[0].inventory_bundle, "total_qty")
 		self.assertEqual(abs(bundle_qty), 2)
 
 	def test_short_picked_batch_bundle_row_needs_only_the_picked_qty(self):
@@ -3535,7 +3527,7 @@ class TestPickList(ERPNextTestSuite):
 		pl = create_pick_list(so.name)
 		pl.save()
 		row = pl.locations[0]
-		row.serial_and_batch_bundle = make_serial_batch_bundle(
+		row.inventory_bundle = make_serial_batch_bundle(
 			{
 				"item_code": item,
 				"warehouse": warehouse,
@@ -3602,7 +3594,7 @@ class TestPickList(ERPNextTestSuite):
 		# pick half the qty
 		for loc in pl.locations:
 			self.assertEqual(loc.qty, 25.0)
-			self.assertTrue(loc.serial_and_batch_bundle)
+			self.assertTrue(loc.inventory_bundle)
 
 		pl.save()
 		pl.submit()
@@ -3614,12 +3606,12 @@ class TestPickList(ERPNextTestSuite):
 		# pick half the qty
 		for loc in pl1.locations:
 			self.assertEqual(loc.qty, 5.0)
-			self.assertTrue(loc.serial_and_batch_bundle)
+			self.assertTrue(loc.inventory_bundle)
 
 			data = frappe.get_all(
-				"Serial and Batch Entry",
+				"Inventory Bundle Entry",
 				fields=["qty", "batch_no"],
-				filters={"parent": loc.serial_and_batch_bundle},
+				filters={"parent": loc.inventory_bundle},
 			)
 
 			for d in data:
@@ -3675,7 +3667,7 @@ class TestPickList(ERPNextTestSuite):
 				"do_not_submit": True,
 			}
 		)
-		pick_list.locations[0].serial_and_batch_bundle = bundle.name
+		pick_list.locations[0].inventory_bundle = bundle.name
 		pick_list.save()
 		self.assertFalse(pick_list.locations[0].batch_no)
 		self.assertEqual(len(bundle.entries), 2)
@@ -3706,7 +3698,7 @@ class TestPickList(ERPNextTestSuite):
 		second_delivery.save()
 		self.assertEqual(second_delivery.items[0].qty, 1)
 		self.assertEqual(
-			get_serial_nos_from_bundle(second_delivery.items[0].serial_and_batch_bundle),
+			get_serial_nos_from_bundle(second_delivery.items[0].inventory_bundle),
 			picked_serial_nos[2:],
 		)
 		second_delivery.submit()
@@ -3728,7 +3720,7 @@ class TestPickList(ERPNextTestSuite):
 		)
 		sales_return = make_return_doc("Delivery Note", first_delivery.name)
 		sales_return.items[0].qty = -1
-		sales_return.items[0].serial_and_batch_bundle = make_serial_batch_bundle(
+		sales_return.items[0].inventory_bundle = make_serial_batch_bundle(
 			{
 				"item_code": item,
 				"warehouse": "_Test Warehouse - _TC",
@@ -3744,7 +3736,7 @@ class TestPickList(ERPNextTestSuite):
 		second_delivery.save()
 		self.assertEqual(second_delivery.items[0].qty, 1)
 		self.assertEqual(
-			get_serial_nos_from_bundle(second_delivery.items[0].serial_and_batch_bundle),
+			get_serial_nos_from_bundle(second_delivery.items[0].inventory_bundle),
 			picked_serial_nos[2:],
 		)
 		second_delivery.submit()
@@ -3759,7 +3751,7 @@ class TestPickList(ERPNextTestSuite):
 			}
 		).name
 		stock_entry = make_stock_entry(item=item, to_warehouse="_Test Warehouse - _TC", qty=5, basic_rate=100)
-		batch = get_batch_from_bundle(stock_entry.items[0].serial_and_batch_bundle)
+		batch = get_batch_from_bundle(stock_entry.items[0].inventory_bundle)
 		pick_list, _ = self.deliver_two_of_three_picked_in_a_bundle(
 			item, {"batches": {batch: 3}}, {"batches": {batch: 2}}
 		)
@@ -3767,9 +3759,7 @@ class TestPickList(ERPNextTestSuite):
 		second_delivery = create_delivery_note(pick_list.name)
 		second_delivery.save()
 		self.assertEqual(second_delivery.items[0].qty, 1)
-		self.assertEqual(
-			get_batches_from_bundle(second_delivery.items[0].serial_and_batch_bundle), {batch: -1}
-		)
+		self.assertEqual(get_batches_from_bundle(second_delivery.items[0].inventory_bundle), {batch: -1})
 		second_delivery.submit()
 
 	def deliver_two_of_three_picked_in_a_bundle(self, item, picked, delivered):
@@ -3784,7 +3774,7 @@ class TestPickList(ERPNextTestSuite):
 				"use_serial_batch_fields": 0,
 				"serial_no": None,
 				"batch_no": None,
-				"serial_and_batch_bundle": make_serial_batch_bundle(
+				"inventory_bundle": make_serial_batch_bundle(
 					{
 						"item_code": item,
 						"warehouse": warehouse,
@@ -3800,7 +3790,7 @@ class TestPickList(ERPNextTestSuite):
 
 		delivery = create_delivery_note(pick_list.name)
 		delivery.items[0].qty = 2
-		delivery.items[0].serial_and_batch_bundle = make_serial_batch_bundle(
+		delivery.items[0].inventory_bundle = make_serial_batch_bundle(
 			{
 				"item_code": item,
 				"warehouse": warehouse,
@@ -3829,12 +3819,12 @@ class TestPickList(ERPNextTestSuite):
 		# pick half the qty
 		for loc in pl.locations:
 			self.assertEqual(loc.qty, 25.0)
-			self.assertTrue(loc.serial_and_batch_bundle)
+			self.assertTrue(loc.inventory_bundle)
 
 			data = frappe.get_all(
-				"Serial and Batch Entry",
+				"Inventory Bundle Entry",
 				fields=["serial_no"],
-				filters={"parent": loc.serial_and_batch_bundle},
+				filters={"parent": loc.inventory_bundle},
 			)
 
 			picked_serial_nos = [d.serial_no for d in data]
@@ -3846,12 +3836,12 @@ class TestPickList(ERPNextTestSuite):
 		# pick half the qty
 		for loc in pl1.locations:
 			self.assertEqual(loc.qty, 10.0)
-			self.assertTrue(loc.serial_and_batch_bundle)
+			self.assertTrue(loc.inventory_bundle)
 
 			data = frappe.get_all(
-				"Serial and Batch Entry",
+				"Inventory Bundle Entry",
 				fields=["qty", "batch_no"],
-				filters={"parent": loc.serial_and_batch_bundle},
+				filters={"parent": loc.inventory_bundle},
 			)
 
 			self.assertEqual(len(data), 10)
@@ -4892,9 +4882,9 @@ class TestPickList(ERPNextTestSuite):
 		).name
 
 		se = make_stock_entry(item=item, to_warehouse=warehouse, qty=10)
-		batch1 = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch1 = get_batch_from_bundle(se.items[0].inventory_bundle)
 		se = make_stock_entry(item=item, to_warehouse=warehouse, qty=10)
-		batch2 = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		batch2 = get_batch_from_bundle(se.items[0].inventory_bundle)
 
 		so = make_sales_order(item_code=item, qty=10, rate=100)
 

@@ -69,7 +69,7 @@ class MaintenanceSchedule(TransactionBase):
 		for d in self.get("items"):
 			self.validate_maintenance_detail()
 			serial_text = d.serial_no
-			if d.serial_and_batch_bundle:
+			if d.inventory_bundle:
 				serial_ids = get_serial_batch_list_from_item(d)[0]
 				serial_text = "\n".join(SerialBatchIdentity("Serial No").get_numbers(d.item_code, serial_ids))
 			s_list = []
@@ -272,7 +272,7 @@ class MaintenanceSchedule(TransactionBase):
 				"sales_person",
 				"no_of_visits",
 				"serial_no",
-				"serial_and_batch_bundle",
+				"inventory_bundle",
 			]
 			for field in fields:
 				b_doc = prev_item.as_dict()
@@ -293,31 +293,31 @@ class MaintenanceSchedule(TransactionBase):
 			self.generate_schedule()
 
 	def validate_serial_no_bundle(self):
-		ids = [d.serial_and_batch_bundle for d in self.items if d.serial_and_batch_bundle]
+		ids = [d.inventory_bundle for d in self.items if d.inventory_bundle]
 
 		if not ids:
 			return
 
 		bundles = frappe.get_all(
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			fields=["name", "voucher_type", "item_code"],
 			filters={"name": ("in", ids)},
 		)
 
 		bundles = {bundle.name: bundle for bundle in bundles}
 		for item in self.items:
-			bundle = bundles.get(item.serial_and_batch_bundle)
+			bundle = bundles.get(item.inventory_bundle)
 			if not bundle:
 				continue
 			if bundle.voucher_type != "Maintenance Schedule":
 				frappe.throw(
-					_(
-						"Serial and Batch Bundle {0} should have voucher type as 'Maintenance Schedule'"
-					).format(bundle.name)
+					_("Inventory Bundle {0} should have voucher type as 'Maintenance Schedule'").format(
+						bundle.name
+					)
 				)
 			if item.item_code != bundle.item_code:
 				frappe.throw(
-					_("Row #{0}: Serial and Batch Bundle does not belong to Item {1}").format(
+					_("Row #{0}: Inventory Bundle does not belong to Item {1}").format(
 						item.idx, escape_html(item.item_code)
 					)
 				)
@@ -327,7 +327,7 @@ class MaintenanceSchedule(TransactionBase):
 
 	def get_serial_nos_with_row_amc_date(self, item):
 		"""Serials still carrying the AMC date this row set on submit; deleted numbers are skipped."""
-		if item.serial_and_batch_bundle:
+		if item.inventory_bundle:
 			serial_nos = get_serial_batch_list_from_item(item)[0]
 		else:
 			records = SerialBatchIdentity("Serial No").get_records(
@@ -412,7 +412,7 @@ class MaintenanceSchedule(TransactionBase):
 		if not serial_nos:
 			return {}
 
-		entry = frappe.qb.DocType("Serial and Batch Entry")
+		entry = frappe.qb.DocType("Inventory Bundle Entry")
 		rows = (
 			frappe.qb.from_(entry)
 			.select(entry.serial_no, Max(entry.posting_datetime).as_("posting_datetime"))
@@ -485,9 +485,9 @@ class MaintenanceSchedule(TransactionBase):
 		rows = frappe.get_all(
 			"Maintenance Schedule Item",
 			filters={"item_code": item_code, "docstatus": 1, "parent": ("!=", self.name)},
-			fields=["serial_no", "serial_and_batch_bundle", "end_date"],
+			fields=["serial_no", "inventory_bundle", "end_date"],
 		)
-		bundles = [row.serial_and_batch_bundle for row in rows if row.serial_and_batch_bundle]
+		bundles = [row.inventory_bundle for row in rows if row.inventory_bundle]
 		bundle_serial_nos = get_serial_nos_from_sle_list(bundles) if bundles else {}
 		names = {
 			number.lower(): name
@@ -496,8 +496,8 @@ class MaintenanceSchedule(TransactionBase):
 
 		expiry_dates = {}
 		for row in rows:
-			if row.serial_and_batch_bundle:
-				row_serial_nos = bundle_serial_nos.get(row.serial_and_batch_bundle, [])
+			if row.inventory_bundle:
+				row_serial_nos = bundle_serial_nos.get(row.inventory_bundle, [])
 			else:
 				row_serial_nos = [names.get(number.lower()) for number in get_serial_nos(row.serial_no)]
 			for serial_no in set(row_serial_nos).intersection(serial_nos):
@@ -557,7 +557,7 @@ def validate_serial_no_for_customer(serial, customer):
 
 
 def get_legacy_delivery_dates(item_code: str, serial_nos: list[str]) -> dict:
-	"""Latest delivery per serial kept on the Stock Ledger Entry itself, from before Serial and Batch Bundles."""
+	"""Latest delivery per serial kept on the Stock Ledger Entry itself, from before Inventory Bundles."""
 	ledger = frappe.qb.DocType("Stock Ledger Entry")
 	rows = (
 		frappe.qb.from_(ledger)
@@ -589,7 +589,7 @@ def get_schedule_serial_ids(item_code, schedule):
 	for row in frappe.get_all(
 		"Maintenance Schedule Item",
 		filters={"parent": schedule, "item_code": item_code},
-		fields=["item_code", "serial_no", "serial_and_batch_bundle"],
+		fields=["item_code", "serial_no", "inventory_bundle"],
 	):
 		serial_ids.extend(get_serial_batch_list_from_item(row)[0])
 	return list(dict.fromkeys(serial_ids))

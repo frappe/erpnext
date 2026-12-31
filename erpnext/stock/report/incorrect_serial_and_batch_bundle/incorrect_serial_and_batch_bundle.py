@@ -33,10 +33,10 @@ def get_columns() -> list[dict]:
 	"""
 	return [
 		{
-			"label": _("Serial and Batch Bundle"),
+			"label": _("Inventory Bundle"),
 			"fieldname": "name",
 			"fieldtype": "Link",
-			"options": "Serial and Batch Bundle",
+			"options": "Inventory Bundle",
 			"width": 200,
 		},
 		{
@@ -71,7 +71,7 @@ def get_columns() -> list[dict]:
 def get_unlinked_serial_batch_bundles(filters) -> list[list]:
 	# SABB has not been linked to any SLE
 
-	SABB = frappe.qb.DocType("Serial and Batch Bundle")
+	SABB = frappe.qb.DocType("Inventory Bundle")
 	SLE = frappe.qb.DocType("Stock Ledger Entry")
 	POS = frappe.qb.DocType("POS Invoice")
 	ignore_voycher_types = [
@@ -84,7 +84,7 @@ def get_unlinked_serial_batch_bundles(filters) -> list[list]:
 	query = (
 		frappe.qb.from_(SABB)
 		.left_join(SLE)
-		.on(SABB.name == SLE.serial_and_batch_bundle)
+		.on(SABB.name == SLE.inventory_bundle)
 		.left_join(POS)
 		.on((SABB.voucher_type == "POS Invoice") & (POS.name == SABB.voucher_no))
 		.select(
@@ -95,7 +95,7 @@ def get_unlinked_serial_batch_bundles(filters) -> list[list]:
 			SABB.is_cancelled,
 		)
 		.where(
-			(SLE.serial_and_batch_bundle.isnull())
+			(SLE.inventory_bundle.isnull())
 			& (SABB.docstatus == 1)
 			& (SABB.is_cancelled == 0)
 			& (SABB.voucher_type.notin(ignore_voycher_types))
@@ -113,13 +113,13 @@ def get_unlinked_serial_batch_bundles(filters) -> list[list]:
 def get_linked_cancelled_sabb(filters):
 	# SABB has cancelled but voucher is not cancelled
 
-	SABB = frappe.qb.DocType("Serial and Batch Bundle")
+	SABB = frappe.qb.DocType("Inventory Bundle")
 	SLE = frappe.qb.DocType("Stock Ledger Entry")
 
 	query = (
 		frappe.qb.from_(SABB)
 		.inner_join(SLE)
-		.on(SABB.name == SLE.serial_and_batch_bundle)
+		.on(SABB.name == SLE.inventory_bundle)
 		.select(
 			SABB.name,
 			SABB.voucher_type,
@@ -128,7 +128,7 @@ def get_linked_cancelled_sabb(filters):
 			SABB.is_cancelled,
 		)
 		.where(
-			(SLE.serial_and_batch_bundle.isnotnull())
+			(SLE.inventory_bundle.isnotnull())
 			& (SABB.docstatus == 2)
 			& (SABB.is_cancelled == 1)
 			& (SLE.is_cancelled == 0)
@@ -151,16 +151,16 @@ def apply_filters(query, doctype, filters):
 
 @frappe.whitelist(methods=["POST"])
 def fix_sabb_entries(selected_rows: str | list):
-	frappe.has_permission("Serial and Batch Bundle", "write", throw=True)
+	frappe.has_permission("Inventory Bundle", "write", throw=True)
 
 	if isinstance(selected_rows, str):
 		selected_rows = frappe.parse_json(selected_rows)
 
 	for row in selected_rows:
-		doc = frappe.get_doc("Serial and Batch Bundle", row.get("name"))
+		doc = frappe.get_doc("Inventory Bundle", row.get("name"))
 		doc.check_permission("write")
 		has_active_entry = frappe.db.exists(
-			"Stock Ledger Entry", {"serial_and_batch_bundle": doc.name, "is_cancelled": 0}
+			"Stock Ledger Entry", {"inventory_bundle": doc.name, "is_cancelled": 0}
 		)
 
 		if doc.docstatus == 1 and not doc.is_cancelled and not has_active_entry:
@@ -169,7 +169,7 @@ def fix_sabb_entries(selected_rows: str | list):
 		elif doc.docstatus == 2 and doc.is_cancelled and has_active_entry:
 			set_bundle_docstatus(doc, 1)
 
-	frappe.msgprint(_("Selected Serial and Batch Bundle entries have been fixed."))
+	frappe.msgprint(_("Selected Inventory Bundle entries have been fixed."))
 
 
 def is_pending_pos_invoice_bundle(doc):

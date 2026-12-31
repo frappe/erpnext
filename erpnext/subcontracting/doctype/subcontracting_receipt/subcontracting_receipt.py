@@ -317,12 +317,12 @@ class SubcontractingReceipt(SubcontractingController):
 			frappe.get_all(
 				"Subcontracting Receipt Supplied Item",
 				filters={"parent": self.name},
-				fields=["name", "serial_and_batch_bundle"],
+				fields=["name", "inventory_bundle"],
 				as_list=True,
 			)
 		)
 		for row in self.supplied_items:
-			row.serial_and_batch_bundle = bundles.get(row.name) or row.serial_and_batch_bundle
+			row.inventory_bundle = bundles.get(row.name) or row.inventory_bundle
 
 		SerialBatchValidationService(self).validate_outward_bundle_batches(
 			check_expiry=False, rows=self.supplied_items, qty_field="consumed_qty"
@@ -338,7 +338,7 @@ class SubcontractingReceipt(SubcontractingController):
 			"GL Entry",
 			"Stock Ledger Entry",
 			"Repost Item Valuation",
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			"Quality Inspection",
 		)
 		self.validate_closed_subcontracting_order()
@@ -528,8 +528,7 @@ class SubcontractingReceipt(SubcontractingController):
 			and self.supplied_items
 		):
 			if not any(
-				item.serial_and_batch_bundle or item.batch_no or item.serial_no
-				for item in self.supplied_items
+				item.inventory_bundle or item.batch_no or item.serial_no for item in self.supplied_items
 			):
 				self.supplied_items = []
 			else:

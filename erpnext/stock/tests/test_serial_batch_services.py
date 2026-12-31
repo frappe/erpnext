@@ -35,13 +35,13 @@ class TestSerialBatchServices(ERPNextTestSuite):
 				"item_code": self.item.name,
 				"qty": 1,
 				"installed_qty": 0,
-				"serial_and_batch_bundle": bundle.name,
+				"inventory_bundle": bundle.name,
 			},
 		)
 		row.db_insert()
 		note = make_installation_note(delivery.name)
 		self.assertEqual(note.items[0].serial_no, "Service-001")
-		self.assertFalse(note.items[0].serial_and_batch_bundle)
+		self.assertFalse(note.items[0].inventory_bundle)
 		note.items[0].serial_no = "service-001"
 		note.validate_serial_no()
 		self.assertEqual(note.items[0].serial_no, "service-001")
@@ -59,11 +59,11 @@ class TestSerialBatchServices(ERPNextTestSuite):
 
 	def test_schedule_generates_physical_text_from_bundles(self):
 		bundle = self.make_bundle(self.serial.name, "Maintenance Schedule")
-		schedule = self.make_schedule(serial_and_batch_bundle=bundle.name)
+		schedule = self.make_schedule(inventory_bundle=bundle.name)
 		with patch.object(schedule, "create_schedule_list", return_value=[getdate(nowdate())]):
 			schedule.generate_schedule()
 		self.assertEqual(schedule.schedules[0].serial_no, "Service-001")
-		self.assertEqual(schedule.items[0].serial_and_batch_bundle, bundle.name)
+		self.assertEqual(schedule.items[0].inventory_bundle, bundle.name)
 		schedule.items[0].item_code = self.other_item.name
 		with self.assertRaisesRegex(frappe.ValidationError, "does not belong to Item"):
 			schedule.generate_schedule()
@@ -172,7 +172,7 @@ class TestSerialBatchServices(ERPNextTestSuite):
 
 	def make_bundle(self, serial_id, voucher_type):
 		bundle = frappe.get_doc(
-			doctype="Serial and Batch Bundle", item_code=self.item.name, voucher_type=voucher_type
+			doctype="Inventory Bundle", item_code=self.item.name, voucher_type=voucher_type
 		)
 		bundle.db_insert()
 		bundle.append("entries", {"serial_no": serial_id, "qty": 1}).db_insert()

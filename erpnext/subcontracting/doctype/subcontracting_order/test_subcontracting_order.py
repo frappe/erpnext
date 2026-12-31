@@ -31,12 +31,12 @@ from erpnext.patches.v16_0.set_reserved_components_return_cutoff import (
 	execute as set_reserved_components_return_cutoff,
 )
 from erpnext.projects.doctype.project.test_project import make_project
-from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	get_batch_from_bundle,
 	get_serial_numbers_from_bundle,
 	make_serial_batch_bundle,
 )
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry import StockEntry
 from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
@@ -405,7 +405,9 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		make_stock_entry(item_code=raw_material, qty=7, target="_Test Warehouse 1 - _TC", basic_rate=100)
 		scr.get_current_stock()
 		expected = frappe.db.get_value(
-			"Bin", {"item_code": raw_material, "warehouse": "_Test Warehouse 1 - _TC"}, "actual_qty"
+			"Inventory Level",
+			{"item_code": raw_material, "warehouse": "_Test Warehouse 1 - _TC"},
+			"actual_qty",
 		)
 		self.assertEqual(scr.supplied_items[0].current_stock, expected)
 
@@ -641,7 +643,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		)
 
 		bin_before_sco = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname=["reserved_qty_for_sub_contract", "projected_qty", "modified"],
 			as_dict=1,
@@ -661,7 +663,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		sco = get_subcontracting_order(service_items=service_items)
 
 		bin_after_sco = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname=["reserved_qty_for_sub_contract", "projected_qty", "modified"],
 			as_dict=1,
@@ -706,7 +708,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		ste.submit()
 
 		bin_after_rm_transfer = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname="reserved_qty_for_sub_contract",
 			as_dict=1,
@@ -721,7 +723,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		# Cancel Stock Entry(Send to Subcontractor)
 		ste.cancel()
 		bin_after_cancel_ste = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname="reserved_qty_for_sub_contract",
 			as_dict=1,
@@ -737,7 +739,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		sco.reload()
 		sco.cancel()
 		bin_after_cancel_sco = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname="reserved_qty_for_sub_contract",
 			as_dict=1,
@@ -1005,7 +1007,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		receipt = make_receipt_for_finished_good(sco, sco.items[2].item_code)
 		receipt.save()
 		receipt.supplied_items[0].update(
-			{"use_serial_batch_fields": 1, "serial_and_batch_bundle": None, "batch_no": batches[1]}
+			{"use_serial_batch_fields": 1, "inventory_bundle": None, "batch_no": batches[1]}
 		)
 		receipt.submit()
 
@@ -1025,7 +1027,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		receipt = make_receipt_for_finished_good(sco, sco.items[2].item_code)
 		receipt.save()
 		receipt.supplied_items[0].update(
-			{"use_serial_batch_fields": 1, "serial_and_batch_bundle": None, "serial_no": serial_nos[1][0]}
+			{"use_serial_batch_fields": 1, "inventory_bundle": None, "serial_no": serial_nos[1][0]}
 		)
 		receipt.submit()
 
@@ -1214,7 +1216,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		)
 
 		bin_before_sco = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname="reserved_qty_for_sub_contract",
 			as_dict=1,
@@ -1255,7 +1257,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		self.assertEqual(open_sco.status, "Open")
 
 		bin_before_close = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname=["reserved_qty_for_sub_contract", "projected_qty"],
 			as_dict=1,
@@ -1272,7 +1274,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		self.assertEqual(sco.status, "Closed")
 
 		bin_after_close = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "_Test Item"},
 			fieldname=["reserved_qty_for_sub_contract", "projected_qty"],
 			as_dict=1,
@@ -1782,7 +1784,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		scr.items[0].qty = scr.items[0].received_qty = 2
 		scr.submit()
 
-		consumed = get_serial_numbers_from_bundle(scr.supplied_items[0].serial_and_batch_bundle)
+		consumed = get_serial_numbers_from_bundle(scr.supplied_items[0].inventory_bundle)
 		self.assertEqual(consumed, sorted(received.serial_no[1:]))
 
 	@ERPNextTestSuite.change_settings(
@@ -1814,7 +1816,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		resend = frappe.get_doc(make_rm_stock_entry(sco.name))
 		field_row = resend.items[0]
 		field_row.update(
-			{"qty": 1, "serial_no": first, "use_serial_batch_fields": 1, "serial_and_batch_bundle": None}
+			{"qty": 1, "serial_no": first, "use_serial_batch_fields": 1, "inventory_bundle": None}
 		)
 		bundle_row = resend.append("items", frappe.copy_doc(field_row).as_dict())
 		bundle = make_serial_batch_bundle(
@@ -1828,9 +1830,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 				do_not_submit=True,
 			)
 		)
-		bundle_row.update(
-			{"serial_no": "", "use_serial_batch_fields": 0, "serial_and_batch_bundle": bundle.name}
-		)
+		bundle_row.update({"serial_no": "", "use_serial_batch_fields": 0, "inventory_bundle": bundle.name})
 		resend.submit()
 		ste = get_return_of_components(sco)
 		ste.items[0].update({"qty": 1, "serial_no": first})
@@ -1862,7 +1862,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 			)
 		)
 		row.update(
-			{"qty": 1, "batch_no": None, "use_serial_batch_fields": 0, "serial_and_batch_bundle": bundle.name}
+			{"qty": 1, "batch_no": None, "use_serial_batch_fields": 0, "inventory_bundle": bundle.name}
 		)
 		ste.submit()
 
@@ -1984,7 +1984,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		]
 
 		ordered_qty = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "Subcontracted Item SA8"},
 			fieldname="ordered_qty",
 		)
@@ -1994,7 +1994,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		sco.reload()
 
 		new_ordered_qty = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "Subcontracted Item SA8"},
 			fieldname="ordered_qty",
 		)
@@ -2014,7 +2014,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		scr.submit()
 
 		new_ordered_qty = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "Subcontracted Item SA8"},
 			fieldname="ordered_qty",
 		)
@@ -2025,7 +2025,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		scr.cancel()
 
 		new_ordered_qty = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "Subcontracted Item SA8"},
 			fieldname="ordered_qty",
 		)
@@ -2036,7 +2036,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		from erpnext.stock.doctype.material_request.test_material_request import make_material_request
 
 		requested_qty = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "Subcontracted Item SA8"},
 			fieldname="indented_qty",
 		)
@@ -2051,7 +2051,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		self.assertEqual(mr.docstatus, 1)
 
 		new_requested_qty = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "Subcontracted Item SA8"},
 			fieldname="indented_qty",
 		)
@@ -2069,7 +2069,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		self.assertTrue(sco.items[0].material_request_item)
 
 		new_requested_qty = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			filters={"warehouse": "_Test Warehouse - _TC", "item_code": "Subcontracted Item SA8"},
 			fieldname="indented_qty",
 		)
@@ -2444,7 +2444,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 			{"voucher_no": sco.name, "docstatus": 1, "warehouse": row.reserve_warehouse},
 		)
 		picked = frappe.get_all(
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			filters={"voucher_no": transfer.name, "docstatus": 1},
 			fields=["entries.batch_no", "entries.qty"],
 		)
@@ -2783,7 +2783,7 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		make_bom(item=fg_item, raw_materials=[rm_item], rate=100, currency="INR")
 
 		receipt = make_stock_entry(item_code=rm_item, target=warehouse, qty=2, basic_rate=100)
-		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(receipt.items[0].inventory_bundle)
 		service_items = [
 			{
 				"warehouse": warehouse,
@@ -3111,7 +3111,7 @@ def make_receipt_consuming_serial_no(sco, serial_no):
 	scr.items[0].qty = scr.items[0].received_qty = 1
 	scr.insert()
 	scr.supplied_items[0].update(
-		{"serial_no": serial_no, "serial_and_batch_bundle": None, "use_serial_batch_fields": 1}
+		{"serial_no": serial_no, "inventory_bundle": None, "use_serial_batch_fields": 1}
 	)
 	return scr
 
@@ -3155,7 +3155,7 @@ def get_supplier_warehouse_reservations(sco):
 			reservation.consumed_qty,
 			dict(
 				frappe.get_all(
-					"Serial and Batch Entry",
+					"Inventory Bundle Entry",
 					filters={"parent": reservation.name, "parenttype": "Stock Reservation Entry"},
 					fields=["batch_no", "delivered_qty"],
 					as_list=True,
@@ -3168,7 +3168,9 @@ def get_supplier_warehouse_reservations(sco):
 
 def get_reserved_stock(item_code, warehouses):
 	return [
-		frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "reserved_stock")
+		frappe.db.get_value(
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "reserved_stock"
+		)
 		for warehouse in warehouses
 	]
 
@@ -3219,7 +3221,7 @@ def send_serial_batch(sco, row, batch_no=False):
 	stock_entry = make_stock_entry(
 		item_code=row.rm_item_code, target=row.reserve_warehouse, qty=row.required_qty, basic_rate=100
 	)
-	bundle = stock_entry.items[0].serial_and_batch_bundle
+	bundle = stock_entry.items[0].inventory_bundle
 	serial_batch = get_batch_from_bundle(bundle) if batch_no else get_serial_numbers_from_bundle(bundle)
 
 	transfer = make_supplied_item_transfer(sco, row)

@@ -79,7 +79,7 @@ def get_pooled_bin_details(row: str | dict, company: str, for_warehouse: str):
 
 def _get_bin_details(row, company, for_warehouse=None, all_warehouse=False, ignore_permissions=True):
 	row = frappe._dict(row)
-	bin = frappe.qb.DocType("Bin")
+	bin = frappe.qb.DocType("Inventory Level")
 	subquery = _bin_warehouse_subquery(bin, company, row, for_warehouse, all_warehouse, ignore_permissions)
 	query = (
 		frappe.qb.from_(bin)

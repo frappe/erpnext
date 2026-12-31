@@ -65,7 +65,7 @@ class PickedSerialBatch:
 			self.set_bundle(row, pick)
 
 	def set_bundle(self, row, pick):
-		if row.serial_and_batch_bundle:
+		if row.inventory_bundle:
 			frappe.throw(
 				_("{0} already takes its serial and batch nos from the operation before").format(
 					row.item_code
@@ -93,7 +93,7 @@ class PickedSerialBatch:
 				"do_not_submit": True,
 			}
 		).make_serial_and_batch_bundle()
-		row.serial_and_batch_bundle = bundle.name
+		row.inventory_bundle = bundle.name
 		row.use_serial_batch_fields = 0
 
 	@staticmethod

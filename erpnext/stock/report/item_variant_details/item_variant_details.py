@@ -266,11 +266,11 @@ def get_stock_details_map(variant_list, warehouses):
 		get_user_permissions().get("Warehouse", []), "Item"
 	):
 		bin_filters.append({"warehouse": ["in", permitted_warehouses]})
-	if condition := get_allowed_warehouses_condition(frappe.qb.DocType("Bin").warehouse):
+	if condition := get_allowed_warehouses_condition(frappe.qb.DocType("Inventory Level").warehouse):
 		bin_filters.append(condition)
 
 	stock_details = frappe.db.get_all(
-		"Bin",
+		"Inventory Level",
 		fields=[
 			{"SUM": "planned_qty", "as": "planned_qty"},
 			{"SUM": "actual_qty", "as": "actual_qty"},

@@ -259,8 +259,8 @@ def get_in_stock_serial_nos(data, kwargs, ignore_serial_nos):
 	serial_nos = Counter()
 	bundle_wise_serial_nos = get_bundle_wise_serial_nos(data, kwargs)
 	for d in data:
-		if d.serial_and_batch_bundle:
-			sns = bundle_wise_serial_nos.get(d.serial_and_batch_bundle, [])
+		if d.inventory_bundle:
+			sns = bundle_wise_serial_nos.get(d.inventory_bundle, [])
 		elif d.serial_no:
 			sns = parse_serial_nos(d.serial_no)
 		else:
@@ -280,11 +280,11 @@ def get_in_stock_serial_nos(data, kwargs, ignore_serial_nos):
 
 def get_bundle_wise_serial_nos(data, kwargs):
 	bundle_wise_serial_nos = defaultdict(list)
-	bundles = list({d.serial_and_batch_bundle for d in data if d.serial_and_batch_bundle})
+	bundles = list({d.inventory_bundle for d in data if d.inventory_bundle})
 	if not bundles:
 		return bundle_wise_serial_nos
 
-	sabe = frappe.qb.DocType("Serial and Batch Entry")
+	sabe = frappe.qb.DocType("Inventory Bundle Entry")
 	query = (
 		frappe.qb.from_(sabe)
 		.select(sabe.serial_no, sabe.parent)
@@ -307,13 +307,13 @@ def get_bundle_wise_serial_nos(data, kwargs):
 def get_stock_ledgers_for_serial_nos(kwargs):
 	"""
 	Fetch stock ledger entries based on various filters.
-	:param kwargs: Filters including posting_datetime, creation, warehouse, item_code, serial_nos, ignore_voucher_detail_no, voucher_no. Joins with Serial and Batch Entry table to filter based on serial numbers.
+	:param kwargs: Filters including posting_datetime, creation, warehouse, item_code, serial_nos, ignore_voucher_detail_no, voucher_no. Joins with Inventory Bundle Entry table to filter based on serial numbers.
 	:return: List of stock ledger entries as dictionaries.
 	:rtype: list[dict]
 	"""
 
 	stock_ledger_entry = frappe.qb.DocType("Stock Ledger Entry")
-	serial_batch_entry = frappe.qb.DocType("Serial and Batch Entry")
+	serial_batch_entry = frappe.qb.DocType("Inventory Bundle Entry")
 
 	query = (
 		frappe.qb.from_(stock_ledger_entry)
@@ -321,10 +321,10 @@ def get_stock_ledgers_for_serial_nos(kwargs):
 			stock_ledger_entry.posting_datetime,
 			stock_ledger_entry.actual_qty,
 			stock_ledger_entry.serial_no,
-			stock_ledger_entry.serial_and_batch_bundle,
+			stock_ledger_entry.inventory_bundle,
 			# creation is the ORDER BY tiebreaker; postgres requires ORDER BY columns to be in the
 			# select list when the query is DISTINCT (added below for serial-no filters). It is unique
-			# per SLE so it doesn't change the distinct row set (serial_and_batch_bundle already is).
+			# per SLE so it doesn't change the distinct row set (inventory_bundle already is).
 			stock_ledger_entry.creation,
 		)
 		.where(stock_ledger_entry.is_cancelled == 0)
@@ -364,7 +364,7 @@ def get_stock_ledgers_for_serial_nos(kwargs):
 
 		query = (
 			query.left_join(serial_batch_entry)
-			.on(stock_ledger_entry.serial_and_batch_bundle == serial_batch_entry.parent)
+			.on(stock_ledger_entry.inventory_bundle == serial_batch_entry.parent)
 			.where(
 				serial_batch_entry.serial_no.isin(serial_nos)
 				| get_legacy_serial_no_condition(stock_ledger_entry, serial_nos)

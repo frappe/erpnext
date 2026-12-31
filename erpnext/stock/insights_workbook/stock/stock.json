@@ -818,7 +818,7 @@
  "folders": [],
  "idx": 0,
  "is_standard": 1,
- "modified": "2026-10-24 21:30:00.000000",
+ "modified": "2026-12-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "stock",
@@ -834,7 +834,7 @@
     {
      "table": {
       "data_source": "Site DB",
-      "table_name": "tabBin",
+      "table_name": "tabInventory Level",
       "type": "table"
      },
      "type": "source"
@@ -857,7 +857,7 @@
     }
    ],
    "sort_order": 7,
-   "title": "Bin Quantities",
+   "title": "Inventory Level Quantities",
    "use_live_connection": 1,
    "workbook": "stock"
   },
@@ -871,7 +871,7 @@
     {
      "table": {
       "data_source": "Site DB",
-      "table_name": "tabBin",
+      "table_name": "tabInventory Level",
       "type": "table"
      },
      "type": "source"
@@ -960,7 +960,7 @@
     {
      "table": {
       "data_source": "Site DB",
-      "table_name": "tabBin",
+      "table_name": "tabInventory Level",
       "type": "table"
      },
      "type": "source"

@@ -745,7 +745,7 @@ class TransactionDeletionRecord(Document):
 				"Purchase Invoice",
 				"Sales Invoice",
 				"Stock Ledger Entry",
-				"Serial and Batch Bundle",
+				"Inventory Bundle",
 				"Sales Order",
 				"Purchase Order",
 				"Work Order",
@@ -757,13 +757,13 @@ class TransactionDeletionRecord(Document):
 			if not self._is_any_doctype_in_deletion_list(stock_related_doctypes):
 				self.db_set("delete_bin_data_status", "Skipped")
 			else:
-				from erpnext.stock.doctype.bin.bin import RECALCULATED_FIELDS
+				from erpnext.stock.doctype.inventory_level.inventory_level import RECALCULATED_FIELDS
 				from erpnext.stock.utils import get_bin
 
 				bin_value_fields = (*RECALCULATED_FIELDS, "reserved_stock")
 				warehouses = frappe.get_all("Warehouse", filters={"company": self.company}, pluck="name")
 				item_warehouses = set()
-				for doctype in ("Bin", "Stock Ledger Entry"):
+				for doctype in ("Inventory Level", "Stock Ledger Entry"):
 					item_warehouses.update(
 						tuple(row)
 						for row in frappe.get_all(
@@ -778,10 +778,12 @@ class TransactionDeletionRecord(Document):
 					bin = get_bin(item_code, warehouse)
 					bin.recalculate_values()
 					bin.update_reserved_stock()
-					# An empty Bin equals a missing one; removing it keeps the Company deletable.
-					# Filter on stored values so a concurrent stock update keeps its Bin.
+					# An empty Inventory Level equals a missing one; removing it keeps the Company deletable.
+					# Filter on stored values so a concurrent stock update keeps its Inventory Level.
 					if not any(flt(bin.get(field)) for field in bin_value_fields):
-						frappe.db.delete("Bin", {"name": bin.name, **dict.fromkeys(bin_value_fields, 0)})
+						frappe.db.delete(
+							"Inventory Level", {"name": bin.name, **dict.fromkeys(bin_value_fields, 0)}
+						)
 				self.db_set("delete_bin_data_status", "Completed")
 		self.db_set("status", "Completed")
 		self.db_set("error_log", None)
@@ -1070,20 +1072,20 @@ class TransactionDeletionRecord(Document):
 		batches = set()
 		if doctype == "Stock Ledger Entry":
 			entries = frappe.get_all(
-				doctype, filters={"name": ["in", docnames]}, fields=["batch_no", "serial_and_batch_bundle"]
+				doctype, filters={"name": ["in", docnames]}, fields=["batch_no", "inventory_bundle"]
 			)
 			batches.update(row.batch_no for row in entries if row.batch_no)
-			bundles = [row.serial_and_batch_bundle for row in entries if row.serial_and_batch_bundle]
-		elif doctype == "Serial and Batch Bundle":
+			bundles = [row.inventory_bundle for row in entries if row.inventory_bundle]
+		elif doctype == "Inventory Bundle":
 			bundles = docnames
 		else:
 			return batches
 		if bundles:
 			batches.update(
 				frappe.get_all(
-					"Serial and Batch Entry",
+					"Inventory Bundle Entry",
 					filters={
-						"parenttype": "Serial and Batch Bundle",
+						"parenttype": "Inventory Bundle",
 						"parent": ["in", bundles],
 						"batch_no": ["is", "set"],
 					},
@@ -1096,25 +1098,25 @@ class TransactionDeletionRecord(Document):
 		if not batch_nos:
 			return
 		sle = qb.DocType("Stock Ledger Entry")
-		entry = qb.DocType("Serial and Batch Entry")
+		entry = qb.DocType("Inventory Bundle Entry")
 		legacy_quantities = (
 			qb.from_(sle)
 			.select(sle.batch_no, Sum(sle.actual_qty).as_("qty"))
 			.where(
 				(sle.is_cancelled == 0)
 				& sle.batch_no.isin(batch_nos)
-				& (sle.serial_and_batch_bundle.isnull() | (sle.serial_and_batch_bundle == ""))
+				& (sle.inventory_bundle.isnull() | (sle.inventory_bundle == ""))
 			)
 			.groupby(sle.batch_no)
 		)
 		bundle_quantities = (
 			qb.from_(entry)
 			.join(sle)
-			.on(entry.parent == sle.serial_and_batch_bundle)
+			.on(entry.parent == sle.inventory_bundle)
 			.select(entry.batch_no, Sum(entry.qty).as_("qty"))
 			.where(
 				(sle.is_cancelled == 0)
-				& (entry.parenttype == "Serial and Batch Bundle")
+				& (entry.parenttype == "Inventory Bundle")
 				& entry.batch_no.isin(batch_nos)
 			)
 			.groupby(entry.batch_no)
@@ -1196,6 +1198,8 @@ def get_doctypes_to_be_ignored():
 		"Cost Center",
 		"Cost Center Allocation",
 		"Warehouse",
+		"Inventory Level",
+		"Rack",
 		"Bin",
 		"Budget",
 		"Party Account",

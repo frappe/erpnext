@@ -28,6 +28,7 @@ from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos as get_pars
 from erpnext.stock.serial_batch_bundle import SerialBatchBundle, get_serial_nos
 from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_legacy_serial_no_condition
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+from erpnext.stock.services.inventory_dimension_service import join_dimensions
 from erpnext.stock.valuation_adjustment import validate_no_later_adjustment_entry
 
 
@@ -60,7 +61,7 @@ class StockLedgerEntry(Document):
 		from frappe.types import DF
 
 		actual_qty: DF.Float
-		auto_created_serial_and_batch_bundle: DF.Check
+		auto_created_inventory_bundle: DF.Check
 		batch_no: DF.Data | None
 		company: DF.Link | None
 		dependant_sle_voucher_detail_no: DF.Data | None
@@ -78,7 +79,7 @@ class StockLedgerEntry(Document):
 		project: DF.Link | None
 		qty_after_transaction: DF.Float
 		recalculate_rate: DF.Check
-		serial_and_batch_bundle: DF.Link | None
+		inventory_bundle: DF.Link | None
 		serial_no: DF.LongText | None
 		stock_queue: DF.LongText | None
 		stock_uom: DF.Link | None
@@ -164,38 +165,40 @@ class StockLedgerEntry(Document):
 				self.throw_validation_error(balance, dimensions)
 
 	def get_available_qty_after_prev_transaction(self, dimensions):
-		sle = frappe.qb.DocType("Stock Ledger Entry")
-		available_qty = (
-			self.get_dimension_sle_query(sle, dimensions)
-			.select(Sum(sle.actual_qty))
-			.where(sle.posting_datetime <= self.posting_datetime)
-			.run()
+		entry = frappe.qb.DocType("Inventory Bundle Entry")
+		query = (
+			self.get_dimension_query(entry, dimensions)
+			.select(Sum(entry.qty))
+			.where(entry.posting_datetime <= self.posting_datetime)
 		)
+		if self.is_new() and self.inventory_bundle:
+			# a repost posts the entry again, and its bundle is submitted already
+			query = query.where(entry.parent != self.inventory_bundle)
 
-		return available_qty[0][0] or 0
+		return query.run()[0][0] or 0
 
 	def get_future_dimension_qty(self, dimensions):
-		sle = frappe.qb.DocType("Stock Ledger Entry")
+		entry = frappe.qb.DocType("Inventory Bundle Entry")
 		return (
-			self.get_dimension_sle_query(sle, dimensions)
-			.select(Sum(sle.actual_qty))
-			.where(sle.posting_datetime > self.posting_datetime)
-			.groupby(sle.posting_datetime, sle.voucher_type, sle.voucher_no)
-			.orderby(sle.posting_datetime)
-			.orderby(Min(sle.creation))
+			self.get_dimension_query(entry, dimensions)
+			.select(Sum(entry.qty))
+			.where(entry.posting_datetime > self.posting_datetime)
+			.groupby(entry.posting_datetime, entry.voucher_type, entry.voucher_no)
+			.orderby(entry.posting_datetime)
+			.orderby(Min(entry.creation))
 			.run(pluck=True)
 		)
 
-	def get_dimension_sle_query(self, sle, dimensions):
-		query = frappe.qb.from_(sle).where(
-			(sle.item_code == self.item_code)
-			& (sle.warehouse == self.warehouse)
-			& (sle.company == self.company)
-			& (sle.is_cancelled == 0)
+	def get_dimension_query(self, entry, dimensions):
+		query = frappe.qb.from_(entry).where(
+			(entry.item_code == self.item_code)
+			& (entry.warehouse == self.warehouse)
+			& (entry.docstatus == 1)
+			& (entry.is_cancelled == 0)
 		)
 
 		for dimension, values in dimensions.items():
-			query = query.where(sle[dimension] == values.get("value"))
+			query = query.where(entry[dimension] == values.get("value"))
 
 		return query
 
@@ -238,7 +241,7 @@ class StockLedgerEntry(Document):
 		if not dimensions:
 			return
 
-		serial_nos = get_serial_nos(self.serial_and_batch_bundle)
+		serial_nos = get_serial_nos(self.inventory_bundle)
 		if not serial_nos and self.serial_no:
 			serial_nos = get_parsed_serial_nos(self.serial_no)
 
@@ -273,20 +276,21 @@ class StockLedgerEntry(Document):
 
 	def get_last_inward_dimensions(self, serial_nos, dimensions):
 		sle = frappe.qb.DocType("Stock Ledger Entry")
-		serial_entry = frappe.qb.DocType("Serial and Batch Entry")
-		dimension_fields = [sle[dimension.fieldname].as_(dimension.fieldname) for dimension in dimensions]
+		serial_entry = frappe.qb.DocType("Inventory Bundle Entry")
 		legacy_serial_condition = (
-			sle.serial_and_batch_bundle.isnull() | (sle.serial_and_batch_bundle == "")
+			sle.inventory_bundle.isnull() | (sle.inventory_bundle == "")
 		) & get_legacy_serial_no_condition(sle, serial_nos, r"[\n,][[:space:]]*({})[[:space:]]*[\n,]")
 
+		query, columns = join_dimensions(
+			frappe.qb.from_(sle), sle, [dimension.fieldname for dimension in dimensions]
+		)
 		rows = (
-			frappe.qb.from_(sle)
-			.left_join(serial_entry)
-			.on(serial_entry.parent == sle.serial_and_batch_bundle)
+			query.left_join(serial_entry)
+			.on(serial_entry.parent == sle.inventory_bundle)
 			.select(
 				serial_entry.serial_no.as_("bundle_serial_no"),
 				sle.serial_no.as_("legacy_serial_nos"),
-				*dimension_fields,
+				*columns.values(),
 			)
 			.where(
 				(serial_entry.serial_no.isin(serial_nos) | legacy_serial_condition)
@@ -320,7 +324,7 @@ class StockLedgerEntry(Document):
 			return
 
 		# a write-off moves no serial no or batch; the reset of an Adjustment Entry does
-		if self.is_adjustment_entry and not self.serial_and_batch_bundle:
+		if self.is_adjustment_entry and not self.inventory_bundle:
 			return
 
 		if not self.get("via_landed_cost_voucher"):
@@ -376,10 +380,10 @@ class StockLedgerEntry(Document):
 			frappe.throw(_("Item {0} must be a stock Item").format(self.item_code))
 
 		if item_detail.has_serial_no or item_detail.has_batch_no:
-			if not self.serial_and_batch_bundle:
+			if not self.inventory_bundle:
 				frappe.throw(_("Serial No / Batch No are mandatory for Item {0}").format(self.item_code))
 
-		if self.serial_and_batch_bundle and not item_detail.has_serial_no and not item_detail.has_batch_no:
+		if self.inventory_bundle and not item_detail.has_serial_no and not item_detail.has_batch_no:
 			frappe.throw(_("Serial No and Batch No are not allowed for Item {0}").format(self.item_code))
 
 	def check_stock_frozen_date(self):

@@ -437,7 +437,7 @@ class PickList(TransactionBase):
 	def validate_picked_serial_and_batch(self):
 		bundle_qty = self.get_bundle_qty()
 		for row in self.locations:
-			selected_qty = bundle_qty.get(row.serial_and_batch_bundle) or len(get_serial_nos(row.serial_no))
+			selected_qty = bundle_qty.get(row.inventory_bundle) or len(get_serial_nos(row.serial_no))
 			precision = row.precision("picked_qty")
 			if selected_qty and flt(selected_qty, precision) != flt(row.picked_qty, precision):
 				frappe.throw(
@@ -448,14 +448,14 @@ class PickList(TransactionBase):
 				)
 
 	def get_bundle_qty(self):
-		bundles = [row.serial_and_batch_bundle for row in self.locations if row.serial_and_batch_bundle]
+		bundles = [row.inventory_bundle for row in self.locations if row.inventory_bundle]
 		if not bundles:
 			return {}
 
 		return {
 			bundle.name: abs(bundle.total_qty)
 			for bundle in frappe.get_all(
-				"Serial and Batch Bundle",
+				"Inventory Bundle",
 				filters={"name": ("in", bundles)},
 				fields=["name", "total_qty"],
 			)
@@ -510,7 +510,7 @@ class PickList(TransactionBase):
 			if not row.use_serial_batch_fields and (row.serial_no or row.batch_no):
 				frappe.throw(_("Please enable Use Old Serial / Batch Fields to make_bundle"))
 
-			if row.use_serial_batch_fields and (not row.serial_and_batch_bundle):
+			if row.use_serial_batch_fields and (not row.inventory_bundle):
 				sn_doc = SerialBatchCreation(
 					{
 						"item_code": row.item_code,
@@ -529,8 +529,8 @@ class PickList(TransactionBase):
 					}
 				).make_serial_and_batch_bundle()
 
-				row.serial_and_batch_bundle = sn_doc.name
-				row.db_set("serial_and_batch_bundle", sn_doc.name)
+				row.inventory_bundle = sn_doc.name
+				row.db_set("inventory_bundle", sn_doc.name)
 
 	def on_update_after_submit(self) -> None:
 		if self.has_reserved_stock():
@@ -541,7 +541,7 @@ class PickList(TransactionBase):
 
 	def on_cancel(self):
 		self.ignore_linked_doctypes = [
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			"Stock Reservation Entry",
 			"Delivery Note",
 		]
@@ -567,18 +567,17 @@ class PickList(TransactionBase):
 	def delink_serial_and_batch_bundle(self):
 		for row in self.locations:
 			if (
-				row.serial_and_batch_bundle
-				and frappe.db.get_value("Serial and Batch Bundle", row.serial_and_batch_bundle, "docstatus")
-				== 1
+				row.inventory_bundle
+				and frappe.db.get_value("Inventory Bundle", row.inventory_bundle, "docstatus") == 1
 			):
 				frappe.db.set_value(
-					"Serial and Batch Bundle",
-					row.serial_and_batch_bundle,
+					"Inventory Bundle",
+					row.inventory_bundle,
 					{"is_cancelled": 1, "voucher_no": ""},
 				)
 
-				frappe.get_doc("Serial and Batch Bundle", row.serial_and_batch_bundle).cancel()
-				row.db_set("serial_and_batch_bundle", None)
+				frappe.get_doc("Inventory Bundle", row.inventory_bundle).cancel()
+				row.db_set("inventory_bundle", None)
 
 	def on_update(self):
 		if self.get("locations"):
@@ -586,23 +585,23 @@ class PickList(TransactionBase):
 
 	def linked_serial_and_batch_bundle(self):
 		for row in self.get("locations"):
-			if row.serial_and_batch_bundle:
-				frappe.get_doc(
-					"Serial and Batch Bundle", row.serial_and_batch_bundle
-				).set_serial_and_batch_values(self, row)
+			if row.inventory_bundle:
+				frappe.get_doc("Inventory Bundle", row.inventory_bundle).set_serial_and_batch_values(
+					self, row
+				)
 
 	def on_trash(self):
 		self.remove_serial_and_batch_bundle()
 
 	def remove_serial_and_batch_bundle(self):
 		for row in self.locations:
-			if row.serial_and_batch_bundle:
-				frappe.delete_doc("Serial and Batch Bundle", row.serial_and_batch_bundle)
+			if row.inventory_bundle:
+				frappe.delete_doc("Inventory Bundle", row.inventory_bundle)
 
 	def validate_serial_and_batch_bundle(self):
 		for row in self.locations:
-			if row.serial_and_batch_bundle:
-				doc = frappe.get_doc("Serial and Batch Bundle", row.serial_and_batch_bundle)
+			if row.inventory_bundle:
+				doc = frappe.get_doc("Inventory Bundle", row.inventory_bundle)
 				if doc.docstatus == 0:
 					doc.submit()
 
@@ -725,7 +724,7 @@ class PickList(TransactionBase):
 					"qty_to_reserve": (flt(location.picked_qty) - flt(location.stock_reserved_qty)),
 					"from_voucher_no": location.parent,
 					"from_voucher_detail_no": location.name,
-					"serial_and_batch_bundle": location.serial_and_batch_bundle,
+					"inventory_bundle": location.inventory_bundle,
 				}
 				so_items_details_map.setdefault(location.sales_order, []).append(item_details)
 
@@ -1019,9 +1018,9 @@ class PickList(TransactionBase):
 			if item_data.item_code not in picked_items:
 				picked_items[item_data.item_code] = {}
 
-			if item_data.serial_and_batch_bundle:
+			if item_data.inventory_bundle:
 				if not item_data.batch_no and not serial_no:
-					bundle_batches = get_batches_from_bundle(item_data.serial_and_batch_bundle)
+					bundle_batches = get_batches_from_bundle(item_data.inventory_bundle)
 					for batch_no, batch_qty in bundle_batches.items():
 						batch_qty = abs(batch_qty)
 
@@ -1080,7 +1079,7 @@ class PickList(TransactionBase):
 				pi_item.item_code,
 				pi_item.warehouse,
 				pi_item.batch_no,
-				pi_item.serial_and_batch_bundle,
+				pi_item.inventory_bundle,
 				pi_item.serial_no,
 				pi_item.sales_order_item,
 				pi_item.product_bundle_item,
@@ -1431,7 +1430,7 @@ def get_pick_list_holders(item_codes, warehouses=None, exclude_pick_list=None):
 			pi_item.warehouse,
 			pi_item.batch_no,
 			batch.batch_id,
-			pi_item.serial_and_batch_bundle,
+			pi_item.inventory_bundle,
 			pi_item.sales_order_item,
 			pi_item.product_bundle_item,
 			get_holding_qty_case(pi_item).as_("holding_qty"),
@@ -1486,7 +1485,7 @@ def get_rows_picked_at_one_location(rows):
 			rows_by_order_item[row.sales_order_item].append(row)
 
 	# a bundle row of a batch item without a batch no can hold several batches
-	bundle_items = {row.item_code for row in rows if row.serial_and_batch_bundle and not row.batch_no}
+	bundle_items = {row.item_code for row in rows if row.inventory_bundle and not row.batch_no}
 	batch_items = bundle_items and set(
 		frappe.get_all("Item", filters={"name": ("in", bundle_items), "has_batch_no": 1}, pluck="name")
 	)
@@ -1496,7 +1495,7 @@ def get_rows_picked_at_one_location(rows):
 		for order_item, group in rows_by_order_item.items()
 		if len({(row.warehouse, row.batch_no) for row in group}) == 1
 		and not any(
-			row.serial_and_batch_bundle and not row.batch_no and row.item_code in batch_items for row in group
+			row.inventory_bundle and not row.batch_no and row.item_code in batch_items for row in group
 		)
 	}
 
@@ -1544,7 +1543,7 @@ def get_remaining_pick_list_reservations(pick_lists):
 		return {}
 
 	sre = frappe.qb.DocType("Stock Reservation Entry")
-	sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+	sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 	rows = (
 		frappe.qb.from_(sre)
 		.inner_join(sb_entry)
@@ -1629,7 +1628,7 @@ def get_work_order_pick_list_holds(item_codes, warehouses):
 
 
 def get_bin_qty_map(item_codes, warehouses):
-	bin = frappe.qb.DocType("Bin")
+	bin = frappe.qb.DocType("Inventory Level")
 
 	data = (
 		frappe.qb.from_(bin)
@@ -2083,7 +2082,7 @@ def get_available_item_locations_for_other_item(
 	company,
 	consider_rejected_warehouses=False,
 ):
-	bin = frappe.qb.DocType("Bin")
+	bin = frappe.qb.DocType("Inventory Level")
 	query = (
 		frappe.qb.from_(bin)
 		.select(bin.warehouse, bin.actual_qty.as_("qty"))
@@ -2216,7 +2215,7 @@ def get_stock_details(rows, company=None):
 	actual_qty = {}
 	if warehouses := list({row.warehouse for row in rows if row.warehouse}):
 		for item_code, warehouse, qty in frappe.get_all(
-			"Bin",
+			"Inventory Level",
 			filters={"item_code": ("in", item_codes), "warehouse": ("in", warehouses)},
 			fields=["item_code", "warehouse", "actual_qty"],
 			as_list=True,

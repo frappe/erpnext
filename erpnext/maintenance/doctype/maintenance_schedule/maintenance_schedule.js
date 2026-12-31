@@ -8,7 +8,7 @@ frappe.ui.form.on("Maintenance Schedule", {
 		frm.set_query("customer_address", erpnext.queries.address_query);
 		frm.set_query("customer", erpnext.queries.customer);
 
-		frm.set_query("serial_and_batch_bundle", "items", (doc, cdt, cdn) => {
+		frm.set_query("inventory_bundle", "items", (doc, cdt, cdn) => {
 			let item = locals[cdt][cdn];
 
 			return {

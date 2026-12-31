@@ -112,7 +112,7 @@ def get_data(filters, columns):
 
 def get_item_price_qty_data(filters):
 	item_price = frappe.qb.DocType("Item Price")
-	bin = frappe.qb.DocType("Bin")
+	bin = frappe.qb.DocType("Inventory Level")
 	item = frappe.qb.DocType("Item")
 
 	bin_join = item_price.item_code == bin.item_code

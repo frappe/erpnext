@@ -85,25 +85,58 @@ class TestStockSettings(ERPNextTestSuite):
 		set_by_naming_series.assert_called_once()
 		self.assertEqual(make_property_setter.call_count, len(get_transaction_barcode_fields()))
 
-	def test_cannot_disable_serial_and_batch_with_tracked_items(self):
+	def test_cannot_disable_serial_or_batch_with_tracked_items(self):
 		from erpnext.stock.doctype.item.test_item import make_item
 
 		make_item("_Test Serial Deactivation Item", {"has_serial_no": 1})
-
-		settings = frappe.get_single("Stock Settings")
-		settings.enable_serial_and_batch_no_for_item = 0
-
+		make_item("_Test Batch Deactivation Item", {"has_batch_no": 1, "create_new_batch": 1})
 		exists = frappe.db.exists
 
 		def exists_without_bundles(doctype, *args, **kwargs):
 			# test data has submitted bundles, which would throw before the item check
-			return doctype != "Serial and Batch Bundle" and exists(doctype, *args, **kwargs)
+			return doctype != "Inventory Bundle" and exists(doctype, *args, **kwargs)
 
-		with (
-			patch.object(frappe.db, "exists", side_effect=exists_without_bundles),
-			self.assertRaisesRegex(frappe.ValidationError, "items with serial / batch enabled"),
-		):
+		for setting, label in (("enable_serial_no", "Enable Serial No"), ("enable_batch", "Enable Batch")):
+			settings = frappe.get_single("Stock Settings")
+			settings.set(setting, 0)
+			with (
+				self.subTest(setting=setting),
+				patch.object(frappe.db, "exists", side_effect=exists_without_bundles),
+				self.assertRaisesRegex(frappe.ValidationError, f"{label}.*items that use it"),
+			):
+				settings.save()
+
+	def test_batch_can_be_disabled_while_serial_nos_are_used(self):
+		exists = frappe.db.exists
+
+		def exists_without_batches(doctype, filters=None, *args, **kwargs):
+			if isinstance(filters, dict) and "has_batch_no" in filters:
+				return None
+			return exists(doctype, filters, *args, **kwargs)
+
+		settings = frappe.get_single("Stock Settings")
+		settings.enable_batch = 0
+		with patch.object(frappe.db, "exists", side_effect=exists_without_batches):
 			settings.save()
+
+		self.assertEqual(frappe.db.get_single_value("Stock Settings", "enable_serial_no"), 1)
+		self.assertEqual(frappe.db.get_single_value("Stock Settings", "enable_batch"), 0)
+
+	def test_split_serial_and_batch_setting_patch(self):
+		from erpnext.patches.v17_0.split_serial_and_batch_setting import OLD_SETTING, execute
+
+		new_settings = ("enable_serial_no", "enable_batch")
+		for value in ("0", "1"):
+			frappe.qb.into("Singles").columns("doctype", "field", "value").insert(
+				"Stock Settings", OLD_SETTING, value
+			).run()
+			execute()
+			for setting in new_settings:
+				self.assertEqual(frappe.db.get_single_value("Stock Settings", setting), int(value))
+
+		frappe.db.set_single_value("Stock Settings", "enable_batch", 0)
+		execute()
+		self.assertEqual(frappe.db.get_single_value("Stock Settings", "enable_batch"), 0)
 
 	def test_company_valuation_method_drives_reposting(self):
 		from frappe.utils import add_days, today
@@ -127,15 +160,18 @@ class TestStockSettings(ERPNextTestSuite):
 		)
 		self.assertEqual(issue_value, -1000)
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "stock_value"), 2000
+			frappe.db.get_value(
+				"Inventory Level", {"item_code": item, "warehouse": warehouse}, "stock_value"
+			),
+			2000,
 		)
 
 	def test_split_batch_uses_warehouse_company_valuation(self):
 		from erpnext.stock.doctype.batch.batch import split_batch
-		from erpnext.stock.doctype.item.test_item import make_item
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			get_batch_from_bundle,
 		)
+		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 
 		frappe.db.set_single_value(
@@ -156,9 +192,7 @@ class TestStockSettings(ERPNextTestSuite):
 			item_code=item, target=warehouse, qty=10, rate=100, company="_Test Company 1"
 		)
 
-		new_batch = split_batch(
-			get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle), item, warehouse, 4
-		)
+		new_batch = split_batch(get_batch_from_bundle(receipt.items[0].inventory_bundle), item, warehouse, 4)
 
 		self.assertEqual(frappe.db.get_value("Batch", new_batch, "use_batchwise_valuation"), 1)
 
@@ -269,6 +303,33 @@ class TestStockSettings(ERPNextTestSuite):
 		stock_entry.items[0].update({"uom": "Tonne", "conversion_factor": 1000})
 
 		self.assertRaises(frappe.ValidationError, stock_entry.insert)
+
+	def test_inventory_dimensions_setting(self):
+		from erpnext.patches.v17_0 import enable_inventory_dimensions
+
+		# other tests commit dimensions
+		frappe.db.delete("Inventory Dimension")
+		settings = frappe.get_doc("Stock Settings")
+		settings.enable_inventory_dimensions = 0
+		settings.save()
+		dimension = frappe.new_doc(
+			"Inventory Dimension",
+			dimension_name="Setting Project",
+			reference_document="Project",
+			apply_to_all_doctypes=1,
+		)
+		self.assertRaises(frappe.ValidationError, dimension.insert)
+
+		# custom fields commit the transaction, so the dimension is written without its controller
+		dimension.name = "Setting Project"
+		dimension.db_insert()
+		# adding an index commits the transaction too
+		with patch.object(enable_inventory_dimensions, "add_indexes_for_enabled_settings"):
+			enable_inventory_dimensions.execute()
+		settings.reload()
+		self.assertTrue(settings.enable_inventory_dimensions)
+		settings.enable_inventory_dimensions = 0
+		self.assertRaises(frappe.ValidationError, settings.save)
 
 	def test_boolean_check_value_is_stored_as_1(self):
 		settings = frappe.get_single("Stock Settings")

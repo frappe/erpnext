@@ -10,6 +10,7 @@ from frappe.custom.doctype.property_setter.property_setter import make_property_
 from frappe.model.document import Document
 from frappe.utils.html_utils import clean_html
 
+from erpnext.stock.serial_batch_bundle.tracking_indexes import enqueue_missing_indexes
 from erpnext.stock.utils import check_pending_reposting
 
 BOOT_FIELDS = (
@@ -51,7 +52,10 @@ class StockSettings(Document):
 		disable_serial_no_and_batch_selector: DF.Check
 		do_not_update_serial_batch_on_creation_of_auto_bundle: DF.Check
 		do_not_use_batchwise_valuation: DF.Check
-		enable_serial_and_batch_no_for_item: DF.Check
+		enable_batch: DF.Check
+		enable_inventory_dimensions: DF.Check
+		enable_rack_and_bin: DF.Check
+		enable_serial_no: DF.Check
 		enable_stock_reservation: DF.Check
 		item_group: DF.Link | None
 		item_naming_by: DF.Literal["Item Code", "Naming Series"]
@@ -85,7 +89,10 @@ class StockSettings(Document):
 			"stock_uom",
 			"allow_negative_stock",
 			"use_serial_batch_fields",
-			"enable_serial_and_batch_no_for_item",
+			"enable_serial_no",
+			"enable_batch",
+			"enable_rack_and_bin",
+			"enable_inventory_dimensions",
 			"set_serial_and_batch_bundle_naming_based_on_naming_series",
 		]:
 			value = self.get(key)
@@ -95,6 +102,8 @@ class StockSettings(Document):
 		self.update_barcode_field_visibility()
 
 		self.validate_serial_and_batch_no_settings()
+		self.validate_rack_and_bin_setting()
+		self.validate_inventory_dimensions_setting()
 		self.cant_change_valuation_method()
 		self.validate_clean_description_html()
 		self.validate_pending_reposts()
@@ -107,6 +116,7 @@ class StockSettings(Document):
 
 	def on_update(self):
 		self.clear_boot_cache()
+		enqueue_missing_indexes(self)
 
 	def clear_boot_cache(self):
 		"""Boot sends `BOOT_FIELDS` in sysdefaults."""
@@ -149,7 +159,7 @@ class StockSettings(Document):
 		if not doc_before_save:
 			return
 
-		if not frappe.db.exists("Serial and Batch Bundle", {"docstatus": 1}):
+		if not frappe.db.exists("Inventory Bundle", {"docstatus": 1}):
 			return
 
 		if doc_before_save.do_not_use_batchwise_valuation and not self.do_not_use_batchwise_valuation:
@@ -160,33 +170,48 @@ class StockSettings(Document):
 			)
 
 	def validate_serial_and_batch_no_settings(self):
-		doc_before_save = self.get_doc_before_save()
-		if not doc_before_save:
+		self.validate_tracking_is_unused("enable_serial_no", "has_serial_no")
+		self.validate_tracking_is_unused("enable_batch", "has_batch_no")
+
+	def validate_rack_and_bin_setting(self):
+		if self.enable_rack_and_bin or not self.has_value_changed("enable_rack_and_bin"):
 			return
 
-		if doc_before_save.enable_serial_and_batch_no_for_item == self.enable_serial_and_batch_no_for_item:
-			return
-
-		if (
-			doc_before_save.enable_serial_and_batch_no_for_item
-			and not self.enable_serial_and_batch_no_for_item
+		if frappe.db.exists(
+			"Inventory Bundle Entry",
+			{"bin": ("is", "set"), "docstatus": 1, "is_cancelled": 0},
 		):
-			if frappe.db.exists("Serial and Batch Bundle", {"docstatus": 1}):
-				frappe.throw(
-					_(
-						"Cannot disable Serial and Batch No for Item, as there are existing records for serial / batch."
-					)
+			frappe.throw(
+				_("Cannot disable {0}, as there are submitted transactions with a Bin.").format(
+					frappe.bold(self.meta.get_label("enable_rack_and_bin"))
 				)
+			)
 
-			# settings hidden by this flag still apply to items that track serial / batch
-			if frappe.db.exists("Item", {"has_serial_no": 1}) or frappe.db.exists(
-				"Item", {"has_batch_no": 1}
-			):
-				frappe.throw(
-					_(
-						"Cannot disable Serial and Batch No for Item, as there are items with serial / batch enabled."
-					)
+	def validate_inventory_dimensions_setting(self):
+		if self.enable_inventory_dimensions or not self.has_value_changed("enable_inventory_dimensions"):
+			return
+
+		if frappe.get_all("Inventory Dimension", limit=1):
+			frappe.throw(
+				_("Cannot disable {0}, as there are Inventory Dimensions. Delete them first.").format(
+					frappe.bold(self.meta.get_label("enable_inventory_dimensions"))
 				)
+			)
+
+	def validate_tracking_is_unused(self, setting, item_field):
+		doc_before_save = self.get_doc_before_save()
+		if not doc_before_save or not doc_before_save.get(setting) or self.get(setting):
+			return
+
+		label = frappe.bold(self.meta.get_label(setting))
+		if frappe.db.exists("Inventory Bundle", {"docstatus": 1, item_field: 1}):
+			frappe.throw(
+				_("Cannot disable {0}, as there are submitted Inventory Bundles that use it.").format(label)
+			)
+
+		# settings hidden by this flag still apply to items that track serial / batch
+		if frappe.db.exists("Item", {item_field: 1}):
+			frappe.throw(_("Cannot disable {0}, as there are items that use it.").format(label))
 
 	def cant_change_valuation_method(self):
 		doc_before_save = self.get_doc_before_save()

@@ -23,11 +23,11 @@ from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as 
 from erpnext.manufacturing.doctype.work_order.work_order import OverProductionError
 from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
 from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
-from erpnext.stock.doctype.item.test_item import create_item, make_item
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	get_batch_from_bundle,
 	get_serial_nos_from_bundle,
 )
+from erpnext.stock.doctype.item.test_item import create_item, make_item
 from erpnext.stock.doctype.stock_entry.test_stock_entry import make_material_receipt, make_stock_entry
 from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 	create_stock_reconciliation,
@@ -1772,7 +1772,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		make_bom(item=fg_item, raw_materials=[rm_item], rm_qty=1, currency="INR")
 		make_stock_entry(item_code=rm_item, target="Finished Goods - _TC", qty=7, rate=100)
 		frappe.db.set_value(
-			"Bin", {"item_code": rm_item, "warehouse": "Finished Goods - _TC"}, "planned_qty", 4
+			"Inventory Level", {"item_code": rm_item, "warehouse": "Finished Goods - _TC"}, "planned_qty", 4
 		)
 
 		plan = create_production_plan(
@@ -3832,19 +3832,19 @@ class TestProductionPlan(ERPNextTestSuite):
 		from erpnext.stock.utils import get_or_make_bin
 
 		bin_name = get_or_make_bin("Raw Material Item 1", "_Test Warehouse - _TC")
-		before_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		before_qty = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"))
 
 		pln = create_production_plan(item_code="Test Production Item 1")
 
 		bin_name = get_or_make_bin("Raw Material Item 1", "_Test Warehouse - _TC")
-		after_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		after_qty = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"))
 
 		self.assertEqual(after_qty - before_qty, 1)
 		pln = frappe.get_doc("Production Plan", pln.name)
 		pln.cancel()
 
 		bin_name = get_or_make_bin("Raw Material Item 1", "_Test Warehouse - _TC")
-		after_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		after_qty = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"))
 
 		pln.reload()
 		self.assertEqual(pln.docstatus, 2)
@@ -3854,12 +3854,12 @@ class TestProductionPlan(ERPNextTestSuite):
 		from erpnext.stock.utils import get_or_make_bin
 
 		bin_name = get_or_make_bin("Raw Material Item 1", "_Test Warehouse - _TC")
-		before_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		before_qty = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"))
 
 		pln = create_production_plan(item_code="Test Production Item 1")
 
 		bin_name = get_or_make_bin("Raw Material Item 1", "_Test Warehouse - _TC")
-		after_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		after_qty = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"))
 
 		self.assertEqual(after_qty - before_qty, 1)
 
@@ -3884,7 +3884,7 @@ class TestProductionPlan(ERPNextTestSuite):
 			work_orders.append(wo_doc)
 
 		bin_name = get_or_make_bin("Raw Material Item 1", "_Test Warehouse - _TC")
-		after_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		after_qty = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"))
 
 		self.assertEqual(after_qty, before_qty)
 
@@ -3899,7 +3899,9 @@ class TestProductionPlan(ERPNextTestSuite):
 			s = frappe.get_doc(make_se_from_wo(rm_work_order.name, "Material Transfer for Manufacture", 1))
 			s.submit()
 			bin_name = get_or_make_bin("Raw Material Item 1", "_Test Warehouse - _TC")
-			after_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+			after_qty = flt(
+				frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan")
+			)
 
 			self.assertEqual(after_qty, before_qty)
 
@@ -3919,8 +3921,10 @@ class TestProductionPlan(ERPNextTestSuite):
 		)
 		plan.submit()
 		self.assertEqual(get_reserved_qty_for_production_plan(rm_item, plan_warehouse), 10)
-		bin_name = frappe.db.get_value("Bin", {"item_code": rm_item, "warehouse": plan_warehouse}, "name")
-		bin = frappe.get_doc("Bin", bin_name)
+		bin_name = frappe.db.get_value(
+			"Inventory Level", {"item_code": rm_item, "warehouse": plan_warehouse}, "name"
+		)
+		bin = frappe.get_doc("Inventory Level", bin_name)
 		self.assertEqual(bin.reserved_qty_for_production_plan, 10)
 		projected_qty = bin.projected_qty
 
@@ -3978,7 +3982,9 @@ class TestProductionPlan(ERPNextTestSuite):
 		self.assertEqual(get_reserved_qty_for_production_plan(rm_item, plan_warehouse), 10)
 		self.assertEqual(
 			frappe.db.get_value(
-				"Bin", {"item_code": rm_item, "warehouse": plan_warehouse}, "reserved_qty_for_production_plan"
+				"Inventory Level",
+				{"item_code": rm_item, "warehouse": plan_warehouse},
+				"reserved_qty_for_production_plan",
 			),
 			10,
 		)
@@ -3995,7 +4001,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		frappe.get_doc(make_se_from_wo(work_order.name, "Material Transfer for Manufacture", 5)).submit()
 		raw_material = plan.mr_items[0]
 		bin = frappe.get_doc(
-			"Bin", {"item_code": raw_material.item_code, "warehouse": raw_material.warehouse}
+			"Inventory Level", {"item_code": raw_material.item_code, "warehouse": raw_material.warehouse}
 		)
 		self.assertEqual(bin.reserved_qty_for_production_plan, 5)
 
@@ -4035,7 +4041,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		frappe.get_doc(make_se_from_wo(work_order.name, "Manufacture", 5)).submit()
 		raw_material = plan.mr_items[0]
 		bin = frappe.get_doc(
-			"Bin", {"item_code": raw_material.item_code, "warehouse": raw_material.warehouse}
+			"Inventory Level", {"item_code": raw_material.item_code, "warehouse": raw_material.warehouse}
 		)
 		self.assertEqual(bin.reserved_qty_for_production_plan, 5)
 
@@ -4122,7 +4128,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		plan.get_sub_assembly_items()
 		plan.submit()
 		self.assertEqual(plan.sub_assembly_items[0].qty, 5)
-		bin = frappe.get_doc("Bin", {"item_code": sub_assembly_item, "warehouse": warehouse})
+		bin = frappe.get_doc("Inventory Level", {"item_code": sub_assembly_item, "warehouse": warehouse})
 		self.assertEqual(bin.reserved_qty_for_production_plan, 10)
 		self.assertEqual(bin.projected_qty, -5)
 
@@ -4155,7 +4161,9 @@ class TestProductionPlan(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Production Plan", plan.name, "status"), "Closed")
 		self.assertEqual(
 			frappe.db.get_value(
-				"Bin", {"item_code": rm_item, "warehouse": warehouse}, "reserved_qty_for_production_plan"
+				"Inventory Level",
+				{"item_code": rm_item, "warehouse": warehouse},
+				"reserved_qty_for_production_plan",
 			),
 			0,
 		)
@@ -4191,12 +4199,12 @@ class TestProductionPlan(ERPNextTestSuite):
 		from erpnext.stock.utils import get_or_make_bin
 
 		bin_name = get_or_make_bin("Raw Material Item 1", "_Test Warehouse - _TC")
-		before_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		before_qty = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"))
 
 		pln = create_production_plan(item_code="Test Production Item 1", planned_qty=10)
 
 		bin_name = get_or_make_bin("Raw Material Item 1", "_Test Warehouse - _TC")
-		after_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		after_qty = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"))
 
 		self.assertEqual(after_qty - before_qty, 10)
 
@@ -4220,7 +4228,7 @@ class TestProductionPlan(ERPNextTestSuite):
 			wo_doc.submit()
 
 		bin_name = get_or_make_bin("Raw Material Item 1", "_Test Warehouse - _TC")
-		after_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		after_qty = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"))
 
 		self.assertEqual(after_qty, before_qty)
 		self.assertNotIn(frappe.db.get_value("Production Plan", pln.name, "status"), ["Completed", "Closed"])
@@ -4241,7 +4249,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		make_bom(item=fg_item, raw_materials=[bom_item], source_warehouse="_Test Warehouse - _TC")
 
 		bin_name = get_or_make_bin(bom_item, "_Test Warehouse - _TC")
-		before_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		before_qty = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"))
 
 		pln = create_production_plan(
 			item_code=fg_item, planned_qty=100, ignore_existing_ordered_qty=1, stock_uom="_Test UOM 1"
@@ -4251,7 +4259,9 @@ class TestProductionPlan(ERPNextTestSuite):
 			self.assertEqual(row.uom, "Nos")
 			self.assertEqual(row.quantity, 4)
 
-			reserved_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+			reserved_qty = flt(
+				frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan")
+			)
 			self.assertEqual(reserved_qty - before_qty, 100.0)
 
 		pln.submit_material_request = 1
@@ -4268,7 +4278,9 @@ class TestProductionPlan(ERPNextTestSuite):
 			wo_doc.fg_warehouse = "_Test Warehouse - _TC"
 			wo_doc.submit()
 
-		reserved_qty_after_mr = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		reserved_qty_after_mr = flt(
+			frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan")
+		)
 		self.assertEqual(reserved_qty_after_mr, before_qty)
 
 	def test_reserved_qty_for_production_plan_with_partial_stock(self):
@@ -4281,7 +4293,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		make_stock_entry(item_code=rm_item, qty=4, rate=100, target="_Test Warehouse - _TC")
 
 		bin_name = get_or_make_bin(rm_item, "_Test Warehouse - _TC")
-		before_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		before_qty = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"))
 
 		pln = create_production_plan(item_code=fg_item, planned_qty=10, ignore_existing_ordered_qty=1)
 
@@ -4289,13 +4301,15 @@ class TestProductionPlan(ERPNextTestSuite):
 		self.assertEqual(row.required_bom_qty, 10)
 		self.assertEqual(row.quantity, 6)
 
-		after_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		after_qty = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"))
 		self.assertEqual(after_qty - before_qty, 10)
 
 		pln.reload()
 		pln.cancel()
 
-		after_cancel = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		after_cancel = flt(
+			frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan")
+		)
 		self.assertEqual(after_cancel, before_qty)
 
 	def test_reserved_qty_for_production_plan_with_split_raw_material(self):
@@ -4324,7 +4338,9 @@ class TestProductionPlan(ERPNextTestSuite):
 		pln.submit()
 
 		bin_name = get_or_make_bin(rm_item, "_Test Warehouse - _TC")
-		self.assertEqual(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"), 10)
+		self.assertEqual(
+			frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"), 10
+		)
 
 	def _plan_with_shared_raw_material(self, rm_item, qty_per_order):
 		fg_item = make_item(properties={"is_stock_item": 1}).name
@@ -4372,7 +4388,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		pln.include_safety_stock = 1
 
 		for projected_qty in (-5, 0, 200, 1500):
-			frappe.db.set_value("Bin", bin_name, "projected_qty", projected_qty)
+			frappe.db.set_value("Inventory Level", bin_name, "projected_qty", projected_qty)
 			for consider_projected_qty in (0, 1):
 				with self.subTest(projected_qty=projected_qty, consider_projected_qty=consider_projected_qty):
 					pln.ignore_existing_ordered_qty = consider_projected_qty
@@ -4392,7 +4408,7 @@ class TestProductionPlan(ERPNextTestSuite):
 
 		rm_item = make_item(properties={"is_stock_item": 1, "safety_stock": 100, "min_order_qty": 1234}).name
 		bin_name = get_or_make_bin(rm_item, "_Test Warehouse - _TC")
-		frappe.db.set_value("Bin", bin_name, "projected_qty", -5)
+		frappe.db.set_value("Inventory Level", bin_name, "projected_qty", -5)
 		pln = self._plan_with_shared_raw_material(rm_item, qty_per_order=250)
 		pln.include_safety_stock = 1
 		pln.consider_minimum_order_qty = 1
@@ -4437,7 +4453,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		source_warehouse = create_warehouse("Safety Stock Source Warehouse", company="_Test Company")
 		make_stock_entry(item_code=rm_item, qty=2000, rate=100, target=source_warehouse)
 		bin_name = get_or_make_bin(rm_item, "_Test Warehouse - _TC")
-		frappe.db.set_value("Bin", bin_name, "projected_qty", -5)
+		frappe.db.set_value("Inventory Level", bin_name, "projected_qty", -5)
 		pln = self._plan_with_shared_raw_material(rm_item, qty_per_order=250)
 		pln.po_items[1].planned_qty = 1000
 		pln.for_warehouse = "_Test Warehouse - _TC"
@@ -4468,7 +4484,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		pln.consider_minimum_order_qty = 1
 
 		for projected_qty in (0, -5):
-			frappe.db.set_value("Bin", bin_name, "projected_qty", projected_qty)
+			frappe.db.set_value("Inventory Level", bin_name, "projected_qty", projected_qty)
 			for consider_projected_qty in (0, 1):
 				pln.ignore_existing_ordered_qty = consider_projected_qty
 				for second_qty, expected_qty in ((500, [1234, 0]), (984, [1234, 0]), (1000, [1234, 1234])):
@@ -4819,7 +4835,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		def reserved_qty():
 			return flt(
 				frappe.db.get_value(
-					"Bin",
+					"Inventory Level",
 					{"item_code": data.rm_item, "warehouse": warehouse},
 					"reserved_qty_for_production_plan",
 				)
@@ -5330,7 +5346,7 @@ class TestProductionPlan(ERPNextTestSuite):
 
 		before_qty = flt(
 			frappe.db.get_value(
-				"Bin",
+				"Inventory Level",
 				{"item_code": "Frame Assembly", "warehouse": sub_assembly_warehouse},
 				"reserved_qty_for_production_plan",
 			)
@@ -5352,7 +5368,7 @@ class TestProductionPlan(ERPNextTestSuite):
 
 		after_qty = flt(
 			frappe.db.get_value(
-				"Bin",
+				"Inventory Level",
 				{"item_code": "Frame Assembly", "warehouse": sub_assembly_warehouse},
 				"reserved_qty_for_production_plan",
 			)
@@ -5388,7 +5404,7 @@ class TestProductionPlan(ERPNextTestSuite):
 
 		after_qty = flt(
 			frappe.db.get_value(
-				"Bin",
+				"Inventory Level",
 				{"item_code": "Frame Assembly", "warehouse": sub_assembly_warehouse},
 				"reserved_qty_for_production_plan",
 			)
@@ -5504,20 +5520,20 @@ class TestProductionPlan(ERPNextTestSuite):
 		pln.submit()
 
 		bin_name = get_or_make_bin(rm_item, rm_warehouse)
-		before_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		before_qty = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"))
 
 		pln.reload()
 		pln.set_status(close=True, update_bin=True)
 
 		bin_name = get_or_make_bin(rm_item, rm_warehouse)
-		after_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		after_qty = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"))
 		self.assertAlmostEqual(after_qty, before_qty - 10)
 
 		pln.reload()
 		pln.set_status(close=False, update_bin=True)
 
 		bin_name = get_or_make_bin(rm_item, rm_warehouse)
-		after_qty = flt(frappe.db.get_value("Bin", bin_name, "reserved_qty_for_production_plan"))
+		after_qty = flt(frappe.db.get_value("Inventory Level", bin_name, "reserved_qty_for_production_plan"))
 		self.assertAlmostEqual(after_qty, before_qty)
 
 	def test_min_order_qty_in_pp(self):
@@ -5733,7 +5749,7 @@ class TestProductionPlan(ERPNextTestSuite):
 
 		make_stock_entry(item_code=sf_item, qty=300, target=create_warehouse("Sub Assembly Pool A"), rate=100)
 		short_bin = get_or_make_bin(sf_item, create_warehouse("Sub Assembly Pool B"))
-		frappe.db.set_value("Bin", short_bin, "projected_qty", -100)
+		frappe.db.set_value("Inventory Level", short_bin, "projected_qty", -100)
 
 		pln = create_production_plan(
 			item_code=fg_item,
@@ -6627,7 +6643,7 @@ class TestProductionPlan(ERPNextTestSuite):
 
 		additional_serial_nos = []
 		for row in receive_items_for_reservation(item_codes, warehouse).items:
-			additional_serial_nos.extend(get_serial_nos_from_bundle(row.serial_and_batch_bundle))
+			additional_serial_nos.extend(get_serial_nos_from_bundle(row.inventory_bundle))
 
 		self.assertTrue(additional_serial_nos)
 
@@ -6644,7 +6660,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		reserved_entries = sre.get_reserved_entries("Production Plan", plan.name)
 		self.assertEqual(len(reserved_entries), 45)
 		serial_nos_res_for_pp = frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			filters={"parent": ("in", [x.name for x in reserved_entries]), "docstatus": 1},
 			pluck="serial_no",
 		)
@@ -6662,7 +6678,7 @@ class TestProductionPlan(ERPNextTestSuite):
 			sre = StockReservation(wo_doc)
 			reserved_entries = sre.get_reserved_entries("Work Order", wo_doc.name)
 			serial_nos_res_for_wo = frappe.get_all(
-				"Serial and Batch Entry",
+				"Inventory Bundle Entry",
 				filters={"parent": ("in", [x.name for x in reserved_entries]), "docstatus": 1},
 				pluck="serial_no",
 			)
@@ -6764,7 +6780,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		)
 
 		additional_batches = [
-			get_batch_from_bundle(row.serial_and_batch_bundle)
+			get_batch_from_bundle(row.inventory_bundle)
 			for row in receive_items_for_reservation(item_codes, warehouse).items
 		]
 
@@ -6783,7 +6799,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		reserved_entries = sre.get_reserved_entries("Production Plan", plan.name)
 		self.assertEqual(len(reserved_entries), 9)
 		batches_reserved_for_pp = frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			filters={"parent": ("in", [x.name for x in reserved_entries]), "docstatus": 1},
 			pluck="batch_no",
 		)
@@ -6801,7 +6817,7 @@ class TestProductionPlan(ERPNextTestSuite):
 			sre = StockReservation(wo_doc)
 			reserved_entries = sre.get_reserved_entries("Work Order", wo_doc.name)
 			batches_reserved_for_wo = frappe.get_all(
-				"Serial and Batch Entry",
+				"Inventory Bundle Entry",
 				filters={"parent": ("in", [x.name for x in reserved_entries]), "docstatus": 1},
 				pluck="batch_no",
 			)

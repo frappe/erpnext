@@ -62,7 +62,7 @@ def throw_negative_batch_validation(batch_no, qty):
 
 def get_batchwise_qty(voucher_type, voucher_no):
 	bundles = frappe.get_all(
-		"Serial and Batch Bundle",
+		"Inventory Bundle",
 		filters={"voucher_no": voucher_no, "voucher_type": voucher_type, "docstatus": (">", 0)},
 		pluck="name",
 	)
@@ -70,7 +70,7 @@ def get_batchwise_qty(voucher_type, voucher_no):
 		return
 
 	batches = frappe.get_all(
-		"Serial and Batch Entry",
+		"Inventory Bundle Entry",
 		filters={"parent": ("in", bundles), "batch_no": ("is", "set")},
 		fields=["batch_no", {"SUM": "qty", "as": "qty"}],
 		group_by="batch_no",
@@ -92,7 +92,7 @@ def get_empty_batches_based_work_order(work_order, item_code):
 	if not entries:
 		return batches
 
-	ids = [d.serial_and_batch_bundle for d in entries if d.serial_and_batch_bundle]
+	ids = [d.inventory_bundle for d in entries if d.inventory_bundle]
 	if ids:
 		set_batch_details_from_package(ids, batches)
 
@@ -126,7 +126,7 @@ def get_batches_from_stock_entries(work_order, item_code):
 
 	return frappe.get_all(
 		"Stock Entry Detail",
-		fields=["batch_no", "qty", "serial_and_batch_bundle"],
+		fields=["batch_no", "qty", "inventory_bundle"],
 		filters={
 			"parent": ("in", [d.name for d in entries]),
 			"is_finished_item": 1,
@@ -137,7 +137,7 @@ def get_batches_from_stock_entries(work_order, item_code):
 
 def set_batch_details_from_package(ids, batches):
 	entries = frappe.get_all(
-		"Serial and Batch Entry",
+		"Inventory Bundle Entry",
 		filters={"parent": ("in", ids), "is_outward": 0},
 		fields=["batch_no", "qty"],
 	)

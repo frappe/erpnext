@@ -23,7 +23,7 @@ class TestSerialBatchPrinting(ERPNextTestSuite):
 
 	def assert_print(self, bundle, expected):
 		before = bundle.reload().as_dict()
-		row = frappe._dict(serial_and_batch_bundle=bundle.name)
+		row = frappe._dict(inventory_bundle=bundle.name)
 		for _ in range(2):
 			html = get_serial_or_batch_nos(bundle.name)
 			self.assertIn(expected, html)
@@ -33,11 +33,11 @@ class TestSerialBatchPrinting(ERPNextTestSuite):
 						self.assertNotIn(name, html)
 			self.assertEqual(
 				frappe.render_template(
-					"templates/print_formats/includes/serial_and_batch_bundle.html", {"doc": row}
+					"templates/print_formats/includes/inventory_bundle.html", {"doc": row}
 				).strip(),
 				html,
 			)
-		self.assertEqual(row.serial_and_batch_bundle, bundle.name)
+		self.assertEqual(row.inventory_bundle, bundle.name)
 		self.assertEqual(bundle.as_dict(), before)
 		self.assertEqual(bundle.reload().as_dict(), before)
 
@@ -61,7 +61,7 @@ class TestSerialBatchPrinting(ERPNextTestSuite):
 		if not serial_numbers:
 			entries.append({"batch_no": batch, "qty": 3})
 		return frappe.get_doc(
-			doctype="Serial and Batch Bundle",
+			doctype="Inventory Bundle",
 			item_code=item.name,
 			has_serial_no=bool(serial_numbers),
 			has_batch_no=bool(batch_number),

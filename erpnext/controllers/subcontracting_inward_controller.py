@@ -554,13 +554,13 @@ class SubcontractingInwardController:
 		"""Delivered minus returned qty of each finished good batch, by inward order row."""
 		entry = frappe.qb.DocType("Stock Entry")
 		entry_item = frappe.qb.DocType("Stock Entry Detail")
-		batch_entry = frappe.qb.DocType("Serial and Batch Entry")
+		batch_entry = frappe.qb.DocType("Inventory Bundle Entry")
 		result = (
 			frappe.qb.from_(entry_item)
 			.join(entry)
 			.on(entry.name == entry_item.parent)
 			.join(batch_entry)
-			.on(batch_entry.parent == entry_item.serial_and_batch_bundle)
+			.on(batch_entry.parent == entry_item.inventory_bundle)
 			.select(entry_item.scio_detail, batch_entry.batch_no, Sum(batch_entry.qty).as_("qty"))
 			.where(
 				(entry.docstatus == 1)
@@ -575,7 +575,7 @@ class SubcontractingInwardController:
 		serial_nos, batch_nos = [], frappe._dict()
 
 		table = frappe.qb.DocType("Stock Reservation Entry")
-		child_table = frappe.qb.DocType("Serial and Batch Entry")
+		child_table = frappe.qb.DocType("Inventory Bundle Entry")
 		query = (
 			frappe.qb.from_(table)
 			.join(child_table)
@@ -1199,9 +1199,9 @@ class SubcontractingInwardController:
 				sre.warehouse = item.t_warehouse or item.s_warehouse
 				sre.has_serial_no = frappe.get_cached_value("Item", item.item_code, "has_serial_no")
 				sre.has_batch_no = frappe.get_cached_value("Item", item.item_code, "has_batch_no")
-				sre.reservation_based_on = "Qty" if not item.serial_and_batch_bundle else "Serial and Batch"
-				if item.serial_and_batch_bundle:
-					sabb = frappe.get_doc("Serial and Batch Bundle", item.serial_and_batch_bundle)
+				sre.reservation_based_on = "Qty" if not item.inventory_bundle else "Serial and Batch"
+				if item.inventory_bundle:
+					sabb = frappe.get_doc("Inventory Bundle", item.inventory_bundle)
 					for entry in sabb.entries:
 						sre.append(
 							"sb_entries",
@@ -1286,7 +1286,7 @@ class SubcontractingInwardController:
 			limit=1,
 		)
 		reservation = frappe.qb.DocType("Stock Reservation Entry")
-		entry = frappe.qb.DocType("Serial and Batch Entry")
+		entry = frappe.qb.DocType("Inventory Bundle Entry")
 		return (
 			frappe.qb.from_(reservation)
 			.left_join(entry)
@@ -1316,7 +1316,7 @@ class SubcontractingInwardController:
 
 			if serial_list or batch_list:
 				table = frappe.qb.DocType("Stock Reservation Entry")
-				child_table = frappe.qb.DocType("Serial and Batch Entry")
+				child_table = frappe.qb.DocType("Inventory Bundle Entry")
 				query = (
 					frappe.qb.from_(table)
 					.join(child_table)
@@ -1341,22 +1341,22 @@ class SubcontractingInwardController:
 				consumed_qty = {batch: 0 for batch in batch_list}
 				for row in result:
 					if serial_list:
-						frappe.get_doc("Serial and Batch Entry", row.sbe_name).db_set(
+						frappe.get_doc("Inventory Bundle Entry", row.sbe_name).db_set(
 							"delivered_qty", 1 if release else 0
 						)
 						qty_to_deliver[row.sre_name] += row.qty
 					elif batch_list and not serial_list:
 						sabe_qty = abs(
 							frappe.get_value(
-								"Serial and Batch Entry",
-								{"parent": item.serial_and_batch_bundle, "batch_no": row.batch_no},
+								"Inventory Bundle Entry",
+								{"parent": item.inventory_bundle, "batch_no": row.batch_no},
 								"qty",
 							)
 						)
 
 						open_qty = row.qty - row.delivered_qty if release else row.delivered_qty
 						qty = min(open_qty, sabe_qty - consumed_qty[row.batch_no])
-						sbe_doc = frappe.get_doc("Serial and Batch Entry", row.sbe_name)
+						sbe_doc = frappe.get_doc("Inventory Bundle Entry", row.sbe_name)
 						sbe_doc.db_set(
 							"delivered_qty",
 							sbe_doc.delivered_qty + (qty if release else -qty),
@@ -1409,10 +1409,8 @@ class SubcontractingInwardController:
 
 
 def get_batch_qty_of_row(item):
-	if item.serial_and_batch_bundle:
-		return {
-			batch_no: abs(row.qty) for batch_no, row in get_batch_nos(item.serial_and_batch_bundle).items()
-		}
+	if item.inventory_bundle:
+		return {batch_no: abs(row.qty) for batch_no, row in get_batch_nos(item.inventory_bundle).items()}
 	return {item.batch_no: item.transfer_qty} if item.batch_no else {}
 
 

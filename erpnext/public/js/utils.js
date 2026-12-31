@@ -19,12 +19,13 @@ $.extend(erpnext, {
 	},
 
 	toggle_serial_batch_fields(frm) {
-		let hide_fields = cint(frappe.user_defaults?.enable_serial_and_batch_no_for_item) === 0 ? 1 : 0;
-		if (!hide_fields) {
+		const serial_enabled = cint(frappe.user_defaults?.enable_serial_no);
+		const batch_enabled = cint(frappe.user_defaults?.enable_batch);
+		if (serial_enabled && batch_enabled) {
 			return;
 		}
 
-		let fields = ["serial_and_batch_bundle", "use_serial_batch_fields", "serial_no", "batch_no"];
+		let fields = ["inventory_bundle", "use_serial_batch_fields", "serial_no", "batch_no"];
 
 		if (
 			[
@@ -49,7 +50,7 @@ $.extend(erpnext, {
 		if (["Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt"].includes(frm.doc.doctype)) {
 			fields.push(
 				"add_serial_batch_for_rejected_qty",
-				"rejected_serial_and_batch_bundle",
+				"rejected_inventory_bundle",
 				"rejected_serial_no"
 			);
 		}
@@ -63,41 +64,33 @@ $.extend(erpnext, {
 			child_name = "stock_items";
 		}
 
-		let sn_field = frm.fields_dict[child_name].grid.docfields.filter((d) => d.fieldname === "serial_no");
-		if (sn_field?.length && sn_field[0].hidden === 1) {
+		if (serial_enabled || batch_enabled) {
+			fields = serial_enabled ? ["batch_no"] : ["serial_no", "rejected_serial_no"];
+		}
+
+		const marker = serial_enabled ? "batch_no" : "serial_no";
+		if (frm.fields_dict[child_name].grid.docfields.find((d) => d.fieldname === marker)?.hidden === 1) {
 			// Already field is hidden
 			return;
 		}
 
 		fields.forEach((field) => {
 			if (frm.fields_dict[child_name].get_field(field)) {
-				frm.fields_dict[child_name].grid.update_docfield_property(field, "hidden", hide_fields);
+				frm.fields_dict[child_name].grid.update_docfield_property(field, "hidden", 1);
 
-				frm.fields_dict[child_name].grid.update_docfield_property(
-					field,
-					"in_list_view",
-					hide_fields ? 0 : 1
-				);
+				frm.fields_dict[child_name].grid.update_docfield_property(field, "in_list_view", 0);
 
 				if (
 					frm.doc.doctype === "Subcontracting Receipt" &&
 					![
 						"add_serial_batch_for_rejected_qty",
-						"rejected_serial_and_batch_bundle",
+						"rejected_inventory_bundle",
 						"rejected_serial_no",
 					].includes(field)
 				) {
-					frm.fields_dict["supplied_items"].grid.update_docfield_property(
-						field,
-						"hidden",
-						hide_fields
-					);
+					frm.fields_dict["supplied_items"].grid.update_docfield_property(field, "hidden", 1);
 
-					frm.fields_dict["supplied_items"].grid.update_docfield_property(
-						field,
-						"in_list_view",
-						hide_fields ? 0 : 1
-					);
+					frm.fields_dict["supplied_items"].grid.update_docfield_property(field, "in_list_view", 0);
 				}
 			}
 		});
@@ -178,7 +171,7 @@ $.extend(erpnext.utils, {
 				);
 				if (!names.length) return;
 				const numbers = await frappe.xcall(
-					"erpnext.stock.doctype.serial_and_batch_bundle.api.get_serial_batch_numbers",
+					"erpnext.stock.doctype.inventory_bundle.api.get_serial_batch_numbers",
 					{ item_code, doctype, names },
 					"GET"
 				);
@@ -259,7 +252,7 @@ $.extend(erpnext.utils, {
 			return;
 		}
 
-		let bundle_ids = frm.doc.items.filter((d) => d.serial_and_batch_bundle);
+		let bundle_ids = frm.doc.items.filter((d) => d.inventory_bundle);
 
 		if (bundle_ids?.length) {
 			frm.add_custom_button(
@@ -609,7 +602,7 @@ $.extend(erpnext.utils, {
 			new erpnext.SerialBatchPackageSelector(frm, item_row, (r) => {
 				if (r) {
 					let update_values = {
-						serial_and_batch_bundle: r.name,
+						inventory_bundle: r.name,
 						qty: Math.abs(r.total_qty),
 					};
 

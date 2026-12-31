@@ -480,7 +480,9 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		def reserved_qty():
 			return frappe.db.get_value(
-				"Bin", {"item_code": component, "warehouse": "_Test Warehouse - _TC"}, "reserved_qty"
+				"Inventory Level",
+				{"item_code": component, "warehouse": "_Test Warehouse - _TC"},
+				"reserved_qty",
 			)
 
 		self.assertEqual(reserved_qty(), 10)
@@ -500,7 +502,9 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		def reserved_qty():
 			return frappe.db.get_value(
-				"Bin", {"item_code": component, "warehouse": "_Test Warehouse - _TC"}, "reserved_qty"
+				"Inventory Level",
+				{"item_code": component, "warehouse": "_Test Warehouse - _TC"},
+				"reserved_qty",
 			)
 
 		self.assertEqual(reserved_qty(), 10)
@@ -2012,7 +2016,7 @@ class TestSalesOrder(ERPNextTestSuite):
 		make_stock_entry(item="_Packed Item New 1", target="_Test Warehouse - _TC", qty=120, rate=100)
 
 		bin_details = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": "_Packed Item New 1", "warehouse": "_Test Warehouse - _TC"},
 			["actual_qty", "projected_qty", "ordered_qty"],
 			as_dict=1,
@@ -2446,7 +2450,7 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		# test ordered_qty and reserved_qty for drop ship item
 		bin_po_item = frappe.get_all(
-			"Bin",
+			"Inventory Level",
 			filters={"item_code": po_item.item_code, "warehouse": "_Test Warehouse - _TC"},
 			fields=["ordered_qty", "reserved_qty"],
 		)
@@ -2474,7 +2478,7 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		# test ordered_qty and reserved_qty for drop ship item after closing so
 		bin_po_item = frappe.get_all(
-			"Bin",
+			"Inventory Level",
 			filters={"item_code": po_item.item_code, "warehouse": "_Test Warehouse - _TC"},
 			fields=["ordered_qty", "reserved_qty"],
 		)
@@ -2894,7 +2898,7 @@ class TestSalesOrder(ERPNextTestSuite):
 
 	def test_reserved_qty_for_closing_so(self):
 		bin = frappe.get_all(
-			"Bin",
+			"Inventory Level",
 			filters={"item_code": "_Test Item", "warehouse": "_Test Warehouse - _TC"},
 			fields=["reserved_qty"],
 		)
@@ -4266,8 +4270,8 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		pick_list.save()
 		batch_no = frappe.get_all(
-			"Serial and Batch Entry",
-			filters={"parent": se.items[0].serial_and_batch_bundle},
+			"Inventory Bundle Entry",
+			filters={"parent": se.items[0].inventory_bundle},
 			fields=["batch_no"],
 		)[0].batch_no
 
@@ -4838,19 +4842,19 @@ class TestSalesOrder(ERPNextTestSuite):
 		dn = make_delivery_note(so.name, kwargs={"for_reserved_stock": True})
 		dn.save()
 
-		self.assertTrue(dn.packed_items[1].serial_and_batch_bundle)
+		self.assertTrue(dn.packed_items[1].inventory_bundle)
 
 		from erpnext.stock.serial_batch_bundle import get_batches_from_bundle, get_serial_nos
 
-		serial_nos_in_bundle = get_serial_nos(dn.packed_items[1].serial_and_batch_bundle)
-		batches_in_bundle = list(get_batches_from_bundle(dn.packed_items[1].serial_and_batch_bundle).keys())
+		serial_nos_in_bundle = get_serial_nos(dn.packed_items[1].inventory_bundle)
+		batches_in_bundle = list(get_batches_from_bundle(dn.packed_items[1].inventory_bundle).keys())
 
 		self.assertEqual(sre_serial_nos, serial_nos_in_bundle)
 		self.assertCountEqual(sre_batch_nos, batches_in_bundle)
 
 		dn.items[0].qty = 5
 		dn.save()
-		sabb_doc = frappe.get_doc("Serial and Batch Bundle", dn.packed_items[1].serial_and_batch_bundle)
+		sabb_doc = frappe.get_doc("Inventory Bundle", dn.packed_items[1].inventory_bundle)
 		sabb_doc.entries = sabb_doc.entries[:5]
 		sabb_doc.company = dn.company
 		sabb_doc.save()
@@ -4862,12 +4866,12 @@ class TestSalesOrder(ERPNextTestSuite):
 		dn1 = make_delivery_note(so.name, kwargs={"for_reserved_stock": True})
 		dn1.save()
 
-		self.assertTrue(dn1.packed_items[1].serial_and_batch_bundle)
+		self.assertTrue(dn1.packed_items[1].inventory_bundle)
 
 		from erpnext.stock.serial_batch_bundle import get_batches_from_bundle, get_serial_nos
 
-		serial_nos_in_bundle = set(get_serial_nos(dn1.packed_items[1].serial_and_batch_bundle))
-		batches_in_bundle = set(get_batches_from_bundle(dn1.packed_items[1].serial_and_batch_bundle).keys())
+		serial_nos_in_bundle = set(get_serial_nos(dn1.packed_items[1].inventory_bundle))
+		batches_in_bundle = set(get_batches_from_bundle(dn1.packed_items[1].inventory_bundle).keys())
 
 		self.assertEqual(serial_nos, serial_nos_in_bundle)
 		self.assertEqual(batch_nos, batches_in_bundle)
@@ -4880,19 +4884,19 @@ class TestSalesOrder(ERPNextTestSuite):
 		si.update_stock = 1
 		si.save()
 
-		self.assertTrue(si.packed_items[1].serial_and_batch_bundle)
+		self.assertTrue(si.packed_items[1].inventory_bundle)
 
 		from erpnext.stock.serial_batch_bundle import get_batches_from_bundle, get_serial_nos
 
-		serial_nos_in_bundle = get_serial_nos(si.packed_items[1].serial_and_batch_bundle)
-		batches_in_bundle = list(get_batches_from_bundle(si.packed_items[1].serial_and_batch_bundle).keys())
+		serial_nos_in_bundle = get_serial_nos(si.packed_items[1].inventory_bundle)
+		batches_in_bundle = list(get_batches_from_bundle(si.packed_items[1].inventory_bundle).keys())
 
 		self.assertEqual(sre_serial_nos, serial_nos_in_bundle)
 		self.assertCountEqual(sre_batch_nos, batches_in_bundle)
 
 		si.items[0].qty = 5
 		si.save()
-		sabb_doc = frappe.get_doc("Serial and Batch Bundle", si.packed_items[1].serial_and_batch_bundle)
+		sabb_doc = frappe.get_doc("Inventory Bundle", si.packed_items[1].inventory_bundle)
 		sabb_doc.entries = sabb_doc.entries[:5]
 		sabb_doc.company = si.company
 		sabb_doc.save()
@@ -4904,12 +4908,12 @@ class TestSalesOrder(ERPNextTestSuite):
 		si1 = make_delivery_note(so.name, kwargs={"for_reserved_stock": True})
 		si1.save()
 
-		self.assertTrue(si1.packed_items[1].serial_and_batch_bundle)
+		self.assertTrue(si1.packed_items[1].inventory_bundle)
 
 		from erpnext.stock.serial_batch_bundle import get_batches_from_bundle, get_serial_nos
 
-		serial_nos_in_bundle = set(get_serial_nos(si1.packed_items[1].serial_and_batch_bundle))
-		batches_in_bundle = set(get_batches_from_bundle(si1.packed_items[1].serial_and_batch_bundle).keys())
+		serial_nos_in_bundle = set(get_serial_nos(si1.packed_items[1].inventory_bundle))
+		batches_in_bundle = set(get_batches_from_bundle(si1.packed_items[1].inventory_bundle).keys())
 
 		self.assertEqual(serial_nos, serial_nos_in_bundle)
 		self.assertEqual(batch_nos, batches_in_bundle)
@@ -5140,7 +5144,7 @@ class TestSalesOrder(ERPNextTestSuite):
 		make_delivery_note(so.name).submit()
 
 		reserved_qty = frappe.db.get_value(
-			"Bin", {"item_code": item_code, "warehouse": "_Test Warehouse - _TC"}, "reserved_qty"
+			"Inventory Level", {"item_code": item_code, "warehouse": "_Test Warehouse - _TC"}, "reserved_qty"
 		)
 		self.assertEqual(reserved_qty, 5)
 
@@ -5238,7 +5242,11 @@ def create_dn_against_so(so, delivered_qty=0, do_not_submit=False):
 
 
 def get_reserved_qty(item_code="_Test Item", warehouse="_Test Warehouse - _TC"):
-	return flt(frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "reserved_qty"))
+	return flt(
+		frappe.db.get_value(
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "reserved_qty"
+		)
+	)
 
 
 def make_sales_order_workflow():

@@ -715,7 +715,7 @@ class Item(Document):
 		).run()
 
 	def on_trash(self):
-		frappe.db.delete("Bin", {"item_code": self.name})
+		frappe.db.delete("Inventory Level", {"item_code": self.name})
 		frappe.db.delete("Item Price", {"item_code": self.name})
 		for variant_of in frappe.get_all("Item", filters={"variant_of": self.name}):
 			frappe.delete_doc("Item", variant_of.name)
@@ -757,12 +757,16 @@ class Item(Document):
 
 	def delete_old_bins(self, old_name, new_name=None):
 		if not new_name:
-			frappe.db.delete("Bin", {"item_code": old_name})
+			frappe.db.delete("Inventory Level", {"item_code": old_name})
 			return
 
-		target_warehouses = frappe.get_all("Bin", filters={"item_code": new_name}, pluck="warehouse")
+		target_warehouses = frappe.get_all(
+			"Inventory Level", filters={"item_code": new_name}, pluck="warehouse"
+		)
 		if target_warehouses:
-			frappe.db.delete("Bin", {"item_code": old_name, "warehouse": ("in", target_warehouses)})
+			frappe.db.delete(
+				"Inventory Level", {"item_code": old_name, "warehouse": ("in", target_warehouses)}
+			)
 
 	def validate_duplicate_item_in_stock_reconciliation(self, old_name, new_name):
 		sri = frappe.qb.DocType("Stock Reconciliation Item")
@@ -874,10 +878,12 @@ class Item(Document):
 			distinct=True,
 		)
 
-		bin_warehouses = set(frappe.get_all("Bin", filters={"item_code": new_name}, pluck="warehouse"))
+		bin_warehouses = set(
+			frappe.get_all("Inventory Level", filters={"item_code": new_name}, pluck="warehouse")
+		)
 
 		# Delete all existing bins to avoid duplicate bins for the same item and warehouse
-		frappe.db.delete("Bin", {"item_code": new_name})
+		frappe.db.delete("Inventory Level", {"item_code": new_name})
 
 		for warehouse in repost_stock_for_warehouses:
 			repost_stock(new_name, warehouse)
@@ -1300,7 +1306,7 @@ class Item(Document):
 			self.validate_no_open_quantity_in_bin()
 
 	def validate_no_open_quantity_in_bin(self):
-		bin_table = frappe.qb.DocType("Bin")
+		bin_table = frappe.qb.DocType("Inventory Level")
 		quantity_fields = (
 			"reserved_qty",
 			"ordered_qty",
@@ -1322,7 +1328,7 @@ class Item(Document):
 		if not open_bin:
 			return
 
-		bin_meta = frappe.get_meta("Bin")
+		bin_meta = frappe.get_meta("Inventory Level")
 		open_quantities = ", ".join(
 			f"{_(bin_meta.get_label(field))}: {frappe.format(open_bin[0][field], {'fieldtype': 'Float'})}"
 			for field in quantity_fields
@@ -1384,7 +1390,7 @@ class Item(Document):
 		self.valuation_method = "Moving Average"
 
 	def validate_serialized_change_with_bundle(self):
-		"""Block turning a serialized item non-serialized while any Serial and Batch Bundle still exists
+		"""Block turning a serialized item non-serialized while any Inventory Bundle still exists
 		for it. Such bundles carry the item's serial numbers; the user must delete or cancel them first."""
 		if self.is_new() or self.has_serial_no or not self._doc_before_save:
 			return
@@ -1394,12 +1400,12 @@ class Item(Document):
 			return
 
 		# Draft (docstatus 0) or submitted (docstatus 1) bundles block the change; cancelled ones don't.
-		if frappe.db.count("Serial and Batch Bundle", {"item_code": self.name, "docstatus": ("<", 2)}):
+		if frappe.db.count("Inventory Bundle", {"item_code": self.name, "docstatus": ("<", 2)}):
 			frappe.throw(
 				_(
-					"Cannot change Item {0} from serialized to non-serialized because a Serial and Batch Bundle exists for it. Please delete or cancel the Serial and Batch Bundle first."
+					"Cannot change Item {0} from serialized to non-serialized because an Inventory Bundle exists for it. Please delete or cancel the Inventory Bundle first."
 				).format(frappe.bold(self.name)),
-				title=_("Serial and Batch Bundle Exists"),
+				title=_("Inventory Bundle Exists"),
 			)
 
 	def _get_linked_submitted_documents(self, changed_fields: list[str]) -> dict[str, str] | None:
@@ -1467,16 +1473,17 @@ class Item(Document):
 				)
 
 	def validate_serial_and_batch_no_enabled_in_stock_settings(self):
-		if frappe.get_single_value("Stock Settings", "enable_serial_and_batch_no_for_item"):
-			return
-
 		doc_before_save = self.get_doc_before_save()
-		for fieldname in ("has_serial_no", "has_batch_no"):
+		settings_meta = frappe.get_meta("Stock Settings")
+		for fieldname, setting in (("has_serial_no", "enable_serial_no"), ("has_batch_no", "enable_batch")):
+			if frappe.get_single_value("Stock Settings", setting):
+				continue
+
 			if self.get(fieldname) and not (doc_before_save and doc_before_save.get(fieldname)):
 				frappe.throw(
 					_("Cannot enable {0} as {1} is disabled in {2}").format(
 						bold(self.meta.get_label(fieldname)),
-						bold(_("Activate Serial / Batch No for Item")),
+						bold(_(settings_meta.get_label(setting))),
 						get_link_to_form("Stock Settings", "Stock Settings"),
 					),
 					title=_("Serial / Batch No Not Activated"),
@@ -1644,7 +1651,7 @@ def get_purchase_voucher_details(doctype, item_code, document_name=None):
 def rebuild_bin_reservations(item_code, warehouse):
 	from erpnext.stock.utils import get_or_make_bin
 
-	bin_doc = frappe.get_doc("Bin", get_or_make_bin(item_code, warehouse))
+	bin_doc = frappe.get_doc("Inventory Level", get_or_make_bin(item_code, warehouse))
 	bin_doc.update_reserved_qty_for_sub_contracting()
 	bin_doc.update_reserved_stock()
 	bin_doc.update_reserved_qty_for_production()
@@ -1665,7 +1672,7 @@ def check_stock_uom_with_bin(item, stock_uom):
 			)
 
 	bin_list = frappe.get_all(
-		"Bin",
+		"Inventory Level",
 		filters={"item_code": item, "stock_uom": ["!=", stock_uom]},
 		or_filters=[
 			["reserved_qty", ">", 0],
@@ -1688,8 +1695,8 @@ def check_stock_uom_with_bin(item, stock_uom):
 			).format(item)
 		)
 
-	# No SLE or documents against item. Bin UOM can be changed safely.
-	bin_dt = frappe.qb.DocType("Bin")
+	# No SLE or documents against item. Inventory Level UOM can be changed safely.
+	bin_dt = frappe.qb.DocType("Inventory Level")
 	frappe.qb.update(bin_dt).set(bin_dt.stock_uom, stock_uom).where(bin_dt.item_code == item).run()
 
 
@@ -2175,8 +2182,8 @@ def set_opening_stock_serial_batch_bundle(stock_reco):
 	if not bundle:
 		return
 
-	row.db_set("serial_and_batch_bundle", bundle.name, update_modified=False)
-	row.serial_and_batch_bundle = bundle.name
+	row.db_set("inventory_bundle", bundle.name, update_modified=False)
+	row.inventory_bundle = bundle.name
 
 
 def get_default_warehouse_for_opening_stock(item, company: str, warehouse: str | None):

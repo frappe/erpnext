@@ -899,10 +899,10 @@ class TestGetItemDetail(ERPNextTestSuite):
 		self.assertEqual(dn.items[0].rate, 100)
 
 	def make_batched_item_with_stock(self, quantities, uoms=None, **properties):
-		from erpnext.stock.doctype.item.test_item import make_item
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			get_batch_from_bundle,
 		)
+		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
 
 		properties.update({"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "FBQ-.#####"})
@@ -912,7 +912,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 			se = make_stock_entry(
 				item_code=item_code, target="_Test Warehouse - _TC", qty=qty, basic_rate=100
 			)
-			batches.append(get_batch_from_bundle(se.items[0].serial_and_batch_bundle))
+			batches.append(get_batch_from_bundle(se.items[0].inventory_bundle))
 
 		return item_code, batches
 
@@ -959,13 +959,13 @@ class TestGetItemDetail(ERPNextTestSuite):
 			dn = create_delivery_note(item_code=item_code, qty=5, use_serial_batch_fields=1)
 			dn.reload()
 			entries = frappe.get_all(
-				"Serial and Batch Entry", {"parent": dn.items[0].serial_and_batch_bundle}, ["batch_no", "qty"]
+				"Inventory Bundle Entry", {"parent": dn.items[0].inventory_bundle}, ["batch_no", "qty"]
 			)
 			self.assertEqual({d.batch_no: d.qty for d in entries}, {batches[0]: -2, batches[1]: -3})
 
 	def test_serial_nos_picked_across_batches_when_no_batch_covers_qty(self):
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			get_serial_numbers_from_bundle,
 		)
 
@@ -983,7 +983,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 
 			dn = create_delivery_note(item_code=item_code, qty=5, use_serial_batch_fields=1)
 			dn.reload()
-			self.assertEqual(len(get_serial_numbers_from_bundle(dn.items[0].serial_and_batch_bundle)), 5)
+			self.assertEqual(len(get_serial_numbers_from_bundle(dn.items[0].inventory_bundle)), 5)
 
 	def test_serial_nos_auto_picked_from_selected_batch(self):
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
@@ -1006,8 +1006,8 @@ class TestGetItemDetail(ERPNextTestSuite):
 			self.assertFalse(dn.items[0].serial_no)
 
 			entries = frappe.get_all(
-				"Serial and Batch Entry",
-				{"parent": dn.items[0].serial_and_batch_bundle},
+				"Inventory Bundle Entry",
+				{"parent": dn.items[0].inventory_bundle},
 				["serial_no", "batch_no"],
 			)
 			self.assertEqual(len({d.serial_no for d in entries if d.serial_no}), 3)
@@ -1016,7 +1016,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 	def test_reserved_serial_nos_picked_for_sales_order_delivery(self):
 		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			get_serial_numbers_from_bundle,
 		)
 
@@ -1047,7 +1047,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 			self.assertFalse(dn.items[0].serial_no)
 
 			dn.submit()
-			self.assertEqual(len(get_serial_numbers_from_bundle(dn.items[0].serial_and_batch_bundle)), 2)
+			self.assertEqual(len(get_serial_numbers_from_bundle(dn.items[0].inventory_bundle)), 2)
 
 	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
 	def test_rows_of_same_item_get_different_serial_nos(self):
@@ -1070,8 +1070,8 @@ class TestGetItemDetail(ERPNextTestSuite):
 			dn.submit()
 
 			picked = frappe.get_all(
-				"Serial and Batch Entry",
-				{"parent": ("in", [row.serial_and_batch_bundle for row in dn.items])},
+				"Inventory Bundle Entry",
+				{"parent": ("in", [row.inventory_bundle for row in dn.items])},
 				pluck="serial_no",
 			)
 			self.assertEqual(len(picked), 4)
@@ -1132,7 +1132,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 			dn.submit()
 
 			picked_batches = frappe.get_all(
-				"Serial and Batch Entry", {"parent": dn.items[0].serial_and_batch_bundle}, pluck="batch_no"
+				"Inventory Bundle Entry", {"parent": dn.items[0].inventory_bundle}, pluck="batch_no"
 			)
 			self.assertEqual(picked_batches, [batches[1], batches[1]])
 
@@ -1168,12 +1168,8 @@ class TestGetItemDetail(ERPNextTestSuite):
 			dn.submit()
 			dn.reload()
 
-			bundles = [
-				row.serial_and_batch_bundle
-				for row in dn.items + dn.packed_items
-				if row.serial_and_batch_bundle
-			]
-			picked = frappe.get_all("Serial and Batch Entry", {"parent": ("in", bundles)}, pluck="serial_no")
+			bundles = [row.inventory_bundle for row in dn.items + dn.packed_items if row.inventory_bundle]
+			picked = frappe.get_all("Inventory Bundle Entry", {"parent": ("in", bundles)}, pluck="serial_no")
 			self.assertEqual(len(picked), 2)
 			self.assertEqual(len(set(picked)), 2)
 

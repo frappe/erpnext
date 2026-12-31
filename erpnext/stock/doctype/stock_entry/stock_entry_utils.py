@@ -184,7 +184,7 @@ def make_stock_entry(**args):
 			"s_warehouse": args.source,
 			"t_warehouse": args.target,
 			"qty": args.qty,
-			"serial_and_batch_bundle": bundle_id,
+			"inventory_bundle": bundle_id,
 			"basic_rate": args.rate or args.basic_rate,
 			"conversion_factor": args.conversion_factor or 1.0,
 			"transfer_qty": flt(args.qty) * (flt(args.conversion_factor) or 1.0),

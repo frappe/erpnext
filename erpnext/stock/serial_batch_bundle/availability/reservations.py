@@ -120,7 +120,7 @@ def get_reserved_serial_nos_for_sre(kwargs) -> list:
 	"""Returns a list of `Serial No` reserved in Stock Reservation Entry."""
 
 	sre = frappe.qb.DocType("Stock Reservation Entry")
-	sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+	sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 	query = (
 		frappe.qb.from_(sre)
 		.inner_join(sb_entry)
@@ -157,7 +157,7 @@ def get_serial_no_reservation(item_code: str, serial_no: str, warehouse: str) ->
 	"""Returns the Stock Reservation Entry that has reserved the given serial number, if any."""
 
 	sre = frappe.qb.DocType("Stock Reservation Entry")
-	sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+	sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 	result = (
 		frappe.qb.from_(sre)
 		.inner_join(sb_entry)
@@ -181,7 +181,7 @@ def get_serial_no_reservation(item_code: str, serial_no: str, warehouse: str) ->
 
 def get_serial_nos_from_sre(kwargs):
 	table = frappe.qb.DocType("Stock Reservation Entry")
-	child_table = frappe.qb.DocType("Serial and Batch Entry")
+	child_table = frappe.qb.DocType("Inventory Bundle Entry")
 	query = (
 		frappe.qb.from_(table)
 		.join(child_table)
@@ -226,7 +226,7 @@ def get_unconsolidated_pos_invoice_items(kwargs):
 			"`tabPOS Invoice Item`.serial_no",
 			"`tabPOS Invoice Item`.name as child_docname",
 			"`tabPOS Invoice`.name as parent_docname",
-			"`tabPOS Invoice Item`.serial_and_batch_bundle",
+			"`tabPOS Invoice Item`.inventory_bundle",
 		],
 		filters=[
 			["POS Invoice", "consolidated_invoice", "is", "not set"],
@@ -242,8 +242,8 @@ def get_pos_serial_nos_by_row(item_code, pos_invoices):
 	serial_nos_by_row = defaultdict(list)
 	rows_by_bundle = defaultdict(list)
 	for row in pos_invoices:
-		if row.serial_and_batch_bundle:
-			rows_by_bundle[row.serial_and_batch_bundle].append(row.child_docname)
+		if row.inventory_bundle:
+			rows_by_bundle[row.inventory_bundle].append(row.child_docname)
 
 	if rows_by_bundle:
 		for d in _get_serial_batch_ledgers(item_code, docstatus=1, name=list(rows_by_bundle)):
@@ -251,7 +251,7 @@ def get_pos_serial_nos_by_row(item_code, pos_invoices):
 				for child_docname in rows_by_bundle[d.name]:
 					serial_nos_by_row[child_docname].append(d.serial_no)
 
-	legacy_rows = [row for row in pos_invoices if row.serial_no and not row.serial_and_batch_bundle]
+	legacy_rows = [row for row in pos_invoices if row.serial_no and not row.inventory_bundle]
 	row_numbers = [parse_serial_nos(row.serial_no) for row in legacy_rows]
 	numbers = [number for row_number_list in row_numbers for number in row_number_list]
 	if numbers:
@@ -306,7 +306,7 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 			POS_Invoice_Item.warehouse,
 			POS_Invoice_Item.name.as_("child_docname"),
 			POS_Invoice.name.as_("parent_docname"),
-			POS_Invoice_Item.serial_and_batch_bundle,
+			POS_Invoice_Item.inventory_bundle,
 		)
 		.where(
 			(Coalesce(POS_Invoice.consolidated_invoice, "") == "")
@@ -331,11 +331,7 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 	if isinstance(batch_nos, str):
 		batch_nos = [batch_nos]
 
-	ids = [
-		pos_invoice.serial_and_batch_bundle
-		for pos_invoice in pos_invoices
-		if pos_invoice.serial_and_batch_bundle
-	]
+	ids = [pos_invoice.inventory_bundle for pos_invoice in pos_invoices if pos_invoice.inventory_bundle]
 
 	if ids:
 		for d in _get_serial_batch_ledgers(kwargs.item_code, docstatus=1, name=ids):
@@ -355,7 +351,7 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 
 	# POS invoices having batch without bundle (to handle old POS invoices)
 	for row in pos_invoices:
-		if not row.batch_no or row.serial_and_batch_bundle:
+		if not row.batch_no or row.inventory_bundle:
 			continue
 
 		if batch_nos and row.batch_no not in batch_nos:
@@ -379,7 +375,7 @@ def get_reserved_batches_for_sre(kwargs) -> dict:
 	"""Returns a dict of `Batch No` followed by the `Qty` reserved in Stock Reservation Entry."""
 
 	sre = frappe.qb.DocType("Stock Reservation Entry")
-	sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+	sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 	query = (
 		frappe.qb.from_(sre)
 		.inner_join(sb_entry)
@@ -427,7 +423,7 @@ def get_reserved_batches_for_sre(kwargs) -> dict:
 
 def get_cross_warehouse_sre_details(kwargs):
 	sre = frappe.qb.DocType("Stock Reservation Entry")
-	sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+	sb_entry = frappe.qb.DocType("Inventory Bundle Entry")
 	query = (
 		frappe.qb.from_(sre)
 		.inner_join(sb_entry)
@@ -459,7 +455,7 @@ def get_cross_warehouse_sre_details(kwargs):
 
 def get_batches_to_be_considered(sales_order_name):
 	parent = frappe.qb.DocType("Stock Reservation Entry")
-	child = frappe.qb.DocType("Serial and Batch Entry")
+	child = frappe.qb.DocType("Inventory Bundle Entry")
 
 	query = (
 		frappe.qb.from_(parent)

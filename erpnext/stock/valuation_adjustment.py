@@ -249,15 +249,15 @@ def get_ledger_lots(item_code: str, warehouse: str, posting_datetime, exclude_vo
 	"""The qty of every serial no and batch in the warehouse, and the value of every batch, as the
 	ledger holds them at `posting_datetime`, in the order they were first received: from the bundles,
 	and from the serial and batch nos of entries made before bundles."""
-	entry = frappe.qb.DocType("Serial and Batch Entry")
-	bundle = frappe.qb.DocType("Serial and Batch Bundle")
+	entry = frappe.qb.DocType("Serial and Batch Valuation")
+	bundle = frappe.qb.DocType("Inventory Bundle")
 	ledger = frappe.qb.DocType("Stock Ledger Entry")
 	cutoff = get_datetime(posting_datetime)
 
 	bundle_entries = (
 		frappe.qb.from_(entry)
 		.inner_join(bundle)
-		.on(entry.parent == bundle.name)
+		.on(entry.inventory_bundle == bundle.name)
 		.select(entry.serial_no, entry.batch_no, entry.qty, entry.stock_value_difference)
 		.where(
 			(entry.item_code == item_code)
@@ -279,7 +279,7 @@ def get_ledger_lots(item_code: str, warehouse: str, posting_datetime, exclude_vo
 			& (ledger.warehouse == warehouse)
 			& (ledger.is_cancelled == 0)
 			& (ledger.posting_datetime <= cutoff)
-			& (ledger.serial_and_batch_bundle.isnull() | (ledger.serial_and_batch_bundle == ""))
+			& (ledger.inventory_bundle.isnull() | (ledger.inventory_bundle == ""))
 			& ((ledger.batch_no.isnotnull() & (ledger.batch_no != "")) | ledger.serial_no.isnotnull())
 		)
 	)
@@ -597,9 +597,9 @@ class AdjustmentEntry:
 			sle.incoming_rate = flt(rate)
 
 		if lots:
-			sle.serial_and_batch_bundle = self.make_bundle(row, qty, lots, rate, sle.voucher_detail_no)
+			sle.inventory_bundle = self.make_bundle(row, qty, lots, rate, sle.voucher_detail_no)
 			if counts_in_row:
-				row.db_set("serial_and_batch_bundle", sle.serial_and_batch_bundle, update_modified=False)
+				row.db_set("inventory_bundle", sle.inventory_bundle, update_modified=False)
 
 		# each entry is valued on the ones before it, so they are posted one by one
 		make_sl_entries([sle], allow_negative_stock=True)
@@ -683,7 +683,7 @@ class AdjustmentEntry:
 				"actual_qty",
 				"incoming_rate",
 				"outgoing_rate",
-				"serial_and_batch_bundle",
+				"inventory_bundle",
 				"stock_uom",
 			],
 			order_by="posting_datetime asc, creation asc",
@@ -819,15 +819,15 @@ class AdjustmentNetting:
 def get_adjustment_lot_changes(vouchers: set[str]) -> dict[tuple[str, str, str], dict]:
 	"""The net qty and value each Adjustment Entry moved per serial no and per batch, by item and
 	warehouse."""
-	bundle = frappe.qb.DocType("Serial and Batch Bundle")
-	entry = frappe.qb.DocType("Serial and Batch Entry")
+	bundle = frappe.qb.DocType("Inventory Bundle")
+	entry = frappe.qb.DocType("Serial and Batch Valuation")
 
 	changes = {}
 	for vouchers_to_read in create_batch(list(vouchers), 1000):
 		for row in (
 			frappe.qb.from_(bundle)
 			.inner_join(entry)
-			.on(entry.parent == bundle.name)
+			.on(entry.inventory_bundle == bundle.name)
 			.select(
 				bundle.voucher_no,
 				bundle.item_code,
@@ -863,7 +863,7 @@ def split_by_lot(entry, changes: dict):
 			entry,
 			actual_qty=qty,
 			stock_value_difference=value,
-			serial_and_batch_bundle=None,
+			inventory_bundle=None,
 			serial_no=lot.get("serial_no"),
 			batch_no=lot.get("batch_no"),
 		)
@@ -907,14 +907,12 @@ def validate_no_later_adjustment_entry(sle) -> None:
 	of_item = ledger.warehouse == sle.warehouse
 	serial_nos, batch_nos = get_serial_and_batch_nos(sle)
 	if serial_nos or batch_nos:
-		entry = frappe.qb.DocType("Serial and Batch Entry")
+		entry = frappe.qb.DocType("Inventory Bundle Entry")
 		lot = entry.serial_no.isin(serial_nos) if serial_nos else entry.batch_no.isin(batch_nos)
 		if serial_nos and batch_nos:
 			lot = lot | entry.batch_no.isin(batch_nos)
 		of_item = of_item | ExistsCriterion(
-			frappe.qb.from_(entry)
-			.select(entry.name)
-			.where((entry.parent == ledger.serial_and_batch_bundle) & lot)
+			frappe.qb.from_(entry).select(entry.name).where((entry.parent == ledger.inventory_bundle) & lot)
 		)
 
 	adjustment = (
@@ -976,10 +974,10 @@ def get_later_than(ledger, sle):
 
 def get_serial_and_batch_nos(sle) -> tuple[list[str], list[str]]:
 	serial_nos, batch_nos = set(), set()
-	if sle.serial_and_batch_bundle:
+	if sle.inventory_bundle:
 		for entry in frappe.get_all(
-			"Serial and Batch Entry",
-			filters={"parent": sle.serial_and_batch_bundle},
+			"Inventory Bundle Entry",
+			filters={"parent": sle.inventory_bundle},
 			fields=["serial_no", "batch_no"],
 		):
 			if entry.serial_no:

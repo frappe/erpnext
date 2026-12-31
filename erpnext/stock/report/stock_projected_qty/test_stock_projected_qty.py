@@ -13,7 +13,7 @@ WAREHOUSE = "Stores - _TC"
 
 
 class TestStockProjectedQty(ERPNextTestSuite):
-	"""Correctness tests for the Stock Projected Qty report (a current-Bin snapshot)."""
+	"""Correctness tests for the Stock Projected Qty report (a current-Inventory Level snapshot)."""
 
 	def run_report(self, item_code, warehouse=None):
 		filters = frappe._dict(company="_Test Company", item_code=item_code)
@@ -40,7 +40,7 @@ class TestStockProjectedQty(ERPNextTestSuite):
 		item = "_Test Item"
 		make_stock_entry(item_code=item, qty=100, to_warehouse=WAREHOUSE, basic_rate=100)
 
-		bin_doc = frappe.get_doc("Bin", {"item_code": item, "warehouse": WAREHOUSE})
+		bin_doc = frappe.get_doc("Inventory Level", {"item_code": item, "warehouse": WAREHOUSE})
 		bin_doc.update(
 			{
 				"actual_qty": 100,

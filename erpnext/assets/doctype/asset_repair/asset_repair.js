@@ -3,7 +3,7 @@
 
 frappe.ui.form.on("Asset Repair", {
 	setup: function (frm) {
-		frm.ignore_doctypes_on_cancel_all = ["Serial and Batch Bundle", "Stock Entry"];
+		frm.ignore_doctypes_on_cancel_all = ["Inventory Bundle", "Stock Entry"];
 
 		frm.fields_dict.cost_center.get_query = function (doc) {
 			return {
@@ -59,7 +59,7 @@ frappe.ui.form.on("Asset Repair", {
 			};
 		});
 
-		frm.set_query("serial_and_batch_bundle", "stock_items", (doc, cdt, cdn) => {
+		frm.set_query("inventory_bundle", "stock_items", (doc, cdt, cdn) => {
 			let row = locals[cdt][cdn];
 			return {
 				filters: {
@@ -75,7 +75,7 @@ frappe.ui.form.on("Asset Repair", {
 	refresh: function (frm) {
 		frm.events.show_general_ledger(frm);
 
-		let sbb_field = frm.get_docfield("stock_items", "serial_and_batch_bundle");
+		let sbb_field = frm.get_docfield("stock_items", "inventory_bundle");
 		if (sbb_field) {
 			sbb_field.get_route_options_for_new_doc = (row) => {
 				return {
@@ -193,7 +193,7 @@ frappe.ui.form.on("Asset Repair", {
 					posting_time: posting_time,
 					qty: -1 * flt(item.consumed_quantity),
 					serial_no: item.serial_no,
-					serial_and_batch_bundle: item.serial_and_batch_bundle,
+					inventory_bundle: item.inventory_bundle,
 					company: frm.doc.company,
 				},
 			},
@@ -255,7 +255,7 @@ frappe.ui.form.on("Asset Repair Purchase Invoice", {
 frappe.ui.form.on("Asset Repair Consumed Item", {
 	item_code: function (frm, cdt, cdn) {
 		let row = locals[cdt][cdn];
-		frappe.model.set_value(cdt, cdn, { serial_and_batch_bundle: "", serial_no: "" }).then(() => {
+		frappe.model.set_value(cdt, cdn, { inventory_bundle: "", serial_no: "" }).then(() => {
 			if (row.item_code && row.warehouse) {
 				frm.events.set_consumed_item_rate(frm, cdt, cdn);
 			}
@@ -271,7 +271,7 @@ frappe.ui.form.on("Asset Repair Consumed Item", {
 			return;
 		}
 
-		frappe.model.set_value(cdt, cdn, { serial_and_batch_bundle: "", serial_no: "" }).then(() => {
+		frappe.model.set_value(cdt, cdn, { inventory_bundle: "", serial_no: "" }).then(() => {
 			frm.events.set_consumed_item_rate(frm, cdt, cdn);
 		});
 	},
@@ -280,7 +280,7 @@ frappe.ui.form.on("Asset Repair Consumed Item", {
 		var row = locals[cdt][cdn];
 		frappe.model.set_value(cdt, cdn, "total_value", flt(row.consumed_quantity) * flt(row.valuation_rate));
 
-		if (row.warehouse && !row.serial_and_batch_bundle) {
+		if (row.warehouse && !row.inventory_bundle) {
 			frm.events.set_consumed_item_rate(frm, cdt, cdn);
 		}
 	},
@@ -311,7 +311,7 @@ frappe.ui.form.on("Asset Repair Consumed Item", {
 				new erpnext.SerialBatchPackageSelector(frm, item, (r) => {
 					if (r) {
 						frappe.model.set_value(item.doctype, item.name, {
-							serial_and_batch_bundle: r.name,
+							inventory_bundle: r.name,
 							use_serial_batch_fields: 0,
 							valuation_rate: r.avg_rate,
 							consumed_quantity: Math.abs(r.total_qty),

@@ -2,10 +2,10 @@ from unittest.mock import patch
 
 import frappe
 
+from erpnext.stock.doctype.inventory_bundle.inventory_bundle import SerialNoDuplicateError
+from erpnext.stock.doctype.inventory_bundle.services.returns import BundleReturn
+from erpnext.stock.doctype.inventory_bundle.services.validation import BundleValidation
 from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import SerialNoDuplicateError
-from erpnext.stock.doctype.serial_and_batch_bundle.services.returns import BundleReturn
-from erpnext.stock.doctype.serial_and_batch_bundle.services.validation import BundleValidation
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -21,7 +21,7 @@ class TestSerialBatchMessages(ERPNextTestSuite):
 			company="_Test Company",
 		).insert()
 		self.bundle = frappe.get_doc(
-			doctype="Serial and Batch Bundle",
+			doctype="Inventory Bundle",
 			item_code=self.item.name,
 			has_serial_no=1,
 			has_batch_no=1,
@@ -46,7 +46,7 @@ class TestSerialBatchMessages(ERPNextTestSuite):
 
 	def test_existing_stock_message_shows_physical_serial(self):
 		with patch(
-			"erpnext.stock.doctype.serial_and_batch_bundle.services.validation.get_available_serial_nos",
+			"erpnext.stock.doctype.inventory_bundle.services.validation.get_available_serial_nos",
 			return_value=[frappe._dict(serial_no=self.serial.name, warehouse=self.bundle.warehouse)],
 		):
 			with self.assertRaises(SerialNoDuplicateError) as error:

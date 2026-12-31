@@ -7,7 +7,7 @@ frappe.ui.form.on("Installation Note", {
 		frm.set_query("customer_address", erpnext.queries.address_query);
 		frm.set_query("contact_person", erpnext.queries.contact_query);
 		frm.set_query("customer", erpnext.queries.customer);
-		frm.set_query("serial_and_batch_bundle", "items", (doc, cdt, cdn) => {
+		frm.set_query("inventory_bundle", "items", (doc, cdt, cdn) => {
 			let row = locals[cdt][cdn];
 			return {
 				filters: {
@@ -27,7 +27,7 @@ frappe.ui.form.on("Installation Note", {
 			frm.set_value({ inst_date: frappe.datetime.get_today() });
 		}
 
-		let sbb_field = frm.get_docfield("items", "serial_and_batch_bundle");
+		let sbb_field = frm.get_docfield("items", "inventory_bundle");
 		if (sbb_field) {
 			sbb_field.get_route_options_for_new_doc = (row) => {
 				return {

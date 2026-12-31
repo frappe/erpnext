@@ -60,7 +60,7 @@ def get_stock_levels(plan):
 	pairs += [(row.production_item, row.fg_warehouse) for row in plan.sub_assembly_items if row.fg_warehouse]
 	items = {item for item, _ in pairs}
 	warehouses = {warehouse for _, warehouse in pairs}
-	if not items or not warehouses or not frappe.has_permission("Bin"):
+	if not items or not warehouses or not frappe.has_permission("Inventory Level"):
 		return {}, set()
 
 	permitted = set(
@@ -75,7 +75,7 @@ def get_stock_levels(plan):
 		return {}, permitted
 
 	bins = frappe.get_list(
-		"Bin",
+		"Inventory Level",
 		filters={"item_code": ("in", items), "warehouse": ("in", permitted)},
 		fields=["item_code", "warehouse", "actual_qty", "projected_qty"],
 		limit_page_length=0,

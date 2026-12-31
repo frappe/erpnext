@@ -610,7 +610,7 @@ class DeliveryNote(SellingController):
 			"GL Entry",
 			"Stock Ledger Entry",
 			"Repost Item Valuation",
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			"Quality Inspection",
 		)
 

@@ -583,7 +583,7 @@ class DisassembleStockEntry(BaseStockEntry):
 		already moved."""
 		SE = frappe.qb.DocType("Stock Entry")
 		SED = frappe.qb.DocType("Stock Entry Detail")
-		SBE = frappe.qb.DocType("Serial and Batch Entry")
+		SBE = frappe.qb.DocType("Inventory Bundle Entry")
 		source = frappe.qb.DocType("Stock Entry Detail").as_("source")
 		rows = (
 			frappe.qb.from_(SED)
@@ -592,7 +592,7 @@ class DisassembleStockEntry(BaseStockEntry):
 			.join(source)
 			.on(SED.ste_detail == source.name)
 			.join(SBE)
-			.on(SBE.parent == SED.serial_and_batch_bundle)
+			.on(SBE.parent == SED.inventory_bundle)
 			.select(
 				IfNull(NullIf(source.s_warehouse, ""), source.t_warehouse).as_("warehouse"),
 				SBE.serial_no,
@@ -706,7 +706,7 @@ class DisassembleStockEntry(BaseStockEntry):
 			}
 		).make_serial_and_batch_bundle(serial_nos=serial_nos, batch_nos=batches)
 
-		row.serial_and_batch_bundle = bundle_doc.name
+		row.inventory_bundle = bundle_doc.name
 		row.use_serial_batch_fields = 0
 
 	def update_disassembled_order(self):
@@ -839,7 +839,7 @@ def _build_stock_entry_base_query(se, sed, work_order):
 			sed.stock_uom,
 			sed.expense_account,
 			sed.cost_center,
-			sed.serial_and_batch_bundle,
+			sed.inventory_bundle,
 			sed.batch_no,
 			sed.serial_no,
 			se.purpose,

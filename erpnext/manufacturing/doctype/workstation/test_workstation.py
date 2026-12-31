@@ -112,7 +112,7 @@ class TestWorkstation(ERPNextTestSuite):
 				warehouse = "_Test Warehouse 1 - _TC" if backflush_from_wip else "_Test Warehouse - _TC"
 				stock_qty = (
 					frappe.db.get_value(
-						"Bin", {"item_code": "_Test Item", "warehouse": warehouse}, "actual_qty"
+						"Inventory Level", {"item_code": "_Test Item", "warehouse": warehouse}, "actual_qty"
 					)
 					or 0
 				)

@@ -5,8 +5,8 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		this.callback = callback;
 		this.serial_field = this.item.is_rejected ? "rejected_serial_no" : "serial_no";
 		this.bundle = this.item?.is_rejected
-			? this.item.rejected_serial_and_batch_bundle
-			: this.item.serial_and_batch_bundle;
+			? this.item.rejected_inventory_bundle
+			: this.item.inventory_bundle;
 
 		this.init();
 	}
@@ -76,7 +76,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		let batch_number;
 		if (batch_no) {
 			const numbers = await frappe.xcall(
-				"erpnext.stock.doctype.serial_and_batch_bundle.api.get_serial_batch_numbers",
+				"erpnext.stock.doctype.inventory_bundle.api.get_serial_batch_numbers",
 				{ item_code: this.item.item_code, doctype: "Batch", names: [batch_no] },
 				"GET"
 			);
@@ -152,7 +152,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 				return {
 					query: "erpnext.controllers.queries.warehouse_query",
 					filters: [
-						["Bin", "item_code", "=", this.item.item_code],
+						["Inventory Level", "item_code", "=", this.item.item_code],
 						["Warehouse", "is_group", "=", 0],
 						["Warehouse", "company", "=", this.frm.doc.company],
 					],
@@ -363,7 +363,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 			csvFileData = ["Batch No", "Quantity"];
 		}
 
-		const method = `/api/method/erpnext.stock.doctype.serial_and_batch_bundle.csv_import.download_blank_csv_template?content=${encodeURIComponent(
+		const method = `/api/method/erpnext.stock.doctype.inventory_bundle.csv_import.download_blank_csv_template?content=${encodeURIComponent(
 			JSON.stringify(csvFileData)
 		)}`;
 		const w = window.open(frappe.urllib.get_full_url(method));
@@ -376,7 +376,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		const file_path = this.dialog.get_value("attach_serial_batch_csv");
 		const [serials, batches] = file_path
 			? await frappe.xcall(
-					"erpnext.stock.doctype.serial_and_batch_bundle.csv_import.read_serial_batch_csv",
+					"erpnext.stock.doctype.inventory_bundle.csv_import.read_serial_batch_csv",
 					{ file_path },
 					"GET"
 			  )
@@ -715,7 +715,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 
 		if (qty) {
 			frappe.call({
-				method: "erpnext.stock.doctype.serial_and_batch_bundle.api.get_auto_data",
+				method: "erpnext.stock.doctype.inventory_bundle.api.get_auto_data",
 				type: "GET",
 				args: {
 					item_code: this.item.item_code,
@@ -759,7 +759,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		this.dialog.get_primary_btn().prop("disabled", true);
 		try {
 			const record = await frappe.xcall(
-				"erpnext.stock.doctype.serial_and_batch_bundle.api.get_serial_batch_scan",
+				"erpnext.stock.doctype.inventory_bundle.api.get_serial_batch_scan",
 				{ item_code: this.item.item_code, number, doctype },
 				"GET"
 			);
@@ -883,7 +883,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 	create_bundle_entries(entries, warehouse, csv_entries = []) {
 		frappe
 			.call({
-				method: "erpnext.stock.doctype.serial_and_batch_bundle.api.add_serial_batch_ledgers",
+				method: "erpnext.stock.doctype.inventory_bundle.api.add_serial_batch_ledgers",
 				args: {
 					entries: entries,
 					csv_entries: csv_entries,
@@ -913,9 +913,9 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 	}
 
 	edit_full_form() {
-		let bundle_id = this.item.serial_and_batch_bundle;
+		let bundle_id = this.item.inventory_bundle;
 		if (!bundle_id) {
-			let _new = frappe.model.get_new_doc("Serial and Batch Bundle", null, null, true);
+			let _new = frappe.model.get_new_doc("Inventory Bundle", null, null, true);
 
 			_new.item_code = this.item.item_code;
 			_new.warehouse = this.get_warehouse();
@@ -927,7 +927,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 			bundle_id = _new.name;
 		}
 
-		frappe.set_route("Form", "Serial and Batch Bundle", bundle_id);
+		frappe.set_route("Form", "Inventory Bundle", bundle_id);
 		this.dialog.hide();
 	}
 
@@ -956,7 +956,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		if (this.bundle || (this.frm.doc.is_return && this.frm.doc.return_against)) {
 			frappe
 				.call({
-					method: "erpnext.stock.doctype.serial_and_batch_bundle.api.get_serial_batch_ledgers",
+					method: "erpnext.stock.doctype.inventory_bundle.api.get_serial_batch_ledgers",
 					args: {
 						item_code: this.item.item_code,
 						name: this.bundle,

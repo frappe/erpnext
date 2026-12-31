@@ -384,7 +384,7 @@ def has_delivery_to(deliveries: list, customer: str) -> bool:
 
 
 def get_bundle_deliveries(serial_no: str) -> list:
-	entry = frappe.qb.DocType("Serial and Batch Entry")
+	entry = frappe.qb.DocType("Inventory Bundle Entry")
 	return (
 		frappe.qb.from_(entry)
 		.select(entry.voucher_type, entry.voucher_no)
@@ -399,7 +399,7 @@ def get_bundle_deliveries(serial_no: str) -> list:
 
 
 def get_legacy_deliveries(serial_no: str, item_code: str) -> list:
-	"""Deliveries kept on the Stock Ledger Entry itself, from before Serial and Batch Bundles."""
+	"""Deliveries kept on the Stock Ledger Entry itself, from before Inventory Bundles."""
 	entries = frappe.get_all(
 		"Stock Ledger Entry",
 		filters={

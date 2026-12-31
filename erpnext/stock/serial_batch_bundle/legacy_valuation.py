@@ -17,7 +17,7 @@ def has_legacy_batch_ledgers(batch_nos: tuple[str, ...]) -> bool:
 	"""`False` when no Stock Ledger Entry of these batches uses the denormalized
 	`batch_no` field.
 
-	Batches are tracked through the Serial and Batch Bundle since v15, so this is
+	Batches are tracked through the Inventory Bundle since v15, so this is
 	`False` for most batches and the expensive aggregates (`FOR UPDATE`) below can be
 	skipped without reading the ledger. The probe is an equality lookup on the
 	`batch_no` index, covered by it and stopping at the first row; `item_code`,
@@ -127,7 +127,7 @@ class DeprecatedSerialNoValuation:
 				& (table.posting_datetime <= posting_datetime)
 				& (table.is_cancelled == 0)
 				& (table.actual_qty > 0)
-				& (table.serial_and_batch_bundle.isnull())
+				& (table.inventory_bundle.isnull())
 				& (Locate(needle, serial_no_column) > 0)
 				& (Locate(padded_needle, Concat("\n", serial_no_column, "\n")) > 0)
 			)
@@ -244,12 +244,12 @@ class DeprecatedBatchNoValuation:
 			self.non_batchwise_balance_qty[batch_no] += ledger.qty
 
 			# on the legacy batch_no field path the ledger is the Stock Ledger Entry itself,
-			# so there is no Serial and Batch Entry row to write the rate back to
-			if not self.sle.get("serial_and_batch_bundle") or not ledger.get("name"):
+			# so there is no Serial and Batch Valuation row to write the rate back to
+			if not self.sle.get("inventory_bundle") or not ledger.get("name"):
 				continue
 
 			frappe.db.set_value(
-				"Serial and Batch Entry",
+				"Serial and Batch Valuation",
 				ledger.name,
 				{
 					"stock_value_difference": stock_value_change,
@@ -438,8 +438,8 @@ class DeprecatedBatchNoValuation:
 		if self.sle.name:
 			query = query.where(sle.name != self.sle.name)
 
-		if self.sle.serial_and_batch_bundle:
-			query = query.where(Coalesce(sle.serial_and_batch_bundle, "") != self.sle.serial_and_batch_bundle)
+		if self.sle.inventory_bundle:
+			query = query.where(Coalesce(sle.inventory_bundle, "") != self.sle.inventory_bundle)
 
 		data = query.run(as_dict=True)
 
@@ -454,7 +454,7 @@ class DeprecatedBatchNoValuation:
 	def set_balance_value_from_bundle(self) -> None:
 		from erpnext.stock.utils import get_combine_datetime
 
-		bundle_child = frappe.qb.DocType("Serial and Batch Entry")
+		bundle_child = frappe.qb.DocType("Serial and Batch Valuation")
 		batch = frappe.qb.DocType("Batch")
 
 		posting_datetime = self.sle.posting_datetime
@@ -462,10 +462,10 @@ class DeprecatedBatchNoValuation:
 			posting_datetime = get_combine_datetime(self.sle.posting_date, self.sle.posting_time)
 
 		sle_creation = self.sle.creation
-		if not sle_creation and self.sle.get("serial_and_batch_bundle"):
+		if not sle_creation and self.sle.get("inventory_bundle"):
 			sle_creation = frappe.db.get_value(
 				"Stock Ledger Entry",
-				{"serial_and_batch_bundle": self.sle.serial_and_batch_bundle, "is_cancelled": 0},
+				{"inventory_bundle": self.sle.inventory_bundle, "is_cancelled": 0},
 				"creation",
 			)
 
@@ -488,7 +488,7 @@ class DeprecatedBatchNoValuation:
 				frappe.qb.from_(sle_table)
 				.select(sle_table.name)
 				.where(
-					(sle_table.serial_and_batch_bundle == bundle_child.parent)
+					(sle_table.inventory_bundle == bundle_child.inventory_bundle)
 					& (sle_table.is_cancelled == 0)
 					& (sle_table.creation < sle_creation)
 				)
@@ -504,8 +504,8 @@ class DeprecatedBatchNoValuation:
 			& (bundle_child.batch_no.isin(self.non_batchwise_valuation_batches))
 			& timestamp_condition
 		)
-		if self.sle.serial_and_batch_bundle:
-			conditions &= bundle_child.parent != self.sle.serial_and_batch_bundle
+		if self.sle.inventory_bundle:
+			conditions &= bundle_child.inventory_bundle != self.sle.inventory_bundle
 		conditions &= bundle_child.voucher_type != "Pick List"
 
 		query = (

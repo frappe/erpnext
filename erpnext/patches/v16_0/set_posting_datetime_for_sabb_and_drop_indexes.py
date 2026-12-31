@@ -15,7 +15,7 @@ def execute():
 
 
 def get_bundle_names(last_name):
-	sabb = frappe.qb.DocType("Serial and Batch Bundle")
+	sabb = frappe.qb.DocType("Inventory Bundle")
 
 	return (
 		frappe.qb.from_(sabb)
@@ -27,20 +27,20 @@ def get_bundle_names(last_name):
 
 
 def set_posting_datetime(names):
-	sabb = frappe.qb.DocType("Serial and Batch Bundle").as_("sabb")
+	sabb = frappe.qb.DocType("Inventory Bundle").as_("sabb")
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 
 	(
 		frappe.qb.update(sabb)
 		.join(sle)
-		.on(sabb.name == sle.serial_and_batch_bundle)
+		.on(sabb.name == sle.inventory_bundle)
 		.set(sabb.posting_datetime, sle.posting_datetime)
 		.where((sle.is_cancelled == 0) & sabb.name.isin(names))
 	).run()
 
 
 def drop_indexes():
-	table = "tabSerial and Batch Bundle"
+	table = "tabInventory Bundle"
 	index_list = ["voucher_no_index", "item_code_index", "warehouse_index", "company_index"]
 
 	for index in index_list:

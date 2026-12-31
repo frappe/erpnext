@@ -218,7 +218,7 @@ def _get_item_details(
 
 	if (
 		frappe.get_single_value("Stock Settings", "auto_create_serial_and_batch_bundle_for_outward")
-		and not ctx.get("serial_and_batch_bundle")
+		and not ctx.get("inventory_bundle")
 		and (ctx.get("use_serial_batch_fields") or ctx.get("doctype") == "POS Invoice")
 	):
 		update_stock(ctx, out, doc, has_locked_rate=bool(source_row))
@@ -449,14 +449,14 @@ def get_batch_no_covering_qty(kwargs, doc, qty):
 		filter_batches(batches, doc, kwargs.item_code, kwargs.warehouse)
 
 	batch_no = next(iter(batches), None)
-	if batch_no and flt(batches[batch_no]) >= flt(qty, frappe.get_precision("Serial and Batch Entry", "qty")):
+	if batch_no and flt(batches[batch_no]) >= flt(qty, frappe.get_precision("Inventory Bundle Entry", "qty")):
 		return batch_no
 
 	return None
 
 
 def filter_batches(batches, doc, item_code, warehouse):
-	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	precision = frappe.get_precision("Inventory Bundle Entry", "qty")
 	for batch_no, stock_qty in get_batch_qty_taken_by_rows(doc, item_code, warehouse):
 		if batch_no in batches:
 			batches[batch_no] = flt(batches[batch_no] - flt(stock_qty, precision), precision)
@@ -465,7 +465,7 @@ def filter_batches(batches, doc, item_code, warehouse):
 
 
 def get_batch_qty_taken_by_rows(doc, item_code, warehouse):
-	"""(batch_no, stock_qty) the warehouse's rows take by batch_no or, without one, by Serial and Batch Bundle."""
+	"""(batch_no, stock_qty) the warehouse's rows take by batch_no or, without one, by Inventory Bundle."""
 	# a later row without a warehouse yet may get this one from set_warehouse, item or POS defaults
 	rows = [
 		row
@@ -475,13 +475,11 @@ def get_batch_qty_taken_by_rows(doc, item_code, warehouse):
 	taken = [(row.get("batch_no"), get_row_stock_qty(row, item_code)) for row in rows if row.get("batch_no")]
 
 	bundles = [
-		row.get("serial_and_batch_bundle")
-		for row in rows
-		if not row.get("batch_no") and row.get("serial_and_batch_bundle")
+		row.get("inventory_bundle") for row in rows if not row.get("batch_no") and row.get("inventory_bundle")
 	]
 	if bundles:
 		entries = frappe.get_all(
-			"Serial and Batch Entry",
+			"Inventory Bundle Entry",
 			filters={"parent": ["in", bundles], "batch_no": ["is", "set"]},
 			fields=["batch_no", "qty"],
 		)
@@ -1943,7 +1941,7 @@ def get_projected_qty(item_code: str, warehouse: str):
 
 	return {
 		"projected_qty": frappe.db.get_value(
-			"Bin", {"item_code": item_code, "warehouse": warehouse}, "projected_qty"
+			"Inventory Level", {"item_code": item_code, "warehouse": warehouse}, "projected_qty"
 		)
 	}
 
@@ -1973,7 +1971,7 @@ def _get_bin_details(
 
 		warehouses = get_child_warehouses(warehouse) if include_child_warehouses else [warehouse]
 
-		bin = frappe.qb.DocType("Bin")
+		bin = frappe.qb.DocType("Inventory Level")
 		bin_details = (
 			frappe.qb.from_(bin)
 			.select(
@@ -1995,7 +1993,7 @@ def get_company_total_stock(item_code, company):
 
 
 def get_company_total_stock_of_items(item_codes, company):
-	bin = frappe.qb.DocType("Bin")
+	bin = frappe.qb.DocType("Inventory Level")
 	wh = frappe.qb.DocType("Warehouse")
 
 	return dict(
@@ -2204,7 +2202,10 @@ def _get_valuation_rate(item_code: str, company: str, warehouse: str | None = No
 	if item.get("is_stock_item"):
 		warehouse = warehouse or get_accessible_warehouse(get_default_warehouse(item_code, company))
 		return frappe.db.get_value(
-			"Bin", {"item_code": item_code, "warehouse": warehouse}, ["valuation_rate"], as_dict=True
+			"Inventory Level",
+			{"item_code": item_code, "warehouse": warehouse},
+			["valuation_rate"],
+			as_dict=True,
 		) or {"valuation_rate": item.get("valuation_rate") or 0}
 
 	elif not item.get("is_stock_item"):

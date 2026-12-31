@@ -232,14 +232,14 @@ def make_stock_entry(source_name: str, target_doc: str | dict | Document | None 
 		target.set_missing_values()
 
 	def update_item(source_doc, target_doc, source_parent):
-		if source_doc.serial_and_batch_bundle:
-			serial_nos = get_serial_nos_from_bundle(source_doc.serial_and_batch_bundle)
+		if source_doc.inventory_bundle:
+			serial_nos = get_serial_nos_from_bundle(source_doc.inventory_bundle)
 			if serial_nos:
 				serial_nos = "\n".join(
 					SerialBatchIdentity("Serial No").get_numbers(source_doc.item_code, serial_nos)
 				)
 
-			batches = get_batches_from_bundle(source_doc.serial_and_batch_bundle)
+			batches = get_batches_from_bundle(source_doc.inventory_bundle)
 			if batches:
 				if len(batches) == 1:
 					target_doc.use_serial_batch_fields = 1
@@ -248,7 +248,7 @@ def make_stock_entry(source_name: str, target_doc: str | dict | Document | None 
 					cls_obj = SerialBatchCreation(
 						{
 							"type_of_transaction": "Outward",
-							"serial_and_batch_bundle": source_doc.serial_and_batch_bundle,
+							"inventory_bundle": source_doc.inventory_bundle,
 							"item_code": source_doc.item_code,
 							"warehouse": source_doc.warehouse,
 						}
@@ -256,7 +256,7 @@ def make_stock_entry(source_name: str, target_doc: str | dict | Document | None 
 
 					cls_obj.duplicate_package()
 
-					target_doc.serial_and_batch_bundle = cls_obj.serial_and_batch_bundle
+					target_doc.inventory_bundle = cls_obj.inventory_bundle
 
 			if serial_nos:
 				target_doc.use_serial_batch_fields = 1

@@ -4,12 +4,12 @@
 import frappe
 
 from erpnext.stock.doctype.batch.test_batch import make_new_batch
-from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 	get_batch_from_bundle,
 	get_serial_nos_from_bundle,
 )
+from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
 from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
 from erpnext.stock.get_item_details import get_conversion_factor
@@ -361,7 +361,7 @@ class TestPutawayRule(ERPNextTestSuite):
 			get_batch_from_bundle(
 				make_stock_entry(item_code="_Rice", target=self.warehouse_1, qty=qty, basic_rate=100)
 				.items[0]
-				.serial_and_batch_bundle
+				.inventory_bundle
 			)
 			for qty in (10, 5)
 		]
@@ -516,8 +516,8 @@ class TestPutawayRule(ERPNextTestSuite):
 		pr.submit()
 		pr.load_from_db()
 
-		batch_no = get_batch_from_bundle(pr.items[0].serial_and_batch_bundle)
-		serial_nos = get_serial_nos_from_bundle(pr.items[0].serial_and_batch_bundle)
+		batch_no = get_batch_from_bundle(pr.items[0].inventory_bundle)
+		serial_nos = get_serial_nos_from_bundle(pr.items[0].inventory_bundle)
 
 		stock_entry = make_stock_entry(
 			item_code="Water Bottle",
@@ -535,18 +535,14 @@ class TestPutawayRule(ERPNextTestSuite):
 		self.assertEqual(stock_entry.items[0].t_warehouse, self.warehouse_1)
 		self.assertEqual(stock_entry.items[0].qty, 3)
 		self.assertEqual(stock_entry.items[0].putaway_rule, rule_1.name)
-		self.assertEqual(
-			get_serial_nos_from_bundle(stock_entry.items[0].serial_and_batch_bundle), serial_nos[0:3]
-		)
-		self.assertEqual(get_batch_from_bundle(stock_entry.items[0].serial_and_batch_bundle), batch_no)
+		self.assertEqual(get_serial_nos_from_bundle(stock_entry.items[0].inventory_bundle), serial_nos[0:3])
+		self.assertEqual(get_batch_from_bundle(stock_entry.items[0].inventory_bundle), batch_no)
 
 		self.assertEqual(stock_entry.items[1].t_warehouse, self.warehouse_2)
 		self.assertEqual(stock_entry.items[1].qty, 2)
 		self.assertEqual(stock_entry.items[1].putaway_rule, rule_2.name)
-		self.assertEqual(
-			get_serial_nos_from_bundle(stock_entry.items[1].serial_and_batch_bundle), serial_nos[3:5]
-		)
-		self.assertEqual(get_batch_from_bundle(stock_entry.items[1].serial_and_batch_bundle), batch_no)
+		self.assertEqual(get_serial_nos_from_bundle(stock_entry.items[1].inventory_bundle), serial_nos[3:5])
+		self.assertEqual(get_batch_from_bundle(stock_entry.items[1].inventory_bundle), batch_no)
 
 		self.assertUnchangedItemsOnResave(stock_entry)
 
@@ -913,7 +909,7 @@ class TestPutawayRule(ERPNextTestSuite):
 			apply_putaway_rule=1,
 			do_not_save=1,
 		)
-		picked_bundle = stock_entry.items[0].serial_and_batch_bundle
+		picked_bundle = stock_entry.items[0].inventory_bundle
 		stock_entry.submit()
 		stock_entry.load_from_db()
 
@@ -921,9 +917,9 @@ class TestPutawayRule(ERPNextTestSuite):
 			[(row.t_warehouse, row.qty, row.putaway_rule) for row in stock_entry.items],
 			[(self.warehouse_1, 3, rule_1.name), (self.warehouse_2, 2, rule_2.name)],
 		)
-		self.assertEqual(stock_entry.items[0].serial_and_batch_bundle, picked_bundle)
+		self.assertEqual(stock_entry.items[0].inventory_bundle, picked_bundle)
 		for row in stock_entry.items:
-			self.assertEqual(get_batch_from_bundle(row.serial_and_batch_bundle), batch_2)
+			self.assertEqual(get_batch_from_bundle(row.inventory_bundle), batch_2)
 
 		self.assertEqual(get_batch_qty(batch_1, "_Test Warehouse - _TC", item), 10)
 		self.assertEqual(get_batch_qty(batch_2, "_Test Warehouse - _TC", item), 5)
@@ -948,12 +944,12 @@ class TestPutawayRule(ERPNextTestSuite):
 			apply_putaway_rule=1,
 			do_not_save=1,
 		)
-		picked_bundle = stock_entry.items[0].serial_and_batch_bundle
+		picked_bundle = stock_entry.items[0].inventory_bundle
 		stock_entry.submit()
 		stock_entry.load_from_db()
 
 		self.assertEqual(stock_entry.items[0].t_warehouse, self.warehouse_1)
-		self.assertEqual(stock_entry.items[0].serial_and_batch_bundle, picked_bundle)
+		self.assertEqual(stock_entry.items[0].inventory_bundle, picked_bundle)
 		self.assertEqual(get_batch_qty(batch_2, self.warehouse_1, item), 5)
 
 	def test_putaway_rule_preview_leaves_the_saved_bundle_alone(self):
@@ -974,7 +970,7 @@ class TestPutawayRule(ERPNextTestSuite):
 			purpose="Material Transfer",
 			do_not_submit=1,
 		)
-		picked_bundle = stock_entry.items[0].serial_and_batch_bundle
+		picked_bundle = stock_entry.items[0].inventory_bundle
 
 		rows = apply_putaway_rule(
 			"Stock Entry",
@@ -987,7 +983,7 @@ class TestPutawayRule(ERPNextTestSuite):
 		self.assertEqual(
 			[(row.t_warehouse, row.qty) for row in rows], [(self.warehouse_1, 3), (self.warehouse_2, 2)]
 		)
-		bundles = [row.serial_and_batch_bundle for row in rows]
+		bundles = [row.inventory_bundle for row in rows]
 		self.assertNotIn(picked_bundle, bundles)
 		self.assertEqual([get_batch_from_bundle(bundle) for bundle in bundles], [batch_2, batch_2])
 		self.assertEqual([self.bundle_qty(bundle) for bundle in bundles], [3, 2])
@@ -995,11 +991,11 @@ class TestPutawayRule(ERPNextTestSuite):
 
 		stock_entry.reload()
 		stock_entry.submit()
-		self.assertEqual(stock_entry.items[0].serial_and_batch_bundle, picked_bundle)
+		self.assertEqual(stock_entry.items[0].inventory_bundle, picked_bundle)
 		self.assertEqual(get_batch_qty(batch_2, "Finished Goods - _TC", item), 5)
 
 	def bundle_qty(self, bundle):
-		return abs(frappe.db.get_value("Serial and Batch Bundle", bundle, "total_qty"))
+		return abs(frappe.db.get_value("Inventory Bundle", bundle, "total_qty"))
 
 	def test_putaway_rule_preview_refuses_a_bundle_the_user_cannot_read(self):
 		"""The preview copies the bundle for the caller, so it must not copy one they cannot read."""
@@ -1012,11 +1008,11 @@ class TestPutawayRule(ERPNextTestSuite):
 		if not frappe.db.exists("Role", role):
 			frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert()
 
-		for doctype in ("Stock Entry", "Item", "Serial and Batch Bundle"):
+		for doctype in ("Stock Entry", "Item", "Inventory Bundle"):
 			add_permission(doctype, role)
 			for right in ("read", "write", "create"):
 				update_permission_property(doctype, role, 0, right, 1)
-		update_permission_property("Serial and Batch Bundle", role, 0, "if_owner", 1)
+		update_permission_property("Inventory Bundle", role, 0, "if_owner", 1)
 		frappe.clear_cache()
 
 		item, (_batch_1, batch_2) = self.make_item_with_two_batches()
@@ -1059,14 +1055,14 @@ class TestPutawayRule(ERPNextTestSuite):
 			apply_putaway_rule=1,
 			do_not_save=1,
 		)
-		picked_bundle = stock_entry.items[0].serial_and_batch_bundle
+		picked_bundle = stock_entry.items[0].inventory_bundle
 		stock_entry.submit()
 		stock_entry.load_from_db()
 
 		self.assertEqual(stock_entry.items[0].t_warehouse, self.warehouse_1)
-		self.assertEqual(stock_entry.items[0].serial_and_batch_bundle, picked_bundle)
+		self.assertEqual(stock_entry.items[0].inventory_bundle, picked_bundle)
 		self.assertEqual(
-			frappe.db.get_value("Serial and Batch Bundle", picked_bundle, "warehouse"), self.warehouse_1
+			frappe.db.get_value("Inventory Bundle", picked_bundle, "warehouse"), self.warehouse_1
 		)
 		self.assertEqual(get_batch_qty(batch_2, self.warehouse_1, item), 5)
 
@@ -1088,14 +1084,14 @@ class TestPutawayRule(ERPNextTestSuite):
 					"warehouse": "_Test Warehouse - _TC",
 					"rejected_qty": 2,
 					"rejected_warehouse": "_Test Rejected Warehouse - _TC",
-					"rejected_serial_and_batch_bundle": "REJECTED-BUNDLE",
+					"rejected_inventory_bundle": "REJECTED-BUNDLE",
 				}
 			],
 			"_Test Company",
 		)
 
 		self.assertEqual(
-			[(row.qty, row.rejected_qty, row.rejected_serial_and_batch_bundle) for row in rows],
+			[(row.qty, row.rejected_qty, row.rejected_inventory_bundle) for row in rows],
 			[(3, 2, "REJECTED-BUNDLE"), (2, 0, "")],
 		)
 

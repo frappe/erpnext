@@ -249,7 +249,7 @@ class SendToSubcontractorStockEntry(BaseStockEntry):
 
 	def get_batches_sent(self):
 		"""Batches this entry sent to the supplier."""
-		bundles = [row.serial_and_batch_bundle for row in self.doc.items if row.serial_and_batch_bundle]
+		bundles = [row.inventory_bundle for row in self.doc.items if row.inventory_bundle]
 		return {row.batch_no for row in self.doc.items if row.batch_no} | set(
 			get_batches_from_bundle(bundles)
 		)

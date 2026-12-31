@@ -10,15 +10,15 @@ from frappe.query_builder.functions import CombineDatetime
 from frappe.utils import add_days, add_to_date, flt, today
 
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
+	get_serial_nos_from_bundle,
+	make_serial_batch_bundle,
+)
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
 	create_landed_cost_voucher,
 )
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
-from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
-	get_serial_nos_from_bundle,
-	make_serial_batch_bundle,
-)
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry import BackDatedStockTransaction
 from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
@@ -1234,7 +1234,10 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		]
 
 		bin = frappe.db.get_value(
-			"Bin", {"item_code": item, "warehouse": warehouse}, ["actual_qty", "stock_value"], as_dict=True
+			"Inventory Level",
+			{"item_code": item, "warehouse": warehouse},
+			["actual_qty", "stock_value"],
+			as_dict=True,
 		)
 		self.assertEqual((bin.actual_qty, bin.stock_value), (8, 44))
 		self.assertFalse(
@@ -1839,7 +1842,12 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 
 		self.assertEqual([flt(b) for b in balances], [123.0, 623.0, 1123.0, 623.0, 615.0])
 		self.assertEqual(
-			flt(frappe.db.get_value("Bin", {"item_code": fg, "warehouse": warehouse}, "actual_qty")), 615.0
+			flt(
+				frappe.db.get_value(
+					"Inventory Level", {"item_code": fg, "warehouse": warehouse}, "actual_qty"
+				)
+			),
+			615.0,
 		)
 
 	def test_previous_sle_includes_backdated_entry_created_later(self):
@@ -2257,7 +2265,10 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 
 		self.assertEqual(receipt.name, failed.name)
 		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item_b, "warehouse": warehouse}, "actual_qty"), 5
+			frappe.db.get_value(
+				"Inventory Level", {"item_code": item_b, "warehouse": warehouse}, "actual_qty"
+			),
+			5,
 		)
 
 	@patch.dict(frappe.flags, {"dont_execute_stock_reposts": True})
@@ -2318,9 +2329,9 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 	def test_last_inward_dimensions_with_many_serial_nos(self):
 		item_code = make_item(properties={"has_serial_no": 1, "serial_no_series": "TEST-LIDSN-.#####"}).name
 		receipt = make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=1, rate=100)
-		serial_no = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)[0]
+		serial_no = get_serial_nos_from_bundle(receipt.items[0].inventory_bundle)[0]
 		sle = frappe.get_doc("Stock Ledger Entry", {"voucher_no": receipt.name, "is_cancelled": 0})
-		sle.db_set({"serial_and_batch_bundle": None, "serial_no": f"OTHER-SN\n{serial_no}"})
+		sle.db_set({"inventory_bundle": None, "serial_no": f"OTHER-SN\n{serial_no}"})
 
 		# over 48 KB of serial nos for the legacy serial_no regex
 		serial_nos = [f"DUMMY-SN-{i:08d}" for i in range(4000)] + [serial_no]
@@ -2487,7 +2498,7 @@ def create_delivery_note_entries_for_batchwise_item_valuation_test(dn_entry_list
 	for item, warehouse, batch_no, qty, rate in dn_entry_list:
 		dn = create_delivery_note(item=item, warehouse=warehouse, qty=qty, rate=rate, do_not_save=True)
 
-		dn.items[0].serial_and_batch_bundle = make_serial_batch_bundle(
+		dn.items[0].inventory_bundle = make_serial_batch_bundle(
 			frappe._dict(
 				{
 					"item_code": dn.items[0].item_code,

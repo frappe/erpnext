@@ -40,7 +40,7 @@ def get_columns():
 
 def get_data():
 	item = frappe.qb.DocType("Item")
-	bin_table = frappe.qb.DocType("Bin")
+	bin_table = frappe.qb.DocType("Inventory Level")
 	bin_join = item.item_code == bin_table.item_code
 	if condition := get_allowed_warehouses_condition(bin_table.warehouse):
 		bin_join &= condition

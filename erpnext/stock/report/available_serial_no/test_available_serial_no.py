@@ -145,11 +145,11 @@ class TestStockLedgerReeport(ERPNextTestSuite):
 			item_code=item, target=warehouse, qty=2, basic_rate=100, posting_date=add_days(today(), -10)
 		)
 		sle = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": receipt.name}, "name")
-		serial_nos = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		serial_nos = get_serial_nos_from_bundle(receipt.items[0].inventory_bundle)
 		frappe.db.set_value(
 			"Stock Ledger Entry",
 			sle,
-			{"serial_and_batch_bundle": None, "serial_no": "\n".join(serial_nos)},
+			{"inventory_bundle": None, "serial_no": "\n".join(serial_nos)},
 			update_modified=False,
 		)
 		make_stock_entry(item_code=item, target=warehouse, qty=1, basic_rate=100)
@@ -178,7 +178,7 @@ class TestStockLedgerReeport(ERPNextTestSuite):
 		receipt = make_stock_entry(
 			item_code=item, target=warehouse, qty=3, basic_rate=100, posting_date=add_days(today(), -10)
 		)
-		serial_nos = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		serial_nos = get_serial_nos_from_bundle(receipt.items[0].inventory_bundle)
 		self.move_serial_nos_to_the_ledger_entry(receipt, serial_nos)
 
 		issue = make_stock_entry(
@@ -192,7 +192,7 @@ class TestStockLedgerReeport(ERPNextTestSuite):
 			self.move_serial_nos_to_the_ledger_entry(issue, serial_nos[:1])
 
 		new_receipt = make_stock_entry(item_code=item, target=warehouse, qty=1, basic_rate=100)
-		new_serial_nos = get_serial_nos_from_bundle(new_receipt.items[0].serial_and_batch_bundle)
+		new_serial_nos = get_serial_nos_from_bundle(new_receipt.items[0].inventory_bundle)
 
 		filters = self.filters.copy()
 		filters.update(item_code=item, from_date=add_days(today(), -1), to_date=today())
@@ -206,6 +206,6 @@ class TestStockLedgerReeport(ERPNextTestSuite):
 		frappe.db.set_value(
 			"Stock Ledger Entry",
 			{"voucher_no": entry.name},
-			{"serial_and_batch_bundle": None, "serial_no": "\n".join(serial_nos)},
+			{"inventory_bundle": None, "serial_no": "\n".join(serial_nos)},
 			update_modified=False,
 		)

@@ -6,7 +6,7 @@
 The ledger of one item in one warehouse is replayed from its first entry with a
 small, self-contained set of valuation rules, and each entry gets the stock value
 difference, valuation rate and stock value it should carry. None of the code in
-stock_ledger.py or in the Serial and Batch Bundle valuation is used, so where the
+stock_ledger.py or in the Inventory Bundle valuation is used, so where the
 two disagree, either one of them has a bug or the ledger was never reposted.
 
 How stock is held
@@ -66,6 +66,7 @@ from frappe.utils import cint, create_batch, flt, get_datetime, getdate
 
 from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+from erpnext.stock.services.inventory_dimension_service import join_dimensions
 from erpnext.stock.utils import get_stock_value_precision
 
 # Why an entry got the value it did; shown next to the expected values.
@@ -113,7 +114,7 @@ LEDGER_FIELDS = (
 	"stock_value_difference",
 	"serial_no",
 	"batch_no",
-	"serial_and_batch_bundle",
+	"inventory_bundle",
 	"is_adjustment_entry",
 )
 
@@ -620,7 +621,7 @@ def value_at_standard_cost(stock: ItemWarehouseStock, entry, details: "Valuation
 	rate = details.get_standard_rate(entry.posting_date)
 
 	# a bundle leg moves stock, as in StockLedger.process_standard_cost
-	if details.is_reconciled_balance(entry) and not entry.serial_and_batch_bundle:
+	if details.is_reconciled_balance(entry) and not entry.inventory_bundle:
 		qty, _rate = details.get_reconciled_balance(entry)
 	else:
 		qty = stock.pool.qty + flt(entry.actual_qty)
@@ -675,7 +676,7 @@ class LedgerData:
 
 		self.settings = settings
 		self.bundle_rows = get_bundle_rows(
-			{entry.serial_and_batch_bundle for entry in ledger_entries if entry.serial_and_batch_bundle}
+			{entry.inventory_bundle for entry in ledger_entries if entry.inventory_bundle}
 		)
 		self.batch_wise_valued_batches = get_batch_wise_valued_batches(self.get_batches(ledger_entries))
 		self.reconciled_balances = get_reconciled_balances(ledger_entries)
@@ -757,20 +758,18 @@ class ValuationDetails:
 
 		# otherwise a serial / batch reconciliation is a count-out of the lots on hand and a
 		# count-in of the counted ones, which are replayed as movements
-		return not entry.serial_and_batch_bundle and not entry.serial_no
+		return not entry.inventory_bundle and not entry.serial_no
 
 	def is_specific_serial_batch_count(self, entry) -> bool:
 		"""A row that counts only its selected serial nos moves them, as in the stock ledger."""
 		reconciled = self.data.reconciled_balances.get(entry.voucher_detail_no)
-		return bool(
-			entry.serial_and_batch_bundle and reconciled and not reconciled.reconcile_all_serial_batch
-		)
+		return bool(entry.inventory_bundle and reconciled and not reconciled.reconcile_all_serial_batch)
 
 	def get_reconciled_balance(self, entry) -> tuple[float, float]:
 		reconciled = self.data.reconciled_balances.get(entry.voucher_detail_no)
 		if reconciled:
 			rate = reconciled.valuation_rate
-			if flt(entry.actual_qty) < 0 and (entry.serial_and_batch_bundle or entry.serial_no):
+			if flt(entry.actual_qty) < 0 and (entry.inventory_bundle or entry.serial_no):
 				rate = reconciled.current_valuation_rate
 
 			return flt(reconciled.qty), flt(rate)
@@ -793,7 +792,7 @@ class ValuationDetails:
 			return True
 
 		return (
-			not entry.serial_and_batch_bundle
+			not entry.inventory_bundle
 			and not entry.serial_no
 			and not (entry.batch_no and self.is_valued_batch_wise(entry.batch_no))
 		)
@@ -811,8 +810,8 @@ class ValuationDetails:
 
 			return [LotMovement(qty=qty, rate=flt(rate))]
 
-		bundle_rows = self.data.bundle_rows.get(entry.serial_and_batch_bundle)
-		if entry.serial_and_batch_bundle and bundle_rows:
+		bundle_rows = self.data.bundle_rows.get(entry.inventory_bundle)
+		if entry.inventory_bundle and bundle_rows:
 			return [
 				LotMovement(
 					qty=abs(flt(row.qty)),
@@ -823,7 +822,7 @@ class ValuationDetails:
 				for row in bundle_rows
 			]
 
-		# entries made before Serial and Batch Bundles carry their serial / batch nos inline
+		# entries made before Inventory Bundles carry their serial / batch nos inline
 		if entry.serial_no:
 			serial_nos = get_serial_nos(entry.serial_no)
 			rate = flt(entry.incoming_rate)
@@ -857,7 +856,7 @@ class ValuationDetails:
 def get_ledger_entries(item_warehouses: list[tuple[str, str]], to_date, settings: ValuationSettings) -> dict:
 	"""Active ledger entries of the item-warehouses in posting order, grouped by (item, warehouse)."""
 	sle = frappe.qb.DocType("Stock Ledger Entry")
-	fields = [sle[fieldname] for fieldname in (*LEDGER_FIELDS, *settings.dimension_fields)]
+	fields = [sle[fieldname] for fieldname in LEDGER_FIELDS]
 
 	of_item_warehouses = reduce(
 		operator.or_,
@@ -875,6 +874,8 @@ def get_ledger_entries(item_warehouses: list[tuple[str, str]], to_date, settings
 		.orderby(sle.posting_datetime)
 		.orderby(sle.creation)
 	)
+	query, dimension_columns = join_dimensions(query, sle, settings.dimension_fields)
+	query = query.select(*dimension_columns.values())
 	if to_date:
 		query = query.where(sle.posting_date <= getdate(to_date))
 
@@ -890,12 +891,12 @@ def get_bundle_rows(bundles: set[str]) -> dict[str, list[frappe._dict]]:
 
 	for bundles_to_read in create_batch(list(bundles), 1000):
 		for row in frappe.get_all(
-			"Serial and Batch Entry",
-			filters={"parent": ("in", bundles_to_read)},
-			fields=["parent", "serial_no", "batch_no", "qty", "incoming_rate"],
-			order_by="parent asc, idx asc",
+			"Serial and Batch Valuation",
+			filters={"inventory_bundle": ("in", bundles_to_read)},
+			fields=["inventory_bundle", "serial_no", "batch_no", "qty", "incoming_rate"],
+			order_by="inventory_bundle asc, idx asc",
 		):
-			rows_by_bundle.setdefault(row.parent, []).append(row)
+			rows_by_bundle.setdefault(row.inventory_bundle, []).append(row)
 
 	return rows_by_bundle
 

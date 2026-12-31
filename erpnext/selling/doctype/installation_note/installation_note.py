@@ -137,7 +137,7 @@ class InstallationNote(TransactionBase):
 		row = frappe.db.get_value(
 			"Delivery Note Item",
 			prevdoc_detail_docname,
-			["item_code", "serial_no", "serial_and_batch_bundle"],
+			["item_code", "serial_no", "inventory_bundle"],
 			as_dict=True,
 		)
 		return get_serial_batch_list_from_item(row)[0] if row else []
@@ -155,12 +155,12 @@ class InstallationNote(TransactionBase):
 	def validate_serial_no(self):
 		for d in self.get("items"):
 			if (
-				d.serial_and_batch_bundle
-				and frappe.get_cached_value("Serial and Batch Bundle", d.serial_and_batch_bundle, "item_code")
+				d.inventory_bundle
+				and frappe.get_cached_value("Inventory Bundle", d.inventory_bundle, "item_code")
 				!= d.item_code
 			):
 				frappe.throw(
-					_("Row #{0}: Serial and Batch Bundle does not belong to Item {1}").format(
+					_("Row #{0}: Inventory Bundle does not belong to Item {1}").format(
 						d.idx, escape_html(d.item_code)
 					)
 				)

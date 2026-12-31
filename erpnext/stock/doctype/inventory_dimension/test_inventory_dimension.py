@@ -27,6 +27,11 @@ from erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry import (
 	SerialNoInventoryDimensionError,
 )
 from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+from erpnext.stock.services.inventory_dimension_service import (
+	get_dimension_fieldnames,
+	join_dimensions,
+	post_dimensions,
+)
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -160,7 +165,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		doctypes = {filters.get("dt") for filters in custom_field_filters}
 		self.assertNotIn(None, doctypes)
 		self.assertNotIn("Customer", doctypes)
-		self.assertTrue({"Stock Entry Detail", "Stock Ledger Entry", "Stock Closing Balance"} <= doctypes)
+		self.assertTrue({"Stock Entry Detail", "Inventory Bundle Entry", "Stock Closing Balance"} <= doctypes)
 
 		with patch.object(type(dimension), "has_stock_ledger", return_value=[frappe._dict(name="SLE")]):
 			self.assertRaises(DoNotChangeError, dimension.on_trash)
@@ -246,9 +251,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		inward.submit()
 		inward.load_from_db()
 
-		sle_data = frappe.db.get_value(
-			"Stock Ledger Entry", {"voucher_no": inward.name}, ["to_shelf", "warehouse"], as_dict=1
-		)
+		sle_data = get_voucher_sl_entries(inward.name, ["to_shelf", "warehouse"])[0]
 
 		self.assertEqual(inward.items[0].to_shelf, "Shelf 1")
 		self.assertEqual(sle_data.warehouse, warehouse)
@@ -268,7 +271,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		outward.submit()
 		outward.load_from_db()
 
-		sle_shelf = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": outward.name}, "shelf")
+		sle_shelf = get_voucher_sl_entries(outward.name, ["shelf"])[0].shelf
 		self.assertEqual(sle_shelf, "Shelf 1")
 
 		inv_dim1.load_from_db()
@@ -279,51 +282,45 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 	def test_inventory_dimension_for_purchase_receipt_and_delivery_note(self):
 		inv_dimension = create_inventory_dimension(
-			reference_document="Rack", dimension_name="Rack", apply_to_all_doctypes=1
+			reference_document="Pallet Rack", dimension_name="Pallet Rack", apply_to_all_doctypes=1
 		)
 
-		inv_dimension.db_set("fetch_from_parent", "Rack")
+		inv_dimension.db_set("fetch_from_parent", "Pallet Rack")
 
 		self.assertEqual(inv_dimension.type_of_transaction, "Both")
-		self.assertEqual(inv_dimension.fetch_from_parent, "Rack")
+		self.assertEqual(inv_dimension.fetch_from_parent, "Pallet Rack")
 
 		create_custom_field(
-			"Purchase Receipt", dict(fieldname="rack", label="Rack", fieldtype="Link", options="Rack")
+			"Purchase Receipt",
+			dict(fieldname="pallet_rack", label="Pallet Rack", fieldtype="Link", options="Pallet Rack"),
 		)
 
 		create_custom_field(
-			"Delivery Note", dict(fieldname="rack", label="Rack", fieldtype="Link", options="Rack")
+			"Delivery Note",
+			dict(fieldname="pallet_rack", label="Pallet Rack", fieldtype="Link", options="Pallet Rack"),
 		)
 
 		pr_doc = make_purchase_receipt(qty=2, do_not_submit=True)
-		pr_doc.rack = "Rack 1"
+		pr_doc.pallet_rack = "Rack 1"
 		pr_doc.save()
 		pr_doc.submit()
 
 		pr_doc.load_from_db()
 
-		self.assertEqual(pr_doc.items[0].rack, "Rack 1")
-		sle_rack = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_detail_no": pr_doc.items[0].name, "voucher_type": pr_doc.doctype},
-			"rack",
-		)
+		self.assertEqual(pr_doc.items[0].pallet_rack, "Rack 1")
+		sle_rack = get_voucher_sl_entries(pr_doc.name, ["pallet_rack"])[0].pallet_rack
 
 		self.assertEqual(sle_rack, "Rack 1")
 
 		dn_doc = create_delivery_note(qty=2, do_not_submit=True)
-		dn_doc.rack = "Rack 1"
+		dn_doc.pallet_rack = "Rack 1"
 		dn_doc.save()
 		dn_doc.submit()
 
 		dn_doc.load_from_db()
 
-		self.assertEqual(dn_doc.items[0].rack, "Rack 1")
-		sle_rack = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_detail_no": dn_doc.items[0].name, "voucher_type": dn_doc.doctype},
-			"rack",
-		)
+		self.assertEqual(dn_doc.items[0].pallet_rack, "Rack 1")
+		sle_rack = get_voucher_sl_entries(dn_doc.name, ["pallet_rack"])[0].pallet_rack
 
 		self.assertEqual(sle_rack, "Rack 1")
 
@@ -403,7 +400,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 		custom_fields = create_custom_fields.call_args[0][0]
 		document_field = custom_fields["Delivery Note Item"][1]
-		ledger_field = custom_fields["Stock Ledger Entry"][0]
+		ledger_field = custom_fields["Inventory Bundle Entry"][0]
 		self.assertEqual(document_field["fieldname"], "pallet_mandatory_new")
 		self.assertFalse(document_field.get("reqd") or document_field.get("mandatory_depends_on"))
 		self.assertFalse(ledger_field.get("reqd") or ledger_field.get("mandatory_depends_on"))
@@ -606,21 +603,11 @@ class TestInventoryDimension(ERPNextTestSuite):
 		pr_doc.save()
 		pr_doc.submit()
 
-		entries = frappe.get_all(
-			"Stock Ledger Entry",
-			filters={"voucher_no": pr_doc.name, "warehouse": warehouse},
-			fields=["store"],
-			order_by="creation",
-		)
+		entries = get_voucher_sl_entries(pr_doc.name, ["store"], warehouse=warehouse)
 
 		self.assertEqual(entries[0].store, "Store 1")
 
-		entries = frappe.get_all(
-			"Stock Ledger Entry",
-			filters={"voucher_no": pr_doc.name, "warehouse": rj_warehouse},
-			fields=["store"],
-			order_by="creation",
-		)
+		entries = get_voucher_sl_entries(pr_doc.name, ["store"], warehouse=rj_warehouse)
 
 		self.assertEqual(entries[0].store, "Rejected Store")
 
@@ -820,9 +807,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		doc.submit()
 
 		# check inventory dimension value in stock ledger entry
-		site_name = frappe.get_all(
-			"Stock Ledger Entry", filters={"voucher_no": doc.name, "is_cancelled": 0}, fields=["inv_site"]
-		)[0].inv_site
+		site_name = get_voucher_sl_entries(doc.name, ["inv_site"], is_cancelled=0)[0].inv_site
 
 		self.assertEqual(site_name, "Site 1")
 
@@ -847,9 +832,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		self.assertEqual(doc.docstatus, 1)
 
 		# check inventory dimension value in stock ledger entry
-		site_name = frappe.get_all(
-			"Stock Ledger Entry", filters={"voucher_no": doc.name, "is_cancelled": 0}, fields=["inv_site"]
-		)[0].inv_site
+		site_name = get_voucher_sl_entries(doc.name, ["inv_site"], is_cancelled=0)[0].inv_site
 
 		self.assertEqual(site_name, "Site 1")
 
@@ -865,7 +848,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 			apply_to_all_doctypes=0,
 			document_type="Stock Entry Detail",
 			dimension_name="Serial Rack",
-			reference_document="Rack",
+			reference_document="Pallet Rack",
 			validate_negative_stock=0,
 		)
 
@@ -925,7 +908,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		create_inventory_dimension(
 			apply_to_all_doctypes=1,
 			dimension_name="Serial Rack",
-			reference_document="Rack",
+			reference_document="Pallet Rack",
 			validate_negative_stock=0,
 		)
 
@@ -961,7 +944,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		create_inventory_dimension(
 			apply_to_all_doctypes=1,
 			dimension_name="Serial Rack",
-			reference_document="Rack",
+			reference_document="Pallet Rack",
 			validate_negative_stock=0,
 		)
 
@@ -1013,7 +996,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 			apply_to_all_doctypes=0,
 			document_type="Stock Entry Detail",
 			dimension_name="Serial Rack",
-			reference_document="Rack",
+			reference_document="Pallet Rack",
 			validate_negative_stock=0,
 		)
 
@@ -1065,7 +1048,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 			apply_to_all_doctypes=0,
 			document_type="Stock Entry Detail",
 			dimension_name="Serial Rack",
-			reference_document="Rack",
+			reference_document="Pallet Rack",
 			validate_negative_stock=0,
 		)
 
@@ -1103,7 +1086,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 			apply_to_all_doctypes=0,
 			document_type="Stock Entry Detail",
 			dimension_name="Serial Rack",
-			reference_document="Rack",
+			reference_document="Pallet Rack",
 			validate_negative_stock=0,
 		)
 
@@ -1123,8 +1106,11 @@ class TestInventoryDimension(ERPNextTestSuite):
 		frappe.db.set_value(
 			"Stock Ledger Entry",
 			{"voucher_no": receipt.name, "actual_qty": (">", 0), "is_cancelled": 0},
-			{"serial_and_batch_bundle": None, "serial_no": f"Other Legacy Serial, {serial_id}"},
+			{"inventory_bundle": None, "serial_no": f"Other Legacy Serial, {serial_id}"},
 		)
+		legacy_entry = frappe.get_doc("Stock Ledger Entry", {"voucher_no": receipt.name})
+		legacy_entry.serial_rack = "Rack 2"
+		post_dimensions(legacy_entry)
 
 		issue = make_stock_entry(
 			item_code=item.name,
@@ -1177,7 +1163,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		from frappe.utils import add_days
 
 		item_code = make_item(properties={"is_stock_item": 1}).name
-		for dimension_name, validate_negative_stock in (("Inv Site", 1), ("Rack", 0)):
+		for dimension_name, validate_negative_stock in (("Inv Site", 1), ("Pallet Rack", 0)):
 			create_inventory_dimension(
 				apply_to_all_doctypes=1,
 				dimension_name=dimension_name,
@@ -1196,7 +1182,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 					posting_date=add_days(nowdate(), -10),
 					do_not_submit=True,
 				)
-				receipt.items[0].update({"to_inv_site": site, "to_rack": "Rack 1"})
+				receipt.items[0].update({"to_inv_site": site, "to_pallet_rack": "Rack 1"})
 				receipt.submit()
 
 			transfer = make_stock_entry(
@@ -1208,7 +1194,12 @@ class TestInventoryDimension(ERPNextTestSuite):
 				do_not_submit=True,
 			)
 			transfer.items[0].update(
-				{"inv_site": "Site 1", "to_inv_site": "Site 1", "rack": "Rack 1", "to_rack": "Rack 2"}
+				{
+					"inv_site": "Site 1",
+					"to_inv_site": "Site 1",
+					"pallet_rack": "Rack 1",
+					"to_pallet_rack": "Rack 2",
+				}
 			)
 			transfer.submit()
 
@@ -1219,7 +1210,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 				posting_date=add_days(nowdate(), -5),
 				do_not_submit=True,
 			)
-			issue.items[0].update({"inv_site": "Site 1", "rack": "Rack 1"})
+			issue.items[0].update({"inv_site": "Site 1", "pallet_rack": "Rack 1"})
 			issue.submit()
 			self.assertEqual(issue.docstatus, 1)
 
@@ -1229,7 +1220,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		item_code = make_item(properties={"is_stock_item": 1}).name
 		for dimension_name, reference_document, validate_negative_stock in (
 			("SE Site", "Inv Site", 1),
-			("SE Rack", "Rack", 0),
+			("SE Rack", "Pallet Rack", 0),
 		):
 			create_inventory_dimension(
 				apply_to_all_doctypes=0,
@@ -1335,11 +1326,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 		create_landed_cost_voucher("Purchase Receipt", receipt.name, receipt.company)
 		self.assertEqual(
-			frappe.db.get_value(
-				"Stock Ledger Entry",
-				{"voucher_no": receipt.name, "is_cancelled": 0},
-				"inv_site",
-			),
+			get_voucher_sl_entries(receipt.name, ["inv_site"], is_cancelled=0)[0].inv_site,
 			"Site 1",
 		)
 
@@ -1410,11 +1397,7 @@ class TestInventoryDimension(ERPNextTestSuite):
 		).submit()
 
 		self.assertEqual(
-			frappe.db.get_value(
-				"Stock Ledger Entry",
-				{"voucher_no": receipt.name, "is_cancelled": 0},
-				"inv_site",
-			),
+			get_voucher_sl_entries(receipt.name, ["inv_site"], is_cancelled=0)[0].inv_site,
 			"Site 1",
 		)
 		self.assertFalse(frappe.flags.recreating_stock_ledger)
@@ -1434,40 +1417,40 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 		inv_dimension_2 = create_inventory_dimension(
 			apply_to_all_doctypes=1,
-			dimension_name="Rack",
-			reference_document="Rack",
-			document_type="Rack",
+			dimension_name="Pallet Rack",
+			reference_document="Pallet Rack",
+			document_type="Pallet Rack",
 			validate_negative_stock=1,
 		)
 		inv_dimension_2.db_set("validate_negative_stock", 1)
 
 		pr_doc = make_purchase_receipt(item_code=item_code, qty=30, do_not_submit=True)
 		pr_doc.items[0].inv_site = "Site 1"
-		pr_doc.items[0].rack = "Rack 1"
+		pr_doc.items[0].pallet_rack = "Rack 1"
 		pr_doc.save()
 		pr_doc.submit()
 
 		pr_doc = make_purchase_receipt(item_code=item_code, qty=15, do_not_submit=True)
 		pr_doc.items[0].inv_site = "Site 1"
-		pr_doc.items[0].rack = "Rack 2"
+		pr_doc.items[0].pallet_rack = "Rack 2"
 		pr_doc.save()
 		pr_doc.submit()
 
 		pr_doc = make_purchase_receipt(item_code=item_code, qty=30, do_not_submit=True)
 		pr_doc.items[0].inv_site = "Site 2"
-		pr_doc.items[0].rack = "Rack 1"
+		pr_doc.items[0].pallet_rack = "Rack 1"
 		pr_doc.save()
 		pr_doc.submit()
 
 		pr_doc = make_purchase_receipt(item_code=item_code, qty=25, do_not_submit=True)
 		pr_doc.items[0].inv_site = "Site 2"
-		pr_doc.items[0].rack = "Rack 2"
+		pr_doc.items[0].pallet_rack = "Rack 2"
 		pr_doc.save()
 		pr_doc.submit()
 
 		dn_doc = create_delivery_note(item_code=item_code, qty=35, do_not_submit=True)
 		dn_doc.items[0].inv_site = "Site 2"
-		dn_doc.items[0].rack = "Rack 1"
+		dn_doc.items[0].pallet_rack = "Rack 1"
 		dn_doc.save()
 		self.assertRaises(InventoryDimensionNegativeStockError, dn_doc.submit)
 
@@ -1495,11 +1478,112 @@ class TestInventoryDimension(ERPNextTestSuite):
 		dn_doc.append("items", dn_doc.items[0].as_dict(no_default_fields=True, no_child_table_fields=True))
 		self.assertRaises(InventoryDimensionNegativeStockError, dn_doc.submit)
 
+	def test_dimension_of_item_without_serial_and_batch_is_in_a_bundle_of_its_own(self):
+		item_code, warehouse = setup_site_dimension_with_negative_stock_check()
+		receipt = make_stock_entry(item_code=item_code, target=warehouse, qty=10, do_not_submit=True)
+		receipt.items[0].to_inv_site = "Site 1"
+		receipt.submit()
 
-def get_voucher_sl_entries(voucher_no, fields):
-	return frappe.get_all(
-		"Stock Ledger Entry", filters={"voucher_no": voucher_no}, fields=fields, order_by="creation"
-	)
+		sle = frappe.get_doc("Stock Ledger Entry", {"voucher_no": receipt.name})
+		self.assertFalse(sle.inventory_bundle)
+		fields = ["parent", "qty", "inv_site", "warehouse", "docstatus", "is_cancelled"]
+		entries = frappe.get_all("Inventory Bundle Entry", {"voucher_no": receipt.name}, fields)
+		self.assertEqual(
+			entries,
+			[
+				{
+					"parent": sle.name,
+					"qty": 10,
+					"inv_site": "Site 1",
+					"warehouse": warehouse,
+					"docstatus": 1,
+					"is_cancelled": 0,
+				}
+			],
+		)
+
+		receipt.cancel()
+		entries = frappe.get_all("Inventory Bundle Entry", {"voucher_no": receipt.name}, fields)
+		self.assertEqual([(row.docstatus, row.is_cancelled) for row in entries], [(2, 1)])
+
+	def test_entry_without_dimension_values_gets_no_bundle(self):
+		item_code, warehouse = setup_site_dimension_with_negative_stock_check()
+		receipt = make_stock_entry(item_code=item_code, target=warehouse, qty=10)
+		self.assertFalse(frappe.db.exists("Inventory Bundle", {"voucher_no": receipt.name}))
+
+	def test_transfer_between_bins_that_changes_the_dimension(self):
+		item_code, warehouse = setup_site_dimension_with_negative_stock_check()
+		frappe.db.set_single_value("Stock Settings", "enable_rack_and_bin", 1)
+		bins = [
+			frappe.get_doc(doctype="Bin", bin_code=code, warehouse=warehouse).insert().name
+			for code in ("DIM-A", "DIM-B")
+		]
+		receipt = make_stock_entry(item_code=item_code, target=warehouse, qty=10, do_not_submit=True)
+		receipt.items[0].update({"to_inv_site": "Site 1", "to_bin": bins[0]})
+		receipt.submit()
+
+		transfer = make_stock_entry(
+			item_code=item_code, source=warehouse, target=warehouse, qty=4, do_not_submit=True
+		)
+		transfer.items[0].update(
+			{
+				"inv_site": "Site 1",
+				"to_inv_site": "Site 2",
+				"bin": bins[0],
+				"to_bin": bins[1],
+			}
+		)
+		transfer.submit()
+
+		self.assertEqual(
+			[
+				(row.actual_qty, row.inv_site)
+				for row in get_voucher_sl_entries(transfer.name, ["actual_qty", "inv_site"])
+			],
+			[(-4, "Site 1"), (4, "Site 2")],
+		)
+		entries = frappe.get_all(
+			"Inventory Bundle Entry",
+			{"voucher_no": transfer.name},
+			["qty", "inv_site", "bin"],
+			order_by="qty",
+			as_list=True,
+		)
+		self.assertEqual(list(entries), [(-4, "Site 1", bins[0]), (4, "Site 2", bins[1])])
+
+	def test_stock_ledger_filters_by_dimension(self):
+		from erpnext.stock.report.stock_ledger.stock_ledger import execute
+
+		item_code, warehouse = setup_site_dimension_with_negative_stock_check()
+		for site, qty in (("Site 1", 10), ("Site 2", 4), (None, 3)):
+			receipt = make_stock_entry(item_code=item_code, target=warehouse, qty=qty, do_not_submit=True)
+			receipt.items[0].to_inv_site = site
+			receipt.submit()
+
+		filters = frappe._dict(
+			company="_Test Company",
+			from_date=nowdate(),
+			to_date=nowdate(),
+			item_code=[item_code],
+			warehouse=[warehouse],
+		)
+		rows = [row for row in execute(filters)[1] if row.get("voucher_no")]
+		self.assertEqual([row.inv_site for row in rows], ["Site 1", "Site 2", None])
+
+		filters.inv_site = ["Site 2"]
+		rows = [row for row in execute(filters)[1] if row.get("voucher_no")]
+		self.assertEqual([(row.inv_site, row.actual_qty) for row in rows], [("Site 2", 4)])
+
+
+def get_voucher_sl_entries(voucher_no, fields, **filters):
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	dimensions = [field for field in fields if field in get_dimension_fieldnames()]
+	query, columns = join_dimensions(frappe.qb.from_(sle), sle, dimensions)
+	query = query.select(*(columns.get(field) or sle[field] for field in fields))
+	for field, value in filters.items():
+		query = query.where(sle[field] == value)
+
+	return query.where(sle.voucher_no == voucher_no).orderby(sle.creation).run(as_dict=True)
 
 
 def setup_site_dimension_with_negative_stock_check():

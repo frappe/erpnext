@@ -21,7 +21,11 @@ WAREHOUSE = "_Test Warehouse - _TC"
 
 
 def get_ordered_qty(item_code):
-	return flt(frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": WAREHOUSE}, "ordered_qty"))
+	return flt(
+		frappe.db.get_value(
+			"Inventory Level", {"item_code": item_code, "warehouse": WAREHOUSE}, "ordered_qty"
+		)
+	)
 
 
 class TestPurchaseOrderItemClose(ERPNextTestSuite):

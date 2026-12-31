@@ -295,7 +295,7 @@ def get_raw_materials(job_card: str):
 def get_bin_qty(rows):
 	"""Return actual qty keyed by (item_code, warehouse) for the given rows."""
 	bins = frappe.get_all(
-		"Bin",
+		"Inventory Level",
 		filters={
 			"item_code": ["in", list({row.item_code for row in rows})],
 			"warehouse": ["in", list({row.warehouse for row in rows})],

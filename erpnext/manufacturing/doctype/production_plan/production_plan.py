@@ -612,7 +612,7 @@ class ProductionPlan(Document):
 		for item_code, warehouse in rows:
 			if warehouse and (item_codes is None or item_code in item_codes):
 				bin_name = get_or_make_bin(item_code, warehouse)
-				bin = frappe.get_doc("Bin", bin_name, for_update=True)
+				bin = frappe.get_doc("Inventory Level", bin_name, for_update=True)
 				bin.update_reserved_qty_for_production_plan()
 
 	def delete_draft_work_order(self):

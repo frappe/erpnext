@@ -14,12 +14,12 @@
   "posting_time",
   "posting_datetime",
   "is_adjustment_entry",
-  "auto_created_serial_and_batch_bundle",
+  "auto_created_inventory_bundle",
   "column_break_6",
   "voucher_type",
   "voucher_no",
   "voucher_detail_no",
-  "serial_and_batch_bundle",
+  "inventory_bundle",
   "dependant_sle_voucher_detail_no",
   "section_break_11",
   "recalculate_rate",
@@ -308,10 +308,10 @@
    "read_only": 1
   },
   {
-   "fieldname": "serial_and_batch_bundle",
+   "fieldname": "inventory_bundle",
    "fieldtype": "Link",
-   "label": "Serial and Batch Bundle",
-   "options": "Serial and Batch Bundle",
+   "label": "Inventory Bundle",
+   "options": "Inventory Bundle",
    "search_index": 1
   },
   {
@@ -336,10 +336,10 @@
   },
   {
    "default": "0",
-   "depends_on": "serial_and_batch_bundle",
-   "fieldname": "auto_created_serial_and_batch_bundle",
+   "depends_on": "inventory_bundle",
+   "fieldname": "auto_created_inventory_bundle",
    "fieldtype": "Check",
-   "label": "Auto Created Serial and Batch Bundle"
+   "label": "Auto Created Inventory Bundle"
   },
   {
    "fieldname": "posting_datetime",
@@ -355,7 +355,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-07 12:00:00.000000",
+ "modified": "2026-12-30 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Ledger Entry",

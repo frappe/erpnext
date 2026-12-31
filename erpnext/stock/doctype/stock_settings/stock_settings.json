@@ -40,7 +40,11 @@
   "allow_internal_transfer_at_arms_length_price",
   "validate_material_transfer_warehouses",
   "serial_and_batch_item_settings_tab",
-  "enable_serial_and_batch_no_for_item",
+  "enable_serial_no",
+  "enable_rack_and_bin",
+  "column_break_enable_batch",
+  "enable_batch",
+  "enable_inventory_dimensions",
   "section_break_7",
   "pick_serial_and_batch_based_on",
   "allow_existing_serial_no",
@@ -150,7 +154,7 @@
    "label": "Convert Item description to clean HTML in transactions"
   },
   {
-   "depends_on": "enable_serial_and_batch_no_for_item",
+   "depends_on": "eval: doc.enable_serial_no || doc.enable_batch",
    "fieldname": "section_break_7",
    "fieldtype": "Section Break",
    "label": "Serial Item settings"
@@ -311,7 +315,7 @@
   {
    "fieldname": "serial_and_batch_item_settings_tab",
    "fieldtype": "Tab Break",
-   "label": "Serial & Batch Item"
+   "label": "Inventory Tracking"
   },
   {
    "fieldname": "price_list_defaults_section",
@@ -348,19 +352,19 @@
   },
   {
    "default": "FIFO",
-   "depends_on": "eval: doc.enable_serial_and_batch_no_for_item && doc.auto_create_serial_and_batch_bundle_for_outward",
+   "depends_on": "eval: (doc.enable_serial_no || doc.enable_batch) && doc.auto_create_serial_and_batch_bundle_for_outward",
    "fieldname": "pick_serial_and_batch_based_on",
    "fieldtype": "Select",
    "label": "Pick Serial / Batch Based On",
-   "mandatory_depends_on": "eval: doc.enable_serial_and_batch_no_for_item && doc.auto_create_serial_and_batch_bundle_for_outward",
+   "mandatory_depends_on": "eval: (doc.enable_serial_no || doc.enable_batch) && doc.auto_create_serial_and_batch_bundle_for_outward",
    "options": "FIFO\nLIFO\nExpiry"
   },
   {
    "default": "1",
-   "depends_on": "enable_serial_and_batch_no_for_item",
+   "depends_on": "eval: doc.enable_serial_no || doc.enable_batch",
    "fieldname": "auto_create_serial_and_batch_bundle_for_outward",
    "fieldtype": "Check",
-   "label": "Auto create Serial and Batch Bundle for outward"
+   "label": "Auto create Inventory Bundle for outward"
   },
   {
    "default": "1",
@@ -411,14 +415,14 @@
   },
   {
    "default": "1",
-   "description": "On submission of the stock transaction, system will auto create the Serial and Batch Bundle based on the Serial No / Batch fields.",
+   "description": "On submission of the stock transaction, system will auto create the Inventory Bundle based on the Serial No / Batch fields.",
    "fieldname": "use_serial_batch_fields",
    "fieldtype": "Check",
    "label": "Use Serial / Batch fields"
   },
   {
    "default": "1",
-   "depends_on": "enable_serial_and_batch_no_for_item",
+   "depends_on": "eval: doc.enable_serial_no || doc.enable_batch",
    "description": "If enabled, do not update serial / batch values in the stock transactions on creation of auto Serial \n / Batch Bundle. ",
    "fieldname": "do_not_update_serial_batch_on_creation_of_auto_bundle",
    "fieldtype": "Check",
@@ -460,13 +464,13 @@
   },
   {
    "default": "0",
-   "depends_on": "enable_serial_and_batch_no_for_item",
+   "depends_on": "eval: doc.enable_serial_no || doc.enable_batch",
    "fieldname": "set_serial_and_batch_bundle_naming_based_on_naming_series",
    "fieldtype": "Check",
-   "label": "Set Serial and Batch Bundle Naming Based on Naming Series"
+   "label": "Set Inventory Bundle Naming Based on Naming Series"
   },
   {
-   "depends_on": "enable_serial_and_batch_no_for_item",
+   "depends_on": "enable_batch",
    "fieldname": "section_break_gnhq",
    "fieldtype": "Section Break",
    "label": "Batch Item settings"
@@ -514,9 +518,33 @@
   },
   {
    "default": "0",
-   "fieldname": "enable_serial_and_batch_no_for_item",
+   "fieldname": "enable_serial_no",
    "fieldtype": "Check",
-   "label": "Activate Serial / Batch No for Item"
+   "label": "Enable Serial No"
+  },
+  {
+   "default": "0",
+   "description": "Record the quantity in each Bin of a warehouse.",
+   "fieldname": "enable_rack_and_bin",
+   "fieldtype": "Check",
+   "label": "Enable Rack and Bin"
+  },
+  {
+   "fieldname": "column_break_enable_batch",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_batch",
+   "fieldtype": "Check",
+   "label": "Enable Batch"
+  },
+  {
+   "default": "0",
+   "description": "Track stock by your own fields, for example project or colour.",
+   "fieldname": "enable_inventory_dimensions",
+   "fieldtype": "Check",
+   "label": "Enable Inventory Dimensions"
   },
   {
    "fieldname": "internal_transfer_rules_section",
@@ -559,7 +587,7 @@
   {
    "fieldname": "auto_bundle_section",
    "fieldtype": "Section Break",
-   "label": "Serial and Batch Bundle"
+   "label": "Inventory Bundle"
   },
   {
    "fieldname": "naming_series_preview",
@@ -593,7 +621,7 @@
   },
   {
    "default": "0",
-   "depends_on": "enable_serial_and_batch_no_for_item",
+   "depends_on": "eval: doc.enable_serial_no || doc.enable_batch",
    "description": "On submit of a Manufacture / Repack entry, map the raw material serial / batch nos that were not mapped in draft to the finished goods, in order",
    "fieldname": "auto_map_raw_materials_to_finished_goods",
    "fieldtype": "Check",
@@ -606,7 +634,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-10-08 12:00:00.000000",
+ "modified": "2026-12-31 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Settings",

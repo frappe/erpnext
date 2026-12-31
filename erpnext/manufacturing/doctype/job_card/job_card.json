@@ -98,7 +98,7 @@
   "sequence_id",
   "section_break_jcmx",
   "serial_no",
-  "serial_and_batch_bundle",
+  "inventory_bundle",
   "column_break_swqr",
   "barcode",
   "batch_no",
@@ -445,11 +445,11 @@
    "read_only_depends_on": "eval:doc.scheduled_time_logs && doc.scheduled_time_logs.length"
   },
   {
-   "fieldname": "serial_and_batch_bundle",
+   "fieldname": "inventory_bundle",
    "fieldtype": "Link",
-   "label": "Serial and Batch Bundle",
+   "label": "Inventory Bundle",
    "no_copy": 1,
-   "options": "Serial and Batch Bundle",
+   "options": "Inventory Bundle",
    "print_hide": 1,
    "read_only": 1
   },
@@ -719,7 +719,7 @@
  "icon": "clipboard-list",
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-15 10:01:08.059656",
+ "modified": "2026-12-30 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "Job Card",

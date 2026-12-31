@@ -57,8 +57,8 @@ class TestStockQtyVsSerialNoCount(ERPNextTestSuite):
 		warehouse = "Stores - _TC"
 		se = make_stock_entry(item_code=item, to_warehouse=warehouse, qty=2, rate=100)
 		serial_no = frappe.get_all(
-			"Serial and Batch Entry",
-			{"parent": se.items[0].serial_and_batch_bundle},
+			"Inventory Bundle Entry",
+			{"parent": se.items[0].inventory_bundle},
 			pluck="serial_no",
 		)[0]
 
@@ -87,7 +87,7 @@ class TestStockQtyVsSerialNoCount(ERPNextTestSuite):
 		item = "_Test Serialized Item With Series"
 		se = make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=1, rate=100)
 		serial_no = frappe.get_all(
-			"Serial and Batch Entry", {"parent": se.items[0].serial_and_batch_bundle}, pluck="serial_no"
+			"Inventory Bundle Entry", {"parent": se.items[0].inventory_bundle}, pluck="serial_no"
 		)[0]
 		make_stock_entry(
 			item_code=item,
@@ -112,7 +112,7 @@ class TestStockQtyVsSerialNoCount(ERPNextTestSuite):
 		item = "_Test Serialized Item With Series"
 		se = make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=1, rate=100)
 		serial_no = frappe.get_all(
-			"Serial and Batch Entry", {"parent": se.items[0].serial_and_batch_bundle}, pluck="serial_no"
+			"Inventory Bundle Entry", {"parent": se.items[0].inventory_bundle}, pluck="serial_no"
 		)[0]
 		frappe.db.set_value("Serial No", serial_no, {"status": "Inactive", "warehouse": None})
 

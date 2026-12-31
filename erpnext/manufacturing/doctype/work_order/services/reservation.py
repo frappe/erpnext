@@ -63,12 +63,12 @@ _PACKED_ITEM_FIELDS = [
 	"parenttype as voucher_type",
 ]
 _SERIAL_BATCH_FIELDS = [
-	"`tabSerial and Batch Entry`.`serial_no`",
-	"`tabSerial and Batch Entry`.`batch_no`",
-	"`tabSerial and Batch Entry`.`qty`",
-	"`tabSerial and Batch Bundle`.`warehouse`",
-	"`tabSerial and Batch Bundle`.`item_code`",
-	"`tabSerial and Batch Bundle`.`voucher_detail_no`",
+	"`tabInventory Bundle Entry`.`serial_no`",
+	"`tabInventory Bundle Entry`.`batch_no`",
+	"`tabInventory Bundle Entry`.`qty`",
+	"`tabInventory Bundle`.`warehouse`",
+	"`tabInventory Bundle`.`item_code`",
+	"`tabInventory Bundle`.`voucher_detail_no`",
 ]
 CONSUMPTION_PURPOSES = ("Manufacture", "Material Consumption for Manufacture")
 
@@ -160,7 +160,7 @@ class WorkOrderStockReservation:
 	def _restore_unreserved_stock(self, name):
 		doc = frappe.get_doc("Stock Reservation Entry", name)
 		stock = frappe.db.get_value(
-			"Bin",
+			"Inventory Level",
 			{"item_code": doc.item_code, "warehouse": doc.warehouse},
 			["actual_qty", "reserved_stock"],
 			as_dict=True,
@@ -337,8 +337,8 @@ class WorkOrderStockReservation:
 				items[row.item_code] = self._material_reservation_row(stock_entry, row, voucher_detail_no)
 			else:
 				items[row.item_code]["stock_qty"] += row.transfer_qty
-				if row.serial_and_batch_bundle:
-					items[row.item_code]["serial_and_batch_bundles"].append(row.serial_and_batch_bundle)
+				if row.inventory_bundle:
+					items[row.item_code]["serial_and_batch_bundles"].append(row.inventory_bundle)
 
 		return items
 
@@ -354,7 +354,7 @@ class WorkOrderStockReservation:
 				"from_voucher_no": stock_entry.name,
 				"from_voucher_type": stock_entry.doctype,
 				"from_voucher_detail_no": row.name,
-				"serial_and_batch_bundles": [row.serial_and_batch_bundle],
+				"serial_and_batch_bundles": [row.inventory_bundle],
 			}
 		)
 
@@ -441,7 +441,7 @@ class WorkOrderStockReservation:
 				"from_voucher_no": stock_entry.name,
 				"from_voucher_type": stock_entry.doctype,
 				"from_voucher_detail_no": row.name,
-				"serial_and_batch_bundles": [row.serial_and_batch_bundle],
+				"serial_and_batch_bundles": [row.inventory_bundle],
 			}
 		)
 
@@ -939,15 +939,15 @@ def get_row_wise_serial_batch(work_order, purpose=None):
 
 def _serial_batch_entries(stock_entries):
 	return frappe.get_all(
-		"Serial and Batch Bundle",
+		"Inventory Bundle",
 		fields=_SERIAL_BATCH_FIELDS,
 		filters=[
-			["Serial and Batch Bundle", "voucher_type", "=", "Stock Entry"],
-			["Serial and Batch Bundle", "voucher_no", "in", stock_entries],
-			["Serial and Batch Bundle", "voucher_detail_no", "is", "set"],
-			["Serial and Batch Bundle", "docstatus", "<", 2],
-			["Serial and Batch Bundle", "is_cancelled", "=", 0],
-			["Serial and Batch Entry", "qty", "<", 0],
+			["Inventory Bundle", "voucher_type", "=", "Stock Entry"],
+			["Inventory Bundle", "voucher_no", "in", stock_entries],
+			["Inventory Bundle", "voucher_detail_no", "is", "set"],
+			["Inventory Bundle", "docstatus", "<", 2],
+			["Inventory Bundle", "is_cancelled", "=", 0],
+			["Inventory Bundle Entry", "qty", "<", 0],
 		],
 	)
 

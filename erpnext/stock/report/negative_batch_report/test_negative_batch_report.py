@@ -6,6 +6,7 @@ import frappe
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.report.negative_batch_report.negative_batch_report import execute
+from erpnext.stock.serial_batch_bundle.entry_valuation import update_valuation
 from erpnext.tests.utils import ERPNextTestSuite
 
 WAREHOUSE = "Stores - _TC"
@@ -53,8 +54,9 @@ class TestNegativeBatchReport(ERPNextTestSuite):
 		batch = self.receive_batch(item, 10, "2026-06-10")
 
 		sle = frappe.get_all("Stock Ledger Entry", filters={"item_code": item}, pluck="name")[0]
-		entry = frappe.get_all("Serial and Batch Entry", filters={"batch_no": batch}, pluck="name")[0]
-		frappe.db.set_value("Serial and Batch Entry", entry, "qty", -3)
+		entry = frappe.get_all("Inventory Bundle Entry", filters={"batch_no": batch}, pluck="name")[0]
+		frappe.db.set_value("Inventory Bundle Entry", entry, "qty", -3)
+		update_valuation([entry], {"qty": -3})
 		frappe.db.set_value("Stock Ledger Entry", sle, {"actual_qty": -3, "qty_after_transaction": -3})
 
 		data = self.run_report(item)

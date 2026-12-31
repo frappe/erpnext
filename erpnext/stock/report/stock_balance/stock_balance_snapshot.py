@@ -17,6 +17,7 @@ from erpnext.stock.report.stock_balance.stock_balance import (
 	StockBalanceReport,
 	filter_items_with_no_transactions,
 )
+from erpnext.stock.services.inventory_dimension_service import is_ledger_field
 from erpnext.stock.valuation_adjustment import AdjustmentNetting
 
 ITEM_COLUMNS = {
@@ -67,7 +68,7 @@ LEDGER_SQL = """
 REPLAY_SQL = """
 	CREATE TEMP TABLE replay AS
 	SELECT ledger.* EXCLUDE (name), sle.posting_date, sle.voucher_type, sle.voucher_no, sle.voucher_detail_no,
-		sle.batch_no, sle.serial_no, sle.serial_and_batch_bundle, sle.is_adjustment_entry,
+		sle.batch_no, sle.serial_no, sle.inventory_bundle, sle.is_adjustment_entry,
 		sle.qty_after_transaction::DOUBLE AS qty_after_transaction, sle.stock_value::DOUBLE AS stock_value,
 		item.item_group, item.stock_uom, item.item_name, item.has_serial_no
 	FROM ledger
@@ -128,6 +129,7 @@ def execute(filters):
 			).format(frappe.bold(_("Show Stock Ageing Data")), frappe.bold(_("Snapshot Report")))
 		)
 
+	validate_dimensions_in_ledger(filters)
 	sync = get_latest_complete_sync("Stock Ledger Entry")
 	if not sync:
 		frappe.throw(_("Stock Balance needs a DuckDB sync of Stock Ledger Entry"))
@@ -137,6 +139,19 @@ def execute(filters):
 		return StockBalanceSnapshotReport(filters, conn, sync.creation).run()
 	finally:
 		conn.close()
+
+
+def validate_dimensions_in_ledger(filters):
+	"""A sync holds the ledger only, the other dimensions are in Inventory Bundle Entry."""
+	for fieldname in StockBalanceReport.get_inventory_dimension_fields():
+		is_used = filters.get("show_dimension_wise_stock") or filters.get(fieldname)
+		if is_used and not is_ledger_field(fieldname):
+			label = frappe.get_meta("Inventory Bundle Entry").get_label(fieldname)
+			frappe.throw(
+				_(
+					"The stock per Inventory Dimension {0} is not available from a snapshot. Turn off {1} for this report."
+				).format(frappe.bold(_(label)), frappe.bold(_("Snapshot Report")))
+			)
 
 
 class StockBalanceSnapshotReport(StockBalanceReport):
@@ -269,7 +284,9 @@ class StockBalanceSnapshotReport(StockBalanceReport):
 	@cached_property
 	def dimension_columns(self):
 		"""The ledger column of each inventory dimension, or NULL for one added after the sync."""
-		synced = set(self.conn.table("tabStock Ledger Entry").columns)
+		synced = {
+			column for column in self.conn.table("tabStock Ledger Entry").columns if is_ledger_field(column)
+		}
 		return {
 			field: f'sle."{field}"' if field in synced else "NULL::VARCHAR"
 			for field in self.inventory_dimensions

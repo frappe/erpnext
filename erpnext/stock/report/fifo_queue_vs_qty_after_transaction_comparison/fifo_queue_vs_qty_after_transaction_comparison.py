@@ -31,7 +31,7 @@ SLE_FIELDS = (
 	"stock_queue",
 	"batch_no",
 	"serial_no",
-	"serial_and_batch_bundle",
+	"inventory_bundle",
 	"company",
 	"stock_value",
 	"valuation_rate",

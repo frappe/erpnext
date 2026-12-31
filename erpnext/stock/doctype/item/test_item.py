@@ -158,7 +158,7 @@ class TestItem(ERPNextTestSuite):
 	def make_bin(self, records):
 		for x in records:
 			x = frappe._dict(x)
-			bin = qb.DocType("Bin")
+			bin = qb.DocType("Inventory Level")
 			filters = {
 				"item_code": x.get("item_code"),
 				"warehouse": x.get("warehouse"),
@@ -167,7 +167,7 @@ class TestItem(ERPNextTestSuite):
 				"ordered_qty": x.get("ordered_qty"),
 				"projected_qty": x.get("projected_qty"),
 			}
-			if not frappe.db.exists("Bin", filters):
+			if not frappe.db.exists("Inventory Level", filters):
 				qb.from_(bin).delete().where(
 					bin.item_code.eq(x.item_code) & bin.warehouse.eq(x.warehouse)
 				).run()
@@ -201,7 +201,7 @@ class TestItem(ERPNextTestSuite):
 		self.make_bin(
 			[
 				{
-					"doctype": "Bin",
+					"doctype": "Inventory Level",
 					"item_code": "_Test Item",
 					"warehouse": "_Test Warehouse - _TC",
 					"reserved_qty": 1,
@@ -1220,9 +1220,11 @@ class TestItem(ERPNextTestSuite):
 
 		self.assertFalse(frappe.db.exists("Item", old))
 
-		self.assertTrue(frappe.db.get_value("Bin", {"item_code": new, "warehouse": "_Test Warehouse - _TC"}))
 		self.assertTrue(
-			frappe.db.get_value("Bin", {"item_code": new, "warehouse": "_Test Warehouse 1 - _TC"})
+			frappe.db.get_value("Inventory Level", {"item_code": new, "warehouse": "_Test Warehouse - _TC"})
+		)
+		self.assertTrue(
+			frappe.db.get_value("Inventory Level", {"item_code": new, "warehouse": "_Test Warehouse 1 - _TC"})
 		)
 
 	def test_item_merging_with_product_bundle(self):
@@ -1592,7 +1594,9 @@ class TestItem(ERPNextTestSuite):
 		item.stock_uom = "Gram"
 		item.save()
 
-		self.assertEqual(frappe.db.get_value("Bin", {"item_code": item.name}, "stock_uom"), "Gram")
+		self.assertEqual(
+			frappe.db.get_value("Inventory Level", {"item_code": item.name}, "stock_uom"), "Gram"
+		)
 
 	def test_erasure_of_old_conversions(self):
 		item = create_item("_item change uom")
@@ -1637,16 +1641,27 @@ class TestItem(ERPNextTestSuite):
 		plain_item = make_item("_Test Serial Batch Plain Item")
 
 		# set directly as test data already has serial / batch records blocking the settings save
-		frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 0)
-		self.addCleanup(
-			frappe.db.set_single_value, "Stock Settings", "enable_serial_and_batch_no_for_item", 1
+		flags = (
+			("has_serial_no", "enable_serial_no", "Enable Serial No"),
+			("has_batch_no", "enable_batch", "Enable Batch"),
 		)
+		for _fieldname, setting, _label in flags:
+			frappe.db.set_single_value("Stock Settings", setting, 0)
+			self.addCleanup(frappe.db.set_single_value, "Stock Settings", setting, 1)
 
-		for fieldname in ("has_serial_no", "has_batch_no"):
+		for fieldname, setting, label in flags:
 			item = frappe.get_doc("Item", plain_item.name)
 			item.set(fieldname, 1)
-			with self.assertRaisesRegex(frappe.ValidationError, "Activate Serial / Batch No for Item"):
+			with self.assertRaisesRegex(frappe.ValidationError, label):
 				item.save()
+
+			# the other setting stays off and does not matter
+			frappe.db.set_single_value("Stock Settings", setting, 1)
+			item = frappe.get_doc("Item", plain_item.name)
+			item.set(fieldname, 1)
+			item.save()
+			frappe.db.set_single_value("Stock Settings", setting, 0)
+			frappe.db.set_value("Item", item.name, fieldname, 0)
 
 		# items already tracking serial / batch stay editable
 		for item in (serial_item, batch_item):
@@ -1979,26 +1994,26 @@ class TestItem(ERPNextTestSuite):
 			make_item(item_code, properties)
 
 			stock_entry_bundle = frappe.db.get_value(
-				"Stock Entry Detail", {"docstatus": 1, "item_code": item_code}, "serial_and_batch_bundle"
+				"Stock Entry Detail", {"docstatus": 1, "item_code": item_code}, "inventory_bundle"
 			)
 			self.assertFalse(stock_entry_bundle)
 
-			serial_and_batch_bundle = frappe.db.get_value(
+			inventory_bundle = frappe.db.get_value(
 				"Stock Ledger Entry",
 				{
 					"voucher_type": "Stock Reconciliation",
 					"is_cancelled": 0,
 					"item_code": item_code,
 				},
-				"serial_and_batch_bundle",
+				"inventory_bundle",
 			)
-			self.assertTrue(serial_and_batch_bundle)
+			self.assertTrue(inventory_bundle)
 
-			sabb_qty = frappe.db.get_value("Serial and Batch Bundle", serial_and_batch_bundle, "total_qty")
+			sabb_qty = frappe.db.get_value("Inventory Bundle", inventory_bundle, "total_qty")
 			self.assertEqual(abs(sabb_qty), properties["opening_stock"])
 
 	def test_cannot_unset_serialized_while_bundle_exists(self):
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+		from erpnext.stock.doctype.inventory_bundle.test_inventory_bundle import (
 			make_serial_batch_bundle,
 		)
 
@@ -2011,7 +2026,7 @@ class TestItem(ERPNextTestSuite):
 			{"doctype": "Serial No", "serial_no": serial_no, "item_code": item, "company": "_Test Company"}
 		).insert()
 
-		# A draft (unsubmitted) Serial and Batch Bundle for the item must block the change.
+		# A draft (unsubmitted) Inventory Bundle for the item must block the change.
 		bundle = make_serial_batch_bundle(
 			{
 				"item_code": item,
@@ -2032,7 +2047,7 @@ class TestItem(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, doc.save)
 
 		# Once the bundle is removed, the item can be made non-serialized.
-		frappe.delete_doc("Serial and Batch Bundle", bundle.name, force=True)
+		frappe.delete_doc("Inventory Bundle", bundle.name, force=True)
 		doc = frappe.get_doc("Item", item)
 		doc.has_serial_no = 0
 		doc.save()

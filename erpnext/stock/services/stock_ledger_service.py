@@ -16,6 +16,7 @@ from erpnext.accounts.utils import get_fiscal_year
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 	get_evaluated_inventory_dimension,
 )
+from erpnext.stock.services.rack_and_bin_service import get_row_bin
 
 
 class StockLedgerService:
@@ -82,7 +83,7 @@ class StockLedgerService:
 			{
 				"item_code": d.get("item_code", None),
 				"warehouse": d.get("warehouse", None),
-				"serial_and_batch_bundle": d.get("serial_and_batch_bundle"),
+				"inventory_bundle": d.get("inventory_bundle"),
 				"posting_date": self.doc.posting_date,
 				"posting_time": self.doc.posting_time,
 				"fiscal_year": get_fiscal_year(self.doc.posting_date, company=self.doc.company)[0],
@@ -101,6 +102,7 @@ class StockLedgerService:
 		)
 
 		sl_dict.update(args)
+		sl_dict.bin = get_row_bin(self.doc.doctype, d, sl_dict)
 		self.update_inventory_dimensions(d, sl_dict)
 
 		if self.doc.docstatus == 2:

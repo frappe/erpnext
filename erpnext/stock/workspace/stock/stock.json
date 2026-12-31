@@ -775,7 +775,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-10-04 23:10:00.000000",
+ "modified": "2026-12-30 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "module_onboarding": "Stock Onboarding",
@@ -1120,8 +1120,8 @@
    "default_workspace": 0,
    "indent": 0,
    "keep_closed": 0,
-   "label": "Serial and Batch Bundle",
-   "link_to": "Serial and Batch Bundle",
+   "label": "Inventory Bundle",
+   "link_to": "Inventory Bundle",
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,

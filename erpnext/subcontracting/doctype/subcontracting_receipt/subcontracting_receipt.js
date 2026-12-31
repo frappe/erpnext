@@ -7,7 +7,7 @@ erpnext.landed_cost_taxes_and_charges.setup_triggers("Subcontracting Receipt");
 
 frappe.ui.form.on("Subcontracting Receipt", {
 	setup: (frm) => {
-		frm.ignore_doctypes_on_cancel_all = ["Serial and Batch Bundle"];
+		frm.ignore_doctypes_on_cancel_all = ["Inventory Bundle"];
 		frm.get_field("supplied_items").grid.cannot_add_rows = true;
 		frm.get_field("supplied_items").grid.only_sortable();
 		frm.trigger("set_queries");
@@ -281,11 +281,11 @@ frappe.ui.form.on("Subcontracting Receipt", {
 			};
 		});
 
-		frm.set_query("serial_and_batch_bundle", "items", (doc, cdt, cdn) => {
+		frm.set_query("inventory_bundle", "items", (doc, cdt, cdn) => {
 			return frm.events.get_serial_and_batch_bundle_filters(doc, cdt, cdn);
 		});
 
-		frm.set_query("rejected_serial_and_batch_bundle", "items", (doc, cdt, cdn) => {
+		frm.set_query("rejected_inventory_bundle", "items", (doc, cdt, cdn) => {
 			return frm.events.get_serial_and_batch_bundle_filters(doc, cdt, cdn);
 		});
 
@@ -302,7 +302,7 @@ frappe.ui.form.on("Subcontracting Receipt", {
 			};
 		});
 
-		frm.set_query("serial_and_batch_bundle", "supplied_items", (doc, cdt, cdn) => {
+		frm.set_query("inventory_bundle", "supplied_items", (doc, cdt, cdn) => {
 			let row = locals[cdt][cdn];
 			return {
 				filters: {
@@ -348,7 +348,7 @@ frappe.ui.form.on("Subcontracting Receipt", {
 			};
 		}
 
-		let item_sbb_field = frm.get_docfield("items", "serial_and_batch_bundle");
+		let item_sbb_field = frm.get_docfield("items", "inventory_bundle");
 		if (item_sbb_field) {
 			item_sbb_field.get_route_options_for_new_doc = (row) => {
 				return {
@@ -358,7 +358,7 @@ frappe.ui.form.on("Subcontracting Receipt", {
 			};
 		}
 
-		let rejected_item_sbb_field = frm.get_docfield("items", "rejected_serial_and_batch_bundle");
+		let rejected_item_sbb_field = frm.get_docfield("items", "rejected_inventory_bundle");
 		if (rejected_item_sbb_field) {
 			rejected_item_sbb_field.get_route_options_for_new_doc = (row) => {
 				return {
@@ -368,7 +368,7 @@ frappe.ui.form.on("Subcontracting Receipt", {
 			};
 		}
 
-		let rm_sbb_field = frm.get_docfield("supplied_items", "serial_and_batch_bundle");
+		let rm_sbb_field = frm.get_docfield("supplied_items", "inventory_bundle");
 		if (rm_sbb_field) {
 			rm_sbb_field.get_route_options_for_new_doc = (row) => {
 				return {
@@ -468,7 +468,7 @@ frappe.ui.form.on("Subcontracting Receipt Item", {
 						}
 
 						let update_values = {
-							serial_and_batch_bundle: r.name,
+							inventory_bundle: r.name,
 							use_serial_batch_fields: 0,
 							qty: qty / flt(item.conversion_factor || 1, precision("conversion_factor", item)),
 						};
@@ -502,7 +502,7 @@ frappe.ui.form.on("Subcontracting Receipt Item", {
 						}
 
 						let update_values = {
-							serial_and_batch_bundle: r.name,
+							inventory_bundle: r.name,
 							use_serial_batch_fields: 0,
 							rejected_qty:
 								qty / flt(item.conversion_factor || 1, precision("conversion_factor", item)),
@@ -546,7 +546,7 @@ frappe.ui.form.on("Subcontracting Receipt Supplied Item", {
 						}
 
 						let update_values = {
-							serial_and_batch_bundle: r.name,
+							inventory_bundle: r.name,
 							use_serial_batch_fields: 0,
 							consumed_qty:
 								qty / flt(item.conversion_factor || 1, precision("conversion_factor", item)),

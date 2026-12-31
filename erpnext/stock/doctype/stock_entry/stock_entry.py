@@ -40,6 +40,7 @@ from erpnext.stock.get_item_details import (
 	get_conversion_factor,
 	get_default_cost_center,
 )
+from erpnext.stock.services.rack_and_bin_service import BinMoves, is_bin_move
 from erpnext.stock.stock_ledger import get_previous_sle, get_valuation_rate
 from erpnext.stock.utils import (
 	_get_incoming_rate,
@@ -604,7 +605,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 			"GL Entry",
 			"Stock Ledger Entry",
 			"Repost Item Valuation",
-			"Serial and Batch Bundle",
+			"Inventory Bundle",
 			"Quality Inspection",
 		)
 
@@ -1019,7 +1020,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 			company=self.company,
 			raise_error_if_no_rate=raise_error_if_no_rate,
 			batch_no=d.batch_no,
-			serial_and_batch_bundle=d.serial_and_batch_bundle,
+			inventory_bundle=d.inventory_bundle,
 			posting_datetime=get_combine_datetime(self.posting_date, self.posting_time),
 			creation=self.first_sle_creation,
 		)
@@ -1066,7 +1067,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 				# a mapped row is rated before validate flags it as customer provided
 				"allow_zero_valuation": item.allow_zero_valuation_rate
 				or frappe.get_cached_value("Item", item.item_code, "is_customer_provided_item"),
-				"serial_and_batch_bundle": item.serial_and_batch_bundle,
+				"inventory_bundle": item.inventory_bundle,
 				"voucher_detail_no": item.name,
 				"batch_no": item.batch_no,
 				"serial_no": item.serial_no,
@@ -1537,6 +1538,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		then post the target legs. All gates are taken first to keep their sorted order, and only
 		the second call updates batch qty, for the whole voucher."""
 		source_entries, target_entries = [], []
+		bin_moves = BinMoves(self)
 		finished_item_row = self.get_finished_item_row()
 		self.get_sle_for_source_warehouse(source_entries, finished_item_row)
 		self.get_sle_for_target_warehouse(target_entries, finished_item_row)
@@ -1547,6 +1549,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 				allow_negative_stock=allow_negative_stock,
 				via_landed_cost_voucher=via_landed_cost_voucher,
 			)
+			bin_moves.cancel()
 			return
 
 		stock_ledger.make_sl_entries(
@@ -1563,6 +1566,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 			via_landed_cost_voucher=via_landed_cost_voucher,
 		)
 		stock_ledger.run_pending_dimension_checks(self.doctype, self.name)
+		bin_moves.post()
 
 	def recalculate_for_bundles_picked_while_posting(self) -> bool:
 		"""Reload first: posting wrote the picked bundles and their outgoing rates to the rows."""
@@ -1572,7 +1576,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 				"voucher_type": self.doctype,
 				"voucher_no": self.name,
 				"actual_qty": ("<", 0),
-				"auto_created_serial_and_batch_bundle": 1,
+				"auto_created_inventory_bundle": 1,
 				"is_cancelled": 0,
 			},
 		):
@@ -1593,37 +1597,35 @@ class StockEntry(StockController, SubcontractingInwardController):
 		return finished_item_row
 
 	def get_source_bundle_types(self):
-		bundles = [
-			d.serial_and_batch_bundle for d in self.items if d.s_warehouse and d.serial_and_batch_bundle
-		]
+		bundles = [d.inventory_bundle for d in self.items if d.s_warehouse and d.inventory_bundle]
 		if not bundles:
 			return {}
 
 		return dict(
 			frappe.get_all(
-				"Serial and Batch Bundle",
+				"Inventory Bundle",
 				filters={"name": ("in", bundles)},
 				fields=["name", "type_of_transaction"],
 				as_list=True,
 			)
 		)
 
-	def validate_serial_batch_bundle_type(self, serial_and_batch_bundle, type_of_transaction):
+	def validate_serial_batch_bundle_type(self, inventory_bundle, type_of_transaction):
 		if type_of_transaction != "Outward":
 			frappe.throw(
 				_(
-					"The Serial and Batch Bundle {0} is not valid for this transaction. The 'Type of Transaction' should be 'Outward' instead of 'Inward' in Serial and Batch Bundle {0}"
-				).format(get_link_to_form("Serial and Batch Bundle", serial_and_batch_bundle)),
-				title=_("Invalid Serial and Batch Bundle"),
+					"The Inventory Bundle {0} is not valid for this transaction. The 'Type of Transaction' should be 'Outward' instead of 'Inward' in Inventory Bundle {0}"
+				).format(get_link_to_form("Inventory Bundle", inventory_bundle)),
+				title=_("Invalid Inventory Bundle"),
 			)
 
 	def get_sle_for_source_warehouse(self, sl_entries, finished_item_row):
 		bundle_types = self.get_source_bundle_types() if self.docstatus == 1 else {}
 		for d in self.get("items"):
-			if cstr(d.s_warehouse):
-				if d.serial_and_batch_bundle and self.docstatus == 1:
+			if cstr(d.s_warehouse) and not is_bin_move(d):
+				if d.inventory_bundle and self.docstatus == 1:
 					self.validate_serial_batch_bundle_type(
-						d.serial_and_batch_bundle, bundle_types.get(d.serial_and_batch_bundle)
+						d.inventory_bundle, bundle_types.get(d.inventory_bundle)
 					)
 
 				sle = self.get_sl_entries(
@@ -1642,9 +1644,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 				):
 					sle.dependant_sle_voucher_detail_no = finished_item_row.name
 
-				if sle.serial_and_batch_bundle and self.docstatus == 2:
+				if sle.inventory_bundle and self.docstatus == 2:
 					bundle_id = frappe.get_cached_value(
-						"Serial and Batch Bundle",
+						"Inventory Bundle",
 						{
 							"voucher_detail_no": d.name,
 							"voucher_no": self.name,
@@ -1655,7 +1657,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 					)
 
 					if bundle_id:
-						sle.serial_and_batch_bundle = bundle_id
+						sle.inventory_bundle = bundle_id
 
 				sl_entries.append(sle)
 
@@ -1663,8 +1665,8 @@ class StockEntry(StockController, SubcontractingInwardController):
 		ids = frappe._dict(
 			frappe.get_all(
 				"Stock Entry Detail",
-				fields=["name", "serial_and_batch_bundle"],
-				filters={"parent": self.outgoing_stock_entry, "serial_and_batch_bundle": ("is", "set")},
+				fields=["name", "inventory_bundle"],
+				filters={"parent": self.outgoing_stock_entry, "inventory_bundle": ("is", "set")},
 				as_list=1,
 			)
 		)
@@ -1674,12 +1676,12 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		received = self.get_serial_batch_received_from_transit(list(ids))
 		for d in self.get("items"):
-			serial_and_batch_bundle = ids.get(d.ste_detail)
-			if not serial_and_batch_bundle:
+			inventory_bundle = ids.get(d.ste_detail)
+			if not inventory_bundle:
 				continue
 
-			d.serial_and_batch_bundle = self.make_package_for_transfer(
-				serial_and_batch_bundle,
+			d.inventory_bundle = self.make_package_for_transfer(
+				inventory_bundle,
 				d.s_warehouse,
 				"Outward",
 				do_not_submit=True,
@@ -1693,12 +1695,12 @@ class StockEntry(StockController, SubcontractingInwardController):
 	def get_serial_batch_received_from_transit(self, outward_rows):
 		"""Serial nos and batch qty that earlier end transit entries took out, per outward row."""
 		row = frappe.qb.DocType("Stock Entry Detail")
-		bundle_entry = frappe.qb.DocType("Serial and Batch Entry")
+		bundle_entry = frappe.qb.DocType("Inventory Bundle Entry")
 
 		data = (
 			frappe.qb.from_(row)
 			.inner_join(bundle_entry)
-			.on(bundle_entry.parent == row.serial_and_batch_bundle)
+			.on(bundle_entry.parent == row.inventory_bundle)
 			.select(row.ste_detail, bundle_entry.serial_no, bundle_entry.batch_no, bundle_entry.qty)
 			.where(row.ste_detail.isin(outward_rows) & (row.docstatus == 1))
 		).run(as_dict=True)
@@ -1714,7 +1716,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 	def get_sle_for_target_warehouse(self, sl_entries, finished_item_row):
 		for d in self.get("items"):
-			if cstr(d.t_warehouse):
+			if cstr(d.t_warehouse) and not is_bin_move(d):
 				sle = self.get_sl_entries(
 					d,
 					{
@@ -1734,14 +1736,12 @@ class StockEntry(StockController, SubcontractingInwardController):
 					"Material Transfer for Manufacture",
 				]
 
-				if self.purpose in allowed_types and d.serial_and_batch_bundle and self.docstatus == 1:
-					sle.serial_and_batch_bundle = self.make_package_for_transfer(
-						d.serial_and_batch_bundle, d.t_warehouse
-					)
+				if self.purpose in allowed_types and d.inventory_bundle and self.docstatus == 1:
+					sle.inventory_bundle = self.make_package_for_transfer(d.inventory_bundle, d.t_warehouse)
 
-				if sle.serial_and_batch_bundle and self.docstatus == 2:
+				if sle.inventory_bundle and self.docstatus == 2:
 					bundle_id = frappe.get_cached_value(
-						"Serial and Batch Bundle",
+						"Inventory Bundle",
 						{
 							"voucher_detail_no": d.name,
 							"voucher_no": self.name,
@@ -1751,8 +1751,8 @@ class StockEntry(StockController, SubcontractingInwardController):
 						"name",
 					)
 
-					if sle.serial_and_batch_bundle != bundle_id:
-						sle.serial_and_batch_bundle = bundle_id
+					if sle.inventory_bundle != bundle_id:
+						sle.inventory_bundle = bundle_id
 
 				sl_entries.append(sle)
 
@@ -1839,7 +1839,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 			key = (item.sco_rm_detail, item.t_warehouse)
 			if key in items:
 				items[key].qty_to_reserve += item.transfer_qty
-				items[key].serial_and_batch_bundles.append(item.serial_and_batch_bundle)
+				items[key].serial_and_batch_bundles.append(item.inventory_bundle)
 			else:
 				items[key] = frappe._dict(
 					{
@@ -1847,7 +1847,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 						"qty_to_reserve": item.transfer_qty,
 						"warehouse": item.t_warehouse,
 						"reference_voucher_detail_no": item.name,
-						"serial_and_batch_bundles": [item.serial_and_batch_bundle],
+						"serial_and_batch_bundles": [item.inventory_bundle],
 					}
 				)
 

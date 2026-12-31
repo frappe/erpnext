@@ -144,7 +144,7 @@ def get_batch_nos_from_sre(kwargs):
 	from frappe.query_builder.functions import Sum
 
 	table = frappe.qb.DocType("Stock Reservation Entry")
-	child_table = frappe.qb.DocType("Serial and Batch Entry")
+	child_table = frappe.qb.DocType("Inventory Bundle Entry")
 	batch = frappe.qb.DocType("Batch")
 
 	query = (
@@ -248,13 +248,13 @@ def update_available_batches(available_batches, *reserved_batches, add_missing=T
 
 def get_available_batches(kwargs):
 	stock_ledger_entry = frappe.qb.DocType("Stock Ledger Entry")
-	batch_ledger = frappe.qb.DocType("Serial and Batch Entry")
+	batch_ledger = frappe.qb.DocType("Inventory Bundle Entry")
 	batch_table = frappe.qb.DocType("Batch")
 
 	query = (
 		frappe.qb.from_(stock_ledger_entry)
 		.inner_join(batch_ledger)
-		.on(stock_ledger_entry.serial_and_batch_bundle == batch_ledger.parent)
+		.on(stock_ledger_entry.inventory_bundle == batch_ledger.parent)
 		.inner_join(batch_table)
 		.on(batch_ledger.batch_no == batch_table.name)
 		.select(
@@ -399,7 +399,7 @@ def get_stock_ledgers_batches(kwargs):
 def get_picked_batches(kwargs) -> dict[str, dict]:
 	picked_batches = frappe._dict()
 
-	child_table = frappe.qb.DocType("Serial and Batch Entry")
+	child_table = frappe.qb.DocType("Inventory Bundle Entry")
 	pick_list_table = frappe.qb.DocType("Pick List")
 
 	query = (

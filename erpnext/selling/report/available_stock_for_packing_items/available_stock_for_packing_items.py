@@ -112,12 +112,12 @@ def get_item_warehouse_quantity_map(company=None):
 
 	# Only warehouses that hold at least one component can yield a non-zero packable qty; a warehouse
 	# missing any component yields MIN()=0 and is dropped below, so scanning every warehouse in the
-	# system is wasted work. Scope the loop to warehouses present in the Bin result.
+	# system is wasted work. Scope the loop to warehouses present in the Inventory Level result.
 	bin_warehouses = {wh for (_, wh) in bin_projected}
 
 	# For each (bundle, warehouse) the number of complete bundles that can be packed is the
 	# MIN over components of (component projected_qty in that warehouse / component qty per bundle).
-	# A component with no Bin in a warehouse contributes 0 (the original UNION ALL/NOT EXISTS branch).
+	# A component with no Inventory Level in a warehouse contributes 0 (the original UNION ALL/NOT EXISTS branch).
 	packable_qty = {}
 	for (parent, item_code), qty_per_bundle in component_qty.items():
 		if not qty_per_bundle:
@@ -139,7 +139,7 @@ def get_item_warehouse_quantity_map(company=None):
 
 
 def get_component_bins(component_items, company=None):
-	bin_table = frappe.qb.DocType("Bin")
+	bin_table = frappe.qb.DocType("Inventory Level")
 	query = (
 		frappe.qb.from_(bin_table)
 		.select(bin_table.item_code, bin_table.warehouse, bin_table.projected_qty)
@@ -159,7 +159,7 @@ def get_component_bins(component_items, company=None):
 
 
 def get_user_permitted_warehouses():
-	# Warehouse user permissions that apply to Bin; an empty set means no restriction, matching how
+	# Warehouse user permissions that apply to Inventory Level; an empty set means no restriction, matching how
 	# Frappe itself scopes link fields by User Permission (applicable_for)
 	warehouse_permissions = get_user_permissions(frappe.session.user).get("Warehouse") or []
-	return get_allowed_docs_for_doctype(warehouse_permissions, "Bin")
+	return get_allowed_docs_for_doctype(warehouse_permissions, "Inventory Level")
