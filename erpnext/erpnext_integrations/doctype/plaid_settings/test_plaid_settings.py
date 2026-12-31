@@ -4,6 +4,7 @@ import json
 from unittest.mock import MagicMock, patch
 
 import frappe
+from frappe.permissions import add_user_permission
 from frappe.utils.response import json_handler
 
 from erpnext.erpnext_integrations.doctype.plaid_settings.plaid_connector import PlaidConnector
@@ -260,6 +261,48 @@ class TestPlaidSettings(ERPNextTestSuite):
 
 		connector.return_value.get_access_token.assert_not_called()
 		self.assertEqual(bank.get_password("plaid_access_token"), "access-old")
+
+	def test_accounts_with_the_same_name_are_linked_separately(self):
+		response = make_link_response("Citi", ["plaid-same-1", "plaid-same-2"])
+		for account, mask in zip(response["accounts"], ["5551", "5552"], strict=True):
+			account.update(name="Plaid Same Name", mask=mask)
+		if not frappe.db.exists("Bank", "Citi"):
+			frappe.get_doc({"doctype": "Bank", "bank_name": "Citi"}).insert()
+		bank = frappe.get_doc("Bank", "Citi").as_dict()
+		existing = add_bank_accounts(
+			{**response, "accounts": response["accounts"][:1]}, bank, "_Test Company"
+		)[0]
+		accounts = [
+			{"id": "plaid-same-1", "bank_account": existing},
+			{"id": "plaid-same-2", "company": "_Test Company"},
+		]
+
+		with patch(f"{PLAID_SETTINGS}.PlaidConnector") as connector:
+			connector.return_value.get_access_token.return_value = "access-new"
+			bank_accounts = link_bank_accounts("public-token", response, accounts)
+
+		self.assertEqual(bank_accounts[0], existing)
+		integration_ids = [
+			frappe.db.get_value("Bank Account", name, "integration_id") for name in bank_accounts
+		]
+		self.assertEqual(integration_ids, ["plaid-same-1", "plaid-same-2"])
+		gl_accounts = {frappe.db.get_value("Bank Account", name, "account") for name in bank_accounts}
+		self.assertEqual(len(gl_accounts), 2)
+
+	def test_bank_accounts_of_other_companies_are_not_listed(self):
+		hidden = link_test_bank_account("plaid-hidden", mask="7777", company="_Test Company 1")
+		user = "test2@example.com"
+		frappe.get_doc("User", user).add_roles("System Manager", "Accounts Manager")
+		if not frappe.db.exists("User Permission", {"user": user, "allow": "Company"}):
+			add_user_permission("Company", "_Test Company", user)
+		self.addCleanup(frappe.cache.hdel, "roles", user)
+		self.addCleanup(frappe.set_user, "Administrator")
+
+		frappe.set_user(user)
+		data = get_plaid_accounts_to_link(make_link_response("Citi", ["plaid-new-hidden"], mask="7777"))
+
+		self.assertNotIn(hidden, data["linked_bank_accounts"])
+		self.assertIsNone(data["accounts"][0].get("bank_account"))
 
 
 PLAID_SETTINGS = "erpnext.erpnext_integrations.doctype.plaid_settings.plaid_settings"

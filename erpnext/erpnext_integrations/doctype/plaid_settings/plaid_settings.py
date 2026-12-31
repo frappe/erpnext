@@ -11,6 +11,7 @@ from frappe.model.naming import append_number_if_name_exists
 from frappe.utils import add_months, formatdate, getdate, sbool, today
 from frappe.utils.password import get_decrypted_password
 
+from erpnext.accounts.doctype.account.account import get_account_autoname
 from erpnext.erpnext_integrations.doctype.plaid_settings.plaid_connector import PlaidConnector
 
 
@@ -61,7 +62,7 @@ def get_plaid_accounts_to_link(response: str | dict):
 
 	response = frappe.parse_json(response)
 	bank_name = response["institution"]["name"]
-	bank_accounts = frappe.get_all(
+	bank_accounts = frappe.get_list(
 		"Bank Account",
 		filters={"bank": bank_name, "is_company_account": 1, "disabled": 0},
 		fields=["name", "company", "mask", "integration_id"],
@@ -115,7 +116,9 @@ def get_link_targets(plaid_accounts: list, selections: list) -> dict:
 	targets = {}
 	for account in plaid_accounts:
 		selection = selections.get(account["id"]) or {}
-		bank_account = selection.get("bank_account")
+		bank_account = selection.get("bank_account") or frappe.db.get_value(
+			"Bank Account", {"integration_id": account["id"]}
+		)
 		company = selection.get("company")
 		if bank_account:
 			company = frappe.db.get_value(
@@ -156,10 +159,15 @@ def add_institution(token: str, response: dict):
 def add_bank_accounts(response: str | dict, bank: str | dict, company: str):
 	response = frappe.parse_json(response)
 	bank = frappe.parse_json(bank)
-	result = [
-		link_plaid_account(account, bank["bank_name"], response["institution"]["name"], company)
-		for account in response["accounts"]
-	]
+	result = []
+	for account in response["accounts"]:
+		bank_account_name = "{} - {}".format(account["name"], bank["bank_name"])
+		bank_account = get_existing_bank_account(account["id"], bank_account_name, company)
+		result.append(
+			link_plaid_account(
+				account, bank["bank_name"], response["institution"]["name"], company, bank_account
+			)
+		)
 	return [name for name in result if name]
 
 
@@ -172,8 +180,6 @@ def link_plaid_account(
 	if not frappe.db.get_value("Bank Account Subtype", account["subtype"]):
 		add_account_subtype(account["subtype"])
 
-	bank_account_name = "{} - {}".format(account["name"], bank_name)
-	bank_account = bank_account or get_existing_bank_account(account["id"], bank_account_name, company)
 	if bank_account:
 		return update_bank_account(bank_account, account, bank_name)
 
@@ -201,7 +207,7 @@ def create_bank_account(account: dict, bank_name: str, institution_name: str, co
 		gl_account = frappe.get_doc(
 			{
 				"doctype": "Account",
-				"account_name": account["name"] + " - " + institution_name,
+				"account_name": get_gl_account_name(account, institution_name, company),
 				"parent_account": parent_gl_account,
 				"account_type": "Bank",
 				"company": company,
@@ -237,6 +243,14 @@ def create_bank_account(account: dict, bank_name: str, institution_name: str, co
 			_("There was an error creating Bank Account while linking with Plaid."),
 			title=_("Plaid Link Failed"),
 		)
+
+
+def get_gl_account_name(account: dict, institution_name: str, company: str) -> str:
+	account_name = "{} - {}".format(account["name"], institution_name)
+	is_used = frappe.db.exists("Bank Account", {"account": get_account_autoname(None, account_name, company)})
+	if is_used and account.get("mask"):
+		return "{} {} - {}".format(account["name"], account["mask"], institution_name)
+	return account_name
 
 
 def update_bank_account(bank_account: str, account: dict, bank_name: str) -> str:
