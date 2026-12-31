@@ -12,7 +12,12 @@ from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import get_combine_datetime
 
-from .disassembly_components import allocate_components, get_remaining_components
+from .disassembly_components import (
+	allocate_components,
+	get_balances,
+	get_remaining_components,
+	take_value,
+)
 from .manufacturing import (
 	get_bom_items,
 	get_production_item_details,
@@ -952,11 +957,12 @@ class DisassembleStockEntry(BaseStockEntry):
 		selected = allocate_components(
 			row, parts, sources, made, available, warehouse, units[1] if units else None
 		)
+		if row.ste_detail:
+			parts = [part for balance in get_balances(selected) for part in balance.parts]
 		# without a mapping the row keeps the average rate consumed, or the one entered
 		if any(part.fg_serial_no or part.fg_batch_no for part in parts):
-			amount = sum(flt(part.incoming_rate) * qty for part, qty, _target in selected)
 			# Stock Entry rounds the extended amount. Rounding the unit rate here loses value.
-			row.basic_rate = amount / row.transfer_qty
+			row.basic_rate = take_value(selected) / row.transfer_qty
 			row.allow_zero_valuation_rate = row.allow_zero_valuation_rate or not row.basic_rate
 
 		batch_parts, serial_parts = [], []
