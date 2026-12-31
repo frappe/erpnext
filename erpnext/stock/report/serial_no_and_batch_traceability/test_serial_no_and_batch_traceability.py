@@ -2949,6 +2949,22 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			[(fg_batches[1], 0.25, True)] * 2,
 		)
 
+	def test_backward_trace_shares_the_unmapped_parts_between_finished_goods_that_lack_parts(self):
+		part = self.make_serial_item("TRDL")
+		_part, _batch, fg_batches, disassembly = self.make_bom_disassembly(part, fg_rows=(3,))
+		entries = get_raw_material_entries(disassembly.name, is_disassembly=True)
+		# one unit of the first batch has four of the six parts, two units of the second have one
+		mapping = {entry.name: fg_batches[0] for entry in entries[:4]} | {entries[4].name: fg_batches[1]}
+		set_voucher_fg_mapping("Stock Entry", disassembly.name, mapping)
+
+		rows = self.run_report(
+			item_code=part, serial_nos=[entries[4].serial_no], traceability_direction="Backward"
+		)
+		self.assertEqual(
+			[(row["batch_no"], row["qty"], row["is_estimated"]) for row in rows if row.get("indent") == 1],
+			[(fg_batches[1], 1, True)],
+		)
+
 	def test_forward_trace_marks_a_batch_only_partly_mapped_to_the_finished_good(self):
 		raw, finished_good = self.make_batch_item("TRSU"), self.make_batch_item("TRSV")
 		self.receive_batches(raw, 4, count=1)
