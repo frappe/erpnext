@@ -6345,6 +6345,25 @@ class TestStockEntry(ERPNextTestSuite):
 			[30, 30],
 		)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	def test_disassembly_without_a_mapping_keeps_the_average_rate(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+
+		# a unit of each batch, at 10 and 20
+		made = self.make_manufacture_with_component_rows("DAVG", (1, 1), ({0: 1, 1: 1},))
+		for _ in range(2):
+			disassembly = (
+				frappe.get_doc(make_wo_stock_entry(made.wo.name, "Disassemble", 1)).insert().submit()
+			)
+			self.assertEqual(
+				frappe.db.get_value(
+					"Stock Ledger Entry",
+					{"voucher_no": disassembly.name, "item_code": made.rm_item},
+					"stock_value_difference",
+				),
+				15,
+			)
+
 	def test_remaining_components_keep_the_value_not_given_back(self):
 		from erpnext.stock.doctype.stock_entry.services.disassembly_components import remaining_by_item
 
