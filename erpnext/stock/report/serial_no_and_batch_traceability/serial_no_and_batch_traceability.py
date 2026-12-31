@@ -1871,15 +1871,14 @@ def get_required_item(material):
 
 
 def get_mapped_disassembled_goods(sabb_data, goods, parts, value_parts):
-	"""Finished goods the traced part is mapped to, each shared by the qty of the parts of the item it gave back:
-	the ones mapped to it, or its share of all of them when some are not mapped."""
+	"""Finished goods the traced part is mapped to, each shared by the qty of the parts of the item it gave back."""
 	fg_qty = defaultdict(float)
 	for good in goods:
 		fg_qty[good.serial_no or good.batch_no] += abs(flt(good.quantity or good.row_qty))
 
-	mapped_qty, value_qty = get_qty_by_finished_good(parts), get_qty_by_finished_good(value_parts)
-	part_qty, total_qty = sum(mapped_qty.values()), sum(value_qty.values())
-	is_partly_mapped = None in mapped_qty
+	given_qty, value_qty = get_given_qty(fg_qty, parts), get_qty_by_finished_good(value_parts)
+	total_qty = sum(value_qty.values())
+	is_partly_mapped = not all(is_mapped(part) for part in parts)
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
 	# which finished good a part of a batch split between them came from is not recorded
 	is_part = len(value_qty) > 1 and flt(sabb_data.qty, precision) != flt(total_qty, precision)
@@ -1887,14 +1886,30 @@ def get_mapped_disassembled_goods(sabb_data, goods, parts, value_parts):
 	goods = [good for good in goods if (good.serial_no or good.batch_no) in value_qty]
 	for good in goods:
 		fg_value = good.serial_no or good.batch_no
-		given_qty = mapped_qty[fg_value]
-		if is_partly_mapped:
-			given_qty = max(given_qty, part_qty * fg_qty[fg_value] / sum(fg_qty.values()))
-		share = flt(sabb_data.qty) * value_qty[fg_value] / total_qty / given_qty
+		share = flt(sabb_data.qty) * value_qty[fg_value] / total_qty / given_qty[fg_value]
 		good.qty = abs(flt(good.quantity)) * share
 		good.is_estimated = is_part or (is_partly_mapped and len(fg_qty) > 1)
 
 	return goods
+
+
+def get_given_qty(fg_qty, parts):
+	"""Qty of the parts each finished good gave back: the ones mapped to it, and the ones mapped to none, shared by
+	the finished goods with fewer mapped parts than their qty accounts for."""
+	given_qty = get_qty_by_finished_good(parts)
+	unmapped_qty = given_qty.pop(None, 0)
+	if not unmapped_qty:
+		return given_qty
+
+	parts_per_unit = (unmapped_qty + sum(given_qty.values())) / sum(fg_qty.values())
+	missing_qty = {
+		fg_value: max(parts_per_unit * qty - given_qty[fg_value], 0) for fg_value, qty in fg_qty.items()
+	}
+	total_missing_qty = sum(missing_qty.values())
+	for fg_value, qty in missing_qty.items():
+		given_qty[fg_value] += unmapped_qty * qty / total_missing_qty
+
+	return given_qty
 
 
 def get_qty_by_finished_good(parts):
