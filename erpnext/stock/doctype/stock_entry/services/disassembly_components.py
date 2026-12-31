@@ -266,22 +266,19 @@ def set_rates_left(balance, unmatched):
 def take_value(selected) -> float:
 	"""Value of the parts at their rates, up to their balance. The parts that empty it take what is left."""
 	precision = frappe.get_precision("Stock Entry Detail", "amount")
-	amounts = defaultdict(float)
+	balances, amounts = {}, defaultdict(float)
 	for part, qty, _target in selected:
+		balances[id(part.balance)] = part.balance
 		amounts[id(part.balance)] += flt(part.incoming_rate) * qty
 
 	total = 0
-	for balance in get_balances(selected):
-		amount = amounts[id(balance)]
+	for key, balance in balances.items():
+		amount = flt(amounts[key], precision)
 		if amount > balance.value or not any(part.qty for part in balance.parts):
 			amount = balance.value
-		balance.value -= flt(amount, precision)
+		balance.value -= amount
 		total += amount
 	return total
-
-
-def get_balances(selected) -> list:
-	return list({id(part.balance): part.balance for part, _qty, _target in selected}.values())
 
 
 def deduct_recoveries(part, returned, targets, precision, matches=None):
