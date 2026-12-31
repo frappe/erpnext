@@ -1,9 +1,12 @@
+import json
 from unittest import mock
 from unittest.mock import patch
 
 import frappe
 from frappe.utils import flt
 
+from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.accounts.doctype.shipping_rule.test_shipping_rule import create_shipping_rule
 from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 from erpnext.controllers.taxes_and_totals import calculate_taxes_and_totals
@@ -418,6 +421,93 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 
 		with self.assertRaisesRegex(frappe.ValidationError, "taxes in rows 1 - 2 must also be included"):
 			calculate_taxes_and_totals(so)
+
+	def test_tax_rows_sharing_an_account_use_their_own_rate(self):
+		account = "_Test Account VAT - _TC"
+
+		def make_invoice(taxes, shipping_rule=None, account_head=account):
+			si = create_sales_invoice(rate=1000, do_not_save=True)
+			si.shipping_rule = shipping_rule
+			for tax in taxes:
+				si.append(
+					"taxes",
+					{
+						"account_head": account_head,
+						"cost_center": "_Test Cost Center - _TC",
+						"description": "Tax",
+						**tax,
+					},
+				)
+			return si
+
+		for label, taxes, expected_amounts, expected_total, expected_item_tax_rate in (
+			(
+				"two percentage rows",
+				[
+					{"charge_type": "On Net Total", "rate": 2},
+					{"charge_type": "On Net Total", "rate": 5},
+				],
+				[20, 50],
+				1070,
+				{},
+			),
+			(
+				"percentage and actual rows",
+				[
+					{"charge_type": "On Net Total", "rate": 2},
+					{"charge_type": "Actual", "tax_amount": 150},
+				],
+				[20, 150],
+				1170,
+				{},
+			),
+		):
+			with self.subTest(label):
+				si = make_invoice(taxes)
+				calculate_taxes_and_totals(si)
+				self.assertEqual([flt(tax.tax_amount) for tax in si.taxes], expected_amounts)
+				self.assertEqual(si.grand_total, expected_total)
+				self.assertEqual(json.loads(si.items[0].item_tax_rate), expected_item_tax_rate)
+
+		shipping_rule = create_shipping_rule("Selling", "_Test Shipping Rule - Discount")
+		si = make_invoice(
+			[{"charge_type": "On Net Total", "rate": 2}],
+			shipping_rule.name,
+			shipping_rule.account,
+		)
+		calculate_taxes_and_totals(si)
+		self.assertEqual([flt(tax.tax_amount) for tax in si.taxes], [20, 200])
+		self.assertEqual(si.grand_total, 1220)
+
+	def test_valuation_tax_rows_sharing_an_account_use_their_own_rate(self):
+		account = "_Test Account VAT - _TC"
+
+		def make_invoice(taxes):
+			pi = make_purchase_invoice(rate=1000, qty=1, do_not_save=True)
+			pi.set("taxes", [])
+			for tax in taxes:
+				pi.append(
+					"taxes",
+					{
+						"category": "Valuation and Total",
+						"charge_type": "On Net Total",
+						"account_head": account,
+						"description": "Tax",
+						"cost_center": "_Test Cost Center - _TC",
+						**tax,
+					},
+				)
+			return pi
+
+		pi = make_invoice([{"rate": 2}, {"rate": 5}])
+		calculate_taxes_and_totals(pi)
+		pi.update_valuation_rate()
+		self.assertEqual(pi.items[0].item_tax_amount, 70)
+
+		pi = make_invoice([{"set_by_item_tax_template": 1}])
+		calculate_taxes_and_totals(pi)
+		pi.update_valuation_rate()
+		self.assertEqual(pi.items[0].item_tax_amount, 0)
 
 	def make_sales_order_with_shipping_rule(self, rate):
 		so = make_sales_order(qty=1, rate=rate, do_not_save=True)

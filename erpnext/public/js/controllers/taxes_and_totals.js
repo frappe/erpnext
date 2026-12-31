@@ -756,7 +756,8 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.stock.StockContr
 				current_tax_amount = actual;
 			}
 		} else if (tax.charge_type == "On Net Total") {
-			if (tax.account_head in item_tax_map) {
+			// A row added by an item tax template applies only to items whose template covers its account
+			if (!tax.set_by_item_tax_template || tax.account_head in item_tax_map) {
 				current_net_amount = item.net_amount;
 			}
 			// Use unrounded net for inclusive taxes to avoid double rounding
