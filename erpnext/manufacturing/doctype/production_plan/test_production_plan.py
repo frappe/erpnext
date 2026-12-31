@@ -1262,6 +1262,36 @@ class TestProductionPlan(FrappeTestCase):
 		"""
 		self.assertEqual(pln.po_items[0].planned_qty, 10)
 
+	def test_plan_keeps_sales_order_item_sequence(self):
+		bundle_item, components = make_manufactured_bundle("_Test PP Sequence")
+		fg_items = [make_item(f"_Test PP Sequence FG {i}", {"is_stock_item": 1}).name for i in range(5)]
+		for item in fg_items:
+			make_bom(item=item, raw_materials=["_Test PP Sequence RM"], currency="INR")
+
+		sales_order = make_sales_order(
+			item_list=[
+				{"item_code": item, "qty": 1, "rate": 100, "warehouse": "_Test Warehouse - _TC"}
+				for item in [fg_items[0], bundle_item, *fg_items[1:]]
+			]
+		)
+
+		plan = make_plan_from_sales_orders([sales_order])
+		self.assertEqual([row.item_code for row in plan.po_items], [fg_items[0], *components, *fg_items[1:]])
+
+	def test_combined_plan_row_of_item_sold_after_its_bundle(self):
+		bundle_item, components = make_manufactured_bundle("_Test PP Bundle First")
+		sales_order = make_sales_order(
+			item_list=[
+				{"item_code": item, "qty": 10, "rate": 100, "warehouse": "_Test Warehouse - _TC"}
+				for item in (bundle_item, components[0])
+			]
+		)
+
+		plan = make_plan_from_sales_orders([sales_order], combine_items=1)
+		combined_row = plan.po_items[0]
+		self.assertEqual((combined_row.item_code, combined_row.planned_qty), (components[0], 30))
+		self.assertFalse(combined_row.product_bundle_item)
+
 	def test_multiple_work_order_for_production_plan_item(self):
 		"Test producing Prod Plan (making WO) in parts."
 
@@ -4538,6 +4568,30 @@ def make_plan_with_sub_assembly():
 	for item in work_order.required_items:
 		item.source_warehouse = warehouse
 	return plan, work_order
+
+
+def make_manufactured_bundle(prefix):
+	"""Product Bundle of two components with a BOM, two of each per bundle."""
+	from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+
+	rm_item = make_item(f"{prefix} RM", {"is_stock_item": 1}).name
+	components = [make_item(f"{prefix} {name}", {"is_stock_item": 1}).name for name in "AB"]
+	for item in components:
+		make_bom(item=item, raw_materials=[rm_item], currency="INR")
+	bundle_item = make_item(f"{prefix} Bundle", {"is_stock_item": 0}).name
+	make_product_bundle(parent=bundle_item, items=components, qty=2)
+	return bundle_item, components
+
+
+def make_plan_from_sales_orders(sales_orders, combine_items=0):
+	plan = frappe.new_doc("Production Plan")
+	plan.company = sales_orders[0].company
+	plan.get_items_from = "Sales Order"
+	plan.combine_items = combine_items
+	for sales_order in sales_orders:
+		plan.append("sales_orders", {"sales_order": sales_order.name})
+	plan.get_items()
+	return plan
 
 
 def make_bom(**args):
