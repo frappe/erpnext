@@ -6377,6 +6377,7 @@ class TestStockEntry(ERPNextTestSuite):
 				batch_no=batch,
 				fg_batch_no=target,
 				incoming_rate=rate,
+				value_consumed=qty * rate * (1 if purpose == "Manufacture" else -1),
 				creation=time,
 				posting_datetime=posted or time,
 			)
@@ -6405,8 +6406,10 @@ class TestStockEntry(ERPNextTestSuite):
 			parts = remaining_by_item(rows, selected_source=None, made={})["Component"]
 			self.assertAlmostEqual(sum(part.qty * part.incoming_rate for part in parts), consumed - returned)
 
-		# two of three parts were posted at 0.33 each, of the 1.00 consumed
+		# of the 1.00 consumed, two of three parts were posted at 0.33 each
 		recoveries = [movement(entry, 1, 1 / 3, 2, "Disassemble") for entry in ("R1", "R2")]
+		for row in recoveries:
+			row.value_consumed = -0.33
 		parts = remaining_by_item([movement("A", 3, 1 / 3, 1), *recoveries], None, made={})["Component"]
 		self.assertAlmostEqual(sum(part.qty * part.incoming_rate for part in parts), 0.34)
 
@@ -6466,6 +6469,7 @@ class TestStockEntry(ERPNextTestSuite):
 				batch_no=batch,
 				fg_batch_no=target,
 				incoming_rate=90,
+				value_consumed=qty * 90 * (1 if purpose == "Manufacture" else -1),
 				creation=time,
 				posting_datetime=time,
 			)
@@ -6505,10 +6509,10 @@ class TestStockEntry(ERPNextTestSuite):
 
 		# what B's goods got back is deducted from C, as no other part is left to deduct it from
 		costly = movement("C", "Y", 2, 5, target="FB")
-		costly.incoming_rate = 180
+		costly.update({"incoming_rate": 180, "value_consumed": 360})
 		for row in mapped:
 			row.qty = {"A": 1, "B": 3, "R1": 2, "C": 3, "R2": 4}[row.name]
-			row.incoming_rate = 90
+			row.update({"incoming_rate": 90, "value_consumed": row.qty * (-90 if row.name[0] == "R" else 90)})
 		parts = remaining_by_item([*mapped, costly], selected_source=None, made=made)["Component"]
 		self.assertEqual(
 			[(part.qty, part.incoming_rate) for part in parts], [(0, 90), (0, 90), (1, 90), (2, 180)]

@@ -82,11 +82,13 @@ def get_component_rows(entries) -> list:
 			part.qty,
 			part.fg_serial_no,
 			part.fg_batch_no,
-			# additional costs of a recovery are not part of the value consumed
+			# negative for a recovery, whose additional costs are not part of the value consumed
+			(item.additional_cost + item.landed_cost_voucher_amount - ledger.stock_value_difference).as_(
+				"value_consumed"
+			),
 			Case()
 			.when(
-				(se.purpose == "Disassemble")
-				| ((product.has_serial_no == 1) & (product.use_serial_no_wise_valuation == 0)),
+				(product.has_serial_no == 1) & (product.use_serial_no_wise_valuation == 0),
 				item.basic_rate,
 			)
 			.else_(part.incoming_rate)
@@ -124,23 +126,21 @@ def remaining_by_item(rows, selected_source, made, gone=()):
 	consumed = defaultdict(list)
 	returned = defaultdict(lambda: defaultdict(list))
 	quantities = defaultdict(float)
-	amounts = defaultdict(float)
+	posted = {}
 	for row in rows:
 		row.target = get_entry_target(row) if row.fg_serial_no or row.fg_batch_no else None
 		row.qty = abs(flt(row.qty))
 		sign = 1 if row.purpose == "Manufacture" else -1
 		quantities[row.item_code] += sign * row.qty
-		amounts[(row.item_code, row.row_name, sign)] += row.qty * flt(row.incoming_rate)
+		posted[(row.item_code, row.row_name)] = flt(row.value_consumed)
 		if row.purpose == "Manufacture":
 			consumed[row.item_code].append(row)
 		else:
 			returned[(row.serial_no, row.batch_no)][row.target].append(row)
 
-	# rounded per row, as posted
 	values = defaultdict(float)
-	amount_precision = frappe.get_precision("Stock Entry Detail", "amount")
-	for (item_code, _row_name, sign), amount in amounts.items():
-		values[item_code] += sign * flt(amount, amount_precision)
+	for (item_code, _row_name), value in posted.items():
+		values[item_code] += value
 
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
 	for item_code, parts in consumed.items():
