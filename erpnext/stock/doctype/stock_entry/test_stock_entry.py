@@ -6438,6 +6438,16 @@ class TestStockEntry(ERPNextTestSuite):
 			part.qty = 0
 			self.assertEqual(take_value([(part, 1, None)]), consumed[part.row_name][1])
 
+		# one unit at 1.04 and ten at 0.006, each posted at 0.01 when given back alone
+		for idx, (row, qty, rate) in enumerate(((rows[0], 1, 1.04), (rows[1], 10, 0.006))):
+			row.update(row_name="R", batch_no=str(idx), qty=qty, incoming_rate=rate, value_consumed=1.1)
+		given_back = 0
+		for part in remaining_by_item(rows[:2], selected_source="A", made={})["Component"]:
+			while part.qty:
+				part.qty -= 1
+				given_back += flt(take_value([(part, 1, None)]), 2)
+		self.assertAlmostEqual(given_back, 1.1)
+
 	def test_disassembly_takes_later_goods_only_after_all_parts_of_the_earlier_ones(self):
 		from erpnext.stock.doctype.stock_entry.services.disassembly_components import allocate_components
 

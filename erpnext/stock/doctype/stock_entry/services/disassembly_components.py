@@ -232,11 +232,9 @@ def value_remaining_parts(parts, recoveries):
 	posted.update(
 		{row.row_name: (next(iter(taken_from[row.row_name]), None), row.value_consumed) for row in recoveries}
 	)
-	balances = defaultdict(lambda: frappe._dict(parts=[], value=0, rows=0))
+	balances = defaultdict(lambda: frappe._dict(parts=[], value=0))
 	for row_name, value in posted.values():
-		balance = balances[row_name if by_row else None]
-		balance.value += flt(value)
-		balance.rows += 1
+		balances[row_name if by_row else None].value += flt(value)
 	for part in parts:
 		part.balance = balances[part.row_name if by_row else None]
 		part.balance.parts.append(part)
@@ -254,27 +252,29 @@ def set_rates_left(balance, unmatched):
 		return
 
 	expected = sum(part.qty * flt(part.incoming_rate) for part in balance.parts)
-	# rounding moves each posted row by less than this
+	# a smaller difference comes from the rounding of the posted values
 	currency_unit = 10 ** -frappe.get_precision("Stock Entry Detail", "amount")
 	if unmatched or not expected:
 		# a recovery that matched no part leaves too many: any of them can be the ones left, so at one rate
 		for part in balance.parts:
 			part.incoming_rate = balance.value / quantity
-	elif abs(balance.value - expected) > currency_unit * balance.rows:
+	elif abs(balance.value - expected) > currency_unit:
 		for part in balance.parts:
 			part.incoming_rate = flt(part.incoming_rate) * balance.value / expected
 
 
 def take_value(selected) -> float:
-	"""Value of the parts at their rates. The parts that empty a balance take what is left of it."""
+	"""Value of the parts at their rates, up to their balance. The parts that empty it take what is left."""
 	precision = frappe.get_precision("Stock Entry Detail", "amount")
+	amounts = defaultdict(float)
+	for part, qty, _target in selected:
+		amounts[id(part.balance)] += flt(part.incoming_rate) * qty
+
 	total = 0
 	for balance in get_balances(selected):
-		amount = balance.value
-		if any(part.qty for part in balance.parts):
-			amount = sum(
-				flt(part.incoming_rate) * qty for part, qty, _ in selected if part.balance is balance
-			)
+		amount = amounts[id(balance)]
+		if amount > balance.value or not any(part.qty for part in balance.parts):
+			amount = balance.value
 		balance.value -= flt(amount, precision)
 		total += amount
 	return total
