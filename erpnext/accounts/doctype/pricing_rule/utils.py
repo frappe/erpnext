@@ -719,7 +719,8 @@ def apply_pricing_rule_on_transaction(doc):
 			for field in ["additional_discount_percentage", "discount_amount"]:
 				pr_field = "discount_percentage" if field == "additional_discount_percentage" else field
 
-				if not d.get(pr_field):
+				# like Rate, a flat amount in another currency is not applied
+				if not d.get(pr_field) or (field == "discount_amount" and d.currency != doc.currency):
 					continue
 
 				if (
