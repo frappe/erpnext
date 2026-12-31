@@ -4299,7 +4299,875 @@ class TestProductionPlan(FrappeTestCase):
 		second = make_sales_order(item_code=item, qty=3)
 
 		plan = frappe.new_doc("Production Plan")
+<<<<<<< HEAD
 		plan.company = first.company
+=======
+		plan.update({"company": "_Test Company", "get_items_from": "Sales Order", "item_code": item})
+		plan.get_open_sales_orders()
+		self.assertFalse({row.sales_order for row in plan.sales_orders} & set(names))
+		self.assertFalse(sales_order_query(filters={"company": "_Test Company", "sales_orders": names}))
+		self.assertFalse(make_plan_from_sales_orders(sales_orders).po_items)
+
+	def test_get_sales_order_with_variant(self):
+		"Check if Template BOM is fetched in absence of Variant BOM."
+		rm_item = create_item("PIV_RM", valuation_rate=100)
+		if not frappe.db.exists("Item", {"item_code": "PIV"}):
+			item = create_item("PIV", valuation_rate=100)
+			variant_settings = {
+				"attributes": [
+					{"attribute": "Colour"},
+				],
+				"has_variants": 1,
+			}
+			item.update(variant_settings)
+			item.save()
+			parent_bom = make_bom(item="PIV", raw_materials=[rm_item.item_code])
+		if not frappe.db.exists("BOM", {"item": "PIV"}):
+			parent_bom = make_bom(item="PIV", raw_materials=[rm_item.item_code])
+		else:
+			parent_bom = frappe.get_doc("BOM", {"item": "PIV"})
+
+		if not frappe.db.exists("Item", {"item_code": "PIV-RED"}):
+			variant = create_variant("PIV", {"Colour": "Red"})
+			variant.save()
+			variant_bom = make_bom(item=variant.item_code, raw_materials=[rm_item.item_code])
+		else:
+			variant = frappe.get_doc("Item", "PIV-RED")
+		if not frappe.db.exists("BOM", {"item": "PIV-RED"}):
+			variant_bom = make_bom(item=variant.item_code, raw_materials=[rm_item.item_code])
+
+		"""Testing when item variant has a BOM"""
+		so = make_sales_order(item_code="PIV-RED", qty=5)
+		pln = frappe.new_doc("Production Plan")
+		pln.company = so.company
+		pln.get_items_from = "Sales Order"
+		pln.item_code = "PIV-RED"
+		pln.get_open_sales_orders()
+		self.assertEqual(pln.sales_orders[0].sales_order, so.name)
+		pln.get_so_items()
+		self.assertEqual(pln.po_items[0].item_code, "PIV-RED")
+		self.assertEqual(pln.po_items[0].bom_no, variant_bom.name)
+		so.cancel()
+		frappe.delete_doc("Sales Order", so.name)
+		variant_bom.cancel()
+		frappe.delete_doc("BOM", variant_bom.name)
+
+		"""Testing when item variant doesn't have a BOM"""
+		so = make_sales_order(item_code="PIV-RED", qty=5)
+		pln.get_open_sales_orders()
+		self.assertEqual(pln.sales_orders[0].sales_order, so.name)
+		pln.po_items = []
+		pln.get_so_items()
+		self.assertEqual(pln.po_items[0].item_code, "PIV-RED")
+		self.assertEqual(pln.po_items[0].bom_no, parent_bom.name)
+
+	def test_template_item_cannot_be_planned_but_variant_can_use_template_bom(self):
+		template = make_item(
+			"Test PP Template Item",
+			{
+				"is_stock_item": 1,
+				"has_variants": 1,
+				"attributes": [{"attribute": "Colour"}],
+			},
+		)
+		bom = make_bom(item=template.name, raw_materials=["Raw Material Item 1"])
+		plan = create_production_plan(
+			item_code=template.name,
+			skip_getting_mr_items=1,
+			do_not_save=1,
+		)
+		plan.po_items[0].bom_no = bom.name
+
+		with self.assertRaisesRegex(frappe.ValidationError, "Item Template"):
+			plan.insert()
+
+		variant = create_variant(template.name, {"Colour": "Red"}).insert()
+		plan = create_production_plan(
+			item_code=variant.name,
+			skip_getting_mr_items=1,
+			do_not_save=1,
+		)
+		plan.po_items[0].bom_no = bom.name
+		plan.insert()
+		plan.submit()
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_closed_sales_order_rows_are_not_planned(self):
+		from erpnext.controllers.item_close import update_closed_status
+
+		def so_row(item_code, qty):
+			return {"item_code": item_code, "warehouse": "_Test Warehouse - _TC", "qty": qty, "rate": 100}
+
+		fg_item = "Test Production Item 1"
+		so = make_sales_order(item_list=[so_row(fg_item, 5), so_row(fg_item, 7)])
+		update_closed_status("Sales Order", so.name, [so.items[1].name], 1)
+		plan = create_production_plan(
+			sales_order=so, get_items_from="Sales Order", do_not_save=True, skip_getting_mr_items=True
+		)
+		self.assertEqual([row.planned_qty for row in plan.po_items], [5])
+
+		traded_item = make_item("Test PP Traded Item Without BOM", {"is_stock_item": 1}).name
+		so = make_sales_order(item_list=[so_row(fg_item, 4), so_row(traded_item, 1)])
+		update_closed_status("Sales Order", so.name, [so.items[0].name], 1)
+		plan.item_code = fg_item
+		plan.get_open_sales_orders()
+		self.assertNotIn(so.name, [row.sales_order for row in plan.sales_orders])
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_closed_product_bundle_row_is_not_planned(self):
+		from erpnext.controllers.item_close import update_closed_status
+		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+
+		bundle = make_item("Test PP Bundle With BOM Component", {"is_stock_item": 0}).name
+		make_product_bundle(parent=bundle, items=["Test Production Item 1"])
+		so = make_sales_order(
+			item_list=[
+				{"item_code": bundle, "warehouse": "_Test Warehouse - _TC", "qty": qty, "rate": 100}
+				for qty in (3, 4)
+			]
+		)
+		update_closed_status("Sales Order", so.name, [so.items[1].name], 1)
+		plan = create_production_plan(
+			sales_order=so, get_items_from="Sales Order", do_not_save=True, skip_getting_mr_items=True
+		)
+		self.assertEqual([row.planned_qty for row in plan.po_items], [3])
+
+	def test_get_sales_order_items_for_product_bundle(self):
+		"""Testing the Planned Qty for Product Bundle Item"""
+		from erpnext.manufacturing.doctype.work_order.test_work_order import (
+			make_stock_entry as create_stock_entry,
+		)
+		from erpnext.manufacturing.doctype.work_order.test_work_order import (
+			make_wo_order_test_record,
+		)
+		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		# 1. Create required items
+		bundle_item = create_item(item_code="Bundle Item", is_stock_item=0)
+		bom_item = create_item(item_code="BOM Item")
+		rm_item = create_item(item_code="RM Item")
+
+		fg_warehouse = "_Test FG Warehouse - _TC"
+
+		# Create warehouse if it doesn't exist
+		if not frappe.db.exists("Warehouse", fg_warehouse):
+			create_warehouse(warehouse_name="_Test FG Warehouse")
+
+		# 2. Create initial stock for components
+		make_stock_entry(item_code=bom_item.name, target="_Test FG Warehouse - _TC", qty=15)
+		make_stock_entry(item_code=rm_item.name, target="Stores - _TC", qty=25)
+
+		# 3. Create BOM for manufactured item
+		bom = make_bom(
+			item=bom_item.name,
+			raw_materials=[rm_item.name],
+			set_as_default_bom=1,
+		)
+
+		# 4. Create Product Bundle (Bundle Item → contains BOM Item)
+		make_product_bundle(parent=bundle_item.name, items=[bom_item.name])
+
+		# 5. Create Sales Order for 50 units of Bundle Item
+		sales_order = make_sales_order(item_code=bundle_item.name, qty=50, warehouse=fg_warehouse)
+
+		# 6. Create Work Order for partial quantity (25 out of 50)
+		work_order_qty = 25
+		work_order = make_wo_order_test_record(
+			production_item=bom_item.name,
+			bom_no=bom.name,
+			qty=work_order_qty,
+			sales_order=sales_order.name,
+			source_warehouse="Stores - _TC",
+			fg_warehouse=fg_warehouse,
+			do_not_save=1,
+		)
+
+		# Link Work Order to correct Sales Order Item row
+		work_order.sales_order_item = sales_order.items[0].name
+		work_order.save()
+		work_order.submit()
+
+		# 7. Material transfer from Stores → WIP
+		transfer_entry = frappe.get_doc(
+			create_stock_entry(work_order.name, "Material Transfer for Manufacture")
+		)
+		for d in transfer_entry.get("items"):
+			d.s_warehouse = "Stores - _TC"
+		transfer_entry.insert()
+		transfer_entry.submit()
+
+		# 8. Complete manufacturing (WIP → Finished Goods)
+		manufacture_entry = frappe.get_doc(create_stock_entry(work_order.name, "Manufacture"))
+		manufacture_entry.insert()
+		manufacture_entry.submit()
+
+		# 9. Verify work order qty is correctly updated in Sales Order
+		sales_order.reload()
+		self.assertEqual(sales_order.items[0].work_order_qty, work_order_qty)
+
+		# 10. Create partial Delivery Note (40 out of 50)
+		dn = make_delivery_note(sales_order.name)
+		dn.items[0].qty = 40
+		dn.save()
+		dn.submit()
+
+		# 11. Check delivered quantity updated correctly
+		sales_order.reload()
+		self.assertEqual(sales_order.items[0].delivered_qty, 40)
+
+		# 12. Create Production Plan from remaining open Sales Order quantity
+		pln = frappe.new_doc("Production Plan")
+		pln.company = sales_order.company
+		pln.get_items_from = "Sales Order"
+		pln.item_code = bundle_item.name
+
+		# Fetch open sales orders
+		pln.get_open_sales_orders()
+		self.assertEqual(pln.sales_orders[0].sales_order, sales_order.name)
+
+		# Pull items → should plan remaining 10 qty
+		pln.get_so_items()
+
+		"""
+		Test Case: Production Plan should plan remaining 10 units
+		(50 ordered - 25 manufactured - 40 delivered = 10 pending)
+		"""
+		self.assertEqual(pln.po_items[0].planned_qty, 10)
+
+	def test_plan_keeps_sales_order_item_sequence(self):
+		bundle_item, components = make_manufactured_bundle("_Test PP Sequence")
+		fg_items = [make_item(f"_Test PP Sequence FG {i}", {"is_stock_item": 1}).name for i in range(5)]
+		for item in fg_items:
+			make_bom(item=item, raw_materials=["_Test PP Sequence RM"], currency="INR")
+
+		sales_order = make_sales_order(
+			item_list=[
+				{"item_code": item, "qty": 1, "rate": 100, "warehouse": "_Test Warehouse - _TC"}
+				for item in [fg_items[0], bundle_item, *fg_items[1:]]
+			]
+		)
+
+		plan = make_plan_from_sales_orders([sales_order])
+		self.assertEqual([row.item_code for row in plan.po_items], [fg_items[0], *components, *fg_items[1:]])
+
+	def test_planned_bundle_components_are_not_planned_again(self):
+		bundle_item, components = make_manufactured_bundle("_Test PP Bundle Replan")
+		fg_item = make_item("_Test PP Bundle Replan FG", {"is_stock_item": 1}).name
+		make_bom(item=fg_item, raw_materials=["_Test PP Bundle Replan RM"], currency="INR")
+
+		sales_order = make_sales_order(item_code=bundle_item, qty=10, do_not_submit=1)
+		sales_order.append(
+			"items",
+			{"item_code": fg_item, "qty": 10, "rate": 100, "warehouse": sales_order.items[0].warehouse},
+		)
+		sales_order.submit()
+
+		first_plan = make_plan_from_sales_orders([sales_order])
+		first_plan.set("po_items", [row for row in first_plan.po_items if row.item_code != fg_item])
+		first_plan.submit()
+		bundle_line = sales_order.items[0].name
+		self.assertEqual(frappe.db.get_value("Sales Order Item", bundle_line, "production_plan_qty"), 10)
+
+		second_plan = make_plan_from_sales_orders([sales_order])
+		self.assertEqual([(row.item_code, row.planned_qty) for row in second_plan.po_items], [(fg_item, 10)])
+
+		extra_plan = create_production_plan(
+			item_code=components[0], planned_qty=20, skip_getting_mr_items=True, do_not_submit=1
+		)
+		extra_plan.po_items[0].update({"sales_order": sales_order.name, "sales_order_item": bundle_line})
+		extra_plan.po_items[0].product_bundle_item = bundle_item
+		self.assertRaisesRegex(frappe.ValidationError, "is left to plan", extra_plan.submit)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_planned_and_reserved_bundle_components_are_not_planned_again(self):
+		bundle_item, components = make_manufactured_bundle("_Test PP Bundle Reserved")
+		warehouse = "_Test Warehouse - _TC"
+		sales_order = make_sales_order(item_code=bundle_item, qty=10, warehouse=warehouse)
+		first_plan = make_plan_from_sales_orders([sales_order])
+		first_plan.set("po_items", [row for row in first_plan.po_items if row.item_code == components[0]])
+		first_plan.po_items[0].planned_qty = 12
+		first_plan.submit()
+
+		make_stock_entry(item_code=components[0], target=warehouse, qty=10, basic_rate=100)
+		sales_order.reload()
+		sales_order.create_stock_reservation_entries(
+			items_details=[
+				{
+					"sales_order_item": sales_order.packed_items[0].name,
+					"item_code": components[0],
+					"qty_to_reserve": 10,
+					"warehouse": warehouse,
+				}
+			],
+			notify=False,
+		)
+
+		second_plan = make_plan_from_sales_orders([sales_order])
+		self.assertEqual([row.item_code for row in second_plan.po_items], [components[1]])
+
+		extra_plan = frappe.copy_doc(first_plan)
+		extra_plan.po_items[0].planned_qty = 8
+		self.assertRaisesRegex(frappe.ValidationError, "is left to plan", extra_plan.submit)
+
+	def test_bundle_components_on_work_orders_are_not_subtracted_twice(self):
+		bundle_item, components = make_manufactured_bundle("_Test PP Bundle WO")
+		sales_order = make_sales_order(item_code=bundle_item, qty=10)
+		first_plan = make_plan_from_sales_orders([sales_order])
+		for row in first_plan.po_items:
+			row.planned_qty /= 2
+		first_plan.submit()
+		# what Work Orders for 5 of the 10 bundles write
+		frappe.db.set_value("Sales Order Item", sales_order.items[0].name, "work_order_qty", 5)
+
+		second_plan = make_plan_from_sales_orders([sales_order])
+		self.assertEqual([row.planned_qty for row in second_plan.po_items], [10, 10])
+
+	def test_combined_bundle_components_of_two_orders_submit(self):
+		bundle_item, components = make_manufactured_bundle("_Test PP Bundle Combine")
+		sales_orders = [make_sales_order(item_code=bundle_item, qty=10) for _ in range(2)]
+		plan = make_plan_from_sales_orders(sales_orders, combine_items=1)
+		self.assertEqual([row.planned_qty for row in plan.po_items], [40, 40])
+		plan.submit()
+
+	def test_combined_plan_checks_item_sold_after_its_bundle(self):
+		bundle_item, components = make_manufactured_bundle("_Test PP Bundle First")
+		sales_order = make_sales_order(
+			item_list=[
+				{"item_code": item, "qty": 10, "rate": 100, "warehouse": "_Test Warehouse - _TC"}
+				for item in (bundle_item, components[0])
+			]
+		)
+
+		plan = make_plan_from_sales_orders([sales_order], combine_items=1)
+		combined_row = plan.po_items[0]
+		self.assertEqual((combined_row.item_code, combined_row.planned_qty), (components[0], 30))
+		self.assertFalse(combined_row.product_bundle_item)
+
+		combined_row.planned_qty = 40
+		self.assertRaisesRegex(frappe.ValidationError, "is left to plan", plan.submit)
+
+	def test_planned_qty_of_bundle_component_on_two_rows(self):
+		rm_item = make_item("_Test PP Bundle Twice RM", {"is_stock_item": 1}).name
+		component = make_item("_Test PP Bundle Twice A", {"is_stock_item": 1}).name
+		make_bom(item=component, raw_materials=[rm_item], currency="INR")
+		bundle_item = make_item("_Test PP Bundle Twice", {"is_stock_item": 0}).name
+		bundle = frappe.get_doc({"doctype": "Product Bundle", "new_item_code": bundle_item})
+		bundle.append("items", {"item_code": component, "qty": 2})
+		bundle.append("items", {"item_code": component, "qty": 2})
+		bundle.insert().submit()
+		sales_order = make_sales_order(item_code=bundle_item, qty=10)
+
+		first_plan = make_plan_from_sales_orders([sales_order])
+		for row in first_plan.po_items:
+			row.planned_qty /= 2
+		first_plan.submit()
+		bundle_line = sales_order.items[0].name
+		self.assertEqual(frappe.db.get_value("Sales Order Item", bundle_line, "production_plan_qty"), 5)
+		# what Work Orders for 5 of the 10 bundles write
+		frappe.db.set_value("Sales Order Item", bundle_line, "work_order_qty", 5)
+
+		second_plan = make_plan_from_sales_orders([sales_order])
+		self.assertEqual(sum(row.planned_qty for row in second_plan.po_items), 20)
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_bundle_on_two_sales_order_lines(self):
+		bundle_item, components = make_manufactured_bundle("_Test PP Bundle Two Lines")
+		sales_order = make_sales_order(item_code=bundle_item, qty=10, do_not_submit=1)
+		sales_order.append(
+			"items",
+			{"item_code": bundle_item, "qty": 5, "rate": 100, "warehouse": sales_order.items[0].warehouse},
+		)
+		sales_order.submit()
+
+		plan = make_plan_from_sales_orders([sales_order])
+		self.assertEqual(sorted(row.planned_qty for row in plan.po_items), [10, 10, 20, 20])
+		plan.submit()
+
+	def test_multiple_work_order_for_production_plan_item(self):
+		"Test producing Prod Plan (making WO) in parts."
+
+		def create_work_order(pln, qty):
+			# Get Production Items
+			items_data = pln.get_production_items()
+
+			# Update qty
+			items_data[pln.po_items[0].name]["qty"] = qty
+
+			# Create and Submit Work Order for each item in items_data
+			for _key, item in items_data.items():
+				if pln.sub_assembly_items:
+					item["use_multi_level_bom"] = 0
+
+				wo_name = pln.create_work_order(item)
+				wo_doc = frappe.get_doc("Work Order", wo_name)
+				wo_doc.update(
+					{"wip_warehouse": "Work In Progress - _TC", "fg_warehouse": "Finished Goods - _TC"}
+				)
+				wo_doc.submit()
+				wo_list.append(wo_name)
+
+		item = "Test Production Item 1"
+		raw_materials = ["Raw Material Item 1", "Raw Material Item 2"]
+
+		# Create BOM
+		bom = make_bom(item=item, raw_materials=raw_materials)
+
+		# Create Production Plan
+		pln = create_production_plan(item_code=bom.item, planned_qty=5)
+
+		# All the created Work Orders
+		wo_list = []
+
+		# Create and Submit 1st Work Order for 3 qty
+		create_work_order(pln, 3)
+		pln.reload()
+		self.assertEqual(pln.po_items[0].ordered_qty, 3)
+
+		# Create and Submit 2nd Work Order for 2 qty
+		create_work_order(pln, 2)
+		pln.reload()
+		self.assertEqual(pln.po_items[0].ordered_qty, 5)
+
+		# Overproduction
+		self.assertRaises(OverProductionError, create_work_order, pln=pln, qty=2)
+
+		# Cancel 1st Work Order
+		wo1 = frappe.get_doc("Work Order", wo_list[0])
+		wo1.cancel()
+		pln.reload()
+		self.assertEqual(pln.po_items[0].ordered_qty, 2)
+
+		# Cancel 2nd Work Order
+		wo2 = frappe.get_doc("Work Order", wo_list[1])
+		wo2.cancel()
+		pln.reload()
+		self.assertEqual(pln.po_items[0].ordered_qty, 0)
+
+	def test_sub_assembly_work_order_not_counted_against_sales_order_qty(self):
+		"""Sub-assembly Work Orders do not use up the Sales Order qty of the same item sold on its own."""
+		rm = make_item("_Test SO SubAsm RM", {"is_stock_item": 1, "valuation_rate": 100}).name
+		sub = make_item("_Test SO SubAsm Sub", {"is_stock_item": 1, "valuation_rate": 100}).name
+		fg = make_item("_Test SO SubAsm FG", {"is_stock_item": 1, "valuation_rate": 100}).name
+		make_bom(item=sub, raw_materials=[rm])
+		make_bom(item=fg, raw_materials=[sub])
+
+		so = make_sales_order(
+			item_list=[
+				{"item_code": fg, "qty": 2, "rate": 100, "warehouse": "_Test Warehouse - _TC"},
+				{"item_code": sub, "qty": 5, "rate": 100, "warehouse": "_Test Warehouse - _TC"},
+			]
+		)
+		pln = create_production_plan(
+			sales_order=so,
+			get_items_from="Sales Order",
+			sub_assembly_warehouse="Work In Progress - _TC",
+			skip_getting_mr_items=True,
+			do_not_submit=True,
+		)
+		pln.get_sub_assembly_items()
+		pln.submit()
+		pln.make_work_order()
+
+		work_orders = frappe.get_all(
+			"Work Order",
+			filters={"production_plan": pln.name, "production_item": sub},
+			fields=["name", "qty", "sales_order", "production_plan_sub_assembly_item"],
+		)
+		sub_assembly_wo = next(wo for wo in work_orders if wo.production_plan_sub_assembly_item)
+		sold_qty_wo = next(wo for wo in work_orders if not wo.production_plan_sub_assembly_item)
+		self.assertEqual((sub_assembly_wo.qty, sub_assembly_wo.sales_order), (2, so.name))
+		self.assertEqual(sold_qty_wo.qty, 5)
+
+		for name in (sub_assembly_wo.name, sold_qty_wo.name):
+			wo = frappe.get_doc("Work Order", name)
+			wo.update(
+				{
+					"wip_warehouse": "Work In Progress - _TC",
+					"fg_warehouse": "Finished Goods - _TC",
+					"source_warehouse": "_Test Warehouse - _TC",
+				}
+			)
+			wo.submit()
+
+		# The qty sold is still capped
+		extra = frappe.copy_doc(wo)
+		extra.update({"qty": 1, "production_plan": None, "production_plan_item": None})
+		self.assertRaises(OverProductionError, extra.insert)
+
+	def test_production_plan_pending_qty_with_sales_order(self):
+		"""
+		Test Prod Plan impact via: SO -> Prod Plan -> WO -> SE -> SE (cancel)
+		"""
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=2, basic_rate=100)
+		make_stock_entry(
+			item_code="_Test Item Home Desktop 100", target="_Test Warehouse - _TC", qty=4, basic_rate=100
+		)
+
+		item = "_Test FG Item"
+
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=1)
+
+		so = make_sales_order(item_code=item, qty=2)
+
+		dn = make_delivery_note(so.name)
+		dn.items[0].qty = 1
+		dn.save()
+		dn.submit()
+
+		pln = create_production_plan(
+			company=so.company, get_items_from="Sales Order", sales_order=so, skip_getting_mr_items=True
+		)
+		self.assertEqual(pln.po_items[0].pending_qty, 1)
+
+		wo = make_wo_order_test_record(
+			item_code=item,
+			qty=1,
+			company=so.company,
+			wip_warehouse="Work In Progress - _TC",
+			fg_warehouse="Finished Goods - _TC",
+			skip_transfer=1,
+			use_multi_level_bom=1,
+			do_not_submit=True,
+		)
+		wo.production_plan = pln.name
+		wo.production_plan_item = pln.po_items[0].name
+		wo.submit()
+
+		se = frappe.get_doc(make_se_from_wo(wo.name, "Manufacture", 1))
+		se.submit()
+
+		pln.reload()
+		self.assertEqual(pln.po_items[0].pending_qty, 0)
+
+		se.cancel()
+		pln.reload()
+		self.assertEqual(pln.po_items[0].pending_qty, 1)
+
+	def test_sales_order_items_fetch_unplanned_qty(self):
+		so = make_sales_order(
+			item_list=[
+				{"item_code": "Test Production Item 1", "qty": 10, "rate": 100},
+				{"item_code": "Subassembly Item 1", "qty": 5, "rate": 100},
+			]
+		)
+		plan = create_production_plan(
+			sales_order=so, get_items_from="Sales Order", do_not_submit=True, skip_getting_mr_items=True
+		)
+		plan.set("po_items", [row for row in plan.po_items if row.item_code == "Test Production Item 1"])
+		plan.po_items[0].planned_qty = 6
+		plan.submit()
+
+		plan = create_production_plan(
+			sales_order=so, get_items_from="Sales Order", do_not_save=True, skip_getting_mr_items=True
+		)
+		self.assertEqual(
+			{row.item_code: row.planned_qty for row in plan.po_items},
+			{"Test Production Item 1": 4, "Subassembly Item 1": 5},
+		)
+
+		plan.set("po_items", [row for row in plan.po_items if row.item_code == "Test Production Item 1"])
+		plan.insert()
+		plan.submit()
+
+		plan = create_production_plan(
+			sales_order=so, get_items_from="Sales Order", do_not_save=True, skip_getting_mr_items=True
+		)
+		self.assertEqual([row.item_code for row in plan.po_items], ["Subassembly Item 1"])
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_reserved_work_order_output_is_not_counted_twice(self):
+		sales_order = self.make_sales_order_with_reserved_work_order_output(
+			"_Test FG For Reserved WO Output", link_sales_order_item=True
+		)
+		self.assert_plan_pulls_the_unmade_qty(sales_order)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_reserved_output_of_work_order_without_sales_order_item_still_counts(self):
+		sales_order = self.make_sales_order_with_reserved_work_order_output(
+			"_Test FG For Unlinked WO Output", link_sales_order_item=False
+		)
+		self.assert_plan_pulls_the_unmade_qty(sales_order)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_delivery_of_other_reserved_stock_adds_to_reserved_work_order_output(self):
+		sales_order = self.make_sales_order_with_reserved_work_order_output(
+			"_Test FG For WO Output And Reserved Stock", link_sales_order_item=True, reserved_stock_qty=4
+		)
+		delivery_note = make_delivery_note(sales_order.name)
+		delivery_note.items[0].qty = 4
+		delivery_note.submit()
+
+		plan = create_production_plan(
+			get_items_from="Sales Order", sales_order=sales_order, skip_getting_mr_items=True, do_not_save=1
+		)
+		self.assertEqual(plan.po_items, [])
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_reserved_work_order_output_of_a_plan_leaves_the_rest_to_plan(self):
+		sales_order = self.make_sales_order_with_reserved_work_order_output(
+			"_Test FG For Planned WO Output", link_sales_order_item=True, from_production_plan=True
+		)
+		fg_item = sales_order.items[0].item_code
+		rows = sales_order_query(filters={"company": sales_order.company, "item_code": fg_item})
+		self.assertEqual([row[0] for row in rows], [sales_order.name])
+
+		plan = frappe.new_doc("Production Plan")
+		plan.company = sales_order.company
+		plan.item_code = fg_item
+		self.assertEqual([row.name for row in get_sales_orders(plan)], [sales_order.name])
+
+		self.assert_plan_pulls_the_unmade_qty(sales_order).submit()
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_reserved_output_of_a_planned_work_order_without_sales_order_item_counts_once(self):
+		sales_order = self.make_sales_order_with_reserved_work_order_output(
+			"_Test FG For Planned Unlinked WO Output", link_sales_order_item=False, from_production_plan=True
+		)
+		self.assert_plan_pulls_the_unmade_qty(sales_order)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_reserved_bundle_component_is_not_planned_again(self):
+		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+		from erpnext.selling.doctype.sales_order.mapper import create_pick_list
+
+		warehouse = "_Test Warehouse - _TC"
+		component = make_item("_Test Reserved Bundle Component", {"is_stock_item": 1}).name
+		make_bom(item=component, raw_materials=[make_item("_Test Reserved Bundle Component RM").name])
+		make_stock_entry(item_code=component, target=warehouse, qty=4, basic_rate=100)
+		bundle = make_item("_Test Bundle With Reserved Component", {"is_stock_item": 0}).name
+		make_product_bundle(bundle, [component])
+		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=10)
+
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.submit()
+		pick_list.create_stock_reservation_entries(notify=False)
+
+		self.assert_plan_pulls_the_unmade_qty(sales_order, 6)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_reserved_row_of_a_repeated_bundle_component_is_planned_on_its_own(self):
+		warehouse = "_Test Warehouse - _TC"
+		component = make_item("_Test Repeated Bundle Component", {"is_stock_item": 1}).name
+		make_bom(item=component, raw_materials=[make_item("_Test Repeated Bundle Component RM").name])
+		make_stock_entry(item_code=component, target=warehouse, qty=10, basic_rate=100)
+		bundle = make_item("_Test Bundle With Repeated Component", {"is_stock_item": 0}).name
+		product_bundle = frappe.get_doc({"doctype": "Product Bundle", "new_item_code": bundle})
+		for qty in (1, 2):
+			product_bundle.append("items", {"item_code": component, "qty": qty})
+		product_bundle.insert()
+		if product_bundle.meta.is_submittable:
+			product_bundle.submit()
+
+		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=10)
+		sales_order.create_stock_reservation_entries(
+			items_details=[
+				{
+					"sales_order_item": sales_order.packed_items[1].name,
+					"item_code": component,
+					"qty_to_reserve": 10,
+					"warehouse": warehouse,
+				}
+			],
+			notify=False,
+		)
+
+		plan = create_production_plan(
+			get_items_from="Sales Order", sales_order=sales_order, skip_getting_mr_items=True, do_not_save=1
+		)
+		self.assertEqual(sorted(row.planned_qty for row in plan.po_items), [10, 10])
+
+	def make_sales_order_with_reserved_work_order_output(
+		self, fg_item, link_sales_order_item, reserved_stock_qty=0, from_production_plan=False
+	):
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+
+		warehouse = "_Test Warehouse - _TC"
+		fg_item = make_item(fg_item, {"is_stock_item": 1}).name
+		raw_material = make_item(f"{fg_item} RM", {"is_stock_item": 1}).name
+		bom = make_bom(item=fg_item, raw_materials=[raw_material])
+		make_stock_entry(item_code=raw_material, target=warehouse, qty=6, basic_rate=100)
+		sales_order = make_sales_order(item_code=fg_item, qty=10, warehouse=warehouse)
+		if reserved_stock_qty:
+			make_stock_entry(item_code=fg_item, target=warehouse, qty=reserved_stock_qty, basic_rate=100)
+			sales_order.create_stock_reservation_entries(
+				items_details=[
+					{
+						"sales_order_item": sales_order.items[0].name,
+						"qty_to_reserve": reserved_stock_qty,
+						"warehouse": warehouse,
+					}
+				],
+				notify=False,
+			)
+
+		work_order = make_wo_order_test_record(
+			production_item=fg_item,
+			bom_no=bom.name,
+			qty=6,
+			sales_order=sales_order.name,
+			source_warehouse=warehouse,
+			wip_warehouse=warehouse,
+			fg_warehouse=warehouse,
+			skip_transfer=1,
+			reserve_stock=1,
+			do_not_save=1,
+		)
+		if link_sales_order_item:
+			work_order.sales_order_item = sales_order.items[0].name
+		if from_production_plan:
+			plan = create_production_plan(
+				get_items_from="Sales Order",
+				sales_order=sales_order,
+				skip_getting_mr_items=True,
+				do_not_save=1,
+			)
+			plan.po_items[0].planned_qty = work_order.qty
+			plan.submit()
+			work_order.production_plan = plan.name
+			work_order.production_plan_item = plan.po_items[0].name
+		work_order.submit()
+		frappe.get_doc(make_se_from_wo(work_order.name, "Manufacture", 6)).submit()
+		self.assertEqual(
+			frappe.db.get_value("Sales Order Item", sales_order.items[0].name, "stock_reserved_qty"),
+			6 + reserved_stock_qty,
+		)
+		return sales_order
+
+	def assert_plan_pulls_the_unmade_qty(self, sales_order, unmade_qty=4):
+		plan = create_production_plan(
+			get_items_from="Sales Order", sales_order=sales_order, skip_getting_mr_items=True, do_not_save=1
+		)
+		self.assertEqual([row.planned_qty for row in plan.po_items], [unmade_qty])
+		return plan
+
+	def test_production_plan_cannot_exceed_sales_order_qty(self):
+		so = make_sales_order(
+			item_list=[
+				{"item_code": "Test Production Item 1", "qty": 10, "rate": 100},
+				{"item_code": "Subassembly Item 1", "qty": 5, "rate": 100},
+			]
+		)
+		plans = []
+		for _ in range(2):
+			plan = create_production_plan(
+				sales_order=so, get_items_from="Sales Order", do_not_save=True, skip_getting_mr_items=True
+			)
+			plan.set("po_items", [row for row in plan.po_items if row.item_code == "Test Production Item 1"])
+			plans.append(plan.insert())
+		plans[0].submit()
+
+		self.assertRaisesRegex(frappe.ValidationError, "Only 0.0 Nos is left to plan", plans[1].submit)
+
+		plans[1].reload()
+		plans[1].po_items[0].planned_qty = 1
+		with self.change_settings(
+			"Manufacturing Settings", {"overproduction_percentage_for_sales_order": 10}
+		):
+			plans[1].submit()
+
+	def test_production_plan_cannot_submit_closed_sales_order_rows(self):
+		from erpnext.controllers.item_close import update_closed_status
+
+		so = make_sales_order(
+			item_list=[
+				{"item_code": "Test Production Item 1", "qty": 5, "rate": 100},
+				{"item_code": "Subassembly Item 1", "qty": 7, "rate": 100},
+			]
+		)
+		plan = create_production_plan(
+			sales_order=so, get_items_from="Sales Order", skip_getting_mr_items=True, do_not_submit=True
+		)
+		update_closed_status("Sales Order", so.name, [so.items[1].name], 1)
+		self.assertRaisesRegex(frappe.ValidationError, "Row #2", plan.submit)
+
+		plan.reload()
+		plan.set("po_items", [row for row in plan.po_items if row.sales_order_item == so.items[0].name])
+		plan.save()
+		so.reload()
+		so.update_status("Closed")
+		self.assertRaises(frappe.ValidationError, plan.submit)
+
+	def test_production_plan_ignores_closed_rows_it_does_not_plan(self):
+		from erpnext.controllers.item_close import update_closed_status
+
+		so = make_sales_order(
+			item_list=[
+				{"item_code": "Test Production Item 1", "qty": 5, "rate": 100},
+				{"item_code": "Subassembly Item 1", "qty": 7, "rate": 100},
+			]
+		)
+		plan = create_production_plan(
+			sales_order=so, get_items_from="Sales Order", skip_getting_mr_items=True, do_not_save=True
+		)
+		plan.combine_items = 1
+		plan.get_items()
+		plan.set("po_items", [row for row in plan.po_items if row.item_code == "Test Production Item 1"])
+		plan.insert()
+		update_closed_status("Sales Order", so.name, [so.items[1].name], 1)
+
+		plan.submit()
+		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[1].name, "production_plan_qty"), 0)
+
+	def test_consolidated_production_plan_cannot_exceed_sales_order_qty(self):
+		so = make_sales_order(item_code="Test Production Item 1", qty=10)
+		consolidated_plan = create_production_plan(
+			sales_order=so, get_items_from="Sales Order", do_not_save=True, skip_getting_mr_items=True
+		)
+		consolidated_plan.combine_items = 1
+		consolidated_plan.get_items()
+		consolidated_plan.insert()
+
+		plan = create_production_plan(
+			sales_order=so, get_items_from="Sales Order", do_not_save=True, skip_getting_mr_items=True
+		)
+		plan.po_items[0].planned_qty = 5
+		plan.submit()
+
+		self.assertRaisesRegex(
+			frappe.ValidationError, "Only 5.0 Nos is left to plan", consolidated_plan.submit
+		)
+
+	def test_consolidated_production_plan_qty_above_references_counts_against_sales_order(self):
+		so = make_sales_order(item_code="Test Production Item 1", qty=10)
+		plan = create_production_plan(
+			sales_order=so, get_items_from="Sales Order", do_not_save=True, skip_getting_mr_items=True
+		)
+		plan.combine_items = 1
+		plan.get_items()
+		plan.po_items[0].planned_qty = 15
+		plan.insert()
+
+		self.assertRaisesRegex(frappe.ValidationError, "Only 10.0 Nos is left to plan", plan.submit)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_sales_order": 10}
+	)
+	def test_consolidated_production_plan_qty_above_references_is_recorded_on_sales_order(self):
+		so = make_sales_order(item_code="Test Production Item 1", qty=10)
+		plan = create_production_plan(
+			sales_order=so, get_items_from="Sales Order", do_not_save=True, skip_getting_mr_items=True
+		)
+		plan.combine_items = 1
+		plan.get_items()
+		plan.po_items[0].planned_qty = 11
+		plan.submit()
+
+		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "production_plan_qty"), 11)
+
+	def test_consolidated_production_plan_with_product_bundle_line_submits(self):
+		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+
+		item = "Test Production Item 1"
+		bundle = create_item("Test Production Plan Bundle", is_stock_item=0).name
+		make_product_bundle(parent=bundle, items=[item], qty=2)
+		orders = [make_sales_order(item_code=item, qty=10), make_sales_order(item_code=bundle, qty=1)]
+
+		plan = frappe.new_doc("Production Plan")
+		plan.company = orders[0].company
+>>>>>>> 832e9ee (fix(manufacturing): keep the Sales Order item sequence in Production Plan (#73011))
 		plan.get_items_from = "Sales Order"
 		for order in (first, second):
 			plan.append(
