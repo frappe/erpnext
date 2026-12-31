@@ -2161,7 +2161,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			},
 		)
 		if batch_no:
-			for row in entry.items[-2:]:
+			for row in [row for row in entry.items if row.t_warehouse and row.item_code == scrap_item]:
 				row.update(
 					{"use_serial_batch_fields": 1, "batch_no": batch_no, "t_warehouse": "Stores - _TC"}
 				)
@@ -2232,6 +2232,15 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			self.get_material_shares(item_code=fg, batches=[self.get_batch(repack, 1)]),
 			[(1, 1, False), (2, 3, True)],
 		)
+
+	def test_backward_trace_of_a_raw_batch_that_comes_back_as_scrap_counts_the_scrap_only(self):
+		raw, fg = self.make_batch_item("TRZR"), self.make_batch_item("TRZF")
+		receipt = make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=4, rate=100)
+		batch = self.get_batch(receipt, 0)
+		self.make_entry_with_scrap(self.make_work_order(fg, [(raw, 2)], qty=2), raw, batch)
+
+		rows = self.get_traced_rows(raw, batch, "Backward")
+		self.assertEqual([(row["indent"], row["qty"]) for row in rows], [(0, 1), (1, 4)])
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_backward_trace_of_a_by_product_shows_the_consumption_of_its_own_run(self):
