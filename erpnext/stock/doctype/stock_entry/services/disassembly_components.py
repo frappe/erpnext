@@ -174,25 +174,29 @@ def remaining_by_item(rows, selected_source, made, gone=()):
 def get_finished_goods(entries) -> tuple[dict, set]:
 	"""Finished good serial nos, or batch nos when they have none, that each entry made, and the
 	(entry, target) of those that disassemblies took apart in full."""
+	se = frappe.qb.DocType("Stock Entry")
 	sed = frappe.qb.DocType("Stock Entry Detail")
 	sabb = frappe.qb.DocType("Serial and Batch Bundle")
 	sabe = frappe.qb.DocType("Serial and Batch Entry")
 	rows = (
 		frappe.qb.from_(sed)
+		.inner_join(se)
+		.on(sed.parent == se.name)
 		.inner_join(sabb)
 		.on(sed.serial_and_batch_bundle == sabb.name)
 		.inner_join(sabe)
 		.on(sabb.name == sabe.parent)
-		.select(sed.parent, sabe.serial_no, sabe.batch_no, sabe.qty)
+		.select(sed.parent, se.source_stock_entry, sabe.serial_no, sabe.batch_no, sabe.qty)
 		.where(sed.parent.isin(entries) & (sed.is_finished_item == 1) & (sabb.docstatus == 1))
 		.orderby(sabb.posting_datetime)
 		.orderby(sabb.creation)
 	).run(as_dict=True)
 
-	made, left, made_last = defaultdict(set), defaultdict(float), {}
+	made, left, left_by_entry, made_last = defaultdict(set), defaultdict(float), defaultdict(float), {}
 	for row in rows:
 		target = ("fg_serial_no", row.serial_no) if row.serial_no else ("fg_batch_no", row.batch_no)
 		left[target] += row.qty
+		left_by_entry[row.parent if row.qty > 0 else row.source_stock_entry, target] += row.qty
 		if row.qty > 0:
 			made[row.parent].add(target)
 			made_last[target] = row.parent
@@ -203,7 +207,8 @@ def get_finished_goods(entries) -> tuple[dict, set]:
 		for entry, targets in made.items()
 		for target in targets
 		# a serial no made again was taken apart before
-		if flt(left[target], precision) <= 0 or (target[0] == "fg_serial_no" and made_last[target] != entry)
+		if flt(min(left[target], left_by_entry[entry, target]), precision) <= 0
+		or (target[0] == "fg_serial_no" and made_last[target] != entry)
 	}
 	return made, gone
 
