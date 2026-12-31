@@ -122,14 +122,15 @@ def get_parts(row) -> list:
 def remaining_by_item(rows, selected_source, made, gone=()):
 	consumed = defaultdict(list)
 	returned = defaultdict(lambda: defaultdict(list))
-	quantities = defaultdict(float)
-	values = defaultdict(float)
+	quantities = defaultdict(lambda: defaultdict(float))
+	values = defaultdict(lambda: defaultdict(float))
 	for row in rows:
 		row.target = get_entry_target(row) if row.fg_serial_no or row.fg_batch_no else None
 		row.qty = abs(flt(row.qty))
 		sign = 1 if row.purpose == "Manufacture" else -1
-		quantities[row.item_code] += sign * row.qty
-		values[row.item_code] += sign * row.qty * flt(row.incoming_rate)
+		entry = row.name if row.purpose == "Manufacture" else row.source_stock_entry
+		quantities[row.item_code][entry] += sign * row.qty
+		values[row.item_code][entry] += sign * row.qty * flt(row.incoming_rate)
 		if row.purpose == "Manufacture":
 			consumed[row.item_code].append(row)
 		else:
@@ -159,7 +160,7 @@ def remaining_by_item(rows, selected_source, made, gone=()):
 		# a part mapped only after it was given back, for another finished good or an unknown one
 		for part in parts:
 			deduct_recoveries(part, returned, None, precision)
-		value_remaining_parts(parts, flt(quantities[item_code], precision), values[item_code])
+		value_parts_by_entry(parts, quantities[item_code], values[item_code])
 		is_mapped = any(part.target for part in parts)
 		for part in parts:
 			part.item_is_mapped = is_mapped
@@ -220,14 +221,39 @@ def is_entered_before(part, recovery) -> bool:
 	return part.creation <= recovery.creation
 
 
+def value_parts_by_entry(parts, quantities, values):
+	"""Settle each Manufacture entry on its own if all of them can be, else all of them together: a recovery
+	may name no source, or have given back more or less than its entry consumed."""
+	parts_by_entry = defaultdict(list)
+	for part in parts:
+		parts_by_entry[part.name].append(part)
+
+	qty_precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	precision = frappe.get_precision("Stock Entry Detail", "amount")
+
+	def can_settle(entry):
+		value = flt(values[entry], precision)
+		return entry in parts_by_entry and (
+			value >= 0 if flt(quantities[entry], qty_precision) > 0 else not value
+		)
+
+	if not all(can_settle(entry) for entry in quantities):
+		return value_remaining_parts(parts, sum(quantities.values()), sum(values.values()))
+
+	for entry, entry_parts in parts_by_entry.items():
+		value_remaining_parts(entry_parts, quantities[entry], values[entry])
+
+
 def value_remaining_parts(parts, quantity, value):
-	"""Which run a part was given back from is not recorded: keep what is left at the value consumed less the
-	value given back, so that a full reversal gives back all of it."""
+	"""Keep what is left at the value consumed less the value given back, so that a full reversal gives back
+	all of it."""
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	quantity = flt(quantity, precision)
 	if quantity <= 0:
 		return
 
 	value = max(value, 0)
-	listed = flt(sum(part.qty for part in parts), frappe.get_precision("Serial and Batch Entry", "qty"))
+	listed = flt(sum(part.qty for part in parts), precision)
 	expected = sum(part.qty * flt(part.incoming_rate) for part in parts)
 	if listed != quantity or not expected:
 		# a recovery that matched no part leaves too many: any of them can be the ones left, so at one rate
