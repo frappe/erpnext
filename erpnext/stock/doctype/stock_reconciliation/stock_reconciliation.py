@@ -631,7 +631,8 @@ class StockReconciliation(StockController):
 			entry.qty = current_qty * -1
 			entries_in_stock.append(entry)
 
-		if total_current_qty:
+		# the batches can hold stock although their total is zero
+		if entries_in_stock:
 			reco_obj.set("entries", entries_in_stock)
 			reco_obj.save()
 
