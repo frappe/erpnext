@@ -50,11 +50,7 @@ class TestChartofAccountsImporter(ERPNextTestSuite):
 			unset_existing_data(company.name)
 
 		self.assertFalse(frappe.db.exists("Account", {"company": company.name}))
-<<<<<<< HEAD
-=======
-		self.assertFalse(frappe.db.exists("Company Default Account", {"parent": company.name}))
 		self.assertFalse(frappe.db.exists("Item Tax Template", {"company": company.name}))
->>>>>>> f40d86c (fix(accounts): delete item tax templates when importing a chart of accounts (#72926))
 		for template in templates:
 			self.assertFalse(frappe.db.exists(template.doctype, template.name))
 			self.assertFalse(frappe.db.exists(template.taxes[0].doctype, template.taxes[0].name))
