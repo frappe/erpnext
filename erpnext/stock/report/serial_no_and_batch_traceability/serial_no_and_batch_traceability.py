@@ -360,6 +360,8 @@ class ReportData:
 			.where(
 				(sabb.voucher_type == row.reference_doctype)
 				& (sabb.voucher_no == row.reference_name)
+				# a Repack can take out the batch it brings in
+				& (sabb.type_of_transaction == "Inward")
 				& (sabb.is_cancelled == 0)
 				& (sabb_entry.docstatus == 1)
 			)
