@@ -1237,12 +1237,14 @@ class ReportData:
 		ones mapped to none."""
 		all_parts = self.get_disassembled_parts(row.reference_name)
 		parts = [part for part in all_parts if not is_mapped(part) or is_mapped_to(part, row)]
-		# which of several finished goods gave which of several parts of an item is not recorded, unless mapped
-		shared_items = {part.item_code for part in get_shared_goods(all_parts)}
 		goods = [good for good in self.get_voucher_materials(row) if good.is_finished_item]
-		if shared_items and count_values(goods) > 1:
+		if count_values(goods) > 1:
+			# which of several finished goods gave which of several parts of an item is not recorded, unless mapped
+			item_parts = defaultdict(set)
+			for part in all_parts:
+				item_parts[part.item_code].add((part.serial_no or part.batch_no, get_fg_value(part)))
 			for part in parts:
-				part.is_estimated = not is_mapped(part) and part.item_code in shared_items
+				part.is_estimated = not is_mapped(part) and len(item_parts[part.item_code]) > 1
 
 		self.add_goods(row, batch_details, parts)
 
@@ -1878,6 +1880,9 @@ def get_mapped_disassembled_goods(sabb_data, goods, parts, value_parts):
 	mapped_qty, value_qty = get_qty_by_finished_good(parts), get_qty_by_finished_good(value_parts)
 	part_qty, total_qty = sum(mapped_qty.values()), sum(value_qty.values())
 	is_partly_mapped = None in mapped_qty
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	# which finished good a part of a batch split between them came from is not recorded
+	is_part = len(value_qty) > 1 and flt(sabb_data.qty, precision) != flt(total_qty, precision)
 
 	goods = [good for good in goods if (good.serial_no or good.batch_no) in value_qty]
 	for good in goods:
@@ -1887,6 +1892,7 @@ def get_mapped_disassembled_goods(sabb_data, goods, parts, value_parts):
 			given_qty = max(given_qty, part_qty * fg_qty[fg_value] / sum(fg_qty.values()))
 		share = flt(sabb_data.qty) * value_qty[fg_value] / total_qty / given_qty
 		good.qty = abs(flt(good.quantity)) * share
+		good.is_estimated = is_part or (is_partly_mapped and len(fg_qty) > 1)
 
 	return goods
 
