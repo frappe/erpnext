@@ -3,7 +3,7 @@
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import Abs, Sum
+from frappe.query_builder.functions import Abs, Coalesce, Sum
 from frappe.utils import flt, getdate
 
 from erpnext.accounts.report.utils import validate_date_range
@@ -72,8 +72,11 @@ def get_item_info(filters):
 	from erpnext.stock.report.stock_ledger.stock_ledger import get_item_group_condition
 
 	item = frappe.qb.DocType("Item")
+	lead_time = frappe.qb.DocType("Item Lead Time")
 	query = (
 		frappe.qb.from_(item)
+		.left_join(lead_time)
+		.on(lead_time.item_code == item.name)
 		.select(
 			item.name,
 			item.item_name,
@@ -81,7 +84,7 @@ def get_item_info(filters):
 			item.brand,
 			item.item_group,
 			item.safety_stock,
-			item.lead_time_days,
+			Coalesce(lead_time.purchase_time + lead_time.buffer_time, 0).as_("lead_time_days"),
 		)
 		.where((item.is_stock_item == 1) & (item.disabled == 0))
 	)

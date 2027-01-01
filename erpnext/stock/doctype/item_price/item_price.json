@@ -30,7 +30,6 @@
   "price_list_rate",
   "section_break_15",
   "valid_from",
-  "lead_time_days",
   "column_break_18",
   "valid_upto",
   "section_break_24",
@@ -185,12 +184,6 @@
    "label": "Valid From"
   },
   {
-   "default": "0",
-   "fieldname": "lead_time_days",
-   "fieldtype": "Int",
-   "label": "Lead Time in days"
-  },
-  {
    "fieldname": "column_break_18",
    "fieldtype": "Column Break"
   },
@@ -227,7 +220,7 @@
  "idx": 1,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-08-12 13:14:41.847412",
+ "modified": "2026-12-22 07:45:32.356065",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Item Price",

@@ -90,3 +90,30 @@ class TestItemLeadTime(ERPNextTestSuite):
 		self.assertTrue(frappe.has_permission("Item Lead Time", "write", user=manager.name))
 		self.assertTrue(frappe.has_permission("Item Lead Time", "read", user=user.name))
 		self.assertFalse(frappe.has_permission("Item Lead Time", "write", user=user.name))
+
+	def test_purchase_lead_days_add_the_buffer_time(self):
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.item_lead_time.item_lead_time import get_purchase_lead_days
+
+		item_code = make_item(properties={"is_stock_item": 1}).name
+		item_without_lead_time = make_item(properties={"is_stock_item": 1}).name
+		self.make_lead_time(item_code, purchase_time=3, buffer_time=1)
+
+		self.assertEqual(
+			get_purchase_lead_days([item_code, item_without_lead_time]),
+			{item_code: 4, item_without_lead_time: 0},
+		)
+
+	def test_purchase_order_row_is_required_by_the_item_lead_time(self):
+		from frappe.utils import add_days, getdate, nowdate
+
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import (
+			get_purchase_order_item_details,
+		)
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		item_code = make_item(properties={"is_stock_item": 1, "is_purchase_item": 1}).name
+		self.make_lead_time(item_code, purchase_time=10, buffer_time=1)
+
+		details = get_purchase_order_item_details(item_code)
+		self.assertEqual(getdate(details.schedule_date), getdate(add_days(nowdate(), 11)))
