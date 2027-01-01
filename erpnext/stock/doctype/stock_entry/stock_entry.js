@@ -426,7 +426,11 @@ frappe.ui.form.on("Stock Entry", {
 		}
 
 		// mapped on draft; after submit, only the raw materials left unmapped can be mapped
-		if (frm.doc.docstatus < 2 && !frm.is_new() && ["Manufacture", "Repack"].includes(frm.doc.purpose)) {
+		// a disassembly makes the bundles of its parts on submit, so they are mapped after it
+		const can_map =
+			["Manufacture", "Repack"].includes(frm.doc.purpose) ||
+			(frm.doc.purpose === "Disassemble" && frm.doc.docstatus === 1);
+		if (frm.doc.docstatus < 2 && !frm.is_new() && can_map) {
 			frm.add_custom_button(
 				__("Map Raw Materials to Finished Goods"),
 				() => frm.trigger("map_raw_materials_to_finished_goods"),
