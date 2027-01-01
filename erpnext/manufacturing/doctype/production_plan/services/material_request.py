@@ -17,7 +17,7 @@ import frappe
 from frappe import _, msgprint
 from frappe.model.document import Document
 from frappe.query_builder.functions import Sum
-from frappe.utils import add_days, ceil, cint, comma_and, flt, get_link_to_form, nowdate
+from frappe.utils import add_days, ceil, cint, comma_and, flt, get_link_to_form, getdate, nowdate
 from frappe.utils.csvutils import build_csv_response
 
 from erpnext.manufacturing.doctype.production_plan.services.bom_explosion import (
@@ -146,7 +146,7 @@ class MaterialRequestService:
 			"from_warehouse": from_warehouse,
 			"qty": qty_to_request,
 			"uom": item.uom,
-			"schedule_date": schedule_date,
+			"schedule_date": max(getdate(schedule_date), getdate(nowdate())),
 			"warehouse": item.warehouse,
 			"sales_order": item.sales_order,
 			"production_plan": self.doc.name,
@@ -292,6 +292,7 @@ def _collect_po_items(doc):
 					"item_code": sa_row.production_item,
 					"required_qty": sa_row.qty,
 					"include_exploded_items": 0,
+					"planned_start_date": sa_row.schedule_date,
 				}
 			)
 		)
@@ -335,6 +336,7 @@ def _collect_item_details(doc, po_items):
 	qty_precision = frappe.get_precision("Material Request Plan Item", "quantity")
 
 	requested_sub_assemblies, planned_sub_assemblies = _get_sub_assemblies_by_plan_row(doc)
+	sub_assembly_start_dates = _get_sub_assembly_start_dates(doc)
 	all_requested = set().union(*requested_sub_assemblies.values())
 	all_planned = {key: value for rows in planned_sub_assemblies.values() for key, value in rows.items()}
 	combined = doc.get("combine_sub_items")
@@ -352,8 +354,22 @@ def _collect_item_details(doc, po_items):
 		)
 		# a consolidated plan requests the raw materials of all its orders together
 		sales_order = "" if doc.get("combine_items") else data.get("sales_order")
-		_accumulate_so_items(so_item_details, sales_order, item_details, qty_precision)
+		required_by = _get_earliest_date(data.get("planned_start_date"), *sub_assembly_start_dates[row_name])
+		_accumulate_so_items(so_item_details, sales_order, item_details, qty_precision, required_by)
 	return so_item_details
+
+
+def _get_sub_assembly_start_dates(doc):
+	start_dates = defaultdict(list)
+	for row in doc.get("sub_assembly_items") or []:
+		row = frappe._dict(row)
+		if row.type_of_manufacturing != "Material Request":
+			start_dates[row.production_plan_item].append(row.schedule_date)
+	return start_dates
+
+
+def _get_earliest_date(*dates):
+	return min((getdate(date) for date in dates if date), default=None)
 
 
 def _get_sub_assemblies_by_plan_row(doc):
@@ -483,14 +499,16 @@ def _plain_item_details(doc, data, planned_qty):
 	}
 
 
-def _accumulate_so_items(so_item_details, sales_order, item_details, qty_precision):
+def _accumulate_so_items(so_item_details, sales_order, item_details, qty_precision, required_by=None):
 	for key, details in item_details.items():
 		details.qty = flt(details.qty, qty_precision)
 		so_item_details.setdefault(sales_order, frappe._dict())
 		if key in so_item_details[sales_order]:
 			existing = so_item_details[sales_order][key]
 			existing["qty"] = existing.get("qty", 0) + flt(details.qty)
+			existing["required_by"] = _get_earliest_date(existing.get("required_by"), required_by)
 		else:
+			details["required_by"] = required_by
 			so_item_details[sales_order][key] = details
 
 
@@ -903,6 +921,7 @@ def _material_request_item_row(
 		"uom": uom,
 		"main_item_code": row.get("main_bom_item"),
 		"from_bom": row.get("main_bom"),
+		"schedule_date": row.get("required_by"),
 	}
 	if not is_transfer:
 		_keep_stock_qty_whole(item, required_qty)
