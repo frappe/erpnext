@@ -7,9 +7,9 @@ from frappe import _, throw
 from frappe.model import get_permitted_fields
 from frappe.model.document import Document
 from frappe.utils import cint
-from frappe.utils.jinja import safe_render_flags, set_filters, validate_template
-from jinja2 import DebugUndefined, nodes
-from jinja2.sandbox import SandboxedEnvironment
+from frappe.utils.jinja import safe_render_flags
+
+from erpnext.utilities.message_template import get_message_environment, validate_message_template
 
 
 class TermsandConditions(Document):
@@ -30,9 +30,7 @@ class TermsandConditions(Document):
 	# end: auto-generated types
 
 	def validate(self):
-		if self.terms:
-			validate_template(self.terms, restrict_globals=True)
-			validate_terms_globals(self.terms)
+		validate_terms_globals(self.terms)
 		if not cint(self.disabled) and not any(
 			cint(self.get(module)) for module in ("buying", "selling", "hr")
 		):
@@ -58,85 +56,18 @@ def get_terms_and_conditions(template_name: str, doc: str | dict):
 
 
 def get_terms_environment(author):
-	# Terms editors must not inherit the renderer's database or server capabilities.
-	jenv = SandboxedEnvironment(undefined=DebugUndefined)
-	set_filters(jenv)
+	# Terms may also list records that both their author and the reader can see.
+	jenv = get_message_environment()
 
 	def get_list(doctype, filters=None, fields=None, order_by=None, limit_page_length=20):
 		return get_terms_list(author, doctype, filters, fields, order_by, limit_page_length)
 
-	jenv.globals.update(
-		_=frappe._,
-		frappe=dict(
-			format=format_terms_value,
-			format_value=format_terms_value,
-			format_date=frappe.utils.global_date_format,
-			bold=frappe.bold,
-			utils=dict(
-				(name, getattr(frappe.utils, name))
-				for name in (
-					"cint",
-					"cstr",
-					"flt",
-					"fmt_money",
-					"formatdate",
-					"format_date",
-					"format_time",
-					"format_datetime",
-					"getdate",
-					"get_datetime",
-					"today",
-					"nowdate",
-					"add_days",
-					"add_months",
-					"add_years",
-					"date_diff",
-					"strip_html",
-					"escape_html",
-					"money_in_words",
-				)
-			),
-			get_list=get_list,
-			db=dict(get_list=get_list),
-		),
-	)
+	jenv.globals["frappe"].update(get_list=get_list, db=dict(get_list=get_list))
 	return jenv
 
 
 def validate_terms_globals(terms):
-	"""Refuse `frappe` attributes that the terms sandbox does not provide, so the template can render."""
-	jenv = get_terms_environment(None)
-	for node in jenv.parse(terms).find_all(nodes.Getattr):
-		path = get_attribute_path(node)
-		if path and path[0] == "frappe" and not has_global(jenv.globals, path):
-			throw(_("{0} cannot be used in Terms and Conditions").format(frappe.bold(".".join(path))))
-
-
-def get_attribute_path(node):
-	path = []
-	while isinstance(node, nodes.Getattr):
-		path.insert(0, node.attr)
-		node = node.node
-
-	return [node.name, *path] if isinstance(node, nodes.Name) else None
-
-
-def has_global(jenv_globals, path):
-	value = jenv_globals
-	for name in path:
-		# attributes of helpers are checked by the sandbox when rendering
-		if not isinstance(value, dict):
-			return True
-		if name not in value:
-			return False
-		value = value[name]
-
-	return True
-
-
-def format_terms_value(value, df=None, doc=None, currency=None, translated=False, format=None):
-	"""Format supplied values without resolving document references through unchecked database reads."""
-	return frappe.format_value(value, df=df, currency=currency, translated=translated, format=format)
+	validate_message_template(terms, _("Terms and Conditions"), get_terms_environment(None))
 
 
 def get_terms_list(author, doctype, filters=None, fields=None, order_by=None, limit_page_length=20):
