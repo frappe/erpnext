@@ -4404,10 +4404,20 @@ class TestWorkOrder(ERPNextTestSuite):
 		self.assertEqual(get_finished_good_rows(stale_draft), [(1, fg_warehouse)])
 		for qty, expected_rows in (
 			(7, [(6, fg_warehouse), (1, other_warehouse)]),
-			(2, [(2, other_warehouse)]),
+			(1, [(1, other_warehouse)]),
 		):
 			disassembly = frappe.get_doc(make_stock_entry(wo.name, "Disassemble", qty)).insert().submit()
 			self.assertEqual(get_finished_good_rows(disassembly), expected_rows)
+
+		# rows added by hand have no source row
+		frappe.db.set_value(
+			"Stock Entry Detail",
+			{"against_stock_entry": manufacture.name, "is_finished_item": 1, "docstatus": 1},
+			"ste_detail",
+			None,
+		)
+		disassembly = frappe.get_doc(make_stock_entry(wo.name, "Disassemble", 1)).insert().submit()
+		self.assertEqual(get_finished_good_rows(disassembly), [(1, other_warehouse)])
 
 		self.assertRaisesRegex(frappe.ValidationError, "left to disassemble", stale_draft.submit)
 
