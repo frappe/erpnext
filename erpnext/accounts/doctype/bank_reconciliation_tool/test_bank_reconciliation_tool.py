@@ -474,6 +474,53 @@ class TestBankReconciliationTool(ERPNextTestSuite, AccountsTestMixin):
 		self.assertEqual((pe.paid_amount, pe.received_amount), (100, 33.33))
 		self.assertEqual(pe.difference_amount, 0)
 
+	def test_bank_entry_converts_the_rows(self):
+		usd_bank, expense = "_Test Bank USD - _TC", "_Test Account Cost for Goods Sold - _TC"
+		usd_bank_account = frappe.new_doc("Bank Account")
+		usd_bank_account.update(
+			{
+				"account_name": "HDFC _usd_",
+				"bank": "HDFC",
+				"is_company_account": 1,
+				"account": usd_bank,
+				"company": self.company,
+			}
+		)
+		usd_bank_account.insert()
+		usd_txn = frappe.new_doc("Bank Transaction")
+		usd_txn.update(
+			{"date": today(), "withdrawal": 100, "bank_account": usd_bank_account.name, "currency": "USD"}
+		)
+		usd_txn.insert().submit()
+
+		# each USD row rounds up in INR, so the last one takes the difference of 0.01
+		usd_entries = [
+			{"account": usd_bank, "credit": 100},
+			{"account": expense, "debit": 33.33},
+			{"account": expense, "debit": 33.33},
+			{"account": expense, "debit": 33.34},
+		]
+		je = self.make_bank_entry(usd_txn, usd_entries)
+		self.assertEqual((je.accounts[0].credit_in_account_currency, je.accounts[0].credit), (100, 8312.5))
+		self.assertEqual([row.debit for row in je.accounts[1:]], [2770.56, 2770.56, 2771.38])
+
+		inr_txn = self.make_multi_currency_txn(deposit=1000)
+		inr_entries = [{"account": self.bank, "debit": 1000}, {"account": usd_bank, "credit": 1000}]
+		je = self.make_bank_entry(inr_txn, inr_entries)
+		self.assertEqual((je.accounts[1].credit_in_account_currency, je.accounts[1].credit), (12.03, 1000))
+
+	def make_bank_entry(self, txn, entries):
+		def exchange_rate(from_currency, to_currency, posting_date=None):
+			return 83.125 if from_currency == "USD" else 1
+
+		with patch(RATE_METHOD, side_effect=exchange_rate):
+			result = create_bank_entry_and_reconcile(txn.name, today(), today(), "TEST-FX", entries)
+
+		self.assertEqual(result["transaction"].status, "Reconciled")
+		je = frappe.get_doc("Journal Entry", result["journal_entry"].name)
+		self.assertEqual((je.docstatus, je.total_debit), (1, je.total_credit))
+		return je
+
 	def enable_multi_currency_setup(self):
 		# USD party/accounts + a company gain/loss account to absorb rounding residuals
 		self.company_abbr = "_TC"
