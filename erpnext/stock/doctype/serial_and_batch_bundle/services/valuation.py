@@ -10,7 +10,7 @@ from erpnext.buying.doctype.buying_settings.buying_settings import (
 )
 from erpnext.stock.doctype.serial_and_batch_bundle.services.batch_stock import BundleBatchStock
 from erpnext.stock.serial_batch_bundle import BatchNoValuation, SerialNoValuation
-from erpnext.stock.valuation import FIFOValuation, LIFOValuation
+from erpnext.stock.valuation import FIFOValuation, LIFOValuation, get_batch_quantities
 
 
 class BundleValuation:
@@ -147,15 +147,22 @@ class BundleValuation:
 
 		val_method = get_valuation_method(self.doc.item_code, self.doc.company)
 
+		# the parts of a split batch take from the same stock
+		batch_qty = get_batch_quantities(self.doc.entries)
+
 		changed_entries = []
+		part_rates, row_queue = {}, None
 		for d in self.doc.entries:
 			available_qty = 0
 
 			if self.doc.has_serial_no:
 				d.incoming_rate = abs(sn_obj.serial_no_incoming_rate.get(d.serial_no, 0.0))
 			else:
-				actual_qty = d.qty
-				if (
+				# the parts of a split batch are valued as one quantity, where the first part stands
+				actual_qty = batch_qty[d.batch_no]
+				if d.batch_no in part_rates:
+					d.incoming_rate, d.stock_queue = part_rates[d.batch_no], row_queue
+				elif (
 					stock_queue
 					and val_method in ("FIFO", "LIFO")
 					and d.batch_no in sn_obj.non_batchwise_valuation_batches
@@ -173,15 +180,16 @@ class BundleValuation:
 						stock_queue = stock_queue.state
 					else:
 						d.incoming_rate = abs(flt(sn_obj.batch_avg_rate.get(d.batch_no)))
-						stock_queue.append([d.qty, d.incoming_rate])
+						stock_queue.append([actual_qty, d.incoming_rate])
 					d.stock_queue = json.dumps(stock_queue)
 				else:
 					d.incoming_rate = abs(flt(sn_obj.batch_avg_rate.get(d.batch_no)))
 
+				part_rates[d.batch_no], row_queue = d.incoming_rate, d.stock_queue or row_queue
 				precision = d.precision("qty")
 				available_qty = flt(sn_obj.available_qty.get(d.batch_no), precision)
 				if self.doc.docstatus == 1:
-					available_qty += flt(d.qty, precision)
+					available_qty += flt(batch_qty[d.batch_no], precision)
 
 				if not allow_negative_stock:
 					BundleBatchStock(self.doc).validate_negative_batch(d.batch_no, available_qty)

@@ -1,5 +1,7 @@
 from abc import ABC, abstractmethod, abstractproperty
+from collections import defaultdict
 from collections.abc import Callable
+from decimal import Decimal
 from typing import NewType
 
 from frappe.utils import flt
@@ -264,6 +266,15 @@ class LIFOValuation(BinWiseValuation):
 				qty = 0
 
 		return consumed_bins
+
+
+def get_batch_quantities(entries) -> dict[str, float]:
+	"""Total qty of each batch, summed as decimals: parts of 0.2 and 0.7 must equal an unsplit 0.9."""
+	quantities = defaultdict(Decimal)
+	for entry in entries:
+		quantities[entry.batch_no] += Decimal(str(flt(entry.qty)))
+
+	return {batch_no: float(qty) for batch_no, qty in quantities.items()}
 
 
 def round_rate(rate: float) -> float:

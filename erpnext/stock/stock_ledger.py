@@ -43,7 +43,7 @@ from erpnext.stock.utils import (
 	get_valuation_method,
 	is_serial_no_wise_valuation_disabled,
 )
-from erpnext.stock.valuation import FIFOValuation, LIFOValuation, round_off_if_near_zero
+from erpnext.stock.valuation import FIFOValuation, LIFOValuation, get_batch_quantities, round_off_if_near_zero
 
 # Number of stock ledger entries whose full row is loaded in memory at a time while
 # reposting. The reposting queue itself only holds the identity/sort keys of the
@@ -1945,8 +1945,18 @@ class update_entries_after:
 		avg_rate = 0.0
 		entry_updates = {}
 
+		# the parts of a split batch are valued as one quantity, where the first part stands
+		batch_qty = get_batch_quantities(sabb_data)
+		part_rates, row_queue = {}, None
 		for d in sabb_data:
-			incoming_rate = get_incoming_rate_for_serial_and_batch(sle.item_code, d, sn_obj, self.company)
+			if not d.serial_no and d.batch_no in part_rates:
+				incoming_rate, d.stock_queue = part_rates[d.batch_no], row_queue
+			else:
+				incoming_rate = get_incoming_rate_for_serial_and_batch(
+					sle.item_code, d, sn_obj, self.company, batch_qty[d.batch_no]
+				)
+
+			part_rates[d.batch_no], row_queue = incoming_rate, d.stock_queue or row_queue
 			amount = incoming_rate * flt(d.qty)
 			tot_amt += flt(amount)
 			total_qty += flt(d.qty)
@@ -3771,7 +3781,7 @@ def get_serial_from_sabb(serial_and_batch_bundle):
 	)
 
 
-def get_incoming_rate_for_serial_and_batch(item_code, row, sn_obj, company):
+def get_incoming_rate_for_serial_and_batch(item_code, row, sn_obj, company, actual_qty):
 	if row.serial_no:
 		return abs(sn_obj.serial_no_incoming_rate.get(row.serial_no, 0.0))
 	else:
@@ -3781,7 +3791,6 @@ def get_incoming_rate_for_serial_and_batch(item_code, row, sn_obj, company):
 
 		val_method = get_valuation_method(item_code, company)
 
-		actual_qty = row.qty
 		if (
 			stock_queue
 			and val_method in ("FIFO", "LIFO")
@@ -3800,7 +3809,7 @@ def get_incoming_rate_for_serial_and_batch(item_code, row, sn_obj, company):
 				stock_queue = stock_queue.state
 			else:
 				incoming_rate = abs(flt(sn_obj.batch_avg_rate.get(row.batch_no)))
-				stock_queue.append([row.qty, incoming_rate])
+				stock_queue.append([actual_qty, incoming_rate])
 			row.stock_queue = json.dumps(stock_queue)
 		else:
 			incoming_rate = abs(flt(sn_obj.batch_avg_rate.get(row.batch_no)))
