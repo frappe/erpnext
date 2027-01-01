@@ -454,6 +454,7 @@ def get_document_wise_inventory_dimensions(doctype) -> dict:
 			"target_fieldname",
 			"type_of_transaction",
 			"fetch_from_parent",
+			"apply_to_all_doctypes",
 		],
 		or_filters={"document_type": doctype, "apply_to_all_doctypes": 1},
 	)
@@ -532,6 +533,8 @@ def get_inventory_dimensions():
 			"source_fieldname",
 			"reference_document as doctype",
 			"validate_negative_stock",
+			"apply_to_all_doctypes",
+			"fetch_from_parent",
 			"name as dimension_name",
 		],
 		order_by="creation",  # pg-ok: dropped under distinct on PG — config-list iteration order only, not data
