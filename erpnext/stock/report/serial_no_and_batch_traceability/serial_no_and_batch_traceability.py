@@ -15,9 +15,7 @@ from erpnext.stock.doctype.company_restriction.company_restriction import (
 	get_allowed_companies_condition,
 	get_allowed_masters_condition,
 )
-from erpnext.stock.doctype.stock_entry.services.serial_batch import get_fg_values
 from erpnext.stock.report.utils import prepare_serial_batch_report
-from erpnext.stock.utils import get_combine_datetime
 
 
 def execute(filters: dict | None = None):
@@ -156,6 +154,9 @@ class ReportData:
 		self.component_sources = {}
 		self.inward_entries = {}
 		self.voucher_materials = {}
+		self.entry_outputs = {}
+		self.outputs_by_value = {}
+		self.secondary_item_qty = {}
 		self.has_consumption = {}
 		self.finished_goods = {}
 		self.receipt_entries = {}
@@ -360,6 +361,8 @@ class ReportData:
 			.where(
 				(sabb.voucher_type == row.reference_doctype)
 				& (sabb.voucher_no == row.reference_name)
+				# a Repack can take out the batch it brings in
+				& (sabb.type_of_transaction == "Inward")
 				& (sabb.is_cancelled == 0)
 				& (sabb_entry.docstatus == 1)
 			)
@@ -629,18 +632,99 @@ class ReportData:
 			# secondary items also go out of a Disassemble entry
 			return self.get_disassembled_goods(sabb_data, [row for row in materials if row.is_finished_item])
 
-		for material in materials:
-			material.qty = get_material_qty(
-				material, get_shared_fg_qty(material, sabb_data), self.get_mapped_fg_batch_qty(material)
-			)
+		materials += [frappe._dict(row) for row in self.get_consumed_materials(sabb_data)]
+		if materials and not self.is_finished_good(sabb_data):
+			return self.get_secondary_item_materials(sabb_data, materials)
 
-		materials += self.get_consumed_materials(sabb_data)
 		value_field = "serial_no" if sabb_data.serial_no else "batch_no"
 		for material in materials:
+			material.qty = get_material_qty(material, sabb_data.qty, self.get_mapped_fg_batch_qty(material))
 			is_shared = value_field in material.shared_fields and not is_mapped(material)
 			material.is_estimated = is_shared or material.is_left_over
 
 		return materials
+
+	def get_secondary_item_materials(self, sabb_data, materials):
+		"""Everything the run consumed, whichever finished good it is mapped to, shared by the secondary item's
+		own qty. Its serial nos stay whole."""
+		item_qty = self.get_secondary_item_qty(sabb_data.reference_name, sabb_data.item_code)
+		value_qty = sum(flt(output.qty) for output in self.get_traced_outputs(sabb_data))
+		# the batch can hold units of another source too
+		traced_qty = min(flt(sabb_data.qty), value_qty)
+		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		# which of the materials a part of the item came from is not recorded
+		is_part = flt(traced_qty, precision) < flt(item_qty, precision)
+		for material in materials:
+			# a consumption entry can cover the runs of several Manufacture entries
+			covered_qty = flt(material.fg_completed_qty)
+			run_qty = flt(material.run_qty) or covered_qty
+			fg_qty = traced_qty * (run_qty / covered_qty if covered_qty else 1)
+
+			material.fg_serial_no = material.fg_batch_no = None
+			material.fg_completed_qty = item_qty
+			material.qty = get_material_qty(material, None if material.serial_no else fg_qty)
+			material.is_estimated = is_part or flt(run_qty, precision) < flt(covered_qty, precision)
+
+		return materials
+
+	def get_secondary_item_qty(self, entry_name, item_code):
+		key = (entry_name, item_code)
+		if key not in self.secondary_item_qty:
+			self.secondary_item_qty[key] = sum(
+				flt(output.qty)
+				for output in self.get_entry_outputs(entry_name)
+				if output.item_code == item_code and not output.is_finished_item
+			)
+
+		return self.secondary_item_qty[key]
+
+	def is_finished_good(self, good):
+		"""Whether the good is one of the finished goods, not a secondary item, of its entry."""
+		return any(output.is_finished_item for output in self.get_traced_outputs(good))
+
+	def get_traced_outputs(self, good):
+		"""Outputs of the good's entry with its serial no or batch no."""
+		value_field = "serial_no" if good.serial_no else "batch_no"
+		outputs = self.get_outputs_by_value(good.reference_name)
+		return outputs.get((good.item_code, value_field, good[value_field]), [])
+
+	def get_outputs_by_value(self, entry_name):
+		if entry_name not in self.outputs_by_value:
+			outputs = defaultdict(list)
+			for output in self.get_entry_outputs(entry_name):
+				for value_field in ("serial_no", "batch_no"):
+					outputs[(output.item_code, value_field, output[value_field])].append(output)
+
+			self.outputs_by_value[entry_name] = outputs
+
+		return self.outputs_by_value[entry_name]
+
+	def get_entry_outputs(self, entry_name):
+		"""Finished goods and secondary items the entry made, by serial no and batch no."""
+		if entry_name not in self.entry_outputs:
+			item = frappe.qb.DocType("Stock Entry Detail")
+			sabe = frappe.qb.DocType("Serial and Batch Entry")
+
+			self.entry_outputs[entry_name] = (
+				frappe.qb.from_(item)
+				.left_join(sabe)
+				.on((sabe.parent == item.serial_and_batch_bundle) & (sabe.docstatus == 1))
+				.select(
+					item.name.as_("detail_name"),
+					item.item_code,
+					item.is_finished_item,
+					sabe.serial_no,
+					sabe.batch_no,
+					Coalesce(sabe.qty, item.transfer_qty).as_("qty"),
+				)
+				.where(
+					(item.parent == entry_name)
+					& (IfNull(item.t_warehouse, "") != "")
+					& (IfNull(item.s_warehouse, "") == "")
+				)
+			).run(as_dict=True)
+
+		return self.entry_outputs[entry_name]
 
 	def get_voucher_materials(self, sabb_data):
 		key = (sabb_data.reference_doctype, sabb_data.reference_name)
@@ -653,30 +737,15 @@ class ReportData:
 
 		return self.voucher_materials[key]
 
-	def get_entry_goods(self, entry_name):
-		"""Serial / batch nos of the entry's finished goods, a row without them for an untracked one."""
-		item = frappe.qb.DocType("Stock Entry Detail")
-		sabe = frappe.qb.DocType("Serial and Batch Entry")
-
-		return (
-			frappe.qb.from_(item)
-			.left_join(sabe)
-			.on((sabe.parent == item.serial_and_batch_bundle) & (sabe.docstatus == 1))
-			.select(sabe.serial_no, sabe.batch_no)
-			.where((item.parent == entry_name) & (item.is_finished_item == 1))
-		).run(as_dict=True)
-
 	def get_entry_material_rows(self, entry_name):
 		stock_entry = frappe.qb.DocType("Stock Entry")
 		materials = self.get_material_rows(
 			stock_entry.purpose.isin(["Manufacture", "Repack", "Disassemble"])
 			& (stock_entry.name == entry_name)
 		)
-		shared_fields = get_shared_fields(self.get_entry_goods(entry_name)) if materials else set()
-		goods = get_fg_values(entry_name) if materials else []
-		fg_keys = get_fg_keys(goods, entry_name)
+		outputs = self.get_entry_outputs(entry_name) if materials else []
+		shared_fields = get_shared_fields([output for output in outputs if output.is_finished_item])
 		for material in materials:
-			material.fg_keys = fg_keys
 			material.shared_fields = shared_fields
 
 		return materials
@@ -728,7 +797,7 @@ class ReportData:
 				material.fg_serial_no = material.fg_batch_no = None
 
 			material.fg_completed_qty = row.received_qty
-			fg_qty = flt(sabb_data.qty) * row.made_qty / made_qty
+			fg_qty = min(flt(sabb_data.qty), made_qty) * row.made_qty / made_qty
 			if row.is_secondary and material.serial_no:
 				# it came from every serial no
 				fg_qty = None
@@ -841,19 +910,30 @@ class ReportData:
 		return query.run(as_dict=True)
 
 	def get_consumed_materials(self, sabb_data):
-		"""Materials of the work order's consumption entries that went into the finished good."""
-		key = (sabb_data.reference_name, sabb_data.item_code)
+		"""Materials of the work order's consumption entries that went into the finished good or secondary item."""
+		key = get_reference(sabb_data)
 		if key not in self.consumed_materials:
-			work_order = self.get_work_order_of_finished_good(sabb_data)
-			self.consumed_materials[key] = work_order and [
-				material
-				for material in self.get_work_order_consumption(work_order.name)
-				if material.entry_datetime <= work_order.made_on
-			]
+			self.consumed_materials[key] = self.get_consumption_before(*key)
 
+		return self.consumed_materials[key]
+
+	def get_consumption_before(self, doctype, entry_name):
+		"""Consumption for the work order's finished good up to the Manufacture entry that made it."""
+		work_order = doctype == "Stock Entry" and frappe.db.get_value(
+			"Stock Entry", {"name": entry_name, "purpose": "Manufacture"}, "work_order"
+		)
+		materials = self.get_work_order_consumption(work_order) if work_order else []
+		if not materials:
+			return []
+
+		# an entry that made a semi-finished good used none of it
+		goods = self.get_work_order_finished_goods(work_order)
+		made = get_made_qty([good for good in goods if good.reference_name == entry_name])
 		return [
-			frappe._dict(material, qty=get_material_qty(material, get_shared_fg_qty(material, sabb_data)))
-			for material in self.consumed_materials[key] or []
+			frappe._dict(material, run_qty=run_qty)
+			for made_on, run_qty in made.items()
+			for material in materials
+			if material.entry_datetime <= made_on
 		]
 
 	def get_work_order_consumption(self, work_order):
@@ -899,9 +979,7 @@ class ReportData:
 		order = frappe.get_lazy_doc("Work Order", work_order)
 		still_to_make = max(order.target_qty - flt(order.produced_qty) - flt(order.process_loss_qty), 0)
 		precision = frappe.get_precision("Serial and Batch Entry", "qty")
-		fg_keys = get_fg_keys(goods)
 		for material in materials:
-			material.fg_keys = fg_keys
 			run_qty = produced[starts[material.entry_datetime]]
 			# entries of several stages can cover the same goods, so no more than are still to be made
 			material.fg_completed_qty = max(min(covered_qty[material.run], run_qty + still_to_make), run_qty)
@@ -922,26 +1000,6 @@ class ReportData:
 				as_list=True,
 			)
 		)
-
-	def get_work_order_of_finished_good(self, sabb_data):
-		if sabb_data.reference_doctype != "Stock Entry":
-			return
-
-		manufacture = frappe.db.get_value(
-			"Stock Entry",
-			{"name": sabb_data.reference_name, "purpose": "Manufacture"},
-			["work_order", "posting_date", "posting_time"],
-			as_dict=True,
-		)
-		if not manufacture or not manufacture.work_order:
-			return
-
-		work_order = frappe.db.get_value(
-			"Work Order", manufacture.work_order, ["name", "production_item"], as_dict=True
-		)
-		if work_order.production_item == sabb_data.item_code:
-			work_order.made_on = get_combine_datetime(manufacture.posting_date, manufacture.posting_time)
-			return work_order
 
 	def get_material_rows(self, condition):
 		stock_entry = frappe.qb.DocType("Stock Entry")
@@ -1650,19 +1708,11 @@ class ReportData:
 			serial_nos = {row.fg_serial_no for row in mapped_values if row.fg_serial_no}
 			batch_nos = {row.fg_batch_no for row in mapped_values if row.fg_batch_no}
 
-			fg_entries = (
-				frappe.qb.from_(sed)
-				.inner_join(sabe)
-				.on(sed.serial_and_batch_bundle == sabe.parent)
-				.select(sed.name.as_("detail_name"), sabe.serial_no, sabe.batch_no, sabe.qty)
-				.where((sed.parent == stock_entry) & (sed.is_finished_item == 1))
-			).run(as_dict=True)
-
 			mapped_entries = [
 				entry
-				for entry in fg_entries
-				if (entry.serial_no and entry.serial_no in serial_nos)
-				or (not entry.serial_no and entry.batch_no in batch_nos)
+				for entry in self.get_entry_outputs(stock_entry)
+				if entry.is_finished_item
+				and (entry.serial_no in serial_nos if entry.serial_no else entry.batch_no in batch_nos)
 			]
 
 		self.mapped_fg_entries[(stock_entry, item_code)] = mapped_entries
@@ -1967,23 +2017,6 @@ def get_consumption_run_starts(consumed_on, made_on):
 	return starts
 
 
-def get_fg_keys(goods, entry_name=None):
-	"""Serial nos and batch nos of the finished goods, kept apart as they can share a name, by entry."""
-	return {
-		(good.reference_name or entry_name, good.item_code, value_field, good[value_field])
-		for good in goods
-		for value_field in ("serial_no", "batch_no")
-	}
-
-
-def get_shared_fg_qty(material, good):
-	"""Qty of the good that shares the material: none for a serial no traced from a secondary item, as the
-	secondary items came from every serial no."""
-	value_field = "serial_no" if good.serial_no else "batch_no"
-	key = (good.reference_name, good.item_code, value_field, good[value_field])
-	return good.qty if key in material.fg_keys or not material.serial_no else None
-
-
 def get_material_qty(material, fg_qty, mapped_fg_qty=0):
 	if material.fg_serial_no:
 		# the finished good is one unit, or the share of it that is traced
@@ -1994,11 +2027,9 @@ def get_material_qty(material, fg_qty, mapped_fg_qty=0):
 	else:
 		ratio = flt(fg_qty) / (flt(material.fg_completed_qty) or flt(fg_qty)) if fg_qty else 1.0
 
-	if material.serial_no:
-		# never more than the one unit
-		return abs(flt(material.quantity)) * min(ratio, 1)
-
-	if material.batch_no:
+	# never more than was consumed
+	ratio = min(ratio, 1)
+	if material.serial_no or material.batch_no:
 		return abs(flt(material.quantity)) * ratio
 
 	return flt(material.row_qty) * ratio

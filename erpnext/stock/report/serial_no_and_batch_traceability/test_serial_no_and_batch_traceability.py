@@ -2146,14 +2146,14 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			[(1, 0.5, True), (1, 0.5, True)],
 		)
 
-	def make_entry_with_scrap(self, work_order, scrap_item, batch_no=None):
+	def make_entry_with_scrap(self, work_order, scrap_item, batch_no=None, scrap_qty=1):
 		entry = frappe.get_doc(make_work_order_entry(work_order.name, "Manufacture", 2))
 		entry.append(
 			"items",
 			{
 				"item_code": scrap_item,
 				"t_warehouse": "Stores - _TC",
-				"qty": 1,
+				"qty": scrap_qty,
 				"uom": "Nos",
 				"stock_uom": "Nos",
 				"conversion_factor": 1,
@@ -2161,7 +2161,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			},
 		)
 		if batch_no:
-			for row in entry.items[-2:]:
+			for row in [row for row in entry.items if row.t_warehouse and row.item_code == scrap_item]:
 				row.update(
 					{"use_serial_batch_fields": 1, "batch_no": batch_no, "t_warehouse": "Stores - _TC"}
 				)
@@ -2179,6 +2179,15 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 				self.get_material_shares(item_code=scrap_item, batches=[batch]),
 				[(1, 1, False), (1, 1, False)],
 			)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	def test_backward_trace_of_a_secondary_item_shows_materials_mapped_to_the_finished_good(self):
+		raw, fg, scrap = self.make_rm_item(), self.make_batch_item("TRSR"), self.make_batch_item("TRSS")
+		self.receive(raw, qty=2)
+		batch = self.make_entry_with_scrap(self.make_work_order(fg, [(raw, 1)], qty=2), scrap)
+		self.assertEqual(
+			self.get_material_shares(item_code=scrap, batches=[batch]), [(1, 1, False), (1, 1, False)]
+		)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
 	def test_backward_trace_of_a_batch_with_its_scrap_shows_one_unit_of_each_mapped_serial_no(self):
@@ -2199,6 +2208,63 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		batch = self.make_entry_with_scrap(order, fg)
 		self.assertEqual(
 			self.get_material_shares(item_code=fg, batches=[batch]), [(1, 1, False), (1, 1, False)]
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_backward_trace_of_a_by_product_shows_separately_consumed_serial_nos(self):
+		raw, fg, by_product = self.make_rm_item(), self.make_batch_item("TRBC"), self.make_batch_item("TRBY")
+		self.receive(raw, qty=2)
+		order = self.make_work_order(fg, [(raw, 1)], qty=2)
+		self.make_work_order_entry(order, "Material Consumption for Manufacture", 2)
+		batch = self.make_entry_with_scrap(order, by_product)
+		self.assertEqual(
+			self.get_material_shares(item_code=by_product, batches=[batch]), [(1, 1, False), (1, 1, False)]
+		)
+
+	def test_backward_trace_of_a_secondary_item_shares_a_raw_batch_by_its_own_qty(self):
+		raw, fg, scrap = (self.make_batch_item(prefix) for prefix in ("TRWR", "TRWF", "TRWS"))
+		self.receive(raw, qty=6)
+		batch = self.make_entry_with_scrap(self.make_work_order(fg, [(raw, 3)], qty=2), scrap, scrap_qty=2)
+		self.assertEqual(self.get_material_shares(item_code=scrap, batches=[batch]), [(1, 6, False)])
+
+		repack = self.make_batch_repack((scrap, batch, 1), (fg, None, 1), 1)
+		self.assertEqual(
+			self.get_material_shares(item_code=fg, batches=[self.get_batch(repack, 1)]),
+			[(1, 1, False), (2, 3, True)],
+		)
+
+	def test_backward_trace_of_a_raw_batch_that_comes_back_as_scrap_counts_the_scrap_only(self):
+		raw, fg = self.make_batch_item("TRZR"), self.make_batch_item("TRZF")
+		receipt = make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=4, rate=100)
+		batch = self.get_batch(receipt, 0)
+		self.make_entry_with_scrap(self.make_work_order(fg, [(raw, 2)], qty=2), raw, batch)
+
+		rows = self.get_traced_rows(raw, batch, "Backward")
+		self.assertEqual([(row["indent"], row["qty"]) for row in rows], [(0, 1), (1, 4)])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_backward_trace_of_a_by_product_shows_the_consumption_of_its_own_run(self):
+		raw, fg, by_product = (self.make_batch_item(prefix) for prefix in ("TRVR", "TRVF", "TRVB"))
+		self.receive(raw, qty=12)
+		order = self.make_work_order(fg, [(raw, 3)], qty=4)
+		self.make_work_order_entry(order, "Material Consumption for Manufacture", 4)
+		for _ in range(2):
+			batch = self.make_entry_with_scrap(order, by_product)
+			self.assertEqual(self.get_material_shares(item_code=by_product, batches=[batch]), [(1, 6, True)])
+
+		# the run gave 1 of the 4 units used, the others were bought
+		make_stock_entry(
+			item_code=by_product,
+			to_warehouse="Stores - _TC",
+			qty=3,
+			rate=100,
+			batch_no=batch,
+			use_serial_batch_fields=1,
+		)
+		repack = self.make_batch_repack((by_product, batch, 4), (fg, None, 1), 1)
+		self.assertEqual(
+			self.get_material_shares(item_code=fg, batches=[self.get_batch(repack, 1)]),
+			[(1, 4, False), (2, 6, True)],
 		)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
