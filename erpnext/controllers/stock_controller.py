@@ -1603,6 +1603,11 @@ class StockController(AccountsController):
 	def update_billing_percentage(self, update_modified=True):
 		target_ref_field = "amount"
 		if self.doctype == "Delivery Note":
+			# A zero-amount Delivery Note has no amount to bill against, so bill it by qty.
+			if not any(flt(item.amount) for item in self.items):
+				self.update_zero_amount_billing_percentage(update_modified)
+				return
+
 			total_amount = total_returned = 0
 			for item in self.items:
 				total_amount += flt(item.amount)
@@ -1626,6 +1631,19 @@ class StockController(AccountsController):
 			},
 			update_modified,
 		)
+
+	def update_zero_amount_billing_percentage(self, update_modified=True):
+		from erpnext.stock.doctype.delivery_note.delivery_note import get_zero_amount_billing_percentage
+
+		per_billed = self.snap_full_percentage(get_zero_amount_billing_percentage(self))
+		frappe.db.set_value(
+			"Delivery Note", self.name, "per_billed", per_billed, update_modified=update_modified
+		)
+
+		if update_modified:
+			delivery_note = frappe.get_doc("Delivery Note", self.name)
+			delivery_note.set_status(update=True)
+			delivery_note.notify_update()
 
 	def validate_inspection(self):
 		"""Checks if quality inspection is set/ is valid for Items that require inspection."""
