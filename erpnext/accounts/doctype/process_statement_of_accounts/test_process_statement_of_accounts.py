@@ -72,6 +72,10 @@ class TestProcessStatementOfAccounts(AccountsTestMixin, FrappeTestCase):
 	def test_process_soa_for_ar(self):
 		"""Tests the utils for Statement of Accounts(Accounts Receivable)"""
 		process_soa = create_process_soa(name="_Test Process SOA for AR", report="Accounts Receivable")
+		process_soa.subject = "{{ frappe.db.get_value('User', 'Administrator', 'name') }}"
+		self.assertRaisesRegex(frappe.ValidationError, "cannot be used in", process_soa.save)
+		process_soa.reload()
+
 		statement_dict = get_statement_dict(process_soa, get_statement_dict=True)
 
 		# Checks if the statements are filtered based on the Customer
