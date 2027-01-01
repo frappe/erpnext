@@ -1583,6 +1583,64 @@ class TestTaxWithholdingCategory(ERPNextTestSuite):
 		self.validate_tax_withholding_entries("Payment Entry", pe.name, expected_entries)
 		self.cleanup_invoices(invoices)
 
+	def test_advance_adjustment_when_invoice_tds_rounds_down(self):
+		fiscal_year = get_fiscal_year(today(), company="_Test Company")
+		create_tax_withholding_category(
+			category_name="Test Purchase of Goods Category",
+			rate=0.1,
+			from_date=fiscal_year[1],
+			to_date=fiscal_year[2],
+			account="TDS - _TC",
+		)
+		self.setup_party_with_category("Supplier", "Test TDS Supplier6", "Test Purchase of Goods Category")
+
+		pe = create_payment_entry(
+			payment_type="Pay", party_type="Supplier", party="Test TDS Supplier6", paid_amount=6000
+		)
+		pe.apply_tds = 1
+		pe.tax_withholding_category = "Test Purchase of Goods Category"
+		pe.save()
+		pe.submit()
+
+		pi = create_purchase_invoice(supplier="Test TDS Supplier6", rate=5004)
+		pi.append(
+			"taxes",
+			{
+				"charge_type": "On Net Total",
+				"account_head": "_Test Account VAT - _TC",
+				"description": "VAT",
+				"rate": 18,
+				"cost_center": "Main - _TC",
+			},
+		)
+		pi.append(
+			"advances",
+			{
+				"reference_type": "Payment Entry",
+				"reference_name": pe.name,
+				"advance_amount": pe.unallocated_amount,
+				"allocated_amount": 5899,
+			},
+		)
+		pi.save()
+
+		expected_entries = [
+			self.get_tax_withholding_entry(
+				tax_withholding_category="Test Purchase of Goods Category",
+				party_type="Supplier",
+				party="Test TDS Supplier6",
+				tax_rate=0.1,
+				taxable_amount=5004.0,
+				withholding_amount=5.0,
+				status="Settled",
+				taxable_doctype="Purchase Invoice",
+				taxable_name=pi.name,
+				withholding_doctype="Payment Entry",
+				withholding_name=pe.name,
+			)
+		]
+		self.validate_tax_withholding_entries("Purchase Invoice", pi.name, expected_entries)
+
 	def test_lower_deduction_certificate_application(self):
 		frappe.db.set_value(
 			"Supplier",
