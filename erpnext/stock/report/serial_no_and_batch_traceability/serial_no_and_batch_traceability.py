@@ -46,12 +46,13 @@ def check_has_serial_no_in_data(data):
 
 
 PARTY_FIELDS = {
-	"Purchase Receipt": "supplier",
-	"Purchase Invoice": "supplier",
-	"Stock Entry": "work_order",
-	"Delivery Note": "customer",
-	"Sales Invoice": "customer",
-	"Subcontracting Receipt": "supplier",
+	"Purchase Receipt": ["supplier"],
+	"Purchase Invoice": ["supplier"],
+	"Stock Entry": ["work_order", "subcontracting_inward_order"],
+	"Subcontracting Inward Order": ["customer"],
+	"Delivery Note": ["customer"],
+	"Sales Invoice": ["customer"],
+	"Subcontracting Receipt": ["supplier"],
 }
 
 CONSUMPTION = "Material Consumption for Manufacture"
@@ -65,18 +66,36 @@ def hide_unreadable_parties(columns, data):
 	# user permissions first: they drop a row by its party
 	data = get_filtered_data("Serial and Batch Bundle", columns, data, frappe.session.user)
 
-	for doctype, party_field in PARTY_FIELDS.items():
+	for doctype in PARTY_FIELDS:
 		rows = [row for row in data if row.get("reference_doctype") == doctype]
-		parties = {}
-		if rows and frappe.has_permission(doctype, "read"):
-			names = list({row["reference_name"] for row in rows})
-			vouchers = frappe.get_list(doctype, filters={"name": ("in", names)}, fields=["name", party_field])
-			parties = {voucher.name: voucher.get(party_field) for voucher in vouchers}
-
+		parties = get_voucher_parties(doctype, {row["reference_name"] for row in rows})
 		for row in rows:
-			row[party_field] = parties.get(row["reference_name"])
+			row.update({"work_order": None, "supplier": None, "customer": None})
+			row.update(parties.get(row["reference_name"], {}))
 
 	return data
+
+
+def get_voucher_parties(doctype, names, ignore_permissions=False):
+	"""Party fields of each voucher. A Stock Entry has the customer of its Subcontracting Inward Order."""
+	if not names or not (ignore_permissions or frappe.has_permission(doctype, "read")):
+		return {}
+
+	vouchers = frappe.get_list(
+		doctype,
+		filters={"name": ("in", list(names))},
+		fields=["name", *PARTY_FIELDS[doctype]],
+		ignore_permissions=ignore_permissions,
+	)
+	parties = {voucher.pop("name"): voucher for voucher in vouchers}
+
+	if doctype == "Stock Entry":
+		orders = {party.get("subcontracting_inward_order") for party in parties.values()} - {None, ""}
+		customers = get_voucher_parties("Subcontracting Inward Order", orders, ignore_permissions)
+		for party in parties.values():
+			party.update(customers.get(party.pop("subcontracting_inward_order", None), {}))
+
+	return parties
 
 
 def get_ledger_creation(bundle):
@@ -210,8 +229,7 @@ class ReportData:
 			if data and indent == 0:
 				data.append({})
 
-			if party_field := PARTY_FIELDS.get(sabb.reference_doctype):
-				row[party_field] = parties.get((sabb.reference_doctype, sabb.reference_name))
+			row.update(parties.get((sabb.reference_doctype, sabb.reference_name), {}))
 
 			data.append(row)
 
@@ -222,19 +240,14 @@ class ReportData:
 		return data
 
 	def get_parties(self, sabb_data_details):
-		"""Party field value of each traced voucher, keyed by (doctype, name)."""
+		"""Party fields of each traced voucher, keyed by (doctype, name)."""
 		names = defaultdict(set)
 		self.collect_references(sabb_data_details, names)
 
 		parties = {}
-		for doctype, party_field in PARTY_FIELDS.items():
-			if not names[doctype]:
-				continue
-
-			for d in frappe.get_all(
-				doctype, filters={"name": ("in", list(names[doctype]))}, fields=["name", party_field]
-			):
-				parties[(doctype, d.name)] = d[party_field]
+		for doctype in PARTY_FIELDS:
+			vouchers = get_voucher_parties(doctype, names[doctype], ignore_permissions=True)
+			parties.update({(doctype, name): party for name, party in vouchers.items()})
 
 		return parties
 
@@ -1647,29 +1660,22 @@ class ReportData:
 					"options": "Work Order",
 					"width": 160,
 				},
-			]
-		)
-
-		if self.filters.get("traceability_direction") == "Backward":
-			columns.append(
 				{
 					"fieldname": "supplier",
 					"label": _("Supplier"),
 					"fieldtype": "Link",
 					"options": "Supplier",
 					"width": 150,
-				}
-			)
-		else:
-			columns.append(
+				},
 				{
 					"fieldname": "customer",
 					"label": _("Customer"),
 					"fieldtype": "Link",
 					"options": "Customer",
 					"width": 150,
-				}
-			)
+				},
+			]
+		)
 
 		if has_serial_no:
 			columns.extend(
