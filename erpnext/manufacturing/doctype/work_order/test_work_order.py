@@ -5697,6 +5697,13 @@ class TestWorkOrder(ERPNextTestSuite):
 			other_row.item_code = row.item_code
 			self.assertRaisesRegex(frappe.ValidationError, "is already in row", disassembly.save)
 
+		with self.subTest("rows with each other's source row"):
+			disassembly, row, other_row = get_disassembly()
+			row.ste_detail, other_row.ste_detail = other_row.ste_detail, row.ste_detail
+			self.assertRaisesRegex(
+				frappe.ValidationError, "is missing from this disassembly", disassembly.save
+			)
+
 	def test_components_alternate_item_for_bom_based_manufacture_entry(self):
 		frappe.db.set_single_value("Manufacturing Settings", "backflush_raw_materials_based_on", "BOM")
 		frappe.db.set_single_value("Manufacturing Settings", "validate_components_quantities_per_bom", 1)
