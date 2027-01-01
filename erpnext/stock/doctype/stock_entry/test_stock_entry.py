@@ -5700,7 +5700,7 @@ class TestStockEntry(ERPNextTestSuite):
 		self.assertEqual(fg_row.basic_amount, 300)
 		self.assertEqual(disassembly.value_difference, 0)
 
-	def test_disassembly_of_disabled_batch_is_refused(self):
+	def test_disassembly_allows_expired_batch_but_not_disabled_one(self):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
 		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
@@ -5716,11 +5716,16 @@ class TestStockEntry(ERPNextTestSuite):
 			}
 		).name
 		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=warehouse, rate=100)
-		make_stock_entry(item_code=rm_item, target=warehouse, qty=1, basic_rate=100)
-		wo = make_wo_order_test_record(item=fg_item, qty=1, skip_transfer=1, source_warehouse=warehouse)
-		frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 1)).insert().submit()
-		frappe.db.set_value("Batch", {"item": fg_item}, "disabled", 1)
+		make_stock_entry(item_code=rm_item, target=warehouse, qty=2, basic_rate=100)
+		wo = make_wo_order_test_record(item=fg_item, qty=2, skip_transfer=1, source_warehouse=warehouse)
+		frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 2)).insert().submit()
 
+		batch = frappe.get_doc("Batch", {"item": fg_item})
+		batch.db_set("expiry_date", add_days(today(), -1))
+		disassembly = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 1)).insert().submit()
+		self.assertEqual(disassembly.docstatus, 1)
+
+		batch.db_set("disabled", 1)
 		disassembly = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 1)).insert()
 		self.assertRaisesRegex(frappe.ValidationError, "is disabled", disassembly.submit)
 
