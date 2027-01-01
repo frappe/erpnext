@@ -126,9 +126,10 @@ class DisassembleStockEntry(BaseStockEntry):
 			return self.validate_materials_against_bom()
 
 		progress = self.get_disassembly_progress(source_fg_qty)
+		source_rows = self.get_items_from_manufacture_stock_entry()
+		self.validate_finished_good_rows_against_source(source_rows, progress)
 		expected_rows = [
-			(source_row, self.get_component_stock_qty(source_row, progress))
-			for source_row in self.get_items_from_manufacture_stock_entry()
+			(source_row, self.get_component_stock_qty(source_row, progress)) for source_row in source_rows
 		]
 		expected_by_name, expected_by_item = {}, defaultdict(float)
 		for source_row, qty in expected_rows:
@@ -173,6 +174,39 @@ class DisassembleStockEntry(BaseStockEntry):
 						flt(expected, precision),
 					),
 					title=_("Invalid Disassembly Quantity"),
+				)
+
+	def validate_finished_good_rows_against_source(self, source_rows, progress):
+		"""A draft made before another disassembly was submitted can take more of a source row than is left."""
+		if not self.doc.source_stock_entry:
+			return
+
+		left_qty = {
+			row.name: flt(row.transfer_qty) - progress.moved_fg_qty.get(row.name, 0)
+			for row in source_rows
+			if row.is_finished_item
+		}
+		if len(left_qty) < 2:
+			return  # covered by validate_fg_completed_qty
+
+		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+		for row in self.doc.items:
+			if not row.is_finished_item or row.ste_detail not in left_qty:
+				continue
+
+			left_qty[row.ste_detail] -= flt(row.transfer_qty)
+			if flt(left_qty[row.ste_detail], precision) < 0:
+				frappe.throw(
+					_(
+						"Row #{0}: {1} of Item {2} is more than what is left to disassemble from its row "
+						"in Stock Entry {3}. Get the items again."
+					).format(
+						row.idx,
+						flt(row.transfer_qty, precision),
+						frappe.bold(row.item_code),
+						get_link_to_form("Stock Entry", self.doc.source_stock_entry),
+					),
+					title=_("Excess Disassembly"),
 				)
 
 	def validate_materials_against_bom(self):
@@ -239,7 +273,9 @@ class DisassembleStockEntry(BaseStockEntry):
 		SE = frappe.qb.DocType("Stock Entry")
 		SED = frappe.qb.DocType("Stock Entry Detail")
 		if self.doc.source_stock_entry:
-			source_filter, key = SE.source_stock_entry == self.doc.source_stock_entry, SED.ste_detail
+			source_filter = SE.source_stock_entry == self.doc.source_stock_entry
+			# a finished good row added by hand has no source row, so it counts for its warehouse
+			key = IfNull(NullIf(SED.ste_detail, ""), SED.s_warehouse)
 		else:
 			source_filter, key = SE.work_order == self.doc.work_order, SED.item_code
 
@@ -249,15 +285,16 @@ class DisassembleStockEntry(BaseStockEntry):
 			frappe.qb.from_(SED)
 			.join(SE)
 			.on(SED.parent == SE.name)
-			.select(key.as_("key"), Sum(SED.transfer_qty).as_("qty"))
-			.where(earlier & (SED.is_finished_item == 0))
-			.groupby(key)
+			.select(key.as_("key"), SED.is_finished_item, Sum(SED.transfer_qty).as_("qty"))
+			.where(earlier)
+			.groupby(key, SED.is_finished_item)
 			.run(as_dict=True)
 		)
 
 		return frappe._dict(
 			share_to_date=(flt(earlier_fg_qty) + flt(self.doc.fg_completed_qty)) / source_fg_qty,
-			moved_qty={row.key: flt(row.qty) for row in moved},
+			moved_qty={row.key: flt(row.qty) for row in moved if not row.is_finished_item},
+			moved_fg_qty={row.key: flt(row.qty) for row in moved if row.is_finished_item},
 		)
 
 	def get_component_stock_qty(self, source_row, progress) -> float:
@@ -280,6 +317,8 @@ class DisassembleStockEntry(BaseStockEntry):
 		2. From Work Order Manufacture Stock Entries (averaged reversal)
 		3. From BOM (standalone disassembly)
 		"""
+		# the finished good moves at this precision, so the components must be derived from it too
+		self.doc.fg_completed_qty = flt(self.doc.fg_completed_qty, self.doc.precision("fg_completed_qty"))
 
 		# Auto-set source_stock_entry if WO has exactly one manufacture entry
 		if not self.doc.get("source_stock_entry") and self.doc.work_order:
@@ -319,17 +358,58 @@ class DisassembleStockEntry(BaseStockEntry):
 		if wo_produced_qty <= 0:
 			frappe.throw(_("Work Order {0} has no produced qty").format(self.doc.work_order))
 
-		if flt(self.doc.fg_completed_qty) <= 0:
-			frappe.throw(_("Disassemble Qty cannot be less than or equal to 0."))
-
 		self._append_disassembly_row_from_source(wo_produced_qty)
 
 	def _append_disassembly_row_from_source(self, source_fg_qty):
+		if flt(self.doc.fg_completed_qty) <= 0:
+			frappe.throw(_("Disassemble Qty cannot be less than or equal to 0."))
+
 		progress = self.get_disassembly_progress(source_fg_qty)
-		for source_row in self.get_items_from_manufacture_stock_entry():
+		source_rows = self.get_items_from_manufacture_stock_entry()
+		self.split_finished_good_qty([row for row in source_rows if row.is_finished_item], progress)
+		for source_row in source_rows:
 			self._append_disassembly_item(source_row, progress)
 
+	def split_finished_good_qty(self, source_rows, progress):
+		"""Take the finished good from several source rows in row order, up to what each has left, out of
+		the warehouse of the row. If the user chose another one, its own rows are taken first."""
+		if not self.doc.source_stock_entry or len(source_rows) < 2:
+			return
+
+		# the mapper fills in the warehouse of the Work Order
+		work_order = self.doc.work_order
+		default_warehouse = work_order and frappe.db.get_value("Work Order", work_order, "fg_warehouse")
+		is_chosen = self.doc.from_warehouse and self.doc.from_warehouse != default_warehouse
+		if is_chosen:
+			source_rows.sort(key=lambda row: row.t_warehouse != self.doc.from_warehouse)
+
+		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+		left_qty = self.get_left_finished_good_qty(source_rows, progress)
+		pending_qty = flt(self.doc.fg_completed_qty)
+		for row in source_rows:
+			row.disassemble_qty = min(left_qty[row.name], pending_qty)
+			pending_qty = flt(pending_qty - row.disassemble_qty, precision)
+			row.uom, row.conversion_factor = row.stock_uom, 1
+			if is_chosen:
+				row.t_warehouse = self.doc.from_warehouse
+
+	def get_left_finished_good_qty(self, source_rows, progress) -> dict:
+		"""Stock qty that earlier disassemblies left of each finished good row. A row added by hand may come
+		from any source row, so this is only used to propose quantities, not to refuse them."""
+		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+		moved_qty = defaultdict(float, progress.moved_fg_qty)
+		left_qty = {}
+		for row in source_rows:
+			qty = max(flt(row.transfer_qty) - moved_qty[row.name], 0)
+			moved_by_hand = min(moved_qty[row.t_warehouse], qty)
+			moved_qty[row.t_warehouse] -= moved_by_hand
+			left_qty[row.name] = flt(qty - moved_by_hand, precision)
+		return left_qty
+
 	def _get_disassembly_warehouses(self, source_row, progress):
+		if "disassemble_qty" in source_row:
+			return source_row.disassemble_qty, source_row.t_warehouse, ""
+
 		if source_row.is_finished_item:
 			return flt(self.doc.fg_completed_qty), self.doc.from_warehouse or source_row.t_warehouse, ""
 
