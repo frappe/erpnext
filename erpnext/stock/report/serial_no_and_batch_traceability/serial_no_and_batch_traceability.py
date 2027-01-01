@@ -15,6 +15,7 @@ from erpnext.stock.doctype.company_restriction.company_restriction import (
 	get_allowed_companies_condition,
 	get_allowed_masters_condition,
 )
+from erpnext.stock.doctype.stock_entry.services.serial_batch import get_fg_values
 from erpnext.stock.report.utils import prepare_serial_batch_report
 from erpnext.stock.utils import get_combine_datetime
 
@@ -403,7 +404,9 @@ class ReportData:
 
 	def add_backward_material(self, sabb_data, material):
 		# a share of an estimated qty is an estimate too
-		material.is_estimated = material.is_estimated or sabb_data.get("is_estimated")
+		material.is_estimated = (
+			material.is_estimated or sabb_data.get("is_estimated") or is_guessed_share(material, sabb_data)
+		)
 
 		# Recursive: batch has sub-components
 		if material.serial_no or material.batch_no:
@@ -627,7 +630,9 @@ class ReportData:
 			return self.get_disassembled_goods(sabb_data, [row for row in materials if row.is_finished_item])
 
 		for material in materials:
-			material.qty = get_material_qty(material, sabb_data.qty, self.get_mapped_fg_batch_qty(material))
+			material.qty = get_material_qty(
+				material, get_shared_fg_qty(material, sabb_data), self.get_mapped_fg_batch_qty(material)
+			)
 
 		materials += self.get_consumed_materials(sabb_data)
 		value_field = "serial_no" if sabb_data.serial_no else "batch_no"
@@ -668,7 +673,10 @@ class ReportData:
 			& (stock_entry.name == entry_name)
 		)
 		shared_fields = get_shared_fields(self.get_entry_goods(entry_name)) if materials else set()
+		goods = get_fg_values(entry_name) if materials else []
+		fg_keys = get_fg_keys(goods, entry_name)
 		for material in materials:
+			material.fg_keys = fg_keys
 			material.shared_fields = shared_fields
 
 		return materials
@@ -720,9 +728,11 @@ class ReportData:
 				material.fg_serial_no = material.fg_batch_no = None
 
 			material.fg_completed_qty = row.received_qty
-			material.qty = get_material_qty(
-				material, flt(sabb_data.qty) * row.made_qty / made_qty, row.made_qty
-			)
+			fg_qty = flt(sabb_data.qty) * row.made_qty / made_qty
+			if row.is_secondary and material.serial_no:
+				# it came from every serial no
+				fg_qty = None
+			material.qty = get_material_qty(material, fg_qty, row.made_qty)
 			material.is_estimated = is_part or (row.makes_other_goods and not is_mapped(material))
 
 		return materials
@@ -842,7 +852,7 @@ class ReportData:
 			]
 
 		return [
-			frappe._dict(material, qty=get_material_qty(material, sabb_data.qty))
+			frappe._dict(material, qty=get_material_qty(material, get_shared_fg_qty(material, sabb_data)))
 			for material in self.consumed_materials[key] or []
 		]
 
@@ -889,7 +899,9 @@ class ReportData:
 		order = frappe.get_lazy_doc("Work Order", work_order)
 		still_to_make = max(order.target_qty - flt(order.produced_qty) - flt(order.process_loss_qty), 0)
 		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		fg_keys = get_fg_keys(goods)
 		for material in materials:
+			material.fg_keys = fg_keys
 			run_qty = produced[starts[material.entry_datetime]]
 			# entries of several stages can cover the same goods, so no more than are still to be made
 			material.fg_completed_qty = max(min(covered_qty[material.run], run_qty + still_to_make), run_qty)
@@ -1955,25 +1967,53 @@ def get_consumption_run_starts(consumed_on, made_on):
 	return starts
 
 
-def get_material_qty(material, fg_qty, mapped_fg_qty=0):
-	if material.serial_no:
-		return abs(flt(material.quantity))
+def get_fg_keys(goods, entry_name=None):
+	"""Serial nos and batch nos of the finished goods, kept apart as they can share a name, by entry."""
+	return {
+		(good.reference_name or entry_name, good.item_code, value_field, good[value_field])
+		for good in goods
+		for value_field in ("serial_no", "batch_no")
+	}
 
+
+def get_shared_fg_qty(material, good):
+	"""Qty of the good that shares the material: none for a serial no traced from a secondary item, as the
+	secondary items came from every serial no."""
+	value_field = "serial_no" if good.serial_no else "batch_no"
+	key = (good.reference_name, good.item_code, value_field, good[value_field])
+	return good.qty if key in material.fg_keys or not material.serial_no else None
+
+
+def get_material_qty(material, fg_qty, mapped_fg_qty=0):
 	if material.fg_serial_no:
 		# the finished good is one unit, or the share of it that is traced
 		return abs(flt(material.quantity)) * (flt(fg_qty) or 1)
 
 	if material.fg_batch_no:
-		return abs(flt(material.quantity)) * (
-			flt(fg_qty) / mapped_fg_qty if fg_qty and mapped_fg_qty else 1.0
-		)
+		ratio = flt(fg_qty) / mapped_fg_qty if fg_qty and mapped_fg_qty else 1.0
+	else:
+		ratio = flt(fg_qty) / (flt(material.fg_completed_qty) or flt(fg_qty)) if fg_qty else 1.0
 
-	ratio = flt(fg_qty) / (flt(material.fg_completed_qty) or flt(fg_qty)) if fg_qty else 1.0
+	if material.serial_no:
+		# never more than the one unit
+		return abs(flt(material.quantity)) * min(ratio, 1)
 
 	if material.batch_no:
 		return abs(flt(material.quantity)) * ratio
 
 	return flt(material.row_qty) * ratio
+
+
+def is_guessed_share(material, good):
+	"""Whether the serial no is shared with other units of the good: which one it went into is not known."""
+	# a Disassemble records what it took apart
+	if not material.serial_no or material.purpose == "Disassemble":
+		return False
+
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	# a serialized good is one unit, or the share of it that is traced
+	good_qty = (flt(good.qty) or 1) if good.serial_no else 1
+	return flt(material.qty, precision) < flt(abs(flt(material.quantity)) * good_qty, precision)
 
 
 def add_good_part(good, part):

@@ -932,6 +932,8 @@ def group_fg_values(fg_entries):
 				label=label or value,
 				fg_field=fg_field,
 				item_code=row.item_code,
+				serial_no=row.serial_no,
+				batch_no=row.batch_no,
 				group=row.group,
 				qty=0,
 			)
