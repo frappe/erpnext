@@ -4330,6 +4330,79 @@ class TestStockEntry(ERPNextTestSuite):
 
 		self.assertRaises(BatchExpiredError, se.save)
 
+	def test_batch_of_bundle_made_on_submit_is_checked(self):
+		"""Without a batch no, a row using the serial / batch fields gets its batch only on submit."""
+		item_code = make_item(
+			"Test Auto Picked Disabled Batch Item",
+			{
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TAPDB-.#####",
+				"has_serial_no": 1,
+				"serial_no_series": "TAPDS-.#####",
+			},
+		).name
+		for enter_serial_no in (False, True):
+			with self.subTest(enter_serial_no=enter_serial_no):
+				receipt = make_stock_entry(
+					item_code=item_code, qty=1, basic_rate=100, to_warehouse="_Test Warehouse - _TC"
+				)
+				bundle = receipt.items[0].serial_and_batch_bundle
+				frappe.db.set_value("Batch", get_batch_from_bundle(bundle), "disabled", 1)
+				serial_no = get_serial_nos_from_bundle(bundle)[0]
+				issue = make_stock_entry(
+					item_code=item_code,
+					qty=1,
+					from_warehouse="_Test Warehouse - _TC",
+					serial_no=frappe.db.get_value("Serial No", serial_no, "serial_no")
+					if enter_serial_no
+					else None,
+					use_serial_batch_fields=1,
+					do_not_submit=True,
+				)
+				self.assertRaisesRegex(frappe.ValidationError, "is disabled", issue.submit)
+
+	def test_transfer_of_blank_serial_batch_fields_without_numbering_series(self):
+		from erpnext.stock.doctype.batch.batch import make_batch
+
+		batch_item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1}).name
+		serial_item = make_item(properties={"is_stock_item": 1, "has_serial_no": 1}).name
+		batch_no = make_batch(frappe._dict(item=batch_item, batch_id=frappe.generate_hash()))
+
+		for item_code, fields in (
+			(batch_item, {"batch_no": batch_no}),
+			(serial_item, {"serial_no": frappe.generate_hash()}),
+		):
+			with self.subTest(fields=list(fields)):
+				make_stock_entry(
+					item_code=item_code,
+					qty=1,
+					basic_rate=100,
+					to_warehouse="_Test Warehouse - _TC",
+					use_serial_batch_fields=1,
+					**fields,
+				)
+				transfer = make_stock_entry(
+					item_code=item_code,
+					qty=1,
+					from_warehouse="_Test Warehouse - _TC",
+					to_warehouse="_Test Warehouse 1 - _TC",
+					use_serial_batch_fields=1,
+				)
+				entries = frappe.get_all(
+					"Serial and Batch Entry",
+					filters={"voucher_no": transfer.name},
+					fields=["warehouse", "qty", "batch_no", "serial_no"],
+					order_by="qty",
+				)
+				self.assertEqual(
+					[(d.warehouse, d.qty) for d in entries],
+					[("_Test Warehouse - _TC", -1), ("_Test Warehouse 1 - _TC", 1)],
+				)
+				self.assertEqual(entries[0].batch_no, entries[1].batch_no)
+				self.assertEqual(entries[0].serial_no, entries[1].serial_no)
+
 	def test_negative_stock_reco(self):
 		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 0)
 
@@ -5599,6 +5672,69 @@ class TestStockEntry(ERPNextTestSuite):
 			get_serial_nos_from_bundle(disassembled_row.serial_and_batch_bundle),
 			get_serial_nos_from_bundle(fg_row.serial_and_batch_bundle),
 		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
+	def test_disassembled_finished_good_is_rated_from_its_own_serial_no(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+
+		warehouse = "_Test Warehouse - _TC"
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO"}).name
+		fg_item = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "DISRATE-.#####"}
+		).name
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=warehouse, rate=100)
+		for rate in (100, 300):
+			make_stock_entry(item_code=rm_item, target=warehouse, qty=1, basic_rate=rate)
+		wo = make_wo_order_test_record(item=fg_item, qty=2, skip_transfer=1, source_warehouse=warehouse)
+		for _ in range(2):
+			manufacture = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 1)).insert().submit()
+
+		disassembly = frappe.get_doc(
+			make_wo_stock_entry(wo.name, "Disassemble", 1, source_stock_entry=manufacture.name)
+		)
+		disassembly.insert().submit()
+		fg_row = next(row for row in disassembly.items if row.item_code == fg_item)
+
+		self.assertEqual(fg_row.basic_amount, 300)
+		self.assertEqual(disassembly.value_difference, 0)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{"auto_create_serial_and_batch_bundle_for_outward": 1, "use_serial_batch_fields": 0},
+	)
+	def test_disassembly_allows_expired_batch_but_not_disabled_one(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+
+		warehouse = "_Test Warehouse - _TC"
+		rm_item = make_item(properties={"is_stock_item": 1}).name
+		fg_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "DISDIS-.#####",
+			}
+		).name
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=warehouse, rate=100)
+		make_stock_entry(item_code=rm_item, target=warehouse, qty=3, basic_rate=100)
+		wo = make_wo_order_test_record(item=fg_item, qty=3, skip_transfer=1, source_warehouse=warehouse)
+		frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 3)).insert().submit()
+
+		batch = frappe.get_doc("Batch", {"item": fg_item})
+		batch.db_set("expiry_date", add_days(today(), -1))
+		# a batch that is not expired, with less than the disassembly needs
+		make_stock_entry(item_code=fg_item, target=wo.fg_warehouse, qty=1, basic_rate=100)
+		disassembly = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 2)).insert().submit()
+		fg_row = next(row for row in disassembly.items if row.is_finished_item)
+		self.assertEqual(get_batch_from_bundle(fg_row.serial_and_batch_bundle), batch.name)
+
+		batch.db_set("disabled", 1)
+		disassembly = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 1)).insert()
+		self.assertRaisesRegex(frappe.ValidationError, "is disabled", disassembly.submit)
 
 	def test_disassembly_skips_batch_left_with_rounding_residue(self):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom

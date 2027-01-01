@@ -49,6 +49,7 @@ from erpnext.stock.utils import (
 	validate_warehouse_company,
 )
 
+from .services.batch_split import BatchSplitFinishedGood
 from .services.carried_cost import CarriedCost
 from .services.disassemble import DisassembleStockEntry
 from .services.manufacturing import (
@@ -550,6 +551,8 @@ class StockEntry(StockController, SubcontractingInwardController):
 			self.purpose_cls(self).before_submit()
 
 	def on_submit(self):
+		from erpnext.stock.services.serial_batch_validation_service import SerialBatchValidationService
+
 		self.make_bundle_using_old_serial_batch_fields()
 		if self.purpose_cls and hasattr(self.purpose_cls, "on_submit"):
 			self.purpose_cls(self).on_submit()
@@ -560,6 +563,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 		# before the negative-stock guard runs in update_stock_ledger().
 		self.update_wo_reservation_for_subcontracting()
 		self.update_stock_ledger()
+		# bundles can be made or replaced after validate checked them
+		validation = SerialBatchValidationService(self)
+		validation.validate_outward_bundle_batches(check_expiry=validation.is_expiry_check_needed())
 		self.validate_future_batch_quantity()
 		# finished good serial / batch nos exist only after the stock ledger is posted
 		set_fg_mapping_on_submit(self)
@@ -2171,6 +2177,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 			self.purpose_cls(self).add_items()
 
 		self.set_serial_batch_from_reserved_entry()
+		# a Batch Split needs the bundles of its raw materials before it makes the child batches
+		if not BatchSplitFinishedGood(self).is_applicable():
+			self.set_use_serial_batch_fields()
 		self.set_actual_qty()
 		self.validate_customer_provided_item()
 		self.calculate_rate_and_amount(raise_error_if_no_rate=False)

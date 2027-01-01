@@ -112,11 +112,8 @@ class SerialBatchValidationService:
 	def validate_serialized_batch(self):
 		from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 
-		is_material_issue = False
-		if self.doc.doctype == "Stock Entry" and self.doc.purpose in ["Material Issue", "Material Transfer"]:
-			is_material_issue = True
-
 		check_batches = self.is_batch_check_needed()
+		check_expiry = self.is_expiry_check_needed()
 		# packed rows on batch fields get their bundle only at submit
 		for d in self.doc.get("items") + SerialBatchBundleService(self.doc).get_current_packed_rows():
 			if hasattr(d, "serial_no") and hasattr(d, "batch_no") and d.serial_no and d.batch_no:
@@ -145,11 +142,11 @@ class SerialBatchValidationService:
 					"Batch", d.get("batch_no"), ["expiry_date", "disabled"]
 				)
 				self.validate_batch_is_usable(
-					d.idx, d.batch_no, None if is_material_issue else expiry_date, disabled
+					d.idx, d.batch_no, expiry_date if check_expiry else None, disabled
 				)
 
 		if check_batches:
-			self.validate_outward_bundle_batches(check_expiry=not is_material_issue)
+			self.validate_outward_bundle_batches(check_expiry=check_expiry)
 
 	def is_batch_check_needed(self) -> bool:
 		"""An invoice without Update Stock moves no stock, so its batches were checked when they moved.
@@ -159,6 +156,14 @@ class SerialBatchValidationService:
 
 		is_invoice = self.doc.doctype in ("Sales Invoice", "Purchase Invoice")
 		return not is_invoice or bool(self.doc.get("update_stock"))
+
+	def is_expiry_check_needed(self) -> bool:
+		"""An expired batch can still be issued, transferred or disassembled."""
+		return self.doc.doctype != "Stock Entry" or self.doc.purpose not in (
+			"Material Issue",
+			"Material Transfer",
+			"Disassemble",
+		)
 
 	def validate_batch_is_usable(self, idx, batch_no, expiry_date, disabled):
 		from erpnext.exceptions import BatchExpiredError

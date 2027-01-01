@@ -550,9 +550,6 @@ class DisassembleStockEntry(BaseStockEntry):
 
 		return representative
 
-	def before_submit(self):
-		self.set_serial_batch_for_disassembly()
-
 	def on_submit(self):
 		self.update_disassembled_order()
 

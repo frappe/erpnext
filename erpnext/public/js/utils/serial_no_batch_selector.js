@@ -687,7 +687,9 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		return (
 			this.frm.doc.doctype === "Stock Reconciliation" ||
 			(this.frm.doc.doctype === "Stock Entry" &&
-				["Material Receipt", "Material Transfer", "Material Issue"].includes(this.frm.doc.purpose))
+				["Material Receipt", "Material Transfer", "Material Issue", "Disassemble"].includes(
+					this.frm.doc.purpose
+				))
 		);
 	}
 
