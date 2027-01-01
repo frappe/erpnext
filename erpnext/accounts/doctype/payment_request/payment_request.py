@@ -38,6 +38,11 @@ from erpnext.accounts.doctype.subscription_plan.subscription_plan import get_pla
 from erpnext.accounts.party import find_party_account, get_party_account
 from erpnext.accounts.utils import get_account_currency, get_advance_payment_doctypes, get_currency_precision
 from erpnext.utilities import payment_app_import_guard
+from erpnext.utilities.message_template import (
+	MessageDoc,
+	render_message_template,
+	validate_message_template,
+)
 
 ALLOWED_DOCTYPES_FOR_PAYMENT_REQUEST = [
 	"Sales Order",
@@ -182,6 +187,7 @@ class PaymentRequest(Document):
 		self.validate_payment_account()
 		self.validate_bank_account()
 		self.validate_print_format()
+		validate_message_template(self.message, _("Payment Request"))
 		self.validate_against_payment_reference()
 		self.validate_payment_request_amount(ref_doc)
 		self.validate_subscription_details()
@@ -1006,13 +1012,14 @@ class PaymentRequest(Document):
 		"""return message with payment gateway link or bank details"""
 
 		context = {
-			"doc": frappe.get_doc(self.reference_doctype, self.reference_name),
+			"doc": MessageDoc(frappe.get_doc(self.reference_doctype, self.reference_name).as_dict()),
 			"payment_url": self.get("payment_url"),
 			"bank_details": self.get_bank_details_html(),
-			"payment_request": self,
+			"payment_request": MessageDoc(self.as_dict()),
 		}
 
-		return frappe.render_template(self.message, context, restrict_globals=True) if self.message else ""
+		source = _("Payment Request {0}").format(frappe.bold(self.name))
+		return render_message_template(self.message, context, source)
 
 	def get_bank_details_html(self):
 		if self.get("payment_gateway") or not self.bank_account:
