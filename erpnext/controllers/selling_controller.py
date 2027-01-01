@@ -549,6 +549,7 @@ class SellingController(StockController):
 									"dn_detail": d.get("dn_detail"),
 									"incoming_rate": p.get("incoming_rate"),
 									"item_row": p,
+									"bundle_row": d,
 								}
 							)
 						)
