@@ -10,6 +10,7 @@ from pypika.terms import Bracket, LiteralValue
 
 import erpnext
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
+	BLANK_ACCOUNTING_DIMENSION,
 	get_accounting_dimensions,
 	get_dimension_filter_condition,
 )
@@ -24,7 +25,6 @@ from erpnext.accounts.report.financial_statements import (
 	get_data,
 	get_filtered_list_for_consolidated_report,
 	get_period_keys_for_total,
-	is_dimension_grouped,
 )
 from erpnext.accounts.report.profit_and_loss_statement.profit_and_loss_statement import (
 	get_net_profit_loss,
@@ -148,16 +148,8 @@ def execute(filters=None):
 		add_blank_row=False,
 	)
 
-	if filters.show_opening_and_closing_balance and not is_dimension_grouped(period_list):
+	if filters.show_opening_and_closing_balance:
 		show_opening_and_closing_balance(data, period_list, currency, net_change_in_cash, filters)
-	elif filters.show_opening_and_closing_balance:
-		filters.show_opening_and_closing_balance = False
-
-		frappe.msgprint(
-			indicator="orange",
-			title=_("Not Supported"),
-			msg=_("Opening and Closing balance is not supported for dimension grouped cash flow statement"),
-		)
 
 	columns = get_columns(
 		filters.periodicity,
@@ -440,30 +432,42 @@ def show_opening_and_closing_balance(out, period_list, currency, net_change_in_c
 		"is_total_row": 1,
 	}
 
-	opening = closing = get_opening_balance(filters.company, period_list, filters) or 0.0
-	movement_start_date = None
+	# clear the dimension left by the rows above, else only that one is fetched
+	filters.dimension_field = filters.dimension_value = None
+
+	openings = get_opening_balance(
+		filters.company,
+		period_list,
+		filters,
+		group_by=period_list[0].get("dimension_field"),
+	)
+
+	# per dimension
+	opening, closing, movement_start_date = {}, {}, {}
 
 	for period in period_list:
 		key = period["key"]
+		dimension = period.get("dimension_value")
+		closing.setdefault(dimension, openings.get(dimension, 0.0))
 
 		# accumulated values already include the earlier periods of their fiscal year
 		start_date = get_start_date(period, filters.accumulated_values, filters.company)
-		if start_date != movement_start_date:
-			opening = closing
-			movement_start_date = start_date
+		if start_date != movement_start_date.get(dimension):
+			opening[dimension] = closing[dimension]
+			movement_start_date[dimension] = start_date
 
-		opening_balance[key] = opening
-		closing = opening + net_change_in_cash.get(key, 0.0)
-		closing_balance[key] = closing
+		opening_balance[key] = opening[dimension]
+		closing[dimension] = opening[dimension] + net_change_in_cash.get(key, 0.0)
+		closing_balance[key] = closing[dimension]
 
-	opening_balance["total"] = opening_balance[period_list[0]["key"]]
-	closing_balance["total"] = closing_balance[period_list[-1]["key"]]
+	opening_balance["total"] = sum(openings.get(dimension, 0.0) for dimension in closing)
+	closing_balance["total"] = sum(closing.values())
 
 	out.extend([opening_balance, net_change_in_cash, closing_balance, {}])
 
 
-def get_opening_balance(company, period_list, filters):
-	"""Balance of the Cash and Bank accounts before the first period, plus their opening entries."""
+def get_opening_balance(company, period_list, filters, group_by=None):
+	"""Cash and Bank balance before the first period: {dimension: amount}, or {None: amount} if not grouped."""
 	gl = frappe.qb.DocType("GL Entry")
 	account = frappe.qb.DocType("Account")
 
@@ -489,8 +493,18 @@ def get_opening_balance(company, period_list, filters):
 		query = query.where(before_first_period | (gl.is_opening == "Yes"))
 	query = apply_gl_filters(query, gl, company, filters)
 
-	result = query.run()
-	return flt(result[0][0]) if result else 0.0
+	if not group_by:
+		return {None: flt(query.run()[0][0])}
+
+	query = query.select(gl[group_by]).groupby(gl[group_by])
+
+	openings = {}
+	for amount, dimension in query.run():
+		# None and "" both go to the "Not Set" column
+		dimension = dimension or BLANK_ACCOUNTING_DIMENSION
+		openings[dimension] = openings.get(dimension, 0.0) + flt(amount)
+
+	return openings
 
 
 def get_report_summary(summary_data, currency):
