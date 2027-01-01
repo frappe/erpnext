@@ -221,19 +221,21 @@ class DisassembleStockEntry(BaseStockEntry):
 
 	def validate_no_duplicate_components(self, source_rows):
 		"""Each row must have the full quantity of its source, so a second row would move it again."""
+		rows_by_key = defaultdict(list)
 		for row in self.doc.items:
-			if row.is_finished_item:
-				continue
+			rows_by_key[row.ste_detail, row.item_code].append(row.idx)
+			rows_by_key[row.item_code].append(row.idx)
 
-			field = "ste_detail" if (row.ste_detail, row.item_code) in source_rows else "item_code"
-			for other in self.doc.items:
-				if other is not row and other.get(field) == row.get(field):
-					frappe.throw(
-						_("Row #{0}: Item {1} is already in row #{2}. Remove one of the rows.").format(
-							max(row.idx, other.idx), frappe.bold(row.item_code), min(row.idx, other.idx)
-						),
-						title=_("Duplicate Disassembly Item"),
-					)
+		for row in self.doc.items:
+			source_key = (row.ste_detail, row.item_code)
+			rows = rows_by_key[source_key if source_key in source_rows else row.item_code]
+			if not row.is_finished_item and len(rows) > 1:
+				frappe.throw(
+					_("Row #{0}: Item {1} is already in row #{2}. Remove one of the rows.").format(
+						rows[-1], frappe.bold(row.item_code), rows[0]
+					),
+					title=_("Duplicate Disassembly Item"),
+				)
 
 	def get_received_component_qty(self) -> dict:
 		received_qty = defaultdict(float)
