@@ -4364,6 +4364,47 @@ class TestWorkOrder(ERPNextTestSuite):
 		self.assertEqual(proposed_qty(work_order, "Manufacture"), 10)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"backflush_raw_materials_based_on": "BOM"})
+	def test_disassembly_takes_finished_good_rows_from_their_own_warehouses(self):
+		source_warehouse, fg_warehouse, other_warehouse = (
+			"_Test Warehouse - _TC",
+			"_Test Warehouse 1 - _TC",
+			"_Test Warehouse 2 - _TC",
+		)
+		rm_item = make_item("Test Disassembly Two FG Rows RM", {"is_stock_item": 1}).name
+		fg_item = make_item("Test Disassembly Two FG Rows FG", {"is_stock_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=source_warehouse)
+		test_stock_entry.make_stock_entry(item_code=rm_item, target=source_warehouse, qty=10, basic_rate=100)
+		wo = make_wo_order_test_record(
+			item=fg_item,
+			qty=10,
+			skip_transfer=1,
+			source_warehouse=source_warehouse,
+			fg_warehouse=fg_warehouse,
+		)
+
+		manufacture = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 10))
+		fg_row = next(row for row in manufacture.items if row.is_finished_item)
+		fg_row.qty = 6
+		manufacture.append(
+			"items", {**fg_row.as_dict(no_default_fields=True), "qty": 4, "t_warehouse": other_warehouse}
+		)
+		manufacture.insert().submit()
+
+		def get_finished_good_rows(disassembly):
+			return [(row.qty, row.s_warehouse) for row in disassembly.items if row.is_finished_item]
+
+		disassembly = frappe.get_doc(make_stock_entry(wo.name, "Disassemble", 7))
+		disassembly.from_warehouse = source_warehouse
+		disassembly.get_items()
+		self.assertEqual(get_finished_good_rows(disassembly), [(6, source_warehouse), (1, source_warehouse)])
+
+		for qty, expected_rows in (
+			(7, [(6, fg_warehouse), (1, other_warehouse)]),
+			(3, [(3, other_warehouse)]),
+		):
+			disassembly = frappe.get_doc(make_stock_entry(wo.name, "Disassemble", qty)).insert().submit()
+			self.assertEqual(get_finished_good_rows(disassembly), expected_rows)
+
 	def test_pending_work_orders_for_disassemble(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry import get_pending_work_orders
 
