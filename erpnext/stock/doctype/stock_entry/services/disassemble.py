@@ -336,7 +336,7 @@ class DisassembleStockEntry(BaseStockEntry):
 
 	def split_finished_good_qty(self, source_rows, progress):
 		"""Take the finished good from several source rows in row order, up to what each has left, out of
-		the warehouse of the row unless the user chose another one."""
+		the warehouse of the row. If the user chose another one, its own rows are taken first."""
 		if not self.doc.source_stock_entry or len(source_rows) < 2:
 			return
 
@@ -344,6 +344,8 @@ class DisassembleStockEntry(BaseStockEntry):
 		work_order = self.doc.work_order
 		default_warehouse = work_order and frappe.db.get_value("Work Order", work_order, "fg_warehouse")
 		is_chosen = self.doc.from_warehouse and self.doc.from_warehouse != default_warehouse
+		if is_chosen:
+			source_rows.sort(key=lambda row: row.t_warehouse != self.doc.from_warehouse)
 
 		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
 		pending_qty = flt(self.doc.fg_completed_qty)
