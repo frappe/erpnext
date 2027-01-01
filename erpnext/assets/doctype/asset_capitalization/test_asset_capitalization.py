@@ -6,6 +6,7 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, cint, flt, now_datetime, today
 
 from erpnext.accounts.default_accounts import COST_OF_GOODS_SOLD, get_default_account
+from erpnext.assets.doctype.asset.asset import make_post_gl_entry
 from erpnext.assets.doctype.asset.depreciation import post_depreciation_entries
 from erpnext.assets.doctype.asset.test_asset import (
 	create_asset,
@@ -349,37 +350,36 @@ class TestAssetCapitalization(ERPNextTestSuite):
 		self.assertFalse(get_actual_sle_dict(asset_capitalization.name))
 
 	def test_capitalize_composite_component(self):
-		company = "_Test Company with perpetual inventory"
-		set_depreciation_settings_in_company(company=company)
-		name = frappe.db.get_value(
-			"Asset Category Account",
-			filters={"parent": "Computers", "company_name": company},
-			fieldname=["name"],
-		)
-		frappe.db.set_value("Asset Category Account", name, "capital_work_in_progress_account", "")
+		# Computers books CWIP on purchase, Equipment books the fixed asset account directly
+		for component_category, target_category, expected_gle in (
+			("Computers", "Computers", {}),
+			("Equipment", "Equipment", {}),
+			("Computers", "Equipment", {"_Test Fixed Asset - _TC": 100000, "CWIP Account - _TC": -100000}),
+			("Equipment", "Computers", {"CWIP Account - _TC": 100000, "_Test Fixed Asset - _TC": -100000}),
+		):
+			with self.subTest(component=component_category, target=target_category):
+				self.check_composite_component_capitalization(
+					component_category, target_category, expected_gle
+				)
 
-		wip_composite_asset = create_asset(
-			asset_name="Asset Capitalization WIP Composite Asset",
+	def check_composite_component_capitalization(self, component_category, target_category, expected_gle):
+		target_item = create_fixed_asset_item(
+			f"Composite Asset {target_category}", asset_category=target_category
+		)
+		target_asset = create_asset(
 			asset_type="Composite Asset",
-			warehouse="Stores - TCP1",
-			company=company,
+			item_code=target_item.item_code,
+			asset_category=target_category,
+			purchase_date=today(),
+			available_for_use_date=today(),
 		)
 
-		consumed_asset_value = 100000
-
-		item = create_fixed_asset_item("Asset Capitalization Consumable Asset")
-
-		pr = make_purchase_receipt(
-			item_code=item.item_code,
-			qty=1,
-			rate=consumed_asset_value,
-			company=company,
-			warehouse="Stores - TCP1",
+		component_item = create_fixed_asset_item(
+			f"Composite Component {component_category}", asset_category=component_category
 		)
-		consumed_asset_name = frappe.db.get_value("Asset", {"purchase_receipt": pr.name}, "name")
-		consumed_asset_doc = frappe.get_doc("Asset", consumed_asset_name)
-
-		consumed_asset_doc.update(
+		pr = make_purchase_receipt(item_code=component_item.item_code, qty=1, rate=100000)
+		component = frappe.get_doc("Asset", {"purchase_receipt": pr.name})
+		component.update(
 			{
 				"asset_type": "Composite Component",
 				"purchase_date": pr.posting_date,
@@ -387,23 +387,31 @@ class TestAssetCapitalization(ERPNextTestSuite):
 				"location": "Test Location",
 			}
 		)
-		consumed_asset_doc.save()
-		consumed_asset_doc.submit()
+		component.submit()
 
-		# Create and submit Asset Captitalization
 		asset_capitalization = create_asset_capitalization(
-			target_asset=wip_composite_asset.name,
-			target_asset_location="Test Location",
-			consumed_asset=consumed_asset_doc.name,
-			company=company,
-			submit=1,
+			target_asset=target_asset.name, consumed_asset=component.name, submit=1
 		)
+		self.assertEqual(asset_capitalization.asset_items[0].asset_value, 100000)
+		self.assertEqual(get_actual_gle_dict(asset_capitalization.name), expected_gle)
 
-		# Test Asset Capitalization values
-		self.assertEqual(asset_capitalization.asset_items[0].asset_value, consumed_asset_value)
+		target_asset.reload()
+		target_asset.submit()
+		make_post_gl_entry()
 
-		actual_gle = get_actual_gle_dict(asset_capitalization.name)
-		self.assertEqual(actual_gle, {})
+		gle = frappe.qb.DocType("GL Entry")
+		balances = dict(
+			frappe.qb.from_(gle)
+			.select(gle.account, Sum(gle.debit - gle.credit))
+			.where(
+				gle.voucher_no.isin([pr.name, component.name, asset_capitalization.name, target_asset.name])
+			)
+			.where(gle.account.isin(["_Test Fixed Asset - _TC", "CWIP Account - _TC"]))
+			.groupby(gle.account)
+			.run()
+		)
+		self.assertEqual(balances.get("_Test Fixed Asset - _TC"), 100000)
+		self.assertFalse(balances.get("CWIP Account - _TC"))
 
 	def test_grouped_stock_item_rows_split_fifo_rate(self):
 		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
