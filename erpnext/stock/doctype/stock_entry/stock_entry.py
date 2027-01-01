@@ -550,6 +550,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 			self.purpose_cls(self).before_submit()
 
 	def on_submit(self):
+		from erpnext.stock.services.serial_batch_validation_service import SerialBatchValidationService
+
+		rows_without_bundle = {row.name for row in self.items if not row.serial_and_batch_bundle}
 		self.make_bundle_using_old_serial_batch_fields()
 		if self.purpose_cls and hasattr(self.purpose_cls, "on_submit"):
 			self.purpose_cls(self).on_submit()
@@ -560,6 +563,12 @@ class StockEntry(StockController, SubcontractingInwardController):
 		# before the negative-stock guard runs in update_stock_ledger().
 		self.update_wo_reservation_for_subcontracting()
 		self.update_stock_ledger()
+		# these rows got their bundles only now, after validate checked the others
+		validation = SerialBatchValidationService(self)
+		validation.validate_outward_bundle_batches(
+			check_expiry=validation.is_expiry_check_needed(),
+			rows=[row for row in self.items if row.name in rows_without_bundle],
+		)
 		self.validate_future_batch_quantity()
 		# finished good serial / batch nos exist only after the stock ledger is posted
 		set_fg_mapping_on_submit(self)
