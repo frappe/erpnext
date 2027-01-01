@@ -2146,7 +2146,33 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			[(1, 0.5, True), (1, 0.5, True)],
 		)
 
-	def make_entry_with_scrap(self, work_order, scrap_item, batch_no=None, scrap_qty=1):
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	def test_backward_trace_shares_the_materials_of_a_repack_without_a_bom(self):
+		serial_item, batch_item = self.make_rm_item(), self.make_batch_item("TRRB")
+		finished_goods = [(self.make_batch_item("TRRF"), 1, None), (self.make_batch_item("TRRG"), 3, None)]
+		self.receive(serial_item, qty=1)
+		self.receive(batch_item, qty=4)
+		repack = self.make_repack([(serial_item, 1, None), (batch_item, 4, None)], finished_goods).reload()
+
+		for (item_code, qty, _), row in zip(finished_goods, repack.items[2:], strict=True):
+			batch = get_batch_from_bundle(row.serial_and_batch_bundle)
+			self.assertCountEqual(
+				self.get_material_shares(item_code=item_code, batches=[batch]),
+				[(1, qty / 4, True), (1, qty, True)],
+			)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	def test_backward_trace_counts_only_the_qty_a_repack_brought_into_its_own_batch(self):
+		item = self.make_batch_item("TRRS")
+		batch = self.get_batch(
+			make_stock_entry(item_code=item, to_warehouse="Finished Goods - _TC", qty=10, rate=100), 0
+		)
+		self.make_batch_repack((item, batch, 10), (item, batch, 2), 2, source="Finished Goods - _TC")
+
+		rows = self.get_traced_rows(item, batch, "Backward")
+		self.assertEqual([(row["indent"], row["qty"]) for row in rows], [(0, 2), (1, 10)])
+
+	def make_entry_with_scrap(self, work_order, scrap_item, batch_no=None, scrap_qty=1, finished_qty=2):
 		entry = frappe.get_doc(make_work_order_entry(work_order.name, "Manufacture", 2))
 		entry.append(
 			"items",
@@ -2160,6 +2186,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 				"secondary_item_type": "Scrap",
 			},
 		)
+		entry.items[-2].qty = finished_qty
 		if batch_no:
 			for row in [row for row in entry.items if row.t_warehouse and row.item_code == scrap_item]:
 				row.update(
@@ -2197,6 +2224,36 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		self.make_entry_with_scrap(self.make_work_order(fg, [(raw, 1)], qty=2), fg, batch)
 		self.assertEqual(
 			self.get_material_shares(item_code=fg, batches=[batch]), [(1, 1, False), (1, 1, False)]
+		)
+
+	def test_backward_trace_shares_a_batch_with_its_scrap_by_all_its_units(self):
+		raw, middle, fg = (self.make_batch_item(prefix) for prefix in ("TRXR", "TRXM", "TRXF"))
+		self.receive(raw, qty=6)
+		batch = frappe.get_doc({"doctype": "Batch", "item": middle, "batch_id": "TRXM-SCRAP"}).insert().name
+		self.make_entry_with_scrap(self.make_work_order(middle, [(raw, 3)], qty=2), middle, batch)
+		self.assertEqual(self.get_material_shares(item_code=middle, batches=[batch]), [(1, 6, False)])
+
+		# one of the 3 units, 2 finished and 1 scrap
+		repack = self.make_batch_repack((middle, batch, 1), (fg, None, 1), 1)
+		self.assertEqual(
+			self.get_material_shares(item_code=fg, batches=[self.get_batch(repack, 1)]),
+			[(1, 1, False), (2, 2, False)],
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	def test_backward_trace_of_a_batch_with_the_scrap_of_its_process_loss_shows_all_materials(self):
+		raw, middle, fg = (self.make_batch_item(prefix) for prefix in ("TRPR", "TRPM", "TRPF"))
+		self.receive(raw, qty=6)
+		batch = frappe.get_doc({"doctype": "Batch", "item": middle, "batch_id": "TRPM-SCRAP"}).insert().name
+		work_order = self.make_work_order(middle, [(raw, 3)], qty=2)
+		self.make_entry_with_scrap(work_order, middle, batch, finished_qty=1)
+		self.assertEqual(self.get_material_shares(item_code=middle, batches=[batch]), [(1, 6, False)])
+
+		# one of the 2 units, 1 finished and 1 scrap
+		repack = self.make_batch_repack((middle, batch, 1), (fg, None, 1), 1)
+		self.assertEqual(
+			self.get_material_shares(item_code=fg, batches=[self.get_batch(repack, 1)]),
+			[(1, 1, False), (2, 3, False)],
 		)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
@@ -2265,6 +2322,43 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		self.assertEqual(
 			self.get_material_shares(item_code=fg, batches=[self.get_batch(repack, 1)]),
 			[(1, 4, False), (2, 6, True)],
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_backward_trace_shares_serial_nos_with_a_part_of_a_batch_received_with_its_scrap(self):
+		raw, fg = self.make_rm_item(), self.make_batch_item("TRSPF")
+		finished_good = self.make_subcontracted_batch_item("TRSPM", raw)
+		receipt = self.make_receipt(finished_good, raw, quantities=(2,))
+		receipt.save()
+		batch = self.receive_in_batches(receipt, "TRSPM", [1, 1])[0]
+		main_row = receipt.items[0]
+		receipt.append(
+			"items",
+			{
+				"item_code": finished_good,
+				"qty": 2,
+				"received_qty": 2,
+				"warehouse": main_row.warehouse,
+				"secondary_item_type": "Scrap",
+				"reference_name": main_row.name,
+				"use_serial_batch_fields": 1,
+				"batch_no": batch,
+			},
+		)
+		receipt.submit()
+		self.assertEqual(
+			self.get_material_shares(item_code=finished_good, batches=[batch]), [(1, 1, True), (1, 1, True)]
+		)
+
+		repack = self.make_batch_repack(
+			(finished_good, batch, 1), (fg, None, 1), 1, source=main_row.warehouse
+		)
+		rows = self.get_material_shares(item_code=fg, batches=[self.get_batch(repack, 1)])
+		# a third of the batch has a third of each serial no
+		self.assertEqual(
+			[(flt(qty, 2), is_estimated) for _, qty, is_estimated in rows],
+			[(1, False), (0.33, True), (0.33, True)],
 		)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)

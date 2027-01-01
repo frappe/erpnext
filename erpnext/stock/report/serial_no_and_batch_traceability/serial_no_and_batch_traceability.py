@@ -633,12 +633,17 @@ class ReportData:
 			return self.get_disassembled_goods(sabb_data, [row for row in materials if row.is_finished_item])
 
 		materials += [frappe._dict(row) for row in self.get_consumed_materials(sabb_data)]
-		if materials and not self.is_finished_good(sabb_data):
+		if not materials:
+			return []
+
+		batch_qty = self.get_finished_qty(sabb_data)
+		if not batch_qty:
 			return self.get_secondary_item_materials(sabb_data, materials)
 
+		finished_qty = batch_qty * self.get_traced_share(sabb_data)
 		value_field = "serial_no" if sabb_data.serial_no else "batch_no"
 		for material in materials:
-			material.qty = get_material_qty(material, sabb_data.qty, self.get_mapped_fg_batch_qty(material))
+			material.qty = get_material_qty(material, finished_qty, batch_qty)
 			is_shared = value_field in material.shared_fields and not is_mapped(material)
 			material.is_estimated = is_shared or material.is_left_over
 
@@ -678,9 +683,24 @@ class ReportData:
 
 		return self.secondary_item_qty[key]
 
-	def is_finished_good(self, good):
-		"""Whether the good is one of the finished goods, not a secondary item, of its entry."""
-		return any(output.is_finished_item for output in self.get_traced_outputs(good))
+	def get_finished_qty(self, good):
+		"""Qty of the finished units in the good's serial no or batch no, 0 for a secondary item."""
+		outputs = self.get_traced_outputs(good)
+		finished_qty = sum(flt(output.qty) for output in outputs if output.is_finished_item)
+		made_qty = sum(flt(output.qty) for output in outputs)
+		if not finished_qty or finished_qty >= made_qty:
+			return finished_qty
+
+		# units lost in the process also used materials, and can come back as scrap
+		process_loss_qty = frappe.db.get_value(
+			"Stock Entry", good.reference_name, "process_loss_qty", cache=True
+		)
+		return min(finished_qty + flt(process_loss_qty), made_qty)
+
+	def get_traced_share(self, good):
+		"""Traced part of the good's serial no or batch no. A batch can hold scrap and units of another source too."""
+		made_qty = sum(flt(output.qty) for output in self.get_traced_outputs(good))
+		return min(flt(good.qty) / made_qty, 1)
 
 	def get_traced_outputs(self, good):
 		"""Outputs of the good's entry with its serial no or batch no."""
@@ -698,6 +718,9 @@ class ReportData:
 			self.outputs_by_value[entry_name] = outputs
 
 		return self.outputs_by_value[entry_name]
+
+	def get_finished_outputs(self, entry_name):
+		return [output for output in self.get_entry_outputs(entry_name) if output.is_finished_item]
 
 	def get_entry_outputs(self, entry_name):
 		"""Finished goods and secondary items the entry made, by serial no and batch no."""
@@ -743,9 +766,12 @@ class ReportData:
 			stock_entry.purpose.isin(["Manufacture", "Repack", "Disassemble"])
 			& (stock_entry.name == entry_name)
 		)
-		outputs = self.get_entry_outputs(entry_name) if materials else []
-		shared_fields = get_shared_fields([output for output in outputs if output.is_finished_item])
+		goods = self.get_finished_outputs(entry_name) if materials else []
+		shared_fields = get_shared_fields(goods)
+		made_qty = sum(flt(good.qty) for good in goods)
 		for material in materials:
+			# an entry without a BOM does not say for how many goods it was
+			material.fg_completed_qty = flt(material.fg_completed_qty) or made_qty
 			material.shared_fields = shared_fields
 
 		return materials
@@ -782,6 +808,7 @@ class ReportData:
 			return []
 
 		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		traced_share = min(flt(sabb_data.qty) / made_qty, 1)
 		# which receipt row a part of the batch came from is not recorded
 		is_part = len(rows) > 1 and flt(sabb_data.qty, precision) != flt(made_qty, precision)
 		materials = [
@@ -797,10 +824,10 @@ class ReportData:
 				material.fg_serial_no = material.fg_batch_no = None
 
 			material.fg_completed_qty = row.received_qty
-			fg_qty = min(flt(sabb_data.qty), made_qty) * row.made_qty / made_qty
-			if row.is_secondary and material.serial_no:
-				# it came from every serial no
-				fg_qty = None
+			fg_qty = traced_share * row.made_qty
+			if material.serial_no and row.is_secondary and not is_mapped(material):
+				# a secondary item came from every serial no, a part of a batch with finished units has its share
+				fg_qty = traced_share * row.received_qty if row.has_finished_units else None
 			material.qty = get_material_qty(material, fg_qty, row.made_qty)
 			material.is_estimated = is_part or (row.makes_other_goods and not is_mapped(material))
 
@@ -821,6 +848,7 @@ class ReportData:
 			)
 			# one batch can hold both the finished good and a secondary item of its row
 			row.is_secondary = row.is_secondary or bool(entry.reference_name)
+			row.has_finished_units = row.has_finished_units or not entry.reference_name
 			row.made_qty += abs(flt(entry.made_qty))
 			row.serial_nos.add(entry.serial_no)
 			# a receipt row comes once for each of its accepted and rejected entries
@@ -1045,16 +1073,6 @@ class ReportData:
 			query = query.where(company_condition)
 
 		return query.run(as_dict=True)
-
-	def get_mapped_fg_batch_qty(self, material):
-		if not material.fg_batch_no or material.fg_serial_no:
-			return 0
-
-		return sum(
-			abs(flt(entry.qty))
-			for entry in self.get_mapped_fg_entries(material.reference_name, material.item_code)
-			if entry.batch_no == material.fg_batch_no and not entry.serial_no
-		)
 
 	def set_forward_data(self, value, sabb_data, value_field=None, after=None):
 		path_key = (value_field, value)
@@ -1710,9 +1728,8 @@ class ReportData:
 
 			mapped_entries = [
 				entry
-				for entry in self.get_entry_outputs(stock_entry)
-				if entry.is_finished_item
-				and (entry.serial_no in serial_nos if entry.serial_no else entry.batch_no in batch_nos)
+				for entry in self.get_finished_outputs(stock_entry)
+				if (entry.serial_no in serial_nos if entry.serial_no else entry.batch_no in batch_nos)
 			]
 
 		self.mapped_fg_entries[(stock_entry, item_code)] = mapped_entries
