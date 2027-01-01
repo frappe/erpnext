@@ -7,7 +7,7 @@ import frappe
 from frappe import _
 from frappe.desk.query_report import get_filtered_data
 from frappe.query_builder import Case
-from frappe.query_builder.functions import Coalesce, CombineDatetime, Min
+from frappe.query_builder.functions import Coalesce, CombineDatetime, IfNull, Min
 from frappe.utils import flt
 from pypika.terms import ExistsCriterion, Field
 
@@ -88,6 +88,27 @@ def get_ledger_creation(bundle):
 	)
 
 
+def get_reference(row):
+	return row.reference_doctype, row.reference_name
+
+
+def add_original_sources(sources, original):
+	"""Recovery adds a source to a received batch without replacing its original receipt."""
+	if any(source.purpose != "Disassemble" for source in sources):
+		return sources
+
+	if sources:
+		references = {get_reference(source) for source in sources}
+		original = [row for row in original if row.reference_name and get_reference(row) not in references]
+
+	return [*original, *sources]
+
+
+def get_source_entry(sources, entry):
+	"""The source that is the Manufacture entry a Disassemble was made against."""
+	return next((source for source in sources if entry and source.reference_name == entry), None)
+
+
 def is_posted_before(source, before):
 	if not (source.posting_datetime and before.posting_datetime):
 		return True
@@ -116,8 +137,9 @@ class ReportData:
 		self.loaded_receipts = set()
 		self.receipt_rows = {}
 		self.receipt_goods = defaultdict(list)
+		self.disassembled_parts = {}
 		self.forward_trace_path = set()
-		self.backward_trace_path = set()
+		self.backward_trace_path = {}
 
 	def validate_filters(self):
 		if not self.filters.item_code and not self.filters.batches and not self.filters.serial_nos:
@@ -131,6 +153,11 @@ class ReportData:
 
 		if self.filters.get("traceability_direction") in ["Backward", "Both"]:
 			data = self.split_by_production_entries(self.get_serial_no_batches(), self.value_field)
+			if self.value_field == "serial_no":
+				# one unit: the trace of its last Disassemble holds the earlier ones
+				last = {row.serial_no: row for row in data if row.purpose == "Disassemble"}
+				data = [row for row in data if row.purpose != "Disassemble" or row is last[row.serial_no]]
+
 			source_data = self.prepare_source_data(data)
 
 			# Prepare source data with raw materials
@@ -222,13 +249,11 @@ class ReportData:
 
 		result = []
 		for row in rows:
-			entries = production_entries.get(row[value_field])
-			if not entries:
-				result.append(row)
-				continue
-
-			for doctype, name in entries:
-				result.append(frappe._dict(row, reference_doctype=doctype, reference_name=name))
+			sources = [
+				frappe._dict(row, reference_doctype=doctype, reference_name=name, purpose=purpose)
+				for (doctype, name), purpose in production_entries.get(row[value_field], {}).items()
+			]
+			result.extend(add_original_sources(sources, [row]))
 
 		return result
 
@@ -253,26 +278,30 @@ class ReportData:
 				sabe[value_field].as_("value"),
 				sabb.voucher_type.as_("reference_doctype"),
 				sabb.voucher_no.as_("reference_name"),
+				stock_entry.purpose,
+				get_ledger_creation(sabb.name).as_("ledger_creation"),
 			)
 			.where(
 				(sabb.type_of_transaction == "Inward")
 				& (sabb.is_cancelled == 0)
 				& (sabe.docstatus == 1)
 				# a return brings supplied materials back, it makes nothing
-				& (stock_entry.purpose.isin(["Manufacture", "Repack"]) | (receipt.is_return == 0))
+				& (
+					stock_entry.purpose.isin(["Manufacture", "Repack", "Disassemble"])
+					| (receipt.is_return == 0)
+				)
 				& (sabe[value_field].isin(values))
 			)
 			.orderby(sabb.posting_datetime)
+			.orderby(Field("ledger_creation"))
 		)
 
 		if condition := get_allowed_companies_condition(sabb.company, "Serial and Batch Bundle"):
 			query = query.where(condition)
 
-		production_entries = defaultdict(list)
+		production_entries = defaultdict(dict)
 		for row in self.get_visible_rows(query.run(as_dict=True)):
-			entry = (row.reference_doctype, row.reference_name)
-			if entry not in production_entries[row.value]:
-				production_entries[row.value].append(entry)
+			production_entries[row.value][(row.reference_doctype, row.reference_name)] = row.purpose
 
 		return production_entries
 
@@ -337,7 +366,9 @@ class ReportData:
 		if "raw_materials" not in sabb_data:
 			sabb_data.raw_materials = frappe._dict({})
 
-		self.backward_trace_path.add(sabb_data.reference_name)
+		self.backward_trace_path[sabb_data.reference_name] = (
+			("serial_no", sabb_data.serial_no) if sabb_data.serial_no else ("batch_no", sabb_data.batch_no)
+		)
 		try:
 			materials = [
 				material
@@ -347,7 +378,7 @@ class ReportData:
 			for material in merge_split_parts(materials):
 				self.add_backward_material(sabb_data, material)
 		finally:
-			self.backward_trace_path.discard(sabb_data.reference_name)
+			self.backward_trace_path.pop(sabb_data.reference_name)
 
 		return sabb_data
 
@@ -403,13 +434,35 @@ class ReportData:
 			self.component_sources[key] = self.load_component_sources(value, value_field)
 
 		made, original = self.component_sources[key]
+		if value_field == "batch_no" and key in self.backward_trace_path.values():
+			# the trace above already shows every Disassemble that gave the batch back
+			made = [source for source in made if source.purpose != "Disassemble"]
+
 		sources = (
-			self.get_earlier_sources(made, before)
-			or self.get_earlier_sources(original, before)
+			add_original_sources(
+				self.get_earlier_sources(made, before), self.get_earlier_sources(original, before)
+			)
 			or self.get_earlier_sources(self.get_inward_entries(value, value_field), before)[:1]
 			# consumed before any of it was in stock
 			or [source for source in original if source.reference_name not in self.backward_trace_path]
 		)
+		if maker := get_source_entry(sources, before.source_stock_entry):
+			# the goods of that entry; a serial no is the same unit when a Disassemble gave it back since
+			sources = [
+				source
+				for source in sources
+				if source is maker
+				or (
+					value_field == "serial_no"
+					and source.purpose == "Disassemble"
+					and is_posted_before(maker, source)
+				)
+			]
+
+		if value_field == "serial_no":
+			# one unit, which came in last with its latest source
+			sources = sources[-1:]
+
 		# callers change the sources they get
 		return [frappe._dict(source) for source in sources]
 
@@ -434,14 +487,17 @@ class ReportData:
 		details = self.get_serial_no_batches(value) if value_field == self.value_field else None
 		if not details:
 			inward_data = self.get_inward_entries(value, value_field)
-			details = frappe._dict(inward_data[-1]) if inward_data else None
+			details = frappe._dict(inward_data[0]) if inward_data else None
 
 		if not details:
 			return [], []
 
 		made = self.split_by_production_entries([details], value_field)
-		original = [source for source in made if source == details] or [details]
-		for source in made if details in made else [*made, details]:
+		original = [source for source in made if get_reference(source) == get_reference(details)]
+		if not original:
+			original = [details]
+
+		for source in made if original[0] in made else [*made, details]:
 			source.update(self.get_data_from_sabb(source))
 
 		return made, original
@@ -547,6 +603,10 @@ class ReportData:
 			return self.get_supplied_materials(sabb_data)
 
 		materials = [frappe._dict(row) for row in self.get_voucher_materials(sabb_data)]
+		if materials and materials[0].purpose == "Disassemble":
+			# secondary items also go out of a Disassemble entry
+			return self.get_disassembled_goods(sabb_data, [row for row in materials if row.is_finished_item])
+
 		for material in materials:
 			material.qty = get_material_qty(material, sabb_data.qty, self.get_mapped_fg_batch_qty(material))
 
@@ -585,13 +645,33 @@ class ReportData:
 	def get_entry_material_rows(self, entry_name):
 		stock_entry = frappe.qb.DocType("Stock Entry")
 		materials = self.get_material_rows(
-			stock_entry.purpose.isin(["Manufacture", "Repack"]) & (stock_entry.name == entry_name)
+			stock_entry.purpose.isin(["Manufacture", "Repack", "Disassemble"])
+			& (stock_entry.name == entry_name)
 		)
 		shared_fields = get_shared_fields(self.get_entry_goods(entry_name)) if materials else set()
 		for material in materials:
 			material.shared_fields = shared_fields
 
 		return materials
+
+	def get_disassembled_goods(self, sabb_data, goods):
+		"""Finished goods a Disassemble entry took apart, shared by the qty of the part it gave back."""
+		parts = [
+			part
+			for part in self.get_disassembled_parts(sabb_data.reference_name)
+			if part.item_code == sabb_data.item_code
+		]
+		# which units of the finished goods gave which part is not recorded
+		is_estimated = any(
+			len({row.serial_no or row.batch_no for row in rows}) > 1 for rows in (parts, goods)
+		)
+		part_qty = sum(abs(flt(part.qty)) for part in parts)
+		share = flt(sabb_data.qty) / part_qty if part_qty else 1
+		for good in goods:
+			good.qty = abs(flt(good.quantity or good.row_qty)) * share
+			good.is_estimated = is_estimated
+
+		return goods
 
 	def get_supplied_materials(self, sabb_data):
 		"""Supplied items of the receipt rows that brought in the serial / batch, shared by each row's received qty."""
@@ -849,6 +929,9 @@ class ReportData:
 				stock_entry_detail.item_name,
 				stock_entry_detail.parenttype.as_("reference_doctype"),
 				stock_entry.name.as_("reference_name"),
+				stock_entry.purpose,
+				stock_entry.source_stock_entry,
+				stock_entry_detail.is_finished_item,
 				stock_entry_detail.transfer_qty.as_("row_qty"),
 				stock_entry.fg_completed_qty,
 				stock_entry.job_card,
@@ -881,6 +964,7 @@ class ReportData:
 
 	def set_forward_data(self, value, sabb_data, value_field=None, after=None):
 		path_key = (value_field, value)
+		# the level above that follows it already lists every later movement, also of a part given back
 		if path_key in self.forward_trace_path:
 			return
 
@@ -910,8 +994,11 @@ class ReportData:
 					self.add_finished_goods(row, sabb_data, goods)
 				elif ste.purpose in ("Manufacture", "Repack"):
 					self.process_manufacture_or_repack_entry(row, sabb_data, ste)
+				elif ste.purpose == "Disassemble" and self.is_taken_apart(row):
+					if not self.is_made_by_another_entry(after, ste):
+						self.add_goods(row, sabb_data, self.get_disassembled_parts(row.reference_name))
 				elif ste.purpose not in TRANSFER_PURPOSES or row.voucher_detail_no in untargeted_rows:
-					# issued, disassembled, sent to a customer or moved to no warehouse
+					# issued, sent to a customer, a secondary item given up by a Disassemble or moved to no warehouse
 					self.add_direct_outward_entry(row, sabb_data)
 		finally:
 			self.forward_trace_path.discard(path_key)
@@ -924,7 +1011,9 @@ class ReportData:
 		return {
 			d.name: d
 			for d in frappe.get_all(
-				"Stock Entry", filters={"name": ("in", list(names))}, fields=["name", "purpose", "work_order"]
+				"Stock Entry",
+				filters={"name": ("in", list(names))},
+				fields=["name", "purpose", "work_order", "source_stock_entry"],
 			)
 		}
 
@@ -1056,13 +1145,19 @@ class ReportData:
 	def add_subcontracted_goods(self, row, batch_details):
 		"""Link a supplied material to the goods its receipt row brought in."""
 		goods = self.get_receipt_goods(row)
+		# a mapped material went into that finished good only, and into the row's secondary items
+		if goods and is_mapped(row):
+			goods = [good for good in goods if good.main_row or is_mapped_to(row, good)]
+			if not goods:
+				return
+
+		self.add_goods(row, batch_details, goods)
+
+	def add_goods(self, row, batch_details, goods):
+		"""Link an outward serial / batch to the goods it went into, and trace each good forward."""
 		if not goods:
 			self.add_direct_outward_entry(row, batch_details)
 			return
-
-		# a mapped material went into that finished good only, and into the row's secondary items
-		if is_mapped(row):
-			goods = [good for good in goods if good.main_row or is_mapped_to(row, good)]
 
 		new_goods, keys = [], set()
 		for good in goods:
@@ -1093,7 +1188,7 @@ class ReportData:
 
 		for good in new_goods:
 			if value := good.serial_no or good.batch_no:
-				# the batch may have gone out before this receipt added to it
+				# the serial / batch no may have gone out before this voucher brought it in
 				self.set_forward_data(
 					value, good.raw_materials, "serial_no" if good.serial_no else "batch_no", after=good
 				)
@@ -1159,6 +1254,70 @@ class ReportData:
 
 		for good in goods:
 			self.receipt_goods[good.main_row or good.name].append(good)
+
+	def is_made_by_another_entry(self, good, disassembly):
+		"""Whether the traced good was made by another entry than the one the Disassemble was made against."""
+		if not good or not disassembly.source_stock_entry:
+			return False
+
+		if good.reference_name in self.disassembled_parts:
+			# a Disassemble can only have given back goods that were made before it
+			maker = frappe.db.get_value(
+				"Stock Ledger Entry",
+				{
+					"voucher_type": "Stock Entry",
+					"voucher_no": disassembly.source_stock_entry,
+					"is_cancelled": 0,
+				},
+				["posting_datetime", "creation as ledger_creation"],
+				as_dict=True,
+			)
+			return not is_posted_before(maker, good)
+
+		return good.reference_name != disassembly.source_stock_entry
+
+	def is_taken_apart(self, row):
+		"""Whether the outward row is a finished good its Disassemble entry took apart."""
+		return any(
+			material.is_finished_item and material.name == row.voucher_detail_no
+			for material in self.get_voucher_materials(row)
+		)
+
+	def get_disassembled_parts(self, stock_entry):
+		"""Serial / batch tracked parts a Disassemble entry gave back."""
+		if stock_entry not in self.disassembled_parts:
+			self.disassembled_parts[stock_entry] = self.get_disassembled_part_rows(stock_entry)
+
+		# callers change the rows they get
+		return [frappe._dict(part) for part in self.disassembled_parts[stock_entry]]
+
+	def get_disassembled_part_rows(self, stock_entry):
+		item = frappe.qb.DocType("Stock Entry Detail")
+		sabe = frappe.qb.DocType("Serial and Batch Entry")
+
+		return (
+			frappe.qb.from_(item)
+			.inner_join(sabe)
+			.on((sabe.parent == item.serial_and_batch_bundle) & (sabe.docstatus == 1))
+			.select(
+				item.item_code,
+				item.item_name,
+				item.parenttype.as_("reference_doctype"),
+				item.parent.as_("reference_name"),
+				sabe.warehouse,
+				sabe.serial_no,
+				sabe.batch_no,
+				sabe.qty,
+				sabe.name.as_("entry"),
+				sabe.posting_datetime,
+				get_ledger_creation(sabe.parent).as_("ledger_creation"),
+			)
+			.where(
+				(item.parent == stock_entry)
+				& (IfNull(item.t_warehouse, "") != "")
+				& (item.is_finished_item == 0)
+			)
+		).run(as_dict=True)
 
 	def get_reconciled_qty(self, value, rows, value_field=None):
 		"""Net qty change of the serial / batch no by each Stock Reconciliation in rows, by voucher, warehouse and serial no."""
@@ -1611,8 +1770,12 @@ def get_consumption_run_starts(consumed_on, made_on):
 
 
 def get_material_qty(material, fg_qty, mapped_fg_qty=0):
-	if material.serial_no or material.fg_serial_no:
+	if material.serial_no:
 		return abs(flt(material.quantity))
+
+	if material.fg_serial_no:
+		# the finished good is one unit, or the share of it that is traced
+		return abs(flt(material.quantity)) * (flt(fg_qty) or 1)
 
 	if material.fg_batch_no:
 		return abs(flt(material.quantity)) * (

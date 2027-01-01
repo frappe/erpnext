@@ -2,7 +2,7 @@
 # See license.txt
 
 import frappe
-from frappe.utils import add_days, today
+from frappe.utils import add_days, flt, today
 
 from erpnext.controllers.tests.test_subcontracting_controller import (
 	get_rm_items,
@@ -2597,4 +2597,270 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 
 		self.assertEqual(
 			self.get_bundle_parts(supplied.serial_and_batch_bundle), [(-6, batches[0]), (-4, batches[1])]
+		)
+
+	def get_item_batch(self, entry, item_code):
+		bundle = frappe.db.get_value(
+			"Stock Entry Detail", {"parent": entry.name, "item_code": item_code}, "serial_and_batch_bundle"
+		)
+		return frappe.db.get_value("Serial and Batch Entry", {"parent": bundle}, "batch_no")
+
+	def get_trace(self, item_code, batch, direction):
+		return [
+			(row["indent"], row["batch_no"], row["reference_name"], row["qty"])
+			for row in self.get_traced_rows(item_code, batch, direction)
+		]
+
+	def test_forward_trace_follows_a_finished_good_into_its_disassembled_parts(self):
+		raw, finished_good = self.make_batch_item("TRDR"), self.make_batch_item("TRDF")
+		raw_batch = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=8, rate=100), 0
+		)
+		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=4)
+		production = self.make_work_order_entry(work_order, "Manufacture", 4)
+		fg_batch = self.get_fg_batch(production)
+		# The issue bundle predates recovery, but its ledger entry follows recovery at the same time.
+		issue = make_stock_entry(
+			item_code=raw,
+			from_warehouse="Stores - _TC",
+			qty=1,
+			batch_no=raw_batch,
+			posting_date=production.posting_date,
+			posting_time=production.posting_time,
+			do_not_submit=True,
+		)
+		disassembly = self.make_work_order_entry(
+			work_order, "Disassemble", 2, posting_date=issue.posting_date, posting_time=issue.posting_time
+		)
+		issue.submit()
+
+		# The later recovery cannot be a source for this Manufacture.
+		sources = self.get_trace(finished_good, fg_batch, "Backward")
+		self.assertEqual(
+			[(batch, qty) for depth, batch, _ref, qty in sources if depth == 1], [(raw_batch, 4)]
+		)
+		backward = self.get_trace(raw, raw_batch, "Backward")
+		self.assertIn((0, raw_batch, disassembly.name, 2), backward)
+		# listed once for the traced batch, not again below the Disassemble
+		self.assertEqual(
+			[row for row in self.get_trace(raw, raw_batch, "Forward") if row[2] == issue.name],
+			[(0, raw_batch, issue.name, -1)],
+		)
+
+		# the part given back keeps its batch, whose consumption in the Manufacture entry is left out
+		self.assertEqual(
+			self.get_trace(finished_good, fg_batch, "Forward"),
+			[
+				(0, raw_batch, disassembly.name, 2),
+				(1, fg_batch, disassembly.name, -2),
+				(1, raw_batch, issue.name, -1),
+			],
+		)
+
+	def make_bom_disassembly(self):
+		"""A Disassemble entry from a BOM taking apart one unit of each of two finished good batches."""
+		part, finished_good = self.make_batch_item("TRDP"), self.make_batch_item("TRDG")
+		scrap = self.make_batch_item("TRDS")
+		make_stock_entry(item_code=scrap, target="_Test Warehouse - _TC", qty=50, basic_rate=10)
+		fg_batches = [
+			self.get_batch(
+				make_stock_entry(
+					item_code=finished_good, target="_Test Warehouse - _TC", qty=qty, basic_rate=100
+				),
+				0,
+			)
+			for qty in (1, 2)
+		]
+		bom = make_bom(item=finished_good, raw_materials=[part], rm_qty=2, scrap_items=[scrap], scrap_qty=10)
+		disassembly = make_stock_entry(
+			item_code=finished_good, qty=2, purpose="Disassemble", do_not_save=True
+		)
+		disassembly.update(
+			{
+				"company": "_Test Company",
+				"from_bom": 1,
+				"bom_no": bom.name,
+				"use_multi_level_bom": 0,
+				"fg_completed_qty": 2,
+				"from_warehouse": "_Test Warehouse - _TC",
+				"to_warehouse": "_Test Warehouse - _TC",
+			}
+		)
+		disassembly.get_items()
+		disassembly.insert().submit()
+		return part, self.get_item_batch(disassembly, part), fg_batches, disassembly
+
+	def test_backward_trace_of_a_part_batch_made_by_a_disassemble(self):
+		part, part_batch, fg_batches, _disassembly = self.make_bom_disassembly()
+
+		# one unit of each finished good batch was taken apart, the scrap given up is no source
+		rows = self.get_traced_rows(part, part_batch, "Backward")
+		self.assertCountEqual(
+			[(row["indent"], row["batch_no"], row["qty"], bool(row["is_estimated"])) for row in rows],
+			[(0, part_batch, 4, False), (1, fg_batches[0], 1, True), (1, fg_batches[1], 1, True)],
+		)
+
+	def test_forward_trace_ends_at_a_secondary_item_given_up_by_a_disassemble(self):
+		_part, _part_batch, _fg_batches, disassembly = self.make_bom_disassembly()
+		scrap = next(
+			row.item_code for row in disassembly.items if row.s_warehouse and not row.is_finished_item
+		)
+
+		rows = self.get_traced_rows(scrap, self.get_item_batch(disassembly, scrap), "Forward")
+		self.assertEqual([(row["indent"], row["reference_name"]) for row in rows], [(0, disassembly.name)])
+
+	def make_reused_part(self, part, finished_good, cycles, **posting):
+		"""Take the finished good apart after each Manufacture entry but the last, which uses the part again."""
+		receipt = make_stock_entry(item_code=part, to_warehouse="Stores - _TC", qty=5, rate=100)
+		work_order = self.make_work_order(finished_good, [(part, 1)], qty=cycles + 1)
+		entries = [receipt]
+		for _ in range(cycles):
+			entries.append(self.make_work_order_entry(work_order, "Manufacture", 1, **posting))
+			entries.append(self.make_work_order_entry(work_order, "Disassemble", 1, **posting))
+		return [*entries, self.make_work_order_entry(work_order, "Manufacture", 1, **posting)]
+
+	def test_trace_of_a_part_disassembled_many_times_does_not_repeat_itself(self):
+		raw, finished_good = self.make_batch_item("TRCR"), self.make_batch_item("TRCF")
+		entries = self.make_reused_part(raw, finished_good, cycles=4)
+		raw_batch = self.get_batch(entries[0], 0)
+
+		backward = self.get_trace(raw, raw_batch, "Backward")
+		self.assertEqual(
+			[(depth, name) for depth, _batch, name, _qty in backward],
+			[
+				(0, entries[0].name),
+				*[
+					row
+					for idx in (1, 3, 5, 7)
+					for row in (
+						(0, entries[idx + 1].name),
+						(1, entries[idx].name),
+						(2, entries[0].name),
+					)
+				],
+			],
+		)
+		forward = self.get_trace(raw, raw_batch, "Forward")
+		self.assertEqual(
+			[name for depth, _batch, name, _qty in forward if depth == 0],
+			[entry.name for entry in entries[1::2]],
+		)
+		self.assertEqual(max(depth for depth, *_row in forward), 2)
+
+	def make_serial_item(self, prefix):
+		return make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": f"{prefix}-.#####"}
+		).name
+
+	def trace_last_finished_serial_no(self, finished_good, entries):
+		serial_no = frappe.db.get_value(
+			"Serial and Batch Entry",
+			{"voucher_no": entries[-1].name, "item_code": finished_good},
+			"serial_no",
+		)
+		rows = self.run_report(
+			item_code=finished_good, serial_nos=[serial_no], traceability_direction="Backward"
+		)
+		return [(row["indent"], row["reference_name"], flt(row["qty"], 2)) for row in rows]
+
+	def test_backward_trace_of_a_reused_serial_no_follows_its_last_disassemble(self):
+		part, finished_good = self.make_serial_item("TRSP"), self.make_serial_item("TRSF")
+		# entries of the same time are told apart by the order they were submitted in
+		entries = self.make_reused_part(
+			part, finished_good, cycles=2, posting_date=add_days(today(), 1), posting_time="10:00:00"
+		)
+
+		self.assertEqual(
+			self.trace_last_finished_serial_no(finished_good, entries),
+			[(depth, entry.name, 1) for depth, entry in enumerate(reversed(entries))],
+		)
+
+		serial_no = frappe.db.get_value(
+			"Serial and Batch Entry", {"voucher_no": entries[-1].name, "item_code": part}, "serial_no"
+		)
+		rows = self.run_report(item_code=part, serial_nos=[serial_no], traceability_direction="Backward")
+		self.assertEqual(
+			[(row["indent"], row["reference_name"]) for row in rows if row.get("item_code")],
+			[
+				(0, entries[0].name),
+				*((depth, entry.name) for depth, entry in enumerate(reversed(entries[:-1]))),
+			],
+		)
+
+	def test_backward_trace_of_a_reused_batch_in_a_serialized_finished_good_shows_its_receipt(self):
+		part, finished_good = self.make_batch_item("TRBP"), self.make_serial_item("TRBF")
+		entries = self.make_reused_part(part, finished_good, cycles=1)
+		receipt, production, disassembly, last_production = entries
+
+		self.assertEqual(
+			self.trace_last_finished_serial_no(finished_good, entries),
+			[
+				(0, last_production.name, 1),
+				(1, receipt.name, 0.83),
+				(1, disassembly.name, 0.17),
+				(2, production.name, 0.17),
+				(3, receipt.name, 0.17),
+			],
+		)
+
+	def test_trace_of_a_disassemble_entry_follows_its_manufacture_entry(self):
+		raw, finished_good = self.make_batch_item("TRSM"), self.make_batch_item("TRSN")
+		raw_batches = [
+			self.get_batch(make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=2, rate=100), 0)
+			for _ in range(2)
+		]
+		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=4)
+		fg_batch = frappe.get_doc({"doctype": "Batch", "item": finished_good, "batch_id": "TRSN-1"}).insert()
+		productions = []
+		for raw_batch in raw_batches:
+			entry = frappe.get_doc(make_work_order_entry(work_order.name, "Manufacture", 2))
+			for row in entry.items:
+				row.update(
+					{
+						"use_serial_batch_fields": 1,
+						"batch_no": fg_batch.name if row.is_finished_item else raw_batch,
+					}
+				)
+			productions.append(entry.insert().submit())
+
+		disassembly = frappe.get_doc(
+			make_work_order_entry(work_order.name, "Disassemble", 1, source_stock_entry=productions[0].name)
+		)
+		disassembly.insert().submit()
+
+		self.assertEqual(
+			[row for row in self.get_trace(raw, raw_batches[0], "Backward") if row[0]],
+			[
+				(1, fg_batch.name, productions[0].name, 1),
+				(2, raw_batches[0], frappe.db.get_value("Batch", raw_batches[0], "reference_name"), 1),
+			],
+		)
+		for raw_batch, is_taken_apart in zip(raw_batches, (True, False), strict=True):
+			vouchers = {row[2] for row in self.get_trace(raw, raw_batch, "Forward")}
+			self.assertEqual(disassembly.name in vouchers, is_taken_apart)
+
+	def test_trace_of_a_finished_good_given_back_and_taken_apart_again(self):
+		raw, part, finished_good = (
+			self.make_batch_item("TRGR"),
+			self.make_serial_item("TRGP"),
+			self.make_batch_item("TRGF"),
+		)
+		receipt = make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=1, rate=100)
+		part_order = self.make_work_order(part, [(raw, 1)], qty=1)
+		part_order.db_set("fg_warehouse", "Stores - _TC")
+		order = self.make_work_order(finished_good, [(part, 1)], qty=1)
+		entries = [
+			receipt,
+			self.make_work_order_entry(part_order, "Manufacture", 1),
+			self.make_work_order_entry(order, "Manufacture", 1),
+			self.make_work_order_entry(order, "Disassemble", 1),
+			self.make_work_order_entry(part_order, "Disassemble", 1),
+		]
+
+		self.assertEqual(
+			[(row[0], row[2]) for row in self.get_trace(raw, self.get_batch(receipt, 0), "Backward")],
+			[
+				(0, receipt.name),
+				*((depth, entry.name) for depth, entry in enumerate(reversed(entries))),
+			],
 		)
