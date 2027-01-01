@@ -422,6 +422,28 @@ class TestPricingRule(FrappeTestCase):
 
 		self.assertEqual(details.discount_percentage, 10)
 
+	def test_min_amount_in_rule_currency(self):
+		item = make_box_item_with_pricing_rule(min_amt=50)
+
+		# 2 USD at 50 is 100 INR, above the rule's 50 INR
+		self.assertEqual(make_usd_invoice(item.name).items[0].discount_percentage, 10)
+
+	def test_cumulative_min_amount_in_rule_currency(self):
+		item = make_box_item_with_pricing_rule(
+			is_cumulative=1,
+			min_amt=1000,
+			valid_from=add_days(today(), -30),
+			valid_upto=add_days(today(), 30),
+		).name
+
+		# 800 INR sold + 2 USD at 50 is 900 INR
+		create_sales_invoice(item_code=item, qty=8)
+		self.assertEqual(make_usd_invoice(item).items[0].discount_percentage, 0)
+
+		# 900 INR sold (1 USD at 100 among it) + 2 USD at 50 is 1000 INR
+		make_usd_invoice(item, conversion_rate=100).submit()
+		self.assertEqual(make_usd_invoice(item).items[0].discount_percentage, 10)
+
 	def test_pricing_rule_max_qty_in_rule_uom_with_conversion_factor_float_precision(self):
 		item = make_box_item_with_pricing_rule(uom="Box", min_qty=0.5, max_qty=0.57)
 
@@ -1572,6 +1594,37 @@ class TestPricingRule(FrappeTestCase):
 		self.assertEqual(si.discount_amount, 30)
 		self.assertEqual(si.grand_total, 470)
 
+	def test_transaction_rule_on_usd_invoice(self):
+		frappe.delete_doc_if_exists("Pricing Rule", "_Test Pricing Rule")
+		pricing_rule = make_pricing_rule(
+			selling=1,
+			apply_on="Transaction",
+			price_or_product_discount="Price",
+			min_amt=1000,
+			discount_percentage=5,
+		)
+
+		def make_usd_transaction_invoice():
+			return create_sales_invoice(
+				customer="_Test Customer USD",
+				debit_to="_Test Receivable USD - _TC",
+				currency="USD",
+				conversion_rate=50,
+				qty=2,
+				rate=10,
+				do_not_submit=True,
+			)
+
+		# 20 USD at 50 is 1000 INR
+		self.assertEqual(make_usd_transaction_invoice().additional_discount_percentage, 5)
+
+		# a flat INR amount is not applied as USD
+		pricing_rule.rate_or_discount = "Discount Amount"
+		pricing_rule.discount_percentage = 0
+		pricing_rule.discount_amount = 30
+		pricing_rule.save()
+		self.assertEqual(make_usd_transaction_invoice().discount_amount, 0)
+
 	def test_remove_pricing_rule(self):
 		item = make_item("Water Flask")
 		make_item_price("Water Flask", "_Test Price List", 100)
@@ -1821,7 +1874,7 @@ class TestPricingRule(FrappeTestCase):
 			"title": "_Test Pricing Rule 2",
 			"name": "_Test Pricing Rule 2",
 			"apply_on": "Item Code",
-			"currency": "USD",
+			"currency": "INR",
 			"items": [
 				{
 					"item_code": "_Test Item",
@@ -1835,11 +1888,18 @@ class TestPricingRule(FrappeTestCase):
 			"company": "_Test Company",
 		}
 
-		frappe.get_doc(test_record.copy()).insert()
+		amount_rule = frappe.get_doc(test_record.copy()).insert()
 
 		so = make_sales_order(item_code="_Test Item", qty=1, price_list_rate=1000, do_not_submit=True)
 		self.assertEqual(so.items[0].discount_amount, 200)
 		self.assertEqual(so.items[0].rate, 800)
+
+		# a flat amount in another currency is not applied, the percentage still is
+		amount_rule.currency = "USD"
+		amount_rule.save()
+		so = make_sales_order(item_code="_Test Item", qty=1, price_list_rate=1000, do_not_submit=True)
+		self.assertEqual(so.items[0].discount_amount, 100)
+		self.assertEqual(so.items[0].discount_percentage, 10)
 
 		frappe.delete_doc_if_exists("Sales Order", so.name)
 		frappe.delete_doc_if_exists("Pricing Rule", "_Test Pricing Rule 1")
@@ -2315,6 +2375,22 @@ def get_box_item_details(item_code):
 			qty=0.57,
 		)
 	)
+
+
+def make_usd_invoice(item_code, conversion_rate=50):
+	si = create_sales_invoice(
+		item_code=item_code,
+		customer="_Test Customer USD",
+		debit_to="_Test Receivable USD - _TC",
+		currency="USD",
+		conversion_rate=conversion_rate,
+		do_not_save=True,
+	)
+	si.selling_price_list = "_Test Price List"
+	# the item is priced 100 INR
+	si.items[0].price_list_rate = 100 / conversion_rate
+	si.items[0].rate = None
+	return si.insert()
 
 
 def make_item_price(item, price_list_name, item_price):
