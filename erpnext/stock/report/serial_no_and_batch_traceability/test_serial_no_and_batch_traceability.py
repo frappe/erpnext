@@ -17,6 +17,9 @@ from erpnext.stock.doctype.stock_entry.services.serial_batch import (
 	set_fg_mapping,
 )
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+	create_stock_reconciliation,
+)
 from erpnext.stock.report.serial_no_and_batch_traceability.serial_no_and_batch_traceability import (
 	execute,
 )
@@ -666,6 +669,261 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		self.assertIn(
 			(delivery_note.name, "_Test Customer"),
 			[(row.get("reference_name"), row.get("customer")) for row in rows],
+		)
+
+	def test_forward_trace_ends_where_the_batch_leaves_stock(self):
+		item = self.make_batch_item("TRI")
+		batch = self.get_batch(
+			make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=4, rate=100), 0
+		)
+		make_stock_entry(
+			item_code=item,
+			from_warehouse="Stores - _TC",
+			to_warehouse="Finished Goods - _TC",
+			qty=4,
+			batch_no=batch,
+			use_serial_batch_fields=1,
+		)
+		issue = make_stock_entry(
+			item_code=item,
+			from_warehouse="Finished Goods - _TC",
+			qty=1,
+			batch_no=batch,
+			use_serial_batch_fields=1,
+		)
+
+		rows = self.run_report(item_code=item, batches=[batch], traceability_direction="Forward")
+
+		self.assertEqual([row["reference_name"] for row in rows if row.get("item_code")], [issue.name])
+
+	def test_forward_trace_shows_an_issue_from_each_warehouse(self):
+		item = self.make_batch_item("TRH")
+		batch = self.get_batch(
+			make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=4, rate=100), 0
+		)
+		make_stock_entry(
+			item_code=item,
+			from_warehouse="Stores - _TC",
+			to_warehouse="Finished Goods - _TC",
+			qty=1,
+			batch_no=batch,
+			use_serial_batch_fields=1,
+		)
+		issue = frappe.new_doc("Stock Entry")
+		issue.update(
+			{"purpose": "Material Issue", "stock_entry_type": "Material Issue", "company": "_Test Company"}
+		)
+		for warehouse, qty in (("Stores - _TC", 2), ("Stores - _TC", 1), ("Finished Goods - _TC", 1)):
+			issue.append(
+				"items",
+				{
+					"item_code": item,
+					"qty": qty,
+					"s_warehouse": warehouse,
+					"batch_no": batch,
+					"use_serial_batch_fields": 1,
+				},
+			)
+		issue.submit()
+
+		rows = self.run_report(item_code=item, batches=[batch], traceability_direction="Forward")
+
+		self.assertCountEqual(
+			[(row["warehouse"], row["qty"]) for row in rows if row.get("reference_name") == issue.name],
+			[("Stores - _TC", -3), ("Finished Goods - _TC", -1)],
+		)
+
+	def test_forward_trace_ends_at_a_transfer_without_a_target_warehouse(self):
+		item = self.make_batch_item("TRT")
+		batch = self.get_batch(
+			make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=4, rate=100), 0
+		)
+		transfer = frappe.new_doc("Stock Entry")
+		transfer.update(
+			{
+				"purpose": "Send to Subcontractor",
+				"stock_entry_type": "Send to Subcontractor",
+				"company": "_Test Company",
+			}
+		)
+		transfer.append(
+			"items",
+			{
+				"item_code": item,
+				"qty": 3,
+				"s_warehouse": "Stores - _TC",
+				"batch_no": batch,
+				"use_serial_batch_fields": 1,
+			},
+		)
+		transfer.submit()
+
+		rows = self.run_report(item_code=item, batches=[batch], traceability_direction="Forward")
+
+		self.assertEqual(
+			[row["qty"] for row in rows if row.get("reference_name") == transfer.name],
+			[-3],
+		)
+
+	def test_forward_trace_shows_the_customer_only_to_users_who_can_read_the_invoice(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		item = self.make_batch_item("TRV")
+		batch = self.get_batch(
+			make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=4, rate=100), 0
+		)
+		invoice = create_sales_invoice(
+			item_code=item, qty=1, update_stock=1, warehouse="Stores - _TC", batch_no=batch
+		)
+
+		def get_customer():
+			rows = self.run_report(item_code=item, batches=[batch], traceability_direction="Forward")
+			return next(row.get("customer") for row in rows if row.get("reference_name") == invoice.name)
+
+		self.assertEqual(get_customer(), invoice.customer)
+		with self.set_user(create_user("traceability_stock_user@example.com", "Stock User").name):
+			self.assertIsNone(get_customer())
+
+	def test_forward_trace_hides_the_deliveries_of_a_customer_the_user_may_not_see(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.desk.query_report import run
+
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		item = self.make_batch_item("TRU")
+		batch = self.get_batch(
+			make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=4, rate=100), 0
+		)
+		deliveries = [
+			create_delivery_note(
+				item_code=item, qty=1, warehouse="Stores - _TC", batch_no=batch, customer=customer
+			).name
+			for customer in ("_Test Customer", "_Test Customer 1")
+		]
+		# a Manufacturing User cannot read a Delivery Note
+		for role, customer in (("Stock User", "_Test Customer 1"), ("Manufacturing User", None)):
+			user = create_user(f"traceability_{frappe.scrub(role)}@example.com", role).name
+			frappe.permissions.add_user_permission("Customer", "_Test Customer 1", user)
+
+			with self.set_user(user):
+				rows = run(
+					"Serial No and Batch Traceability",
+					{"item_code": item, "batches": [batch], "traceability_direction": "Forward"},
+				)["result"]
+
+			self.assertEqual(
+				[(row["reference_name"], row["customer"]) for row in rows if row.get("item_code")],
+				[(deliveries[1], customer)],
+			)
+
+	def test_forward_trace_shows_what_a_stock_reconciliation_wrote_off(self):
+		item = self.make_batch_item("TRW")
+		batch = self.get_batch(
+			make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=10, rate=100), 0
+		)
+		# a new rate takes out the whole batch and puts it back, which writes nothing off
+		create_stock_reconciliation(
+			item_code=item, warehouse="Stores - _TC", qty=10, rate=120, batch_no=batch
+		)
+		written_off = create_stock_reconciliation(
+			item_code=item, warehouse="Stores - _TC", qty=9, rate=120, batch_no=batch
+		)
+
+		rows = self.run_report(item_code=item, batches=[batch], traceability_direction="Forward")
+
+		self.assertEqual(
+			[(row["reference_name"], row["qty"]) for row in rows if row.get("item_code")],
+			[(written_off.name, -1)],
+		)
+
+	def test_forward_trace_skips_a_pick_list(self):
+		item = self.make_batch_item("TRK")
+		batch = self.get_batch(
+			make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=10, rate=100), 0
+		)
+		pick_list = frappe.get_doc(
+			{
+				"doctype": "Pick List",
+				"company": "_Test Company",
+				"purpose": "Material Transfer",
+				"locations": [{"item_code": item, "qty": 3, "stock_qty": 3, "conversion_factor": 1}],
+			}
+		)
+		pick_list.set_item_locations()
+		pick_list.submit()
+
+		# the pick list's bundle moves no stock
+		rows = self.run_report(item_code=item, batches=[batch], traceability_direction="Forward")
+
+		self.assertEqual([row for row in rows if row.get("item_code")], [])
+
+	def test_forward_trace_shows_the_serial_no_a_stock_reconciliation_wrote_off_from_a_batch(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "TRWS-.#####",
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRWSB-.#####",
+			}
+		).name
+		receipt = make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=3, rate=100)
+		entries = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": receipt.items[0].serial_and_batch_bundle},
+			fields=["serial_no", "batch_no"],
+			order_by="serial_no",
+		)
+		batch = entries[0].batch_no
+		written_off = create_stock_reconciliation(
+			item_code=item,
+			warehouse="Stores - _TC",
+			qty=2,
+			rate=100,
+			batch_no=batch,
+			serial_no=[entry.serial_no for entry in entries[:2]],
+		)
+
+		# traced by batch, without an item, the batch is not split into its serial nos
+		rows = self.run_report(batches=[batch], traceability_direction="Forward")
+
+		self.assertEqual(
+			[(row["reference_name"], row["serial_no"], row["qty"]) for row in rows if row.get("item_code")],
+			[(written_off.name, entries[2].serial_no, -1)],
+		)
+
+	def test_forward_trace_of_a_serial_no_named_like_a_batch(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "TRSN-.#####",
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRSNB-.#####",
+			}
+		).name
+		receipt = make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=2, rate=100)
+		entries = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": receipt.items[0].serial_and_batch_bundle},
+			fields=["serial_no", "batch_no"],
+			order_by="serial_no",
+		)
+		make_stock_entry(item_code=item, from_warehouse="Stores - _TC", qty=2, batch_no=entries[0].batch_no)
+
+		# documents from before serial nos and batches had their own ids can share a name
+		serial_no = entries[0].serial_no
+		sabe = frappe.qb.DocType("Serial and Batch Entry")
+		frappe.qb.update(sabe).set(sabe.batch_no, serial_no).where(sabe.batch_no == entries[0].batch_no).run()
+
+		rows = self.run_report(serial_nos=[serial_no], traceability_direction="Forward")
+
+		self.assertEqual(
+			[(row["serial_no"], row["qty"]) for row in rows if row.get("item_code")], [(serial_no, -1)]
 		)
 
 	def make_batch_item(self, prefix):

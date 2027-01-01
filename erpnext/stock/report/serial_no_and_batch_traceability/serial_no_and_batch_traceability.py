@@ -5,7 +5,9 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
+from frappe.desk.query_report import get_filtered_data
 from frappe.utils import flt
+from pypika.terms import ExistsCriterion
 
 from erpnext.stock.doctype.company_restriction.company_restriction import (
 	get_allowed_companies_condition,
@@ -21,7 +23,7 @@ def execute(filters: dict | None = None):
 	has_serial_no, has_batch_no = check_has_serial_no_in_data(data)
 	columns = report.get_columns(has_serial_no, has_batch_no)
 
-	return prepare_serial_batch_report(columns, data)
+	return prepare_serial_batch_report(columns, hide_unreadable_parties(columns, data))
 
 
 def check_has_serial_no_in_data(data):
@@ -42,9 +44,33 @@ def check_has_serial_no_in_data(data):
 
 PARTY_FIELDS = {
 	"Purchase Receipt": "supplier",
+	"Purchase Invoice": "supplier",
 	"Stock Entry": "work_order",
 	"Delivery Note": "customer",
+	"Sales Invoice": "customer",
 }
+
+# the batch moves within stock, so the trace goes on from its next outward entry
+TRANSFER_PURPOSES = ("Material Transfer", "Material Transfer for Manufacture", "Send to Subcontractor")
+
+
+def hide_unreadable_parties(columns, data):
+	"""Blank the party of vouchers the user cannot read."""
+	# user permissions first: they drop a row by its party
+	data = get_filtered_data("Serial and Batch Bundle", columns, data, frappe.session.user)
+
+	for doctype, party_field in PARTY_FIELDS.items():
+		rows = [row for row in data if row.get("reference_doctype") == doctype]
+		parties = {}
+		if rows and frappe.has_permission(doctype, "read"):
+			names = list({row["reference_name"] for row in rows})
+			vouchers = frappe.get_list(doctype, filters={"name": ("in", names)}, fields=["name", party_field])
+			parties = {voucher.name: voucher.get(party_field) for voucher in vouchers}
+
+		for row in rows:
+			row[party_field] = parties.get(row["reference_name"])
+
+	return data
 
 
 class ReportData:
@@ -85,7 +111,7 @@ class ReportData:
 			batch_details = frappe._dict({})
 			for row in data:
 				value = row.serial_no or row.batch_no
-				self.set_forward_data(value, batch_details)
+				self.set_forward_data(value, batch_details, "serial_no" if row.serial_no else "batch_no")
 
 			self.parse_batch_details(batch_details, result_data, "Forward")
 
@@ -95,6 +121,7 @@ class ReportData:
 		if parties is None:
 			parties = self.get_parties(sabb_data_details)
 
+		precision = frappe.get_precision("Serial and Batch Entry", "qty")
 		for key in sabb_data_details:
 			sabb = sabb_data_details[key]
 			row = {
@@ -102,7 +129,7 @@ class ReportData:
 				"batch_no": sabb.batch_no,
 				"serial_no": sabb.serial_no,
 				"warehouse": sabb.warehouse,
-				"qty": sabb.qty,
+				"qty": flt(sabb.qty, precision),
 				"reference_doctype": sabb.reference_doctype,
 				"reference_name": sabb.reference_name,
 				"item_name": sabb.item_name,
@@ -480,23 +507,34 @@ class ReportData:
 			if entry.batch_no == material.fg_batch_no and not entry.serial_no
 		)
 
-	def set_forward_data(self, value, sabb_data):
-		if value in self.forward_trace_path:
+	def set_forward_data(self, value, sabb_data, value_field=None):
+		path_key = (value_field, value)
+		if path_key in self.forward_trace_path:
 			return
 
-		self.forward_trace_path.add(value)
+		self.forward_trace_path.add(path_key)
 		try:
-			rows = self.get_sabb_entries(value)
+			rows = self.get_sabb_entries(value, value_field=value_field)
 			stock_entries = self.get_stock_entries(rows)
+			untargeted_rows = self.get_untargeted_transfer_rows(rows, stock_entries)
+			reconciled_qty = self.get_reconciled_qty(value, rows, value_field)
 			for row in rows:
-				if row.reference_doctype == "Stock Entry":
-					self.process_manufacture_or_repack_entry(
-						row, sabb_data, stock_entries.get(row.reference_name)
-					)
-				else:
+				if row.reference_doctype == "Stock Reconciliation":
+					self.add_written_off_entry(row, sabb_data, reconciled_qty)
+					continue
+
+				if row.reference_doctype != "Stock Entry":
+					self.add_direct_outward_entry(row, sabb_data)
+					continue
+
+				ste = stock_entries.get(row.reference_name)
+				if ste.purpose in ("Manufacture", "Repack"):
+					self.process_manufacture_or_repack_entry(row, sabb_data, ste)
+				elif ste.purpose not in TRANSFER_PURPOSES or row.voucher_detail_no in untargeted_rows:
+					# issued, disassembled, sent to a customer or moved to no warehouse
 					self.add_direct_outward_entry(row, sabb_data)
 		finally:
-			self.forward_trace_path.discard(value)
+			self.forward_trace_path.discard(path_key)
 
 	def get_stock_entries(self, rows):
 		names = {row.reference_name for row in rows if row.reference_doctype == "Stock Entry"}
@@ -510,18 +548,73 @@ class ReportData:
 			)
 		}
 
+	def get_untargeted_transfer_rows(self, rows, stock_entries):
+		"""Transfer rows without a target warehouse: the stock leaves like an issue."""
+		detail_names = [
+			row.voucher_detail_no
+			for row in rows
+			if row.reference_doctype == "Stock Entry"
+			and stock_entries[row.reference_name].purpose in TRANSFER_PURPOSES
+		]
+		if not detail_names:
+			return set()
+
+		return set(
+			frappe.get_all(
+				"Stock Entry Detail",
+				filters={"name": ("in", detail_names), "t_warehouse": ("is", "not set")},
+				pluck="name",
+			)
+		)
+
+	def get_reconciled_qty(self, value, rows, value_field=None):
+		"""Net qty change of the serial / batch no by each Stock Reconciliation in rows, by voucher, warehouse and serial no."""
+		if not any(row.reference_doctype == "Stock Reconciliation" for row in rows):
+			return {}
+
+		reconciled_qty = defaultdict(float)
+		for row in [*rows, *self.get_sabb_entries(value, "Inward", value_field)]:
+			if row.reference_doctype == "Stock Reconciliation":
+				reconciled_qty[(row.reference_name, row.warehouse, row.serial_no)] += flt(row.qty)
+
+		return reconciled_qty
+
+	def add_written_off_entry(self, row, batch_details, reconciled_qty):
+		"""A Stock Reconciliation takes out the whole serial / batch and puts back its new qty: show what it wrote off."""
+		net_qty = reconciled_qty.pop((row.reference_name, row.warehouse, row.serial_no), 0)
+		net_qty = flt(net_qty, frappe.get_precision("Serial and Batch Entry", "qty"))
+		if net_qty < 0:
+			self.add_direct_outward_entry(frappe._dict(row, qty=net_qty), batch_details)
+
 	def add_direct_outward_entry(self, row, batch_details):
-		key = (row.item_code, row.reference_name, row.serial_no, row.batch_no)
-		if key not in batch_details:
+		key = (
+			row.item_code,
+			row.reference_doctype,
+			row.reference_name,
+			row.warehouse,
+			row.serial_no,
+			row.batch_no,
+		)
+		if key in batch_details:
+			batch_details[key].qty += row.qty
+		else:
 			row["indent"] = 0
 			batch_details[key] = row
 
-	def get_sabb_entries(self, value, type_of_transaction=None):
+	def get_sabb_entries(self, value, type_of_transaction=None, value_field=None):
+		"""Entries of a serial no or batch. A serial no and a batch can share a name: value_field tells which."""
 		if not type_of_transaction:
 			type_of_transaction = "Outward"
 
 		SABB = frappe.qb.DocType("Serial and Batch Bundle")
 		SABE = frappe.qb.DocType("Serial and Batch Entry")
+		SLE = frappe.qb.DocType("Stock Ledger Entry")
+		# only bundles that moved stock, not those of a Pick List or a POS Invoice not yet consolidated
+		posted = (
+			frappe.qb.from_(SLE)
+			.select(SLE.name)
+			.where((SLE.serial_and_batch_bundle == SABB.name) & (SLE.is_cancelled == 0))
+		)
 
 		query = (
 			frappe.qb.from_(SABB)
@@ -530,6 +623,7 @@ class ReportData:
 			.select(
 				SABB.voucher_type.as_("reference_doctype"),
 				SABB.voucher_no.as_("reference_name"),
+				SABB.voucher_detail_no,
 				SABE.batch_no,
 				SABE.serial_no,
 				SABE.qty,
@@ -544,11 +638,15 @@ class ReportData:
 				(SABB.is_cancelled == 0)
 				& (SABE.docstatus == 1)
 				& (SABB.type_of_transaction == type_of_transaction)
+				& ExistsCriterion(posted)
 			)
 			.orderby(SABB.posting_datetime)
 		)
 
-		query = query.where((SABE.serial_no == value) | (SABE.batch_no == value))
+		if value_field:
+			query = query.where(SABE[value_field] == value)
+		else:
+			query = query.where((SABE.serial_no == value) | (SABE.batch_no == value))
 
 		if condition := get_allowed_companies_condition(SABB.company, "Serial and Batch Bundle"):
 			query = query.where(condition)
@@ -605,7 +703,11 @@ class ReportData:
 				)
 				batch_details[key] = fg_item
 				if serial_no or batch_no:
-					self.set_forward_data(serial_no or batch_no, fg_item.raw_materials)
+					self.set_forward_data(
+						serial_no or batch_no,
+						fg_item.raw_materials,
+						"serial_no" if serial_no else "batch_no",
+					)
 			else:
 				batch_details[key].raw_materials[
 					(row.item_code, row.reference_name, row.serial_no, row.batch_no)
