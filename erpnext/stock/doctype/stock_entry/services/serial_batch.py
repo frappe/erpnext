@@ -33,6 +33,8 @@ class StockEntrySABB(BaseStockEntry):
 				continue
 			if row.item_code not in serial_or_batch_items:
 				continue
+			if self.doc.purpose == "Disassemble" and row.ste_detail:
+				continue  # takes the serial nos and batches of its source row in before_submit
 
 			bundle_doc = self._create_or_update_bundle_for_row(
 				row, serial_nos, batch_nos, already_picked_serial_nos, already_picked_batches
