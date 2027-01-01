@@ -513,7 +513,8 @@ class SerialBatchBundle:
 			return True
 
 	def submit_serial_and_batch_bundle(self):
-		doc = frappe.get_doc("Serial and Batch Bundle", self.sle.serial_and_batch_bundle)
+		# locked, so that a finished good mapping saved meanwhile is read and not written over
+		doc = frappe.get_doc("Serial and Batch Bundle", self.sle.serial_and_batch_bundle, for_update=True)
 		if self.sle.voucher_detail_no and doc.voucher_detail_no != self.sle.voucher_detail_no:
 			doc.voucher_detail_no = self.sle.voucher_detail_no
 

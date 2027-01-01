@@ -610,8 +610,17 @@ class ReportData:
 		]
 		for material in materials:
 			row = rows[material.receipt_row]
+			# traced by batch, a material mapped to a serial no of the batch went into the batch
+			if material.fg_serial_no and not sabb_data.serial_no and material.fg_serial_no in row.serial_nos:
+				material.fg_serial_no, material.fg_batch_no = None, sabb_data.batch_no
+			# a secondary item comes from every supplied item of its row, whichever finished good it maps to
+			if row.is_secondary and not is_mapped_to(material, sabb_data):
+				material.fg_serial_no = material.fg_batch_no = None
+
 			material.fg_completed_qty = row.received_qty
-			material.qty = get_material_qty(material, flt(sabb_data.qty) * row.made_qty / made_qty)
+			material.qty = get_material_qty(
+				material, flt(sabb_data.qty) * row.made_qty / made_qty, row.made_qty
+			)
 			material.is_estimated = is_part or (row.makes_other_goods and not is_mapped(material))
 
 		return materials
@@ -625,8 +634,14 @@ class ReportData:
 		for entry in entries.get((sabb_data.item_code, value_field, sabb_data[value_field]), ()):
 			# a secondary item comes from the supplied items of its finished good row
 			main_row = entry.reference_name or entry.name
-			row = rows.setdefault(main_row, frappe._dict(made_qty=0, received_qty=0))
+			row = rows.setdefault(
+				main_row,
+				frappe._dict(made_qty=0, received_qty=0, serial_nos=set(), is_secondary=False),
+			)
+			# one batch can hold both the finished good and a secondary item of its row
+			row.is_secondary = row.is_secondary or bool(entry.reference_name)
 			row.made_qty += abs(flt(entry.made_qty))
+			row.serial_nos.add(entry.serial_no)
 			# a receipt row comes once for each of its accepted and rejected entries
 			if entry.name not in counted:
 				counted.add(entry.name)
@@ -702,6 +717,8 @@ class ReportData:
 				sabb_entry.qty.as_("quantity"),
 				sabb_entry.posting_datetime,
 				get_ledger_creation(sabb_entry.parent).as_("ledger_creation"),
+				sabb_entry.fg_serial_no,
+				sabb_entry.fg_batch_no,
 			)
 			.where(supplied_item.parent == receipt_name)
 		)
@@ -1044,6 +1061,10 @@ class ReportData:
 		if not goods:
 			self.add_direct_outward_entry(row, batch_details)
 			return
+
+		# a mapped material went into that finished good only, and into the row's secondary items
+		if is_mapped(row):
+			goods = [good for good in goods if good.main_row or is_mapped_to(row, good)]
 
 		new_goods, keys = [], set()
 		for good in goods:
@@ -1539,6 +1560,13 @@ def get_made_qty(goods):
 
 def is_mapped(material):
 	return bool(material.fg_serial_no or material.fg_batch_no)
+
+
+def is_mapped_to(material, good):
+	"""Whether the material is mapped to the good: by its serial no, or by its batch no when it has none."""
+	if material.fg_serial_no:
+		return material.fg_serial_no == good.serial_no
+	return not good.serial_no and material.fg_batch_no == good.batch_no
 
 
 def get_consumption_run_starts(consumed_on, made_on):

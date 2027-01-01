@@ -1,4 +1,5 @@
 from collections import defaultdict
+from math import ceil
 
 import frappe
 from frappe import _
@@ -470,29 +471,45 @@ def get_expired_batches():
 	return expired_batches
 
 
+FG_MAPPING_VOUCHERS = ("Stock Entry", "Subcontracting Receipt")
+
+
 @frappe.whitelist()
 def get_fg_mapping(stock_entry: str):
-	doc = get_stock_entry_for_fg_mapping(stock_entry, "read")
-
-	return {
-		"fg_values": get_fg_values(doc.name),
-		"raw_materials": get_raw_material_entries(doc.name),
-	}
+	return get_voucher_fg_mapping("Stock Entry", stock_entry)
 
 
 @frappe.whitelist()
 def set_fg_mapping(stock_entry: str, mapping: str | dict):
+	set_voucher_fg_mapping("Stock Entry", stock_entry, mapping)
+
+
+@frappe.whitelist(methods=["GET"])
+def get_voucher_fg_mapping(voucher_type: str, voucher_no: str):
+	doc = get_voucher_for_fg_mapping(voucher_type, voucher_no, "read")
+
+	return {
+		"fg_values": get_voucher_fg_values(doc),
+		"raw_materials": get_voucher_raw_materials(doc),
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def set_voucher_fg_mapping(voucher_type: str, voucher_no: str, mapping: str | dict):
 	"""Link raw material serial / batch entries to the finished good serial / batch they went into.
 
 	mapping: {raw material Serial and Batch Entry name: target}, where target is
 	{"fg_field": "fg_serial_no" / "fg_batch_no", "value": ...}, or just the value when it is unambiguous
 	"""
-	doc = get_stock_entry_for_fg_mapping(stock_entry, "write")
+	# locked, so that a submit meanwhile does not get its mapping overwritten
+	doc = get_voucher_for_fg_mapping(voucher_type, voucher_no, "write", for_update=True)
 	mapping = frappe.parse_json(mapping) or {}
 	if not isinstance(mapping, dict):
 		frappe.throw(_("Mapping must be a dictionary of raw material entries to finished goods"))
 
-	fg_targets = {(row.fg_field, row.value) for row in get_fg_values(doc.name)}
+	fg_values = get_voucher_fg_values(doc)
+	fg_targets = get_fg_targets_by_group(fg_values)
+	labels = {row.value: row.label for row in fg_values}
 	if not fg_targets:
 		frappe.throw(_("{0} has no serial / batch tracked finished good").format(doc.name))
 
@@ -502,7 +519,7 @@ def set_fg_mapping(stock_entry: str, mapping: str | dict):
 	is_submitted = doc.docstatus == 1
 	raw_materials = {
 		row.name: row
-		for row in get_raw_material_entries(doc.name, draft_only=not is_submitted, for_update=is_submitted)
+		for row in get_voucher_raw_materials(doc, draft_only=not is_submitted, for_update=is_submitted)
 	}
 
 	entries_by_fg_target = defaultdict(list)
@@ -515,7 +532,8 @@ def set_fg_mapping(stock_entry: str, mapping: str | dict):
 				)
 			)
 
-		fg_target = get_fg_target(target, fg_targets, doc.name)
+		# a supplied material of a subcontracting receipt goes into the finished goods of its own row
+		fg_target = get_fg_target(target, fg_targets.get(row.group, ()), doc.name, labels)
 		if is_submitted:
 			if row.fg_serial_no or row.fg_batch_no:
 				frappe.throw(
@@ -549,20 +567,24 @@ def set_fg_mapping(stock_entry: str, mapping: str | dict):
 def set_fg_mapping_on_submit(doc):
 	"""Check the draft mapping and map the remaining raw materials to finished goods, in order.
 
-	Serialized raw materials are spread evenly across the finished goods. A batch raw material is only
-	mapped when there is a single finished good, otherwise it stays linked to all of them. The order based
-	mapping can be turned off in Stock Settings; the mapping entered in draft is always kept.
+	Serialized raw materials are shared by the qty of each finished good serial / batch. A batch raw material
+	is only mapped when there is a single finished good, otherwise it stays linked to all of them. The order
+	based mapping can be turned off in Stock Settings; the mapping entered in draft is always kept.
 	"""
-	if doc.purpose not in ("Manufacture", "Repack"):
+	if doc.doctype == "Stock Entry" and doc.purpose not in ("Manufacture", "Repack"):
 		return
 
-	fg_targets = [(row.fg_field, row.value) for row in get_fg_values(doc.name)]
-	raw_materials = get_raw_material_entries(doc.name)
-	if not fg_targets or not raw_materials:
+	if doc.get("is_return"):
+		return
+
+	fg_targets_by_group = get_fg_targets_by_group(get_voucher_fg_values(doc))
+	raw_materials = get_voucher_raw_materials(doc)
+	if not fg_targets_by_group or not raw_materials:
 		return
 
 	rows_by_item = defaultdict(list)
 	for row in raw_materials:
+		fg_targets = fg_targets_by_group.get(row.group, {})
 		target = ("fg_serial_no", row.fg_serial_no) if row.fg_serial_no else ("fg_batch_no", row.fg_batch_no)
 		if target[1] and target not in fg_targets:
 			frappe.throw(
@@ -572,14 +594,18 @@ def set_fg_mapping_on_submit(doc):
 			)
 
 		row.fg_target = target if target[1] else None
-		rows_by_item[row.item_code].append(row)
+		rows_by_item[(row.group, row.item_code)].append(row)
 
 	if not frappe.get_single_value("Stock Settings", "auto_map_raw_materials_to_finished_goods"):
 		return
 
 	entries_by_fg_target = defaultdict(list)
-	for rows in rows_by_item.values():
-		per_fg = -(-len(rows) // len(fg_targets))
+	for (group, _item_code), rows in rows_by_item.items():
+		fg_targets = fg_targets_by_group.get(group)
+		if not fg_targets:
+			continue
+
+		shares = get_fg_shares(fg_targets, len(rows))
 		mapped_count = defaultdict(int)
 		for row in rows:
 			if row.fg_target:
@@ -589,7 +615,7 @@ def set_fg_mapping_on_submit(doc):
 			if row.fg_target or (len(fg_targets) > 1 and not row.serial_no):
 				continue
 
-			target = next((t for t in fg_targets if mapped_count[t] < per_fg), None)
+			target = next((t for t in fg_targets if mapped_count[t] < shares[t]), None)
 			if target:
 				mapped_count[target] += 1
 				entries_by_fg_target[target].append(row.name)
@@ -599,8 +625,11 @@ def set_fg_mapping_on_submit(doc):
 		(frappe.qb.update(sabe).set(sabe[fg_field], fg_value).where(sabe.name.isin(entry_names))).run()
 
 
-def get_fg_target(target, fg_targets, stock_entry):
-	"""Resolve a mapping target to (fg_field, value); (None, None) clears the mapping."""
+def get_fg_target(target, fg_targets, stock_entry, labels=None):
+	"""Resolve a mapping target to (fg_field, value); (None, None) clears the mapping.
+
+	labels: serial / batch numbers of the voucher's finished goods, to name one of another row
+	"""
 	if isinstance(target, dict):
 		fg_field, value = target.get("fg_field"), target.get("value")
 	else:
@@ -611,9 +640,10 @@ def get_fg_target(target, fg_targets, stock_entry):
 
 	matches = [(field, val) for field, val in fg_targets if val == value and fg_field in (None, field)]
 	if not matches:
+		number = (labels or {}).get(cstr(value), value)
 		frappe.throw(
-			_("{0} is not a finished good serial / batch produced by {1}").format(
-				frappe.bold(escape_html(cstr(value))), stock_entry
+			_("{0} is not a finished good serial / batch this raw material can be mapped to in {1}").format(
+				frappe.bold(escape_html(cstr(number))), stock_entry
 			)
 		)
 
@@ -627,12 +657,58 @@ def get_fg_target(target, fg_targets, stock_entry):
 	return matches[0]
 
 
-def get_stock_entry_for_fg_mapping(stock_entry, permission_type):
-	doc = frappe.get_doc("Stock Entry", stock_entry)
+def get_fg_shares(fg_targets, count):
+	"""How many of count serial nos each finished good can take: its share by qty, rounded up so that every
+	serial no gets one. Auto Assign in fg_mapping_dialog.js follows the same rule."""
+	total_qty = sum(fg_targets.values())
+	# rounded to 9 decimals first, so that a float error does not add a serial no
+	return {target: ceil(flt(count * qty / total_qty, 9)) for target, qty in fg_targets.items()}
+
+
+def get_fg_targets_by_group(fg_values):
+	"""Finished good targets with their qty, in order, per group: a subcontracting receipt row, or the whole
+	stock entry."""
+	fg_targets = defaultdict(dict)
+	for row in fg_values:
+		fg_targets[row.group][(row.fg_field, row.value)] = row.qty
+
+	return fg_targets
+
+
+def get_voucher_fg_values(doc):
+	if doc.doctype == "Subcontracting Receipt":
+		from erpnext.subcontracting.doctype.subcontracting_receipt.services.fg_mapping import (
+			get_receipt_fg_values,
+		)
+
+		return get_receipt_fg_values(doc.name)
+
+	return get_fg_values(doc.name)
+
+
+def get_voucher_raw_materials(doc, draft_only=False, for_update=False):
+	if doc.doctype == "Subcontracting Receipt":
+		from erpnext.subcontracting.doctype.subcontracting_receipt.services.fg_mapping import (
+			get_supplied_material_entries,
+		)
+
+		return get_supplied_material_entries(doc.name, draft_only, for_update)
+
+	return get_raw_material_entries(doc.name, draft_only, for_update)
+
+
+def get_voucher_for_fg_mapping(voucher_type, voucher_no, permission_type, for_update=False):
+	if voucher_type not in FG_MAPPING_VOUCHERS:
+		frappe.throw(_("Finished good mapping is not supported for {0}").format(_(voucher_type)))
+
+	doc = frappe.get_doc(voucher_type, voucher_no, for_update=for_update)
 	doc.check_permission(permission_type)
 
-	if doc.purpose not in ("Manufacture", "Repack"):
+	if voucher_type == "Stock Entry" and doc.purpose not in ("Manufacture", "Repack"):
 		frappe.throw(_("Finished good mapping is only allowed for Manufacture and Repack entries"))
+
+	if doc.get("is_return"):
+		frappe.throw(_("Finished good mapping is not allowed for a return"))
 
 	# mapped on draft, then fixed on submit; raw materials left unmapped can still be mapped after submit
 	if doc.docstatus == 2:
@@ -662,8 +738,10 @@ def get_fg_values(stock_entry):
 		.select(
 			sed.name.as_("detail_name"),
 			sed.item_code,
+			sed.stock_uom,
 			sabe.serial_no,
 			sabe.batch_no,
+			sabe.qty,
 			serial_no.serial_no.as_("serial_no_label"),
 			batch.batch_id.as_("batch_no_label"),
 		)
@@ -671,12 +749,23 @@ def get_fg_values(stock_entry):
 			(sed.parent == stock_entry)
 			& (sed.is_finished_item == 1)
 			& (Coalesce(sed.t_warehouse, "") != "")
-			& get_own_bundle_condition(sabb, stock_entry)
+			& get_own_bundle_condition(sabb, "Stock Entry", stock_entry)
 		)
 		.orderby(sed.idx)
 		.orderby(sabe.idx)
 	).run(as_dict=True)
 
+	fg_values = group_fg_values(fg_entries)
+	# quantities in different stock UOMs can't be compared, so every finished good gets the same share
+	if len({row.stock_uom for row in fg_entries}) > 1:
+		for row in fg_values:
+			row.qty = 1
+
+	return fg_values
+
+
+def group_fg_values(fg_entries):
+	"""One target per finished good serial no, or batch no of a finished good without serial nos."""
 	serialized_rows = {row.detail_name for row in fg_entries if row.serial_no}
 
 	fg_values = {}
@@ -688,10 +777,18 @@ def get_fg_values(stock_entry):
 
 		# a serial no and a batch no can share a name, so keep them apart
 		# the label is the physical serial / batch number, the name can be a hash
-		if value and (fg_field, value) not in fg_values:
-			fg_values[(fg_field, value)] = frappe._dict(
-				value=value, label=label or value, fg_field=fg_field, item_code=row.item_code
+		key = (fg_field, value, row.group)
+		if value and key not in fg_values:
+			fg_values[key] = frappe._dict(
+				value=value,
+				label=label or value,
+				fg_field=fg_field,
+				item_code=row.item_code,
+				group=row.group,
+				qty=0,
 			)
+		if value:
+			fg_values[key].qty += abs(flt(row.qty))
 
 	return list(fg_values.values())
 
@@ -722,7 +819,7 @@ def get_raw_material_entries(stock_entry, draft_only=False, for_update=False):
 			& (sed.is_finished_item == 0)
 			& (Coalesce(sed.s_warehouse, "") != "")
 			& (Coalesce(sed.t_warehouse, "") == "")
-			& get_own_bundle_condition(sabb, stock_entry)
+			& get_own_bundle_condition(sabb, "Stock Entry", stock_entry)
 		)
 		.orderby(sed.idx)
 		.orderby(sabe.idx)
@@ -737,6 +834,6 @@ def get_raw_material_entries(stock_entry, draft_only=False, for_update=False):
 	return query.run(as_dict=True)
 
 
-def get_own_bundle_condition(sabb, stock_entry):
-	"""Bundles of this stock entry; a draft bundle is linked to its voucher only when the voucher is saved."""
-	return (sabb.voucher_type == "Stock Entry") & (Coalesce(sabb.voucher_no, "").isin(["", stock_entry]))
+def get_own_bundle_condition(sabb, voucher_type, voucher_no):
+	"""Bundles of this voucher; a draft bundle is linked to its voucher only when the voucher is saved."""
+	return (sabb.voucher_type == voucher_type) & (Coalesce(sabb.voucher_no, "").isin(["", voucher_no]))

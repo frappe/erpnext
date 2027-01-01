@@ -594,7 +594,7 @@
   {
    "default": "0",
    "depends_on": "enable_serial_and_batch_no_for_item",
-   "description": "On submit of a Manufacture / Repack entry, map the raw material serial / batch nos that were not mapped in draft to the finished goods, in order",
+   "description": "On submit of a Manufacture / Repack entry or a Subcontracting Receipt, map the raw material serial / batch nos that were not mapped in draft to the finished goods, in order",
    "fieldname": "auto_map_raw_materials_to_finished_goods",
    "fieldtype": "Check",
    "label": "Auto Map Raw Materials to Finished Goods",
@@ -606,7 +606,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-10-08 12:00:00.000000",
+ "modified": "2026-12-18 09:30:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Settings",

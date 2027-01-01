@@ -25,7 +25,9 @@ from erpnext.stock.doctype.stock_entry.services.serial_batch import (
 	get_fg_target,
 	get_fg_values,
 	get_raw_material_entries,
+	get_voucher_fg_mapping,
 	set_fg_mapping,
+	set_voucher_fg_mapping,
 )
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
@@ -1632,6 +1634,30 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		make_stock_transfer_entry(sco_no=sco.name, rm_items=rm_items, itemwise_details=itemwise_details)
 		return make_subcontracting_receipt(sco.name)
 
+	def receive_in_batches(self, receipt, prefix, quantities):
+		"""Receive the receipt's finished good in new batches of the given quantities."""
+		row = receipt.items[0]
+		batches = [
+			frappe.get_doc({"doctype": "Batch", "item": row.item_code, "batch_id": f"{prefix}-{idx}"})
+			.insert()
+			.name
+			for idx in range(len(quantities))
+		]
+		row.serial_and_batch_bundle = make_serial_batch_bundle(
+			frappe._dict(
+				{
+					"item_code": row.item_code,
+					"warehouse": row.warehouse,
+					"qty": sum(quantities),
+					"batches": frappe._dict(zip(batches, quantities, strict=True)),
+					"voucher_type": "Subcontracting Receipt",
+					"type_of_transaction": "Inward",
+					"do_not_submit": True,
+				}
+			)
+		).name
+		return batches
+
 	def submit_receipt(self, receipt):
 		receipt.submit()
 		receipt.reload()
@@ -1701,25 +1727,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		raw = self.make_batch_item("TRPR")
 		finished_good = self.make_subcontracted_batch_item("TRPF", raw)
 		receipt = self.make_receipt(finished_good, raw)
-		batches = [
-			frappe.get_doc({"doctype": "Batch", "item": finished_good, "batch_id": f"TRP-{idx}"})
-			.insert()
-			.name
-			for idx in range(2)
-		]
-		receipt.items[0].serial_and_batch_bundle = make_serial_batch_bundle(
-			frappe._dict(
-				{
-					"item_code": finished_good,
-					"warehouse": receipt.items[0].warehouse,
-					"qty": 10,
-					"batches": frappe._dict({batches[0]: 6, batches[1]: 4}),
-					"voucher_type": "Subcontracting Receipt",
-					"type_of_transaction": "Inward",
-					"do_not_submit": True,
-				}
-			)
-		).name
+		batches = self.receive_in_batches(receipt, "TRP", (6, 4))
 		raw_batch, _fg_batch = self.submit_receipt(receipt)
 
 		rows = self.get_traced_rows(finished_good, batches[1], "Backward")
@@ -2023,3 +2031,162 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			),
 			[(4, False), (6, False)],
 		)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	def test_receipt_maps_supplied_batch_to_its_only_finished_good_batch(self):
+		raw = self.make_batch_item("TRMR")
+		finished_good = self.make_subcontracted_batch_item("TRMF", raw)
+		receipt = self.make_receipt(finished_good, raw)
+		_raw_batch, fg_batch = self.submit_receipt(receipt)
+
+		self.assertEqual(
+			frappe.db.get_value(
+				"Serial and Batch Entry",
+				{"parent": receipt.supplied_items[0].serial_and_batch_bundle},
+				"fg_batch_no",
+			),
+			fg_batch,
+		)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	def test_mapped_supplied_batch_still_reaches_secondary_items(self):
+		raw, scrap = self.make_batch_item("TRAR"), self.make_batch_item("TRAS")
+		finished_good = self.make_subcontracted_batch_item("TRAF", raw, scrap_item=scrap)
+		receipt = self.make_receipt(finished_good, raw)
+		receipt.save()
+		receipt.get_secondary_items()
+		raw_batch, _fg_batch = self.submit_receipt(receipt)
+		scrap_row = next(row for row in receipt.items if row.secondary_item_type)
+		scrap_batch = get_batch_from_bundle(scrap_row.serial_and_batch_bundle)
+
+		rows = self.get_traced_rows(raw, raw_batch, "Forward")
+		self.assertEqual(
+			sorted(row["item_code"] for row in rows if row["indent"] == 0), sorted([finished_good, scrap])
+		)
+
+		rows = self.get_traced_rows(scrap, scrap_batch, "Backward")
+		self.assertEqual([row["batch_no"] for row in rows if row["indent"] == 1], [raw_batch])
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	def test_batch_traces_to_supplied_items_mapped_to_its_serial_nos(self):
+		raw = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRBR-.#####"}
+		).name
+		finished_good = self.make_subcontracted_batch_item("TRBF", raw)
+		frappe.db.set_value("Item", finished_good, {"has_serial_no": 1, "serial_no_series": "TRBS-.#####"})
+		receipt = self.make_receipt(finished_good, raw)
+		receipt.submit()
+		receipt.reload()
+		fg_batch = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		entries = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": receipt.supplied_items[0].serial_and_batch_bundle},
+			fields=["serial_no", "fg_serial_no"],
+		)
+		self.assertTrue(all(entry.fg_serial_no for entry in entries))
+
+		rows = self.run_report(batches=[fg_batch], traceability_direction="Backward")
+		self.assertCountEqual(
+			[(row["serial_no"], bool(row["is_estimated"])) for row in rows if row.get("indent") == 1],
+			[(entry.serial_no, False) for entry in entries],
+		)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"auto_map_raw_materials_to_finished_goods": 1,
+			"use_serial_batch_fields": 0,
+			"auto_create_serial_and_batch_bundle_for_outward": 1,
+		},
+	)
+	def test_auto_mapping_shares_serial_nos_by_the_qty_of_each_batch(self):
+		raw = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRQS-.#####"}
+		).name
+		finished_good = self.make_subcontracted_batch_item("TRQB", raw)
+		receipt = self.make_receipt(finished_good, raw)
+		batches = self.receive_in_batches(receipt, "TRQB", (6, 4))
+		receipt.insert()
+		receipt.reload()
+		filters = {"parent": receipt.supplied_items[0].serial_and_batch_bundle}
+		entries = frappe.get_all("Serial and Batch Entry", filters=filters, order_by="idx", pluck="name")
+		set_voucher_fg_mapping("Subcontracting Receipt", receipt.name, {entries[0]: batches[1]})
+		receipt.submit()
+
+		mapped = frappe.get_all(
+			"Serial and Batch Entry", filters=filters, order_by="idx", pluck="fg_batch_no"
+		)
+		self.assertEqual(mapped, [batches[1], *[batches[0]] * 6, *[batches[1]] * 3])
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	def test_auto_mapping_shares_serial_nos_evenly_between_stock_uoms(self):
+		raw = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TREV-.#####"}
+		).name
+		make_stock_entry(item_code=raw, target="Stores - _TC", qty=10, basic_rate=100)
+		in_kg, in_nos = self.make_batch_item("TREK"), self.make_batch_item("TREN")
+		frappe.db.set_value("Item", in_kg, "stock_uom", "Kg")
+		frappe.clear_document_cache("Item", in_kg)
+		repack = self.make_repack([(raw, 10, None)], [(in_kg, 1000, None), (in_nos, 1, None)])
+		repack.reload()
+
+		mapped = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": repack.items[0].serial_and_batch_bundle},
+			order_by="idx",
+			pluck="fg_batch_no",
+		)
+		self.assertEqual(mapped, [self.get_batch(repack, 1)] * 5 + [self.get_batch(repack, 2)] * 5)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_mapping_dialog_gets_the_qty_without_a_batch(self):
+		raw = self.make_batch_item("TRPR")
+		for prefix, quantities, pending in (("TRPA", (4, 2), [4, 4]), ("TRPB", (6,), [0])):
+			receipt = self.make_receipt(self.make_subcontracted_batch_item(prefix, raw), raw)
+			row = receipt.items[0]
+			row.qty, row.rejected_qty, row.rejected_warehouse = 6, 4, "_Test Rejected Warehouse - _TC"
+			self.receive_in_batches(receipt, prefix, quantities)
+			receipt.insert()
+
+			# the rejected units take the accepted batch on submit when there is only one
+			fg_values = get_voucher_fg_mapping("Subcontracting Receipt", receipt.name)["fg_values"]
+			self.assertEqual([row.pending_qty for row in fg_values], pending)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	def test_mapped_supplied_serial_nos_trace_to_their_finished_good_batch(self):
+		raw = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRMS-.#####"}
+		).name
+		finished_good = self.make_subcontracted_batch_item("TRMB", raw)
+		receipt = self.make_receipt(finished_good, raw)
+		batches = self.receive_in_batches(receipt, "TRMB", (6, 4))
+		receipt.submit()
+		receipt.reload()
+		entries = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": receipt.supplied_items[0].serial_and_batch_bundle},
+			fields=["name", "serial_no"],
+			order_by="idx",
+		)
+
+		set_voucher_fg_mapping(
+			"Subcontracting Receipt",
+			receipt.name,
+			{entry.name: batches[0] if idx < 6 else batches[1] for idx, entry in enumerate(entries)},
+		)
+
+		rows = self.get_traced_rows(finished_good, batches[1], "Backward")
+		self.assertEqual(
+			sorted((row["serial_no"], bool(row["is_estimated"])) for row in rows if row["indent"] == 1),
+			sorted((entry.serial_no, False) for entry in entries[6:]),
+		)
+
+		rows = self.run_report(
+			item_code=raw, serial_nos=[entries[0].serial_no], traceability_direction="Forward"
+		)
+		self.assertEqual([row["batch_no"] for row in rows if row.get("indent") == 0], [batches[0]])
