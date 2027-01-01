@@ -97,6 +97,25 @@ def get_stored_exchange_rate(from_currency, to_currency, transaction_date, args=
 		return flt(entries[0].exchange_rate)
 
 
+def get_stored_rate_either_way(from_currency, to_currency, transaction_date, args=None):
+	currency_settings = frappe.get_cached_doc("Accounts Settings")
+	checkpoint_date = None
+	if not currency_settings.get("allow_stale"):
+		checkpoint_date = add_days(transaction_date, -currency_settings.get("stale_days"))
+
+	rate = get_stored_exchange_rate(from_currency, to_currency, transaction_date, args, checkpoint_date)
+	if rate is not None:
+		return rate
+
+	# no direct record: use the inverse of a record for the opposite direction
+	reverse_args = {"for_buying": "for_selling", "for_selling": "for_buying"}.get(args, args)
+	reverse_rate = get_stored_exchange_rate(
+		to_currency, from_currency, transaction_date, reverse_args, checkpoint_date
+	)
+	if reverse_rate:
+		return 1 / reverse_rate
+
+
 @frappe.whitelist()
 def get_exchange_rate(
 	from_currency: str | None = None,
@@ -119,25 +138,11 @@ def get_exchange_rate(
 		frappe.throw(_("Invalid transaction date"))
 	transaction_date = transaction_date.isoformat()
 
-	currency_settings = frappe.get_cached_doc("Accounts Settings")
-	allow_stale_rates = currency_settings.get("allow_stale")
-
-	checkpoint_date = None
-	if not allow_stale_rates:
-		checkpoint_date = add_days(transaction_date, -currency_settings.get("stale_days"))
-
-	rate = get_stored_exchange_rate(from_currency, to_currency, transaction_date, args, checkpoint_date)
+	rate = get_stored_rate_either_way(from_currency, to_currency, transaction_date, args)
 	if rate is not None:
 		return rate
 
-	# no direct record: use the inverse of a record for the opposite direction
-	reverse_args = {"for_buying": "for_selling", "for_selling": "for_buying"}.get(args, args)
-	reverse_rate = get_stored_exchange_rate(
-		to_currency, from_currency, transaction_date, reverse_args, checkpoint_date
-	)
-	if reverse_rate:
-		return 1 / reverse_rate
-
+	currency_settings = frappe.get_cached_doc("Accounts Settings")
 	if frappe.get_single_value("Currency Exchange Settings", "disabled"):
 		return 0.00
 
