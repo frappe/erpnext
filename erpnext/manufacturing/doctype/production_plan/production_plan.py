@@ -808,8 +808,12 @@ def get_planned_qty_of_references(sales_orders):
 	if not plans:
 		return []
 
+	return allocate_reference_qty(get_references(plans), get_planned_qty_by_order_row(plans))
+
+
+def get_references(plans):
 	reference = frappe.qb.DocType("Production Plan Item Reference")
-	references = (
+	return (
 		frappe.qb.from_(reference)
 		.select(
 			reference.parent,
@@ -821,7 +825,6 @@ def get_planned_qty_of_references(sales_orders):
 		.where(reference.parent.isin(plans))
 		.orderby(reference.idx)
 	).run(as_dict=True)
-	return allocate_reference_qty(references, get_planned_qty_by_order_row(plans))
 
 
 def allocate_reference_qty(references, planned_qty):

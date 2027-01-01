@@ -653,6 +653,8 @@ class WorkOrder(Document):
 					self.validate_work_order_against_so()
 			else:
 				frappe.throw(_("Sales Order {0} is not valid").format(self.sales_order))
+		elif self.production_plan_item and self.docstatus == 1 and not self.material_request:
+			StatusService(self).validate_consolidated_work_order_against_so()
 
 	def set_default_warehouse(self):
 		if not self.wip_warehouse and not self.skip_transfer:
