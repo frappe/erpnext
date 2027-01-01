@@ -14,7 +14,7 @@ from frappe.utils import cint, flt, fmt_money, get_link_to_form, getdate, today
 
 import erpnext
 from erpnext.setup.doctype.item_group.item_group import get_child_item_groups
-from erpnext.setup.utils import get_exchange_rate
+from erpnext.setup.utils import get_stored_rate_either_way
 from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
 from erpnext.stock.get_item_details import get_conversion_factor
 
@@ -462,8 +462,9 @@ def get_amount_in_rule_currency(amount, rule, doc):
 	if conversion_rate and rule.currency == erpnext.get_company_currency(doc.get("company")):
 		return amount * conversion_rate
 
-	exchange_rate = get_exchange_rate(
-		currency, rule.currency, doc.get("transaction_date") or doc.get("posting_date")
+	# stored rates only: an external fetch is refused for website users and slow per row
+	exchange_rate = get_stored_rate_either_way(
+		currency, rule.currency, getdate(doc.get("transaction_date") or doc.get("posting_date"))
 	)
 	return amount * flt(exchange_rate) if exchange_rate else None
 
@@ -577,14 +578,21 @@ def get_qty_amount_data_for_cumulative(pr_doc, doc, items=None):
 
 		values.extend(items)
 
+	currency_columns = f"`tab{child_doctype}`.base_amount, `tab{doctype}`.currency"
+	group_by = f"`tab{child_doctype}`.name, `tab{doctype}`.currency"
+	if not frappe.get_meta(doctype).has_field("currency"):
+		# Material Request has no currency: its amounts are in the company currency
+		currency_columns = f"`tab{child_doctype}`.amount as base_amount, null as currency"
+		group_by = f"`tab{child_doctype}`.name"
+
 	data_set = frappe.db.sql(
 		f""" SELECT `tab{child_doctype}`.stock_qty,
-			`tab{child_doctype}`.amount, `tab{child_doctype}`.base_amount, `tab{doctype}`.currency
+			`tab{child_doctype}`.amount, {currency_columns}
 		FROM `tab{child_doctype}`, `tab{doctype}`
 		WHERE
 			`tab{child_doctype}`.parent = `tab{doctype}`.name and `tab{doctype}`.{date_field}
 			between %s and %s and `tab{doctype}`.docstatus = 1
-			{condition} group by `tab{child_doctype}`.name, `tab{doctype}`.currency
+			{condition} group by {group_by}
 	""",
 		tuple(values),
 		as_dict=1,
