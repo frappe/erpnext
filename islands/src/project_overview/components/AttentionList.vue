@@ -4,6 +4,7 @@ import { Badge, Button } from "frappe-ui";
 import { List, ListCell, ListHeader, ListHeaderCell, ListRow } from "frappe-ui/list";
 
 import AssigneeStack from "./AssigneeStack.vue";
+import { short_date } from "../format.js";
 import { useActions } from "../host.js";
 
 const props = defineProps({
@@ -11,7 +12,6 @@ const props = defineProps({
 });
 
 const __ = window.__;
-const moment = window.moment;
 const actions = useActions();
 
 // frappe-ui badges have no orange
@@ -54,11 +54,7 @@ const section = computed(() => {
 
 const badge = (reason) => section.value.badges[reason] || { label: __(reason), theme: "gray" };
 
-const due_text = (due_date) => {
-	if (!due_date) return "";
-	const due = moment(due_date);
-	return due.format(due.year() === moment().year() ? "D MMM" : "D MMM YYYY");
-};
+const due_text = (due_date) => (due_date ? short_date(due_date) : "");
 const delay_text = (days) => {
 	if (!days) return "";
 	return days === 1 ? __("1 day") : __("{0} days", [days]);

@@ -35,5 +35,12 @@ export function createFormat(host) {
 	};
 }
 
+// "4 Mar", with the year only when it isn't this one
+export function short_date(value) {
+	const moment = window.moment;
+	const date = moment(value);
+	return date.format(date.year() === moment().year() ? "D MMM" : "D MMM YYYY");
+}
+
 export const provideFormat = (format) => provide(FORMAT, format);
 export const useFormat = () => inject(FORMAT);

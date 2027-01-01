@@ -37,7 +37,10 @@
   "column_break_accounting",
   "cost_center",
   "tasks_tab",
-  "tasks_html",
+  "tasks_toolbar",
+  "tasks_list",
+  "tasks_board",
+  "tasks_gantt",
   "more_info_tab",
   "customer_details",
   "customer",
@@ -546,9 +549,20 @@
    "label": "Tasks"
   },
   {
-   "fieldname": "tasks_html",
+   "fieldname": "tasks_toolbar",
    "fieldtype": "HTML",
-   "label": "Tasks"
+   "label": "Tasks Toolbar"
+  },
+  {
+   "fieldname": "tasks_list",
+   "fieldtype": "Vue Component",
+   "label": "Tasks",
+   "options": "erpnext.project_tasks"
+  },
+  {
+   "fieldname": "tasks_board",
+   "fieldtype": "HTML",
+   "label": "Tasks Board"
   },
   {
    "fieldname": "accounting_section",
@@ -562,13 +576,18 @@
   {
    "fieldname": "section_break_sjmx",
    "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "tasks_gantt",
+   "fieldtype": "HTML",
+   "label": "Tasks Gantt"
   }
  ],
  "icon": "folder-kanban",
  "idx": 29,
  "links": [],
  "max_attachments": 4,
- "modified": "2026-11-24 17:27:51.000000",
+ "modified": "2026-12-21 16:02:44.441504",
  "modified_by": "Administrator",
  "module": "Projects",
  "name": "Project",
