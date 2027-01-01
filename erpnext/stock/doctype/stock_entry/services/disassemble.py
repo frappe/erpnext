@@ -133,20 +133,24 @@ class DisassembleStockEntry(BaseStockEntry):
 		expected_by_name, expected_by_item = {}, defaultdict(float)
 		for source_row, qty in expected_rows:
 			if source_row.get("name"):
-				expected_by_name[source_row.name] = (qty, flt(source_row.conversion_factor))
+				expected_by_name[source_row.name, source_row.item_code] = (
+					qty,
+					flt(source_row.conversion_factor),
+				)
 			expected_by_item[source_row.item_code] += qty
 
 		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
 		tolerance = _qty_tolerance(precision)
 		qty_precision = frappe.get_precision("Stock Entry Detail", "qty")
 		self.validate_no_missing_components(expected_rows, precision, tolerance)
+		self.validate_no_duplicate_components(expected_by_name)
 
 		for row in self.doc.items:
 			if row.is_finished_item:
 				continue  # covered by validate_finished_good_consumption
 
-			if row.ste_detail and row.ste_detail in expected_by_name:
-				expected, conversion_factor = expected_by_name[row.ste_detail]
+			if (row.ste_detail, row.item_code) in expected_by_name:
+				expected, conversion_factor = expected_by_name[row.ste_detail, row.item_code]
 			elif row.item_code in expected_by_item:
 				expected, conversion_factor = expected_by_item[row.item_code], 1
 			else:
@@ -213,6 +217,22 @@ class DisassembleStockEntry(BaseStockEntry):
 					),
 					title=_("Missing Disassembly Item"),
 				)
+
+	def validate_no_duplicate_components(self, source_rows):
+		"""Each row must have the full quantity of its source, so a second row would move it again."""
+		for row in self.doc.items:
+			if row.is_finished_item:
+				continue
+
+			field = "ste_detail" if (row.ste_detail, row.item_code) in source_rows else "item_code"
+			for other in self.doc.items:
+				if other is not row and other.get(field) == row.get(field):
+					frappe.throw(
+						_("Row #{0}: Item {1} is already in row #{2}. Remove one of the rows.").format(
+							max(row.idx, other.idx), frappe.bold(row.item_code), min(row.idx, other.idx)
+						),
+						title=_("Duplicate Disassembly Item"),
+					)
 
 	def get_received_component_qty(self) -> dict:
 		received_qty = defaultdict(float)
