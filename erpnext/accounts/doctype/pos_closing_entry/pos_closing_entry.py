@@ -6,6 +6,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt, get_datetime
 
+from erpnext import _refuse
 from erpnext.accounts.doctype.pos_invoice_merge_log.pos_invoice_merge_log import (
 	consolidate_pos_invoices,
 	unconsolidate_pos_invoices,
@@ -195,13 +196,29 @@ def get_cashiers(doctype, txt, searchfield, start, page_len, filters):
 @frappe.whitelist()
 def get_pos_invoices(start, end, pos_profile, user):
 	frappe.has_permission("POS Profile", doc=pos_profile, throw=True)
+<<<<<<< HEAD
 	frappe.has_permission("POS Invoice", throw=True)
+=======
+	frappe.has_permission("Sales Invoice", throw=True)
+	if frappe.db.get_single_value("POS Settings", "invoice_type") == "POS Invoice":
+		frappe.has_permission("POS Invoice", throw=True)
+	validate_session_user(pos_profile, user)
+>>>>>>> bc82aeb (fix: match the cashier to a POS Opening Entry when loading closing invoices (#72599))
 
 	# need to get taxes and payments so can't avoid get_doc
 	return [
 		frappe.get_doc("POS Invoice", d.name).as_dict()
 		for d in get_session_invoices(start, end, pos_profile, user)
 	]
+
+
+def validate_session_user(pos_profile, user):
+	if user == frappe.session.user:
+		return
+
+	filters = {"user": user, "pos_profile": pos_profile, "docstatus": 1}
+	if not frappe.get_list("POS Opening Entry", filters=filters, limit=1):
+		_refuse()
 
 
 def get_session_invoices(start, end, pos_profile, user):
