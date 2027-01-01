@@ -1707,11 +1707,19 @@ class StockController(AccountsController):
 		# Done here instead of field-level `reqd`, to skip service rows and never block a cancel.
 		# An invoice without Update Stock moves no stock, so dimensions do not apply to it.
 		if self.docstatus >= 2 or (
-			self.doctype in ("Sales Invoice", "Purchase Invoice") and not self.update_stock
+			self.doctype in ("Sales Invoice", "Purchase Invoice", "POS Invoice") and not self.update_stock
 		):
 			return
 
-		for table_field in ["items", "packed_items", "supplied_items"]:
+		# a draft saved with ignore_mandatory (e.g. mapped from a Pick List) gets its dimensions before submit
+		if self.docstatus == 0 and self.flags.ignore_mandatory:
+			return
+
+		for table_field in STOCK_ITEM_TABLES:
+			# supplied rows are rebuilt on every save, so the user fills their dimensions before submit
+			if table_field == "supplied_items" and self.docstatus == 0:
+				continue
+
 			if rows := self.get(table_field):
 				self.validate_mandatory_dimensions_in_table(rows)
 
