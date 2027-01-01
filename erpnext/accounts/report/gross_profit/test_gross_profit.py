@@ -1143,6 +1143,90 @@ class TestGrossProfit(ERPNextTestSuite):
 		self.assertEqual((returned_item.qty, returned_item.base_amount), (0, 0))
 		self.assertEqual((first_row.qty, second_row.qty), (0, 0))
 
+	def sell_and_return(self, item, rate=460, return_updates_stock=0, return_date=None):
+		"""Sell one unit with Update Stock on, then make a full credit note."""
+		sales_invoice = self.create_sales_invoice(rate=rate, do_not_save=True)
+		sales_invoice.items[0].item_code = item
+		sales_invoice.items[0].item_name = item
+		sales_invoice.update_stock = 1
+		sales_invoice.submit()
+
+		sales_return = make_sales_return(sales_invoice.name)
+		sales_return.update_stock = return_updates_stock
+		if return_date:
+			sales_return.set_posting_time = 1
+			sales_return.posting_date = return_date
+		sales_return.submit()
+		return sales_invoice, sales_return
+
+	def get_item_row(self, item, from_date=None, to_date=None):
+		filters = frappe._dict(
+			company=self.company,
+			from_date=from_date or nowdate(),
+			to_date=to_date or from_date or nowdate(),
+			group_by="Item Code",
+			item_code=item,
+		)
+		return next(row for row in GrossProfitGenerator(filters).grouped_data if row.item_code == item)
+
+	def test_return_without_restock_keeps_buying_amount(self):
+		"""A credit note that does not put the stock back must not reverse the cost of goods sold."""
+		for return_updates_stock, expected_buying_amount in ((0, 190.0), (1, 0.0)):
+			with self.subTest(return_updates_stock=return_updates_stock):
+				item = create_item(f"_Test Gross Profit Return Restock {return_updates_stock}").name
+				make_stock_entry(
+					company=self.company, item_code=item, target=self.warehouse, qty=1, basic_rate=190
+				)
+				self.sell_and_return(item, return_updates_stock=return_updates_stock)
+
+				item_row = self.get_item_row(item)
+				self.assertEqual(item_row.qty, 0)
+				self.assertEqual(item_row.base_amount, 0)
+				self.assertEqual(item_row.buying_amount, expected_buying_amount)
+				self.assertEqual(item_row.gross_profit, -expected_buying_amount)
+
+	def test_bundle_return_without_restock_keeps_buying_amount(self):
+		bundle = self.make_stocked_bundle()
+		self.sell_and_return(bundle, rate=200)
+
+		item_row = self.get_item_row(bundle)
+		self.assertEqual(item_row.base_amount, 0)
+		self.assertEqual(item_row.buying_amount, 130)
+		self.assertEqual(item_row.gross_profit, -130)
+
+	def test_non_stock_item_return_has_no_buying_amount(self):
+		"""The ledger has no cost of goods sold for a service, so its return leaves no cost behind."""
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+
+		item = create_item("_Test Gross Profit Returned Service", is_stock_item=0).name
+		make_purchase_invoice(item_code=item, qty=10, rate=90, cost_center=self.cost_center)
+		self.sell_and_return(item, rate=200)
+
+		item_row = self.get_item_row(item)
+		self.assertEqual(item_row.base_amount, 0)
+		self.assertEqual(item_row.buying_amount, 0)
+		self.assertEqual(item_row.gross_profit, 0)
+
+	def test_later_period_return_without_restock_has_no_buying_amount(self):
+		"""A credit note in its own row reverses the cost only if it puts the stock back."""
+		return_date = add_days(nowdate(), 1)
+		for return_updates_stock, expected_buying_amount in ((0, 0.0), (1, -190.0)):
+			with self.subTest(return_updates_stock=return_updates_stock):
+				item = create_item(f"_Test Gross Profit Later Return {return_updates_stock}").name
+				make_stock_entry(
+					company=self.company, item_code=item, target=self.warehouse, qty=2, basic_rate=190
+				)
+				self.sell_and_return(item, return_updates_stock=return_updates_stock, return_date=return_date)
+
+				item_row = self.get_item_row(item, from_date=return_date)
+				self.assertEqual(item_row.base_amount, -460)
+				self.assertEqual(item_row.buying_amount, expected_buying_amount)
+				self.assertEqual(item_row.gross_profit, -460 - expected_buying_amount)
+
+				# Both periods together match the cost left in the ledger
+				item_row = self.get_item_row(item, from_date=nowdate(), to_date=return_date)
+				self.assertEqual(item_row.buying_amount, 190 + expected_buying_amount)
+
 	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": True})
 	def test_return_keeps_buying_amount_of_unreturned_row(self):
 		unreturned_item = create_item(
