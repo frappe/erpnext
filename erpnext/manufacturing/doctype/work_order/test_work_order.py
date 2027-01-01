@@ -4393,7 +4393,8 @@ class TestWorkOrder(ERPNextTestSuite):
 		def get_finished_good_rows(disassembly):
 			return [(row.qty, row.s_warehouse) for row in disassembly.items if row.is_finished_item]
 
-		disassembly = frappe.get_doc(make_stock_entry(wo.name, "Disassemble", 7))
+		disassembly = frappe.get_doc(make_stock_entry(wo.name, "Disassemble", 7.00004))
+		self.assertEqual(disassembly.fg_completed_qty, 7)
 		disassembly.from_warehouse = source_warehouse
 		disassembly.get_items()
 		self.assertEqual(get_finished_good_rows(disassembly), [(6, source_warehouse), (1, source_warehouse)])
