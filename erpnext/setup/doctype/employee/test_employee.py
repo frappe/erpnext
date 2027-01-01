@@ -566,6 +566,68 @@ class TestEmployee(ERPNextTestSuite):
 			)
 		)
 
+	def test_message_when_user_permissions_limit_an_hr_user(self):
+		from frappe.permissions import remove_user_permission
+
+		def messages():
+			"""Messages about the limit since the last call."""
+			shown = [d for d in frappe.local.message_log if d.get("title") == "Limited by User Permissions"]
+			frappe.clear_messages()
+			return len(shown)
+
+		def permissions(user):
+			return sorted(
+				frappe.get_all("User Permission", {"user": user}, ["allow", "for_value"], as_list=True)
+			)
+
+		def limit(employee):
+			return [("Company", "_Test Company"), ("Employee", employee.name)]
+
+		role_first, link_first = "employee-role-first@example.com", "employee-link-first@example.com"
+		make_user(role_first)
+		make_user(link_first)
+		frappe.get_doc("User", role_first).add_roles("HR User")
+
+		with patch.object(frappe.local, "request", frappe._dict(method="POST"), create=True):
+			frappe.clear_messages()
+			employee = new_employee(role_first).insert()
+			self.assertEqual(messages(), 1)
+			self.assertEqual(permissions(role_first), limit(employee))
+			employee.save()
+			frappe.get_doc("User", role_first).add_roles("HR Manager")
+			self.assertEqual(messages(), 0)
+
+			employee = new_employee(link_first).insert()
+			frappe.get_doc("User", link_first).add_roles("Stock User")
+			self.assertEqual(messages(), 0)
+			# The User is saved again while HR Manager is added, to add the Customer role.
+			contact = frappe.get_doc({"doctype": "Contact", "first_name": link_first})
+			contact.add_email(link_first, is_primary=True)
+			contact.append("links", {"link_doctype": "Customer", "link_name": "_Test Customer"})
+			contact.insert()
+			frappe.get_doc("User", link_first).add_roles("HR Manager")
+			self.assertEqual(messages(), 1)
+			self.assertIn("Customer", frappe.get_roles(link_first))
+			self.assertEqual(permissions(link_first), limit(employee))
+
+			frappe.get_doc("User", link_first).remove_roles("HR Manager")
+			with patch.dict(frappe.flags, in_import=True):
+				frappe.get_doc("User", link_first).add_roles("HR Manager")
+			self.assertEqual(messages(), 0)
+
+			# What the message advises. Later saves keep it.
+			remove_user_permission("Employee", employee.name, link_first)
+			frappe.get_doc("User", link_first).remove_roles("HR Manager")
+			frappe.get_doc("User", link_first).add_roles("HR Manager")
+			employee.reload().save()
+			self.assertEqual(messages(), 0)
+			self.assertEqual(permissions(link_first), [("Company", "_Test Company")])
+
+		# Not in patches and background jobs.
+		frappe.get_doc("User", role_first).remove_roles("HR User", "HR Manager")
+		frappe.get_doc("User", role_first).add_roles("HR User")
+		self.assertEqual(messages(), 0)
+
 	def test_deleting_employee_removes_user_permissions_and_role(self):
 		from erpnext.tests.permission_test_utils import as_user, make_fenced_user
 
