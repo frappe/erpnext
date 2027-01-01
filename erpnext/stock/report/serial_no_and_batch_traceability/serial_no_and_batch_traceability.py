@@ -147,6 +147,8 @@ class ReportData:
 		self.mapped_fg_entries = {}
 		self.consumed_materials = {}
 		self.work_order_consumption = {}
+		self.work_order_inputs = {}
+		self.required_items = {}
 		self.component_sources = {}
 		self.inward_entries = {}
 		self.voucher_materials = {}
@@ -155,6 +157,7 @@ class ReportData:
 		self.receipt_entries = {}
 		self.loaded_receipts = set()
 		self.receipt_rows = {}
+		self.supplied_entries = defaultdict(list)
 		self.receipt_goods = defaultdict(list)
 		self.disassembled_parts = {}
 		self.forward_trace_path = set()
@@ -870,7 +873,7 @@ class ReportData:
 			row.run = (
 				starts[row.entry_datetime],
 				operations.get(row.job_card),
-				row.original_item or row.item_code,
+				get_required_item(row),
 			)
 			covered[row.run][row.reference_name] = flt(row.fg_completed_qty)
 
@@ -1004,12 +1007,12 @@ class ReportData:
 
 				ste = stock_entries.get(row.reference_name)
 				if self.has_consumption.get(ste.work_order) and (goods := self.get_consuming_goods(row, ste)):
-					self.add_finished_goods(row, sabb_data, goods)
+					self.add_finished_goods(row, sabb_data, goods, ste)
 				elif ste.purpose in ("Manufacture", "Repack"):
 					self.process_manufacture_or_repack_entry(row, sabb_data, ste)
 				elif ste.purpose == "Disassemble" and self.is_taken_apart(row):
 					if not self.is_made_by_another_entry(after, ste):
-						self.add_goods(row, sabb_data, self.get_disassembled_parts(row.reference_name))
+						self.add_disassembled_parts(row, sabb_data)
 				elif ste.purpose not in TRANSFER_PURPOSES or row.voucher_detail_no in untargeted_rows:
 					# issued, sent to a customer, a secondary item given up by a Disassemble or moved to no warehouse
 					self.add_direct_outward_entry(row, sabb_data)
@@ -1085,7 +1088,7 @@ class ReportData:
 			if good.reference_name == row.reference_name and (good.serial_no or good.batch_no) not in mapped
 		]
 
-	def add_finished_goods(self, row, batch_details, goods):
+	def add_finished_goods(self, row, batch_details, goods, ste):
 		"""Link an outward serial / batch to each finished good, and trace the goods forward."""
 		new_goods, keys = {}, set()
 		for good in goods:
@@ -1100,7 +1103,11 @@ class ReportData:
 				new_goods[key] = frappe._dict(good, raw_materials=frappe._dict())
 
 		batch_details.update(new_goods)
+		# which finished good got which of several consumed serial / batch nos is not recorded
+		shared = self.get_shared_manufactures(row, ste.work_order, goods) if len(keys) > 1 else ()
 		for key in keys:
+			if batch_details[key].reference_name in shared:
+				batch_details[key].is_estimated = 1
 			self.add_direct_outward_entry(frappe._dict(row), batch_details[key].raw_materials)
 
 		for good in new_goods.values():
@@ -1108,6 +1115,53 @@ class ReportData:
 				self.set_forward_data(
 					value, good.raw_materials, "serial_no" if good.serial_no else "batch_no", after=good
 				)
+
+	def get_shared_manufactures(self, row, work_order, goods):
+		"""Manufacture entries that several serial / batch nos of the row's material may have gone into."""
+		inputs = self.get_work_order_inputs(work_order)
+		vouchers = {(good.posting_datetime, True, good.reference_name): () for good in goods}
+		for voucher, materials in inputs[self.required_items[row.voucher_detail_no]].items():
+			_, is_manufacture, _ = voucher
+			if not is_manufacture or voucher in vouchers:
+				vouchers[voucher] = materials
+
+		targets = {None, *(good.serial_no or good.batch_no for good in goods)}
+		# a consumption entry consumes for every Manufacture posted at or after it
+		consumed, shared = set(), set()
+		for voucher in sorted(vouchers):
+			_, is_manufacture, name = voucher
+			used = set(consumed) if is_manufacture else consumed
+			for value, target in vouchers[voucher]:
+				if len(used) > 1:
+					break
+				if target in targets:
+					used.add(value)
+
+			if is_manufacture and len(used) > 1:
+				shared.add(name)
+
+		return shared
+
+	def get_work_order_inputs(self, work_order):
+		"""Materials of the consumption and Manufacture entries of a work order, each with the finished good it
+		is mapped to: {required item: {(posting datetime, is Manufacture, voucher): materials}}"""
+		if work_order not in self.work_order_inputs:
+			stock_entry = frappe.qb.DocType("Stock Entry")
+			materials = self.get_material_rows(
+				stock_entry.purpose.isin(["Manufacture", CONSUMPTION])
+				& (stock_entry.work_order == work_order)
+			)
+			inputs = defaultdict(lambda: defaultdict(set))
+			for material in materials:
+				required_item = self.required_items[material.name] = get_required_item(material)
+				voucher = (material.entry_datetime, material.purpose != CONSUMPTION, material.reference_name)
+				value = (material.item_code, material.serial_no, material.batch_no)
+				target = material.fg_serial_no or material.fg_batch_no or None
+				inputs[required_item][voucher].add((value, target))
+
+			self.work_order_inputs[work_order] = inputs
+
+		return self.work_order_inputs[work_order]
 
 	def get_work_order_finished_goods(self, work_order):
 		if work_order not in self.finished_goods:
@@ -1157,14 +1211,33 @@ class ReportData:
 
 	def add_subcontracted_goods(self, row, batch_details):
 		"""Link a supplied material to the goods its receipt row brought in."""
-		goods = self.get_receipt_goods(row)
+		receipt_row = self.receipt_rows.get((row.reference_name, row.serial_and_batch_bundle))
+		goods = [frappe._dict(good) for good in self.receipt_goods.get(receipt_row, ())]
 		# a mapped material went into that finished good only, and into the row's secondary items
 		if goods and is_mapped(row):
 			goods = [good for good in goods if good.main_row or is_mapped_to(row, good)]
 			if not goods:
 				return
 
+		# which good got which of several supplied serial / batch nos is not recorded
+		shared_goods = get_shared_goods(goods)
+		if shared_goods and count_values(self.get_supplied_entries(row, receipt_row)) > 1:
+			for good in shared_goods:
+				good.is_estimated = 1
+
 		self.add_goods(row, batch_details, goods)
+
+	def add_disassembled_parts(self, row, batch_details):
+		"""Link a finished good to the parts its Disassemble entry gave back."""
+		parts = self.get_disassembled_parts(row.reference_name)
+		# which of several finished goods gave which of several parts of an item is not recorded
+		shared_parts = get_shared_goods(parts)
+		goods = [good for good in self.get_voucher_materials(row) if good.is_finished_item]
+		if shared_parts and count_values(goods) > 1:
+			for part in shared_parts:
+				part.is_estimated = 1
+
+		self.add_goods(row, batch_details, parts)
 
 	def add_goods(self, row, batch_details, goods):
 		"""Link an outward serial / batch to the goods it went into, and trace each good forward."""
@@ -1192,6 +1265,8 @@ class ReportData:
 				batch_details[key] = good
 				new_goods.append(good)
 
+			if good.get("is_estimated"):
+				batch_details[key].is_estimated = 1
 			add_good_part(batch_details[key], good)
 			keys.add(key)
 
@@ -1206,9 +1281,8 @@ class ReportData:
 					value, good.raw_materials, "serial_no" if good.serial_no else "batch_no", after=good
 				)
 
-	def get_receipt_goods(self, row):
-		receipt_row = self.receipt_rows.get((row.reference_name, row.serial_and_batch_bundle))
-		return [frappe._dict(good) for good in self.receipt_goods.get(receipt_row, ())]
+	def get_supplied_entries(self, row, receipt_row):
+		return self.supplied_entries[(receipt_row, row.item_code)]
 
 	def load_receipts(self, rows):
 		"""Load supplied bundles and their outputs once per receipt."""
@@ -1220,15 +1294,27 @@ class ReportData:
 
 		self.loaded_receipts.update(receipts)
 
-		for supplied in frappe.get_all(
-			"Subcontracting Receipt Supplied Item",
-			filters={"parent": ("in", list(receipts))},
-			fields=["parent", "serial_and_batch_bundle", "reference_name"],
-		):
-			self.receipt_rows[(supplied.parent, supplied.serial_and_batch_bundle)] = supplied.reference_name
+		supplied = frappe.qb.DocType("Subcontracting Receipt Supplied Item")
+		sabe = frappe.qb.DocType("Serial and Batch Entry")
+		entries = (
+			frappe.qb.from_(supplied)
+			.inner_join(sabe)
+			.on((sabe.parent == supplied.serial_and_batch_bundle) & (sabe.docstatus == 1))
+			.select(
+				supplied.parent,
+				supplied.reference_name,
+				supplied.rm_item_code,
+				sabe.parent.as_("bundle"),
+				sabe.serial_no,
+				sabe.batch_no,
+			)
+			.where(supplied.parent.isin(list(receipts)))
+		).run(as_dict=True)
+		for entry in entries:
+			self.receipt_rows[(entry.parent, entry.bundle)] = entry.reference_name
+			self.supplied_entries[(entry.reference_name, entry.rm_item_code)].append(entry)
 
 		item = frappe.qb.DocType("Subcontracting Receipt Item")
-		sabe = frappe.qb.DocType("Serial and Batch Entry")
 
 		goods = (
 			frappe.qb.from_(item)
@@ -1750,6 +1836,27 @@ def merge_split_parts(materials):
 		part.is_estimated = part.is_estimated or material.is_estimated
 
 	return list(merged.values())
+
+
+def get_shared_goods(goods):
+	"""Goods of an item that came in more than one serial / batch no. Receipt rows of the same item, such as a
+	finished good and its scrap, don't share: every material went into each of them."""
+	values = defaultdict(set)
+	for good in goods:
+		if good.serial_no or good.batch_no:
+			values[(good.item_code, good.name)].add(good.serial_no or good.batch_no)
+
+	return [good for good in goods if len(values[(good.item_code, good.name)]) > 1]
+
+
+def count_values(rows):
+	"""Number of different serial / batch nos in rows; an untracked item counts as one."""
+	return len({(row.item_code, row.serial_no, row.batch_no) for row in rows})
+
+
+def get_required_item(material):
+	"""Item of the BOM the material is, or stands in for as an alternative."""
+	return material.original_item or material.item_code
 
 
 def is_mapped(material):
