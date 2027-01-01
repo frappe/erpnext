@@ -1140,6 +1140,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 
 		pi = make_purchase_invoice(
 			item_code="_Test Non Stock Item",
+			supplier="_Test Supplier USD",
 			currency="USD",
 			conversion_rate=60,
 			project=project.name,
