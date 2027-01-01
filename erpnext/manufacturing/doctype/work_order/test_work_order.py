@@ -5701,7 +5701,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			disassembly, row, other_row = get_disassembly()
 			row.ste_detail, other_row.ste_detail = other_row.ste_detail, row.ste_detail
 			self.assertRaisesRegex(
-				frappe.ValidationError, "is missing from this disassembly", disassembly.save
+				frappe.ValidationError, "is not part of the source manufacture entry", disassembly.save
 			)
 
 	def test_components_alternate_item_for_bom_based_manufacture_entry(self):
