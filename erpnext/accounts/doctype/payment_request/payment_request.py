@@ -22,6 +22,11 @@ from erpnext.accounts.party import find_party_account, get_party_account
 from erpnext.accounts.utils import get_account_currency, get_currency_precision
 from erpnext.controllers.website_list_for_contact import has_website_permission
 from erpnext.utilities import payment_app_import_guard
+from erpnext.utilities.message_template import (
+	MessageDoc,
+	render_message_template,
+	validate_message_template,
+)
 
 ALLOWED_DOCTYPES_FOR_PAYMENT_REQUEST = [
 	"Sales Order",
@@ -132,6 +137,7 @@ class PaymentRequest(Document):
 		self.validate_party(ref_doc)
 		self.validate_bank_account()
 		self.validate_print_format()
+		validate_message_template(self.message, _("Payment Request"))
 		self.validate_payment_request_amount(ref_doc)
 		# self.validate_currency()
 		self.validate_subscription_details()
@@ -562,12 +568,13 @@ class PaymentRequest(Document):
 		"""return message with payment gateway link"""
 
 		context = {
-			"doc": frappe.get_doc(self.reference_doctype, self.reference_name),
+			"doc": MessageDoc(frappe.get_doc(self.reference_doctype, self.reference_name).as_dict()),
 			"payment_url": self.payment_url,
 		}
 
 		if self.message:
-			return frappe.render_template(self.message, context, restrict_globals=True)
+			source = _("Payment Request {0}").format(frappe.bold(self.name))
+			return render_message_template(self.message, context, source)
 
 	def set_failed(self):
 		pass
