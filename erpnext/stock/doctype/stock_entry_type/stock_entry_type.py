@@ -9,7 +9,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt
 
-from erpnext.manufacturing.doctype.bom.bom import get_bom_items_as_dict
+from erpnext.manufacturing.doctype.bom.bom import get_backflush_based_on, get_bom_items_as_dict
 from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 from erpnext.stock.utils import get_combine_datetime
 
@@ -103,7 +103,8 @@ class ManufactureEntry:
 
 		self.prepare_source_warehouse()
 		self.add_raw_materials()
-		self.add_finished_good()
+		if self.purpose == "Manufacture":
+			self.add_finished_good()
 
 	def prepare_source_warehouse(self):
 		self.source_wh = {}
@@ -126,13 +127,7 @@ class ManufactureEntry:
 			if not item_dict:
 				item_dict = self.get_items_from_job_card()
 
-			backflush_based_on = frappe.db.get_single_value(
-				"Manufacturing Settings", "backflush_raw_materials_based_on"
-			)
-
-			if self.bom_no:
-				if based_on := frappe.get_cached_value("BOM", self.bom_no, "backflush_based_on"):
-					backflush_based_on = based_on
+			backflush_based_on = self.get_backflush_based_on()
 
 			available_serial_batches = frappe._dict({})
 			if backflush_based_on != "BOM":
@@ -145,7 +140,10 @@ class ManufactureEntry:
 				_dict.to_warehouse = ""
 
 				if backflush_based_on != "BOM" and not self.skip_material_transfer:
-					calculated_qty = flt(_dict.transferred_qty) - flt(_dict.consumed_qty)
+					transferred_qty = flt(_dict.transferred_qty)
+					if getattr(self, "keeps_pending_materials", False):
+						transferred_qty *= production_share
+					calculated_qty = transferred_qty - flt(_dict.consumed_qty)
 					if calculated_qty < 0:
 						frappe.throw(
 							_("Consumed quantity of item {0} exceeds transferred quantity.").format(item_code)
@@ -167,6 +165,10 @@ class ManufactureEntry:
 				item_dict.pop(item_code)
 
 			self.stock_entry.add_to_stock_entry_detail(item_dict)
+
+	def get_backflush_based_on(self):
+		work_order_bom = self.work_order and frappe.db.get_value("Work Order", self.work_order, "bom_no")
+		return get_backflush_based_on(self.bom_no, work_order_bom)
 
 	def get_production_share(self):
 		"""Fraction of the job card's for_quantity this entry accounts for; raw materials are

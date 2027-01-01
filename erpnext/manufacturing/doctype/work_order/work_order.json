@@ -97,6 +97,7 @@
   "section_break_ynih",
   "status",
   "track_semi_finished_goods",
+  "skip_semi_finished_goods",
   "complete_work_order_based_on",
   "column_break_cvuw",
   "amended_from",
@@ -620,6 +621,16 @@
    "read_only": 1
   },
   {
+   "default": "0",
+   "description": "Only the last step makes an item. The other steps consume their raw materials, and their cost goes into the item of the last step.",
+   "fetch_from": "bom_no.skip_semi_finished_goods",
+   "fieldname": "skip_semi_finished_goods",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Skip Semi-Finished Goods",
+   "read_only": 1
+  },
+  {
    "depends_on": "complete_work_order_based_on",
    "fieldname": "complete_work_order_based_on",
    "fieldtype": "Select",
@@ -780,7 +791,7 @@
  "image_field": "image",
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-07 07:45:23.909991",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "Work Order",
