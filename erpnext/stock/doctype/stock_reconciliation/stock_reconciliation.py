@@ -19,7 +19,10 @@ from erpnext import _refuse
 from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
 from erpnext.controllers.stock_controller import StockController
 from erpnext.stock.doctype.batch.batch import get_available_batches
-from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
+from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
+	get_document_wise_inventory_dimensions,
+	get_inventory_dimensions,
+)
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.doctype.stock_reconciliation_item.stock_reconciliation_item import StockReconciliationItem
 from erpnext.stock.get_item_details import get_conversion_factor
@@ -325,8 +328,14 @@ class StockReconciliation(StockController):
 
 		return rows_with_new_stock
 
+	@staticmethod
+	def get_dimensions_of_rows() -> list[dict]:
+		"""Leave out the dimensions of other documents, a row can have a standard field with their name."""
+		names = {d.name for d in get_document_wise_inventory_dimensions("Stock Reconciliation Item")}
+		return [d for d in get_inventory_dimensions() if d.dimension_name in names]
+
 	def validate_inventory_dimension(self):
-		dimensions = get_inventory_dimensions()
+		dimensions = self.get_dimensions_of_rows()
 		rows_with_hidden_stock = self.get_rows_with_hidden_stock(dimensions)
 		for dimension in dimensions:
 			for row in self.items:
@@ -982,7 +991,7 @@ class StockReconciliation(StockController):
 
 			inventory_dimensions_dict = {}
 			if not item.batch_no and not item.serial_no:
-				for dimension in get_inventory_dimensions():
+				for dimension in self.get_dimensions_of_rows():
 					if item.get(dimension.get("fieldname")):
 						inventory_dimensions_dict[dimension.get("fieldname")] = item.get(
 							dimension.get("fieldname")
@@ -1297,6 +1306,8 @@ class StockReconciliation(StockController):
 			return
 
 		if self.docstatus == 2:
+			# recreating the entries compares with them after they are cancelled
+			self.load_posted_dimensions()
 			self.make_sle_on_cancel(allow_negative_stock)
 			return
 
@@ -1485,11 +1496,11 @@ class StockReconciliation(StockController):
 		if not row.batch_no:
 			data.qty_after_transaction = flt(row.qty, row.precision("qty"))
 
-		dimensions = get_inventory_dimensions()
-		has_dimensions = False
-		for dimension in dimensions:
-			if row.get(dimension.get("fieldname")):
-				has_dimensions = True
+		# the entry can only get the dimensions that apply to the row
+		dimensions = [
+			d for d in get_document_wise_inventory_dimensions(row.doctype) if row.get(d.source_fieldname)
+		]
+		has_dimensions = bool(dimensions)
 
 		if self.docstatus == 2:
 			if self.is_adjustment_row(row):
@@ -1517,18 +1528,22 @@ class StockReconciliation(StockController):
 				data.valuation_rate = flt(row.valuation_rate)
 				data.stock_value_difference = -1 * flt(row.amount_difference)
 
-		elif self.docstatus == 1 and has_dimensions and not self.is_recreated_without_qty(row):
+		adds_qty = self.docstatus == 1 and has_dimensions and not self.is_recreated_without_qty(row)
+		if adds_qty:
 			self.set_qty_of_dimension(row, data)
 
 		from erpnext.stock.services.stock_ledger_service import StockLedgerService
 
 		StockLedgerService(self).update_inventory_dimensions(row, data)
-		# new stock can take its dimension from the parent
+		if adds_qty:
+			self.validate_dimensions_of_entry(row, data, dimensions)
+
+		# new stock can take its dimension from the parent, and the ledger checks the dimensions of all documents
 		if (
 			self.docstatus == 1
 			and not has_dimensions
 			and not row.current_qty
-			and any(data.get(dimension.fieldname) for dimension in dimensions)
+			and any(data.get(dimension.fieldname) for dimension in get_inventory_dimensions())
 		):
 			self.validate_no_new_stock_entry(row)
 			self.set_qty_of_dimension(row, data)
@@ -1574,6 +1589,43 @@ class StockReconciliation(StockController):
 			)
 
 		return self.flags.posted_qty.get(row.name)
+
+	def validate_dimensions_of_entry(self, row, data, dimensions):
+		"""The row was validated with all its dimensions, so the entry must have them too."""
+		# dimensions can share a field, and one of them in the entry is enough to add the qty
+		reached = {d.source_fieldname for d in dimensions if data.get(d.target_fieldname)}
+		missing = [d for d in dimensions if d.source_fieldname not in reached]
+		# an older version could post a count without one of its dimensions
+		if reached and frappe.flags.recreating_stock_ledger:
+			missing = [d for d in dimensions if self.is_posted_value_changed(row, data, d.target_fieldname)]
+
+		if missing:
+			frappe.throw(
+				_(
+					"Row #{0}: {1} cannot be used for this row, because of the condition or the transaction type of the Inventory Dimension. Clear it to count the stock without it, or change the Inventory Dimension."
+				).format(row.idx, frappe.bold(", ".join(_(d.name) for d in missing)))
+			)
+
+	def is_posted_value_changed(self, row, data, fieldname) -> bool:
+		posted_value = (self.flags.posted_dimensions or {}).get((row.name, fieldname))
+		return bool(posted_value) and posted_value != cstr(data.get(fieldname))
+
+	def load_posted_dimensions(self):
+		"""Read the dimensions in the entries of all rows once for the voucher."""
+		fieldnames = {
+			d.target_fieldname for d in get_document_wise_inventory_dimensions("Stock Reconciliation Item")
+		}
+		entries = frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"voucher_type": self.doctype, "voucher_no": self.name, "is_cancelled": 0},
+			fields=["voucher_detail_no", *fieldnames],
+		)
+		self.flags.posted_dimensions = {
+			(entry.voucher_detail_no, fieldname): entry[fieldname]
+			for entry in entries
+			for fieldname in fieldnames
+			if entry[fieldname]
+		}
 
 	@staticmethod
 	def set_qty_of_dimension(row, data):

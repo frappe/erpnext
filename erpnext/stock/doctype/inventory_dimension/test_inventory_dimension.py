@@ -1203,6 +1203,58 @@ class TestInventoryDimension(ERPNextTestSuite):
 			get_stock_balance(item_code, "_Test Warehouse - _TC", with_valuation_rate=True), (10, 120)
 		)
 
+	def test_recreate_ledger_of_a_count_with_a_dimension_left_out_by_its_condition(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+		from erpnext.stock.utils import get_stock_balance
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		dimension = create_inventory_dimension(
+			reference_document="Cost Center", dimension_name="Reco Cost Center", apply_to_all_doctypes=1
+		)
+		# set in the database only, so that the rollback keeps it out of other tests
+		dimension.db_set(
+			{
+				"apply_to_all_doctypes": 0,
+				"document_type": "Stock Reconciliation Item",
+				"condition": "doc.qty > 10",
+			}
+		)
+		frappe.local.request_cache.clear()
+
+		item_code = make_item().name
+		store, cost_center = create_store("Reconciliation Store"), "_Test Cost Center - _TC"
+		reconciliation = create_stock_reconciliation(item_code=item_code, qty=8, rate=100, do_not_save=True)
+		reconciliation.items[0].store = store
+		reconciliation.submit()
+		# older versions posted the count without the dimension that its condition leaves out
+		reconciliation.items[0].db_set("reco_cost_center", cost_center)
+
+		recreate_reconciliation_ledger(reconciliation.name)
+		entry = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": reconciliation.name, "is_cancelled": 0},
+			["store", "reco_cost_center", "actual_qty"],
+		)
+		self.assertEqual(entry, (store, None, 8))
+		self.assertEqual(get_stock_balance(item_code, "_Test Warehouse - _TC"), 8)
+
+		# a dimension that was posted is not dropped
+		dimension.db_set("condition", "doc.qty > 5")
+		frappe.local.request_cache.clear()
+		recreate_reconciliation_ledger(reconciliation.name)
+		dimension.db_set("condition", "doc.qty > 10")
+		frappe.local.request_cache.clear()
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"cannot be used for this row",
+			recreate_reconciliation_ledger,
+			reconciliation.name,
+		)
+
 	def test_recreate_ledger_of_a_count_that_moved_no_qty(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
@@ -1238,6 +1290,40 @@ class TestInventoryDimension(ERPNextTestSuite):
 		)
 		self.assertEqual(entry, (cost_center, 0))
 		self.assertEqual(get_stock_balance(item_code, warehouse), 10)
+
+	def test_count_whose_dimension_condition_is_false_is_refused(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+		from erpnext.stock.utils import get_stock_balance
+
+		dimension = create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		# set in the database only, so that the rollback keeps it out of other tests
+		dimension.db_set(
+			{
+				"apply_to_all_doctypes": 0,
+				"document_type": "Stock Reconciliation Item",
+				"condition": "doc.qty > 10",
+			}
+		)
+		frappe.local.request_cache.clear()
+
+		item_code = make_item().name
+		make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=8, rate=100)
+		reconciliation = create_stock_reconciliation(item_code=item_code, qty=9, rate=100, do_not_save=True)
+		reconciliation.items[0].store = create_store("Reconciliation Store")
+		self.assertRaisesRegex(frappe.ValidationError, "cannot be used for this row", reconciliation.submit)
+
+		# a dimension of another document does not apply to the row
+		dimension.db_set("document_type", "Stock Entry Detail")
+		frappe.local.request_cache.clear()
+		reconciliation = create_stock_reconciliation(item_code=item_code, qty=9, rate=100, do_not_save=True)
+		reconciliation.items[0].store = "Reconciliation Store"
+		reconciliation.submit()
+		self.assertEqual(reconciliation.items[0].current_qty, 8)
+		self.assertEqual(get_stock_balance(item_code, "_Test Warehouse - _TC"), 9)
 
 	def test_posted_count_does_not_take_the_dimension_of_the_parent_later(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
