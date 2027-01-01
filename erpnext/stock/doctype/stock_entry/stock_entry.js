@@ -90,7 +90,11 @@ frappe.ui.form.on("Stock Entry", {
 					filters["is_inward"] = 1;
 				}
 
-				if (["Material Receipt", "Material Transfer", "Material Issue"].includes(doc.purpose)) {
+				if (
+					["Material Receipt", "Material Transfer", "Material Issue", "Disassemble"].includes(
+						doc.purpose
+					)
+				) {
 					filters["include_expired_batches"] = 1;
 				}
 

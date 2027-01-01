@@ -158,10 +158,11 @@ class SerialBatchValidationService:
 		return not is_invoice or bool(self.doc.get("update_stock"))
 
 	def is_expiry_check_needed(self) -> bool:
-		"""An expired batch can still be issued or transferred."""
+		"""An expired batch can still be issued, transferred or disassembled."""
 		return self.doc.doctype != "Stock Entry" or self.doc.purpose not in (
 			"Material Issue",
 			"Material Transfer",
+			"Disassemble",
 		)
 
 	def validate_batch_is_usable(self, idx, batch_no, expiry_date, disabled):
