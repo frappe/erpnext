@@ -117,7 +117,6 @@ class SerialBatchBundle:
 
 			return
 
-		self.validate_item()
 		if self.sle.actual_qty > 0 and self.is_material_transfer():
 			self.make_serial_batch_no_bundle_for_material_transfer(
 				frappe.db.get_value(
@@ -126,6 +125,7 @@ class SerialBatchBundle:
 			)
 			return
 
+		self.validate_item()
 		sn_doc = SerialBatchCreation(
 			{
 				"item_code": self.item_code,
@@ -385,7 +385,7 @@ class SerialBatchBundle:
 					)
 					and self.sle.actual_qty < 0
 				)
-				or (self.sle.actual_qty > 0 and self.get_transit_package())
+				or (self.sle.actual_qty > 0 and (self.is_material_transfer() or self.get_transit_package()))
 			)
 		):
 			self.make_serial_batch_no_bundle()
