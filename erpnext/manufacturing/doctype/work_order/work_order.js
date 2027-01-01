@@ -2039,7 +2039,12 @@ erpnext.work_order.start_job_card = function (list, row) {
 				options: "Job Card Time Log",
 				fieldname: "employees",
 				reqd: 1,
-				filters: { status: "Active" },
+				// a dialog field has no DocType, so name the field that allows ignoring user permissions
+				get_query: () => ({
+					reference_doctype: "Job Card",
+					link_fieldname: "employee",
+					filters: { status: "Active" },
+				}),
 			},
 			(values) => (request = start(values.employees)),
 			__("Assign Job to Employee")
