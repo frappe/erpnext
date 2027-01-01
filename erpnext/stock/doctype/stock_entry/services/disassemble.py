@@ -142,8 +142,8 @@ class DisassembleStockEntry(BaseStockEntry):
 		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
 		tolerance = _qty_tolerance(precision)
 		qty_precision = frappe.get_precision("Stock Entry Detail", "qty")
-		self.validate_no_missing_components(expected_rows, precision, tolerance)
 		self.validate_no_duplicate_components(expected_by_name)
+		self.validate_no_missing_components(expected_rows, precision, tolerance)
 
 		for row in self.doc.items:
 			if row.is_finished_item:
@@ -207,9 +207,9 @@ class DisassembleStockEntry(BaseStockEntry):
 
 	def validate_no_missing_components(self, expected_rows, precision, tolerance):
 		"""A draft made before another disassembly was submitted can lack a component it now owes."""
-		present = {row.ste_detail or row.item_code for row in self.doc.items}
+		present = {(row.ste_detail or None, row.item_code) for row in self.doc.items}
 		for source_row, qty in expected_rows:
-			key = source_row.get("name") or source_row.item_code
+			key = (source_row.get("name"), source_row.item_code)
 			if not source_row.is_finished_item and flt(qty, precision) > tolerance and key not in present:
 				frappe.throw(
 					_("Item {0} is missing from this disassembly. Get the items again.").format(
