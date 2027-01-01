@@ -1674,8 +1674,8 @@ class TestStockEntry(ERPNextTestSuite):
 			else:
 				properties["serial_no_series"] = "SPICK-.#####"
 
-			for held_idx in (0, 1):
-				with self.subTest(field=field, held_idx=held_idx):
+			for held_idx, use_fields in ((0, 0), (1, 0), (0, 1)):
+				with self.subTest(field=field, held_idx=held_idx, use_fields=use_fields):
 					item = make_item(properties=properties).name
 					first = make_stock_entry(item_code=item, target=warehouse, qty=5, basic_rate=1)
 					make_stock_entry(item_code=item, target=warehouse, qty=10, basic_rate=1)
@@ -1694,7 +1694,9 @@ class TestStockEntry(ERPNextTestSuite):
 					issue.append("items", frappe.copy_doc(issue.items[0]))
 					for row in issue.items:
 						row.use_serial_batch_fields = 0
-					issue.items[held_idx].serial_and_batch_bundle = held_bundle
+					issue.items[held_idx].update(
+						{"serial_and_batch_bundle": held_bundle, "use_serial_batch_fields": use_fields}
+					)
 					issue.submit()
 
 					self.assertEqual(issue.items[held_idx].serial_and_batch_bundle, held_bundle)
