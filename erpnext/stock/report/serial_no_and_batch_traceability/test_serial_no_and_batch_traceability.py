@@ -2,8 +2,11 @@
 # See license.txt
 
 import frappe
-from frappe.utils import today
+from frappe.utils import add_days, today
 
+from erpnext.manufacturing.doctype.routing.test_routing import setup_operations
+from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_work_order_entry
+from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
@@ -1108,3 +1111,406 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		}
 		self.assertEqual(intermediate_rows, {makers[0]: 3, makers[1]: 2})
 		self.assertEqual(sorted(row["qty"] for row in rows if row.get("item_code") == raw), [2, 3])
+
+	def make_work_order(self, finished_good, materials, qty, operations=None):
+		"""materials: [(item_code, qty per unit)], each on its own operation when operations are given"""
+		bom = frappe.get_doc(
+			{
+				"doctype": "BOM",
+				"item": finished_good,
+				"company": "_Test Company",
+				"currency": "INR",
+				"quantity": 1,
+				"items": [
+					{"item_code": item_code, "qty": item_qty, "rate": 100, "operation_row_id": idx + 1}
+					for idx, (item_code, item_qty) in enumerate(materials)
+				],
+			}
+		)
+		if operations:
+			setup_operations(operations)
+			bom.update({"with_operations": 1, "track_semi_finished_goods": 1, "skip_semi_finished_goods": 1})
+			for idx, operation in enumerate(operations):
+				bom.append("operations", dict(operation, time_in_mins=60, sequence_id=idx + 1))
+
+		bom.insert().submit()
+		return make_wo_order_test_record(
+			production_item=finished_good,
+			bom_no=bom.name,
+			qty=qty,
+			stock_uom="Nos",
+			skip_transfer=1,
+			source_warehouse="Stores - _TC",
+		)
+
+	def make_work_order_entry(self, work_order, purpose, qty, **posting):
+		entry = frappe.get_doc(make_work_order_entry(work_order.name, purpose, qty))
+		entry.update(dict(posting, set_posting_time=bool(posting)))
+		entry.insert().submit()
+		return entry
+
+	def complete_job_cards(self, work_order):
+		entries = []
+		for idx, operation in enumerate(work_order.operations):
+			job_card = frappe.get_doc(
+				"Job Card", {"work_order": work_order.name, "operation_id": operation.name}
+			)
+			job_card.append(
+				"time_logs",
+				{
+					"from_time": f"2024-03-0{idx + 1} 08:00:00",
+					"to_time": f"2024-03-0{idx + 1} 09:00:00",
+					"completed_qty": work_order.qty,
+				},
+			)
+			job_card.submit()
+			job_card.reload()
+			entries.append(frappe.get_doc(job_card.make_stock_entry_for_semi_fg_item()).submit())
+
+		return entries
+
+	def get_fg_batch(self, entry):
+		bundle = frappe.db.get_value(
+			"Stock Entry Detail", {"parent": entry.name, "is_finished_item": 1}, "serial_and_batch_bundle"
+		)
+		return frappe.db.get_value("Serial and Batch Entry", {"parent": bundle}, "batch_no")
+
+	def get_traced_rows(self, item_code, batch, direction):
+		rows = self.run_report(item_code=item_code, batches=[batch], traceability_direction=direction)
+		return [row for row in rows if row.get("item_code")]
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_trace_follows_material_consumed_for_a_work_order(self):
+		raw, finished_good = self.make_batch_item("TRMC"), self.make_batch_item("TRMF")
+		raw_batch = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=8, rate=100), 0
+		)
+		work_order = self.make_work_order(finished_good, [(raw, 2)], qty=4)
+		self.make_work_order_entry(work_order, "Material Consumption for Manufacture", 4)
+		fg_batches = [
+			self.get_fg_batch(self.make_work_order_entry(work_order, "Manufacture", 2)) for _ in range(2)
+		]
+
+		for fg_batch in fg_batches:
+			rows = self.get_traced_rows(finished_good, fg_batch, "Backward")
+			self.assertEqual(
+				[(row["batch_no"], row["qty"]) for row in rows if row["indent"] == 1], [(raw_batch, 4)]
+			)
+
+		rows = self.get_traced_rows(raw, raw_batch, "Forward")
+		self.assertEqual(sorted(row["batch_no"] for row in rows if row["indent"] == 0), sorted(fg_batches))
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_direct_and_separate_consumption_share_the_finished_output(self):
+		raw, fg = self.make_batch_item("TRMXR"), self.make_batch_item("TRMXF")
+		batch = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=2, rate=100), 0
+		)
+		order = self.make_work_order(fg, [(raw, 1)], qty=2)
+		consumption = self.make_work_order_entry(order, "Material Consumption for Manufacture", 1)
+		output = self.make_work_order_entry(order, "Manufacture", 2)
+		rows = self.get_traced_rows(raw, batch, "Forward")
+		self.assertEqual([row["qty"] for row in rows if row["indent"] == 0], [2])
+		self.assertCountEqual(
+			[row["reference_name"] for row in rows if row["indent"] == 1], [consumption.name, output.name]
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_forward_trace_shows_a_batch_consumed_from_each_warehouse(self):
+		raw, fg = self.make_batch_item("TRTWR"), self.make_batch_item("TRTWF")
+		batch = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=5, rate=100), 0
+		)
+		make_stock_entry(
+			item_code=raw, from_warehouse="Stores - _TC", to_warehouse="_Test Warehouse - _TC", qty=2
+		)
+		order = self.make_work_order(fg, [(raw, 1)], qty=5)
+		consumption = frappe.get_doc(
+			make_work_order_entry(order.name, "Material Consumption for Manufacture", 5)
+		)
+		consumption.items[0].qty = 3
+		consumption.append("items", {"item_code": raw, "qty": 2, "s_warehouse": "_Test Warehouse - _TC"})
+		consumption.insert().submit()
+		self.make_work_order_entry(order, "Manufacture", 5)
+
+		rows = self.get_traced_rows(raw, batch, "Forward")
+		self.assertCountEqual([row["qty"] for row in rows if row["indent"] == 1], [-3, -2])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_backward_trace_keeps_the_qty_of_a_material_consumed_in_stages(self):
+		first_raw, second_raw = self.make_batch_item("TRSTA"), self.make_batch_item("TRSTB")
+		fg = self.make_batch_item("TRSTF")
+		for item_code in (first_raw, second_raw):
+			make_stock_entry(item_code=item_code, to_warehouse="Stores - _TC", qty=10, rate=100)
+		order = self.make_work_order(fg, [(first_raw, 1), (second_raw, 1)], qty=10)
+
+		# the second material misses the first stage, so the last entry covers goods already covered
+		for qty, consumed in ((5, {first_raw: 5}), (5, {first_raw: 5, second_raw: 5}), (10, {second_raw: 5})):
+			entry = frappe.get_doc(
+				make_work_order_entry(order.name, "Material Consumption for Manufacture", qty)
+			)
+			entry.items = [row for row in entry.items if row.item_code in consumed]
+			for row in entry.items:
+				row.qty = consumed[row.item_code]
+			entry.insert().submit()
+
+		output = self.make_work_order_entry(order, "Manufacture", 10)
+		rows = self.get_traced_rows(fg, self.get_fg_batch(output), "Backward")
+		self.assertEqual([row["qty"] for row in rows if row["item_code"] == second_raw], [5, 5])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{"material_consumption": 1, "complete_work_order_based_on": "Manufactured Qty + Process Loss Qty"},
+	)
+	def test_process_loss_is_not_still_to_be_made(self):
+		raw, fg = self.make_batch_item("TRPLR"), self.make_batch_item("TRPLF")
+		make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=12, rate=100)
+		order = self.make_work_order(fg, [(raw, 1)], qty=12)
+		lossy = frappe.get_doc(make_work_order_entry(order.name, "Manufacture", 2))
+		next(row for row in lossy.items if row.is_finished_item).qty = 1
+		lossy.insert().submit()
+
+		# both entries cover the 10 left, each with half of the material
+		for qty in (5, 10):
+			entry = frappe.get_doc(
+				make_work_order_entry(order.name, "Material Consumption for Manufacture", qty)
+			)
+			entry.items[0].qty = 5
+			entry.insert().submit()
+
+		output = self.make_work_order_entry(order, "Manufacture", 10)
+		self.assertEqual(
+			[qty for _, qty in self.get_backward_materials(fg, self.get_fg_batch(output))], [5, 5]
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_alternative_item_covers_the_material_it_replaces(self):
+		raw, alternative, fg = (self.make_batch_item(prefix) for prefix in ("TRALA", "TRALB", "TRALF"))
+		for item_code in (raw, alternative):
+			make_stock_entry(item_code=item_code, to_warehouse="Stores - _TC", qty=5, rate=100)
+		frappe.db.set_value("Item", raw, "allow_alternative_item", 1)
+		frappe.get_doc(
+			{"doctype": "Item Alternative", "item_code": raw, "alternative_item_code": alternative}
+		).insert()
+		order = self.make_work_order(fg, [(raw, 1)], qty=10)
+		order.db_set("allow_alternative_item", 1)
+
+		for item_code in (raw, alternative):
+			entry = frappe.get_doc(
+				make_work_order_entry(order.name, "Material Consumption for Manufacture", 5)
+			)
+			entry.items = entry.items[:1]
+			entry.items[0].update({"item_code": item_code, "original_item": raw, "qty": 5})
+			entry.insert().submit()
+
+		# half of the goods, so half of each material
+		output = self.make_work_order_entry(order, "Manufacture", 5)
+		self.assertEqual(
+			[qty for _, qty in self.get_backward_materials(fg, self.get_fg_batch(output))], [2.5, 2.5]
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_direct_and_separate_consumption_share_each_finished_serial(self):
+		raw, fg = self.make_batch_item("TRMSR"), self.make_fg_item()
+		batch = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=2, rate=100), 0
+		)
+		order = self.make_work_order(fg, [(raw, 1)], qty=2)
+		consumption = self.make_work_order_entry(order, "Material Consumption for Manufacture", 1)
+		output = self.make_work_order_entry(order, "Manufacture", 2)
+
+		rows = self.get_traced_rows(raw, batch, "Forward")
+		self.assertCountEqual(
+			[row["serial_no"] for row in rows if row["indent"] == 0],
+			[row.value for row in get_fg_values(output.name)],
+		)
+		self.assertCountEqual(
+			[row["reference_name"] for row in rows if row["indent"] == 1],
+			[consumption.name, output.name] * 2,
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_later_consumption_is_not_shared_with_earlier_production(self):
+		raw, fg = self.make_batch_item("TRLCR"), self.make_batch_item("TLCFG")
+		for qty in (2, 1, 1):
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=qty, rate=100)
+		order = self.make_work_order(fg, [(raw, 1)], qty=4)
+		self.make_work_order_entry(order, "Material Consumption for Manufacture", 2)
+		self.make_work_order_entry(order, "Manufacture", 2)
+		late = self.make_work_order_entry(order, "Material Consumption for Manufacture", 1)
+		output = self.make_work_order_entry(order, "Manufacture", 2)
+
+		batch = self.get_batch(late.reload(), 0)
+		rows = self.get_traced_rows(fg, self.get_fg_batch(output), "Backward")
+		self.assertEqual([row["qty"] for row in rows if row["batch_no"] == batch], [1])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_consumed_batch_reaches_each_finished_serial(self):
+		raw, fg = self.make_batch_item("TLCSR"), self.make_fg_item()
+		first = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=1, rate=100), 0
+		)
+		make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=1, rate=100)
+		order = self.make_work_order(fg, [(raw, 1)], qty=2)
+		self.make_work_order_entry(order, "Material Consumption for Manufacture", 2)
+		output = self.make_work_order_entry(order, "Manufacture", 2)
+		serials = [row.value for row in get_fg_values(output.name)]
+		rows = self.get_traced_rows(raw, first, "Forward")
+		self.assertCountEqual([row["serial_no"] for row in rows if row["indent"] == 0], serials)
+		self.assertEqual(len(serials), 2)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_consumption_is_traced_to_the_finished_goods_made_after_it(self):
+		raw, finished_good = self.make_batch_item("TRCA"), self.make_batch_item("TRCB")
+		yesterday = add_days(today(), -1)
+		first, second = (
+			self.get_batch(
+				make_stock_entry(
+					item_code=raw,
+					to_warehouse="Stores - _TC",
+					qty=1,
+					rate=100,
+					posting_date=yesterday,
+					posting_time=posting_time,
+				),
+				0,
+			)
+			for posting_time in ("08:00:00", "08:30:00")
+		)
+		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=2)
+		fg_batches = []
+		for purpose, posting_time in (
+			("Manufacture", "09:00:00"),
+			("Material Consumption for Manufacture", "10:00:00"),
+			("Manufacture", "11:00:00"),
+		):
+			entry = self.make_work_order_entry(
+				work_order, purpose, 1, posting_date=yesterday, posting_time=posting_time
+			)
+			if purpose == "Manufacture":
+				fg_batches.append(self.get_fg_batch(entry))
+
+		rows = self.get_traced_rows(raw, second, "Forward")
+		self.assertEqual([row["batch_no"] for row in rows if row["indent"] == 0], [fg_batches[1]])
+		for fg_batch, raw_batch in zip(fg_batches, (first, second), strict=True):
+			rows = self.get_traced_rows(finished_good, fg_batch, "Backward")
+			self.assertEqual([row["batch_no"] for row in rows if row["indent"] == 1], [raw_batch])
+
+	def make_consumption_sequence(self, prefix, purposes):
+		"""A raw batch of one unit for each consumption entry, and a work order for as many, whose entries of
+		the given purposes post an hour apart from 09:00; its consumption entries consume every raw material."""
+		raw, finished_good = self.make_batch_item(f"{prefix}R"), self.make_batch_item(f"{prefix}F")
+		yesterday = add_days(today(), -1)
+		qty = purposes.count("Material Consumption for Manufacture")
+		raw_batches = [
+			self.get_batch(
+				make_stock_entry(
+					item_code=raw,
+					to_warehouse="Stores - _TC",
+					qty=1,
+					rate=100,
+					posting_date=yesterday,
+					posting_time=posting_time,
+				),
+				0,
+			)
+			for posting_time in (f"08:{minute:02d}:00" for minute in range(0, qty * 10, 10))
+		]
+		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=qty)
+		fg_batches = []
+		for hour, purpose in enumerate(purposes, start=9):
+			entry = frappe.get_doc(make_work_order_entry(work_order.name, purpose, 1))
+			entry.update(dict(posting_date=yesterday, posting_time=f"{hour}:00:00", set_posting_time=1))
+			if purpose == "Manufacture":
+				entry.items = [row for row in entry.items if row.t_warehouse]
+			entry.insert().submit()
+			if purpose == "Manufacture":
+				fg_batches.append(self.get_fg_batch(entry))
+
+		return finished_good, raw_batches, fg_batches
+
+	def get_backward_materials(self, finished_good, fg_batch):
+		rows = self.get_traced_rows(finished_good, fg_batch, "Backward")
+		return [(row["batch_no"], row["qty"]) for row in rows if row["indent"] == 1]
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_consumptions_before_the_same_manufacture_share_the_goods_still_to_be_made(self):
+		finished_good, (first, second), fg_batches = self.make_consumption_sequence(
+			"TRCS",
+			("Material Consumption for Manufacture", "Material Consumption for Manufacture", "Manufacture"),
+		)
+
+		self.assertCountEqual(
+			self.get_backward_materials(finished_good, fg_batches[0]), [(first, 0.5), (second, 0.5)]
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_consumption_run_is_shared_alike_by_the_finished_goods_made_after_it(self):
+		consumption = "Material Consumption for Manufacture"
+		finished_good, (first, second, third), fg_batches = self.make_consumption_sequence(
+			"TRCR", (consumption, consumption, "Manufacture", consumption, "Manufacture")
+		)
+
+		# the later run's consumption does not change the earlier run's shares
+		for fg_batch, later in zip(fg_batches, ([], [(third, 1)]), strict=True):
+			self.assertCountEqual(
+				self.get_backward_materials(finished_good, fg_batch), [(first, 0.5), (second, 0.5), *later]
+			)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_backward_trace_of_a_batch_named_like_a_consumed_serial_no(self):
+		raw, finished_good = self.make_rm_item(), self.make_batch_item("TRSM")
+		receipt = make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=1, rate=100)
+		serial_no = frappe.db.get_value(
+			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "serial_no"
+		)
+		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=1)
+		self.make_work_order_entry(work_order, "Material Consumption for Manufacture", 1)
+		fg_batch = self.get_fg_batch(self.make_work_order_entry(work_order, "Manufacture", 1))
+		frappe.rename_doc("Batch", fg_batch, serial_no, force=True)
+
+		rows = self.get_traced_rows(finished_good, serial_no, "Backward")
+		self.assertEqual(
+			[(row["serial_no"], row["reference_name"]) for row in rows if row["indent"] == 1],
+			[(serial_no, receipt.name)],
+		)
+
+	def test_backward_trace_of_a_batch_reaches_the_entry_that_made_a_moved_serial_no(self):
+		raw, subassembly = make_item(properties={"is_stock_item": 1}).name, self.make_rm_item()
+		finished_good = self.make_batch_item("TRSU")
+		make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=1, rate=100)
+		work_order = self.make_work_order(subassembly, [(raw, 1)], qty=1)
+		manufacture = self.make_work_order_entry(work_order, "Manufacture", 1)
+		make_stock_entry(
+			item_code=subassembly,
+			from_warehouse=manufacture.items[-1].t_warehouse,
+			to_warehouse="Stores - _TC",
+			qty=1,
+		)
+		work_order = self.make_work_order(finished_good, [(subassembly, 1)], qty=1)
+		fg_batch = self.get_fg_batch(self.make_work_order_entry(work_order, "Manufacture", 1))
+
+		rows = self.get_traced_rows(finished_good, fg_batch, "Backward")
+		self.assertEqual([row["reference_name"] for row in rows if row["indent"] == 1], [manufacture.name])
+
+	def test_backward_trace_counts_consumption_of_every_skipped_operation(self):
+		raw, paint, finished_good = (self.make_batch_item(prefix) for prefix in ("TRSA", "TRSB", "TRSC"))
+		raw_batch = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=10, rate=100), 0
+		)
+		make_stock_entry(item_code=paint, to_warehouse="Stores - _TC", qty=5, rate=100)
+		operations = [
+			{
+				"operation": f"_Test Traceability Operation {idx}",
+				"workstation": "_Test Workstation Without Costs",
+			}
+			for idx in range(3)
+		]
+		work_order = self.make_work_order(finished_good, [(raw, 1), (raw, 1), (paint, 1)], 5, operations)
+		manufacture = self.complete_job_cards(work_order)[-1]
+
+		rows = self.get_traced_rows(finished_good, self.get_fg_batch(manufacture), "Backward")
+		self.assertEqual(
+			sorted((row["batch_no"], row["qty"]) for row in rows if row["item_code"] == raw),
+			[(raw_batch, 5), (raw_batch, 5)],
+		)
