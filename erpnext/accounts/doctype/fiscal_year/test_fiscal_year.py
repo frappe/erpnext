@@ -2,9 +2,10 @@
 # License: GNU General Public License v3. See license.txt
 
 import frappe
-from frappe.utils import now_datetime
+from frappe.utils import getdate, now_datetime
 from freezegun import freeze_time
 
+from erpnext.accounts.doctype.fiscal_year.fiscal_year import auto_create_fiscal_year
 from erpnext.startup.boot import boot_session
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -91,6 +92,62 @@ class TestFiscalYear(ERPNextTestSuite):
 		company_fy.insert()
 		self.assertTrue(frappe.db.exists("Fiscal Year", global_fy.name))
 		self.assertTrue(frappe.db.exists("Fiscal Year", company_fy.name))
+
+	@freeze_time("1925-12-23")
+	def test_auto_create_does_not_backfill_past_years(self):
+		# Global 1916-17 with a company-specific successor under a short name
+		self.make_fiscal_year("_Test 1617", 1916)
+		self.make_fiscal_year("_Test 1718", 1917, ["_Test Company"])
+
+		auto_create_fiscal_year()
+		self.assertFalse(frappe.db.exists("Fiscal Year", "1917-1918"))
+
+	@freeze_time("1925-12-23")
+	def test_auto_create_catches_up_on_current_year(self):
+		self.make_fiscal_year("_Test 2425", 1924)
+
+		auto_create_fiscal_year()
+		self.assertEqual(
+			frappe.db.get_value(
+				"Fiscal Year", "1925-1926", ["year_start_date", "year_end_date", "auto_created"]
+			),
+			(getdate("1925-04-01"), getdate("1926-03-31"), 1),
+		)
+
+	@freeze_time("1926-03-28")
+	def test_auto_create_upcoming_year(self):
+		self.make_fiscal_year("_Test 2526", 1925, ["_Test Company"])
+
+		auto_create_fiscal_year()
+		fiscal_year = frappe.get_doc("Fiscal Year", "1926-1927")
+		self.assertEqual([row.company for row in fiscal_year.companies], ["_Test Company"])
+
+	@freeze_time("1925-12-23")
+	def test_auto_create_skips_global_year_when_all_companies_are_covered(self):
+		self.make_fiscal_year("_Test 2425", 1924)
+		companies = frappe.get_all("Company", pluck="name")
+		covering_year = self.make_fiscal_year("_Test 2526", 1925, companies)
+
+		auto_create_fiscal_year()
+		self.assertFalse(frappe.db.exists("Fiscal Year", "1925-1926"))
+
+		# The global year is still the fallback for a company without its own year
+		covering_year.companies = [row for row in covering_year.companies if row.company != "_Test Company"]
+		covering_year.save()
+
+		auto_create_fiscal_year()
+		self.assertTrue(frappe.db.exists("Fiscal Year", "1925-1926"))
+
+	def make_fiscal_year(self, year, start_year, companies=None):
+		return frappe.get_doc(
+			{
+				"doctype": "Fiscal Year",
+				"year": year,
+				"year_start_date": f"{start_year}-04-01",
+				"year_end_date": f"{start_year + 1}-03-31",
+				"companies": [{"company": company} for company in companies or []],
+			}
+		).insert()
 
 
 def test_record_generator():
