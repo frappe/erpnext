@@ -5673,6 +5673,33 @@ class TestStockEntry(ERPNextTestSuite):
 			get_serial_nos_from_bundle(fg_row.serial_and_batch_bundle),
 		)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
+	def test_disassembled_finished_good_is_rated_from_its_own_serial_no(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+
+		warehouse = "_Test Warehouse - _TC"
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO"}).name
+		fg_item = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "DISRATE-.#####"}
+		).name
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=warehouse, rate=100)
+		for rate in (100, 300):
+			make_stock_entry(item_code=rm_item, target=warehouse, qty=1, basic_rate=rate)
+		wo = make_wo_order_test_record(item=fg_item, qty=2, skip_transfer=1, source_warehouse=warehouse)
+		for _ in range(2):
+			manufacture = frappe.get_doc(make_wo_stock_entry(wo.name, "Manufacture", 1)).insert().submit()
+
+		disassembly = frappe.get_doc(
+			make_wo_stock_entry(wo.name, "Disassemble", 1, source_stock_entry=manufacture.name)
+		)
+		disassembly.insert().submit()
+		fg_row = next(row for row in disassembly.items if row.item_code == fg_item)
+
+		self.assertEqual(fg_row.basic_amount, 300)
+		self.assertEqual(disassembly.value_difference, 0)
+
 	def test_disassembly_skips_batch_left_with_rounding_residue(self):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
