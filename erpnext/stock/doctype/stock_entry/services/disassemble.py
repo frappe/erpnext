@@ -249,15 +249,16 @@ class DisassembleStockEntry(BaseStockEntry):
 			frappe.qb.from_(SED)
 			.join(SE)
 			.on(SED.parent == SE.name)
-			.select(key.as_("key"), Sum(SED.transfer_qty).as_("qty"))
-			.where(earlier & (SED.is_finished_item == 0))
-			.groupby(key)
+			.select(key.as_("key"), SED.is_finished_item, Sum(SED.transfer_qty).as_("qty"))
+			.where(earlier)
+			.groupby(key, SED.is_finished_item)
 			.run(as_dict=True)
 		)
 
 		return frappe._dict(
 			share_to_date=(flt(earlier_fg_qty) + flt(self.doc.fg_completed_qty)) / source_fg_qty,
-			moved_qty={row.key: flt(row.qty) for row in moved},
+			moved_qty={row.key: flt(row.qty) for row in moved if not row.is_finished_item},
+			moved_fg_qty={row.key: flt(row.qty) for row in moved if row.is_finished_item},
 		)
 
 	def get_component_stock_qty(self, source_row, progress) -> float:
@@ -326,10 +327,36 @@ class DisassembleStockEntry(BaseStockEntry):
 
 	def _append_disassembly_row_from_source(self, source_fg_qty):
 		progress = self.get_disassembly_progress(source_fg_qty)
-		for source_row in self.get_items_from_manufacture_stock_entry():
+		source_rows = self.get_items_from_manufacture_stock_entry()
+		self.split_finished_good_qty([row for row in source_rows if row.is_finished_item], progress)
+		for source_row in source_rows:
 			self._append_disassembly_item(source_row, progress)
 
+	def split_finished_good_qty(self, source_rows, progress):
+		"""Take the finished good from several source rows in row order, up to what each has left, out of
+		the warehouse of the row unless the user chose another one."""
+		if not self.doc.source_stock_entry or len(source_rows) < 2:
+			return
+
+		# the mapper fills in the warehouse of the Work Order
+		work_order = self.doc.work_order
+		default_warehouse = work_order and frappe.db.get_value("Work Order", work_order, "fg_warehouse")
+		is_chosen = self.doc.from_warehouse and self.doc.from_warehouse != default_warehouse
+
+		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+		pending_qty = flt(self.doc.fg_completed_qty)
+		for row in source_rows:
+			left_qty = flt(row.transfer_qty - progress.moved_fg_qty.get(row.name, 0), precision)
+			row.disassemble_qty = min(max(left_qty, 0), pending_qty)
+			pending_qty = flt(pending_qty - row.disassemble_qty, precision)
+			row.uom, row.conversion_factor = row.stock_uom, 1
+			if is_chosen:
+				row.t_warehouse = self.doc.from_warehouse
+
 	def _get_disassembly_warehouses(self, source_row, progress):
+		if "disassemble_qty" in source_row:
+			return source_row.disassemble_qty, source_row.t_warehouse, ""
+
 		if source_row.is_finished_item:
 			return flt(self.doc.fg_completed_qty), self.doc.from_warehouse or source_row.t_warehouse, ""
 
