@@ -115,6 +115,9 @@ class TestProjectAccounts(ERPNextTestSuite):
 			10000,
 			"Stop",
 			"Purchase Order",
+			# all of it in last year, so the budget to date covers its spend on any day of this one
+			split="Yearly",
+			period_amounts=[10000, 0],
 			from_fiscal_year=fiscal_year_of(last_year),
 			to_fiscal_year=fiscal_year_of(nowdate()),
 		)
