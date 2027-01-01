@@ -552,6 +552,8 @@ class DisassembleStockEntry(BaseStockEntry):
 
 	def before_submit(self):
 		self.set_serial_batch_for_disassembly()
+		# validate set the rates before the rows had these bundles
+		self.doc.calculate_rate_and_amount()
 
 	def on_submit(self):
 		self.update_disassembled_order()
