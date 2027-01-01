@@ -10,9 +10,11 @@ import { useForm, useFormContext, useWatch } from 'react-hook-form'
 import { FrappeConfig, FrappeContext, useFrappeGetCall, useFrappePostCall } from 'frappe-react-sdk'
 import { toast } from 'sonner'
 import ErrorBanner from '@/components/ui/error-banner'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { useGetAccounts } from '@/components/common/AccountsDropdown'
 import { H4 } from '@/components/ui/typography'
 import { cn } from '@/lib/utils'
-import { ArrowRight, Banknote, BadgeCheck, Calendar, ArrowUpRight, ArrowDownRight, CheckIcon, CheckCircle, ArrowLeft } from 'lucide-react'
+import { ArrowRight, Banknote, BadgeCheck, Calendar, ArrowUpRight, ArrowDownRight, CheckIcon, CheckCircle, ArrowLeft, AlertCircleIcon, ExternalLinkIcon } from 'lucide-react'
 import { Separator } from '@/components/ui/separator'
 import { Form } from '@/components/ui/form'
 import { AccountFormField, DataField, DateField, SmallTextField } from '@/components/ui/form-elements'
@@ -20,7 +22,7 @@ import SelectedTransactionsTable from './SelectedTransactionsTable'
 import { useCurrentCompany } from '@/hooks/useCurrentCompany'
 import { useMultiFileUploadProgress } from '@/hooks/useMultiFileUploadProgress'
 import { formatDate } from '@/lib/date'
-import { useContext, useMemo, useState } from 'react'
+import { ReactNode, useContext, useMemo, useState } from 'react'
 import { formatCurrency } from '@/lib/numbers'
 import { Label } from '@/components/ui/label'
 import { FileDropzone } from '@/components/ui/file-dropzone'
@@ -107,6 +109,10 @@ const BulkInternalTransferForm = ({ transactions }: { transactions: Unreconciled
 
     const company = transactions && transactions.length > 0 ? transactions[0].company : (currentCompany ?? '')
 
+    const bankAccount = useAtomValue(selectedBankAccountAtom)
+
+    const mismatch = useCurrencyMismatch(bankAccount?.account, selectedAccount, company)
+
     return <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)}>
             <div className='flex flex-col gap-4'>
@@ -117,11 +123,15 @@ const BulkInternalTransferForm = ({ transactions }: { transactions: Unreconciled
 
                 <BankOrCashPicker company={company} bankAccount={transactions[0]?.bank_account ?? ''} onAccountChange={onAccountChange} selectedAccount={selectedAccount} />
 
+                {mismatch && <CurrencyMismatchAlert {...mismatch}>
+                    {_("Select one transaction at a time to create its Payment Entry with the actual amounts.")}
+                </CurrencyMismatchAlert>}
+
                 <DialogFooter>
                     <DialogClose asChild>
                         <Button size='md' variant={'outline'} disabled={loading}>{_("Cancel")}</Button>
                     </DialogClose>
-                    <Button size='md' type='submit' disabled={loading}>{_("Transfer")}</Button>
+                    <Button size='md' type='submit' disabled={loading || !!mismatch}>{_("Transfer")}</Button>
                 </DialogFooter>
             </div>
         </form>
@@ -246,8 +256,12 @@ const InternalTransferForm = ({ selectedBankAccount, selectedTransaction }: { se
     }
 
 
+    const selectedAccount = useWatch({ control: form.control, name: (selectedTransaction.deposit && selectedTransaction.deposit > 0) ? 'paid_from' : 'paid_to' })
+
+    const mismatch = useCurrencyMismatch(selectedBankAccount.account, selectedAccount, selectedTransaction.company)
+
     useHotkeys('meta+s', () => {
-        form.handleSubmit(onSubmit)()
+        if (!mismatch) form.handleSubmit(onSubmit)()
     }, {
         enabled: true,
         preventDefault: true,
@@ -268,7 +282,23 @@ const InternalTransferForm = ({ selectedBankAccount, selectedTransaction }: { se
         }
     }
 
-    const selectedAccount = useWatch({ control: form.control, name: (selectedTransaction.deposit && selectedTransaction.deposit > 0) ? 'paid_from' : 'paid_to' })
+    const openPaymentEntry = () => {
+        const { posting_date, reference_date, reference_no, paid_from, paid_to } = form.getValues()
+        // Desk fills the new form from this key; unlike URL params, the amount stays a number
+        localStorage.setItem('route_options', JSON.stringify({
+            payment_type: 'Internal Transfer',
+            company: selectedTransaction.company,
+            posting_date,
+            reference_date,
+            reference_no,
+            paid_from,
+            paid_to,
+            // Only the amount on this bank's side is known
+            [isWithdrawal ? 'paid_amount' : 'received_amount']: selectedTransaction.unallocated_amount,
+        }))
+        window.open('/desk/payment-entry/new', '_blank')
+        onClose()
+    }
 
     const direction = useDirection()
 
@@ -335,8 +365,11 @@ const InternalTransferForm = ({ selectedBankAccount, selectedTransaction }: { se
                         </div>
                     </div>
                 </div>
-                <Separator />
-                <div className='flex flex-col gap-2'>
+                {mismatch && <CurrencyMismatchAlert {...mismatch}>
+                    {_("The exchange rate is set by the banks, so the amount on the other side is not known here. Create and submit a Payment Entry with the actual amounts, then match it with this transaction.")}
+                </CurrencyMismatchAlert>}
+                <Separator className={cn(mismatch && 'hidden')} />
+                <div className={cn('flex flex-col gap-2', mismatch && 'hidden')}>
                     <div className='grid grid-cols-2 gap-4'>
 
 
@@ -358,13 +391,33 @@ const InternalTransferForm = ({ selectedBankAccount, selectedTransaction }: { se
                     <DialogClose asChild>
                         <Button size='md' variant={'outline'} disabled={loading}>{_("Cancel")}</Button>
                     </DialogClose>
-                    <Button size='md' type='submit' disabled={loading}>{_("Transfer")}</Button>
+                    {mismatch
+                        ? <Button size='md' type='button' onClick={openPaymentEntry}>{_("Create Payment Entry")}<ExternalLinkIcon /></Button>
+                        : <Button size='md' type='submit' disabled={loading}>{_("Transfer")}</Button>}
                 </DialogFooter>
             </div>
         </form>
     </Form>
 }
 
+/** Returns both currencies only if the accounts have different ones */
+const useCurrencyMismatch = (bankAccount?: string, counterpartAccount?: string, company?: string) => {
+    const { data: accounts } = useGetAccounts(undefined, undefined, undefined, company)
+    const getCurrency = (account?: string) => accounts.find((acc) => acc.name === account)?.account_currency
+
+    const currency = getCurrency(bankAccount)
+    const counterpartCurrency = getCurrency(counterpartAccount)
+
+    return currency && counterpartCurrency && currency !== counterpartCurrency ? { currency, counterpartCurrency } : undefined
+}
+
+const CurrencyMismatchAlert = ({ currency, counterpartCurrency, children }: { currency: string, counterpartCurrency: string, children: ReactNode }) => {
+    return <Alert theme='amber'>
+        <AlertCircleIcon />
+        <AlertTitle>{_("Transfers between {0} and {1} accounts are not supported in Banking yet", [currency, counterpartCurrency])}</AlertTitle>
+        <AlertDescription>{children}</AlertDescription>
+    </Alert>
+}
 
 const BankOrCashPicker = ({ bankAccount, onAccountChange, selectedAccount, company }: { selectedAccount: string, bankAccount: string, onAccountChange: (account: string) => void, company?: string }) => {
 

@@ -25,6 +25,7 @@ from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool 
 	get_bank_transactions,
 	get_linked_payments,
 	reconcile_vouchers,
+	search_for_transfer_transaction,
 	update_clearance_date,
 )
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
@@ -377,6 +378,28 @@ class TestBankReconciliationTool(ERPNextTestSuite, AccountsTestMixin):
 		# Payment Entry auto-books the rounding residual to Exchange Gain/Loss
 		self.assertTrue(pe.deductions[0].is_exchange_gain_loss)
 		self.assertEqual(pe.deductions[0].amount, 0.01)  # 100 - 33.33 * 3
+
+	def test_transfer_to_another_currency_is_refused(self):
+		usd_bank = "_Test Bank USD - _TC"
+		txn = self.make_multi_currency_txn(withdrawal=777)
+		bank_account = frappe.new_doc("Bank Account")
+		bank_account.update(
+			{
+				"account_name": "HDFC _usd_",
+				"bank": "HDFC",
+				"is_company_account": 1,
+				"account": usd_bank,
+				"company": self.company,
+			}
+		)
+		bank_account.insert()
+		mirror = frappe.new_doc("Bank Transaction")
+		mirror.update({"date": today(), "deposit": 777, "bank_account": bank_account.name, "currency": "USD"})
+		mirror.insert().submit()
+
+		self.assertIsNone(search_for_transfer_transaction(txn.name))
+		with self.assertRaisesRegex(frappe.ValidationError, "INR and USD"):
+			create_internal_transfer(txn.name, today(), today(), "TEST-FX", self.bank, usd_bank)
 
 	def test_multi_currency_receive_converts_and_balances(self):
 		# deposit into an INR bank from a USD customer; the party side must convert

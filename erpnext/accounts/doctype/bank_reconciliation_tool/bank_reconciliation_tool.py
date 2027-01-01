@@ -633,8 +633,7 @@ def create_internal_transfer(
 	pe.paid_amount = bank_transaction.unallocated_amount
 	pe.received_amount = bank_transaction.unallocated_amount
 
-	# TODO: Support multi-currency transactions
-	pe.target_exchange_rate = 1.0
+	validate_transfer_currency(bank_account, counterpart_account)
 
 	if custom_remarks:
 		pe.remarks = remarks
@@ -672,6 +671,19 @@ def create_internal_transfer(
 		"transaction": transaction_id,
 		"payment_entry": pe,
 	}
+
+
+def validate_transfer_currency(bank_account, counterpart_account):
+	currency = get_account_currency(bank_account)
+	counterpart_currency = get_account_currency(counterpart_account)
+	if counterpart_currency and currency != counterpart_currency:
+		# the other bank decides the rate, so the amount on that side is not known here
+		frappe.throw(
+			_(
+				"Transfers between {0} and {1} accounts are not supported in Banking yet. Create a Payment Entry with the actual amounts and match it with the bank transaction."
+			).format(currency, counterpart_currency),
+			title=_("Different Currencies"),
+		)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -1092,6 +1104,12 @@ def search_for_transfer_transaction(transaction_id: str | int):
 			"currency",
 		],
 	)
+
+	def get_currency(bank_account):
+		return get_account_currency(frappe.get_cached_value("Bank Account", bank_account, "account"))
+
+	currency = get_currency(bank_account)
+	mirror_tx = [tx for tx in mirror_tx if get_currency(tx.bank_account) == currency]
 
 	if len(mirror_tx) == 1:
 		return {

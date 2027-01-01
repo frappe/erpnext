@@ -134,9 +134,7 @@ export const useGetVouchersForTransaction = (transaction: UnreconciledTransactio
         from_date: dates.fromDate,
         to_date: dates.toDate,
         filter_by_reference_date: 0
-    }, `bank-reconciliation-vouchers-${transaction.name}-${dates.fromDate}-${dates.toDate}-${matchFilters.join(',')}`, {
-        revalidateOnFocus: false
-    })
+    }, `bank-reconciliation-vouchers-${transaction.name}-${dates.fromDate}-${dates.toDate}-${matchFilters.join(',')}`)
 }
 
 /**
