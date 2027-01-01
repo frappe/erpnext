@@ -5661,6 +5661,42 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		self.assertRaises(frappe.ValidationError, disassembly.save)
 
+	def test_disassembly_rejects_a_duplicate_component_row(self):
+		warehouse = "_Test Warehouse - _TC"
+		components = [make_item(f"Test Duplicate Component {n}", {"is_stock_item": 1}).name for n in (1, 2)]
+		fg_item = make_item("Test Duplicate Component FG", {"is_stock_item": 1}).name
+		make_bom(item=fg_item, raw_materials=components, source_warehouse=warehouse)
+		for item in components:
+			test_stock_entry.make_stock_entry(item_code=item, target=warehouse, qty=10, basic_rate=100)
+
+		wo = make_wo_order_test_record(item=fg_item, qty=3, skip_transfer=1, source_warehouse=warehouse)
+		manufacture = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 3)).insert().submit()
+
+		def get_disassembly():
+			disassembly = frappe.get_doc(
+				make_stock_entry(wo.name, "Disassemble", 3, source_stock_entry=manufacture.name)
+			)
+			return disassembly, *(row for row in disassembly.items if row.item_code in components)
+
+		for source_entry, is_linked in ((manufacture.name, True), (manufacture.name, False), (None, False)):
+			with self.subTest(source_entry=source_entry, is_linked=is_linked):
+				disassembly, row, other_row = get_disassembly()
+				disassembly.source_stock_entry = source_entry
+				if not source_entry:
+					row.ste_detail = other_row.ste_detail = None
+				duplicate = disassembly.append("items", row.as_dict(no_default_fields=True))
+				duplicate.ste_detail = row.ste_detail if is_linked else None
+
+				self.assertRaisesRegex(frappe.ValidationError, "is already in row", disassembly.save)
+				disassembly.remove(duplicate)
+				disassembly.save().submit()
+				disassembly.cancel()
+
+		with self.subTest("row with the source row of another item"):
+			disassembly, row, other_row = get_disassembly()
+			other_row.item_code = row.item_code
+			self.assertRaisesRegex(frappe.ValidationError, "is already in row", disassembly.save)
+
 	def test_components_alternate_item_for_bom_based_manufacture_entry(self):
 		frappe.db.set_single_value("Manufacturing Settings", "backflush_raw_materials_based_on", "BOM")
 		frappe.db.set_single_value("Manufacturing Settings", "validate_components_quantities_per_bom", 1)
