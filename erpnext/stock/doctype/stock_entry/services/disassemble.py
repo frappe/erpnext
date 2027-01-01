@@ -281,6 +281,8 @@ class DisassembleStockEntry(BaseStockEntry):
 		2. From Work Order Manufacture Stock Entries (averaged reversal)
 		3. From BOM (standalone disassembly)
 		"""
+		# the finished good moves at this precision, so the components must be derived from it too
+		self.doc.fg_completed_qty = flt(self.doc.fg_completed_qty, self.doc.precision("fg_completed_qty"))
 
 		# Auto-set source_stock_entry if WO has exactly one manufacture entry
 		if not self.doc.get("source_stock_entry") and self.doc.work_order:
@@ -335,9 +337,7 @@ class DisassembleStockEntry(BaseStockEntry):
 	def split_finished_good_qty(self, source_rows, progress):
 		"""Take the finished good from several source rows in row order, up to what each has left, out of
 		the warehouse of the row unless the user chose another one."""
-		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
-		pending_qty = flt(self.doc.fg_completed_qty, precision)
-		if not self.doc.source_stock_entry or len(source_rows) < 2 or not pending_qty:
+		if not self.doc.source_stock_entry or len(source_rows) < 2:
 			return
 
 		# the mapper fills in the warehouse of the Work Order
@@ -345,6 +345,8 @@ class DisassembleStockEntry(BaseStockEntry):
 		default_warehouse = work_order and frappe.db.get_value("Work Order", work_order, "fg_warehouse")
 		is_chosen = self.doc.from_warehouse and self.doc.from_warehouse != default_warehouse
 
+		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+		pending_qty = flt(self.doc.fg_completed_qty)
 		for row in source_rows:
 			left_qty = flt(row.transfer_qty - progress.moved_fg_qty.get(row.name, 0), precision)
 			row.disassemble_qty = min(max(left_qty, 0), pending_qty)
