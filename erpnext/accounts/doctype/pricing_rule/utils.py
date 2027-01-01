@@ -577,14 +577,21 @@ def get_qty_amount_data_for_cumulative(pr_doc, doc, items=None):
 
 		values.extend(items)
 
+	currency_columns = f"`tab{child_doctype}`.base_amount, `tab{doctype}`.currency"
+	group_by = f"`tab{child_doctype}`.name, `tab{doctype}`.currency"
+	if not frappe.get_meta(doctype).has_field("currency"):
+		# Material Request has no currency: its amounts are in the company currency
+		currency_columns = f"`tab{child_doctype}`.amount as base_amount, null as currency"
+		group_by = f"`tab{child_doctype}`.name"
+
 	data_set = frappe.db.sql(
 		f""" SELECT `tab{child_doctype}`.stock_qty,
-			`tab{child_doctype}`.amount, `tab{child_doctype}`.base_amount, `tab{doctype}`.currency
+			`tab{child_doctype}`.amount, {currency_columns}
 		FROM `tab{child_doctype}`, `tab{doctype}`
 		WHERE
 			`tab{child_doctype}`.parent = `tab{doctype}`.name and `tab{doctype}`.{date_field}
 			between %s and %s and `tab{doctype}`.docstatus = 1
-			{condition} group by `tab{child_doctype}`.name, `tab{doctype}`.currency
+			{condition} group by {group_by}
 	""",
 		tuple(values),
 		as_dict=1,
