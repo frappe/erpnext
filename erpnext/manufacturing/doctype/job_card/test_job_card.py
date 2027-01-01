@@ -3827,8 +3827,15 @@ class TestJobCard(ERPNextTestSuite):
 		self.assertEqual(flt(fg_row.qty), 3.0)
 		me_b.submit()
 
+<<<<<<< HEAD
 	def test_subcontracted_job_card_received_qty_counts_for_later_operations(self):
 		from erpnext.buying.doctype.purchase_order.purchase_order import make_subcontracting_order
+=======
+	def receive_first_subcontracted_job_card(self, prefix, sfg_properties=None):
+		"""A Work Order for 10 whose first operation is split into job cards of 6 (received from the
+		subcontractor) and 4 (still a draft)."""
+		from erpnext.buying.doctype.purchase_order.mapper import make_subcontracting_order
+>>>>>>> eb62408 (fix(manufacturing): pick batches received from the subcontractor for the next operation (#72842))
 		from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
 		from erpnext.manufacturing.doctype.job_card.job_card import make_subcontracting_po
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
@@ -3839,10 +3846,12 @@ class TestJobCard(ERPNextTestSuite):
 		)
 
 		warehouse = "Stores - _TC"
-		rm = make_item("Subcontracted Later Op RM", {"is_stock_item": 1}).name
-		sfg = make_item("Subcontracted Later Op SFG", {"is_stock_item": 1, "is_sub_contracted_item": 1}).name
-		fg = make_item("Subcontracted Later Op FG", {"is_stock_item": 1}).name
-		service = make_item("Subcontracted Later Op Service", {"is_stock_item": 0}).name
+		rm = make_item(f"{prefix} RM", {"is_stock_item": 1}).name
+		sfg = make_item(
+			f"{prefix} SFG", {"is_stock_item": 1, "is_sub_contracted_item": 1, **(sfg_properties or {})}
+		).name
+		fg = make_item(f"{prefix} FG", {"is_stock_item": 1}).name
+		service = make_item(f"{prefix} Service", {"is_stock_item": 0}).name
 
 		sfg_bom = frappe.new_doc("BOM", company="_Test Company", item=sfg, quantity=1)
 		sfg_bom.append("items", {"item_code": rm, "qty": 1})
@@ -3870,7 +3879,7 @@ class TestJobCard(ERPNextTestSuite):
 		}
 		sterilization = {
 			**common,
-			"operation": "Subcontracted Later Op Sterilization",
+			"operation": f"{prefix} Sterilization",
 			"finished_good": sfg,
 			"is_subcontracted": 1,
 			"bom_no": sfg_bom.name,
@@ -3879,7 +3888,7 @@ class TestJobCard(ERPNextTestSuite):
 		}
 		packaging = {
 			**common,
-			"operation": "Subcontracted Later Op Packaging",
+			"operation": f"{prefix} Packaging",
 			"finished_good": fg,
 			"is_final_finished_good": 1,
 			"sequence_id": 2,
@@ -3928,7 +3937,7 @@ class TestJobCard(ERPNextTestSuite):
 		frappe.get_doc("Job Card", first).submit()
 
 		# receive the first job card's 6 from the subcontractor
-		supplier_warehouse = create_warehouse("Subcontracted Later Op Supplier WH", company="_Test Company")
+		supplier_warehouse = create_warehouse(f"{prefix} Supplier WH", company="_Test Company")
 		po = frappe.get_doc(make_subcontracting_po(first))
 		po.supplier = "_Test Supplier"
 		po.supplier_warehouse = supplier_warehouse
@@ -3942,8 +3951,25 @@ class TestJobCard(ERPNextTestSuite):
 		sco.submit()
 		frappe.get_doc(make_rm_stock_entry(sco.name)).submit()
 		get_mapped_subcontracting_receipt(sco.name, items=[{"name": sco.items[0].name, "qty": 6}]).submit()
+<<<<<<< HEAD
+=======
+		return work_order, second, sterilization["operation"], packaging["operation"]
 
-		packaging_job_card = self.get_semi_fg_job_card(work_order, packaging["operation"])
+	def test_subcontracted_job_card_received_qty_counts_for_later_operations(self):
+		work_order, second, sterilization, packaging = self.receive_first_subcontracted_job_card(
+			"Subcontracted Later Op"
+		)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Work Order Operation",
+				{"parent": work_order.name, "operation": sterilization},
+				["completed_qty", "status"],
+			),
+			(6, "Work in Progress"),
+		)
+>>>>>>> eb62408 (fix(manufacturing): pick batches received from the subcontractor for the next operation (#72842))
+
+		packaging_job_card = self.get_semi_fg_job_card(work_order, packaging)
 		packaging_job_card.for_quantity = 6
 		packaging_job_card.append(
 			"time_logs",
@@ -3956,11 +3982,260 @@ class TestJobCard(ERPNextTestSuite):
 		frappe.get_doc("Job Card", second).submit()
 		completed_qty = frappe.db.get_value(
 			"Work Order Operation",
-			{"parent": work_order.name, "operation": sterilization["operation"]},
+			{"parent": work_order.name, "operation": sterilization},
 			"completed_qty",
 		)
 		self.assertEqual(completed_qty, 6)
 
+<<<<<<< HEAD
+=======
+	def test_record_output_picks_batches_received_from_subcontractor(self):
+		"""An operation made partly by a subcontractor and partly in-house feeds the next one from both."""
+		from erpnext.stock.serial_batch_bundle import get_batches_from_bundle
+
+		frappe.db.set_single_value("Manufacturing Settings", "make_serial_no_batch_from_work_order", 0)
+		work_order, second, _sterilization, packaging = self.receive_first_subcontracted_job_card(
+			"Subcontracted Batch Op",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "SBO-SFG-.#####"},
+		)
+
+		in_house = frappe.get_doc("Job Card", second)
+		in_house.is_subcontracted = 0
+		in_house.append(
+			"time_logs",
+			{"from_time": "2024-02-01 06:00:00", "to_time": "2024-02-01 07:00:00", "completed_qty": 4},
+		)
+		in_house.submit()
+		frappe.get_doc(in_house.make_stock_entry_for_semi_fg_item()).submit()
+
+		packaging_job_card = self.get_semi_fg_job_card(work_order, packaging)
+		packaging_job_card.append(
+			"time_logs",
+			{"from_time": "2024-02-01 08:00:00", "to_time": "2024-02-01 09:00:00", "completed_qty": 10},
+		)
+		packaging_job_card.submit()
+		output = frappe.get_doc(packaging_job_card.make_stock_entry_for_semi_fg_item())
+
+		consumed = next(row for row in output.items if row.s_warehouse)
+		batches = get_batches_from_bundle(consumed.serial_and_batch_bundle)
+		self.assertEqual(sorted(abs(qty) for qty in batches.values()), [4, 6])
+		output.submit()
+
+	def test_record_output_leaves_batches_blank_when_previous_output_is_short(self):
+		from erpnext.stock.doctype.stock_entry.services.manufacturing import (
+			set_previous_operation_serial_batch,
+		)
+
+		work_order, _second, _sterilization, _packaging = self.receive_first_subcontracted_job_card(
+			"Subcontracted Short Op",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "SSO-SFG-.#####"},
+		)
+		stock_entry = frappe.new_doc("Stock Entry", company="_Test Company", work_order=work_order.name)
+		stock_entry.set_posting_time = 1
+		stock_entry.posting_date = today()
+		stock_entry.posting_time = "23:59:59"
+		for qty, is_picked in ((10, False), (6, True)):
+			row = stock_entry.append(
+				"items",
+				{"item_code": "Subcontracted Short Op SFG", "qty": qty, "s_warehouse": "Stores - _TC"},
+			)
+			set_previous_operation_serial_batch(stock_entry, row)
+			self.assertEqual(bool(row.serial_and_batch_bundle), is_picked)
+
+	def test_batches_that_left_the_warehouse_are_not_picked_for_the_next_operation(self):
+		from erpnext.stock.doctype.stock_entry.services.manufacturing import (
+			get_previous_operation_output_sn_batch,
+		)
+
+		warehouse = "Stores - _TC"
+		sfg = "Subcontracted Moved Op SFG"
+		work_order, _second, _sterilization, _packaging = self.receive_first_subcontracted_job_card(
+			"Subcontracted Moved Op",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "SMO-SFG-.#####"},
+		)
+		batch_no = frappe.db.get_value("Batch", {"item": sfg})
+		make_stock_entry(item_code=sfg, source=warehouse, qty=2, batch_no=batch_no)
+
+		pool = get_previous_operation_output_sn_batch(work_order.name, sfg, warehouse)
+		self.assertEqual(pool.batches, {batch_no: 4})
+
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_to_date(today(), days=-1))
+		pool = get_previous_operation_output_sn_batch(work_order.name, sfg, warehouse)
+		self.assertFalse(pool.batches)
+
+	def test_serial_nos_received_again_after_a_return_are_picked_for_the_next_operation(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.stock_entry.services.manufacturing import (
+			get_previous_operation_output_sn_batch,
+		)
+		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
+			get_mapped_subcontracting_receipt,
+		)
+
+		warehouse = "Stores - _TC"
+		sfg = "Subcontracted Rework Op SFG"
+		work_order, _second, _sterilization, _packaging = self.receive_first_subcontracted_job_card(
+			"Subcontracted Rework Op", {"has_serial_no": 1, "serial_no_series": "SRO-SFG-.#####"}
+		)
+		pool = get_previous_operation_output_sn_batch(work_order.name, sfg, warehouse)
+		self.assertEqual(len(pool.serial_nos), 6)
+
+		receipt_item = frappe.get_all(
+			"Subcontracting Receipt Item",
+			filters={"item_code": sfg},
+			fields=["parent", "subcontracting_order", "subcontracting_order_item"],
+		)[0]
+		make_return_doc("Subcontracting Receipt", receipt_item.parent).submit()
+		self.assertFalse(get_previous_operation_output_sn_batch(work_order.name, sfg, warehouse).serial_nos)
+
+		receipt = get_mapped_subcontracting_receipt(
+			receipt_item.subcontracting_order,
+			items=[{"name": receipt_item.subcontracting_order_item, "qty": 6}],
+		)
+		receipt.items[0].use_serial_batch_fields = 1
+		receipt.items[0].serial_no = "\n".join(
+			frappe.get_all("Serial No", filters={"item_code": sfg}, pluck="serial_no")
+		)
+		receipt.submit()
+		picked = get_previous_operation_output_sn_batch(work_order.name, sfg, warehouse).serial_nos
+		self.assertCountEqual(picked, pool.serial_nos)
+
+	def test_return_of_stock_received_elsewhere_keeps_the_in_house_batch_for_the_next_operation(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.stock_entry.services.manufacturing import (
+			get_previous_operation_output_sn_batch,
+		)
+
+		received_in, made_in = "Stores - _TC", "Finished Goods - _TC"
+		sfg = "Subcontracted Elsewhere Op SFG"
+		work_order, second, _sterilization, _packaging = self.receive_first_subcontracted_job_card(
+			"Subcontracted Elsewhere Op",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "SEO-SFG-.#####"},
+		)
+		batch_no = frappe.db.get_value("Batch", {"item": sfg})
+
+		in_house = frappe.get_doc("Job Card", second)
+		in_house.is_subcontracted = 0
+		in_house.target_warehouse = made_in
+		in_house.append(
+			"time_logs",
+			{"from_time": "2024-02-01 06:00:00", "to_time": "2024-02-01 07:00:00", "completed_qty": 4},
+		)
+		in_house.submit()
+		output = frappe.get_doc(in_house.make_stock_entry_for_semi_fg_item())
+		finished_row = next(row for row in output.items if row.is_finished_item)
+		finished_row.use_serial_batch_fields = 1
+		finished_row.batch_no = batch_no
+		output.submit()
+
+		make_stock_entry(item_code=sfg, source=received_in, target=made_in, qty=6, batch_no=batch_no)
+		receipt = frappe.db.get_value("Subcontracting Receipt Item", {"item_code": sfg}, "parent")
+		return_doc = make_return_doc("Subcontracting Receipt", receipt)
+		return_doc.items[0].warehouse = made_in
+		return_doc.items[0].serial_and_batch_bundle = None
+		return_doc.items[0].use_serial_batch_fields = 1
+		return_doc.items[0].batch_no = batch_no
+		return_doc.submit()
+
+		pool = get_previous_operation_output_sn_batch(work_order.name, sfg, made_in)
+		self.assertEqual(pool.batches, {batch_no: 4})
+
+	def test_only_the_final_stage_makes_the_secondary_items_of_the_work_order_bom(self):
+		work_order, skins = self.make_stages_without_their_own_bom("Rows")
+
+		job_cards = frappe.get_all(
+			"Job Card", filters={"work_order": work_order.name}, pluck="name", order_by="sequence_id"
+		)
+		secondary_items = [
+			[(row.item_code, row.stock_qty) for row in frappe.get_doc("Job Card", name).secondary_items]
+			for name in job_cards
+		]
+		self.assertEqual(secondary_items, [[], [(skins, 1)]])
+
+	def test_final_stage_without_its_own_bom_splits_the_cost_with_its_secondary_items(self):
+		work_order, skins = self.make_stages_without_their_own_bom("Cost")
+
+		for hour, operation in ((8, "Pulping"), (9, "Cooking")):
+			job_card = self.get_semi_fg_job_card(work_order, f"_Test Stage Scrap Cost {operation}")
+			job_card.append(
+				"time_logs",
+				{
+					"from_time": f"2024-03-01 {hour:02}:00:00",
+					"to_time": f"2024-03-01 {hour:02}:59:00",
+					"completed_qty": 10,
+				},
+			)
+			job_card.submit()
+			entry = frappe.get_doc(job_card.make_stock_entry_for_semi_fg_item())
+			entry.submit()
+
+		amounts = {row.item_code: row.basic_amount for row in entry.items if row.t_warehouse}
+		consumed = sum(row.basic_amount for row in entry.items if row.s_warehouse)
+		self.assertEqual(amounts[skins], flt(consumed * 0.1, 2))
+		self.assertEqual(amounts[work_order.production_item] + amounts[skins], consumed)
+
+	def make_stages_without_their_own_bom(self, prefix):
+		"""Two stages without a BOM of their own, as BOM Creator makes for a process design; the
+		BOM has a Scrap row at 10% of the component cost."""
+		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		prefix = f"_Test Stage Scrap {prefix}"
+		raw_material, pulp, sauce, skins = (
+			make_item(f"{prefix} {name}", {"is_stock_item": 1}).name
+			for name in ("Tomato", "Pulp", "Sauce", "Skins")
+		)
+		bom = frappe.new_doc(
+			"BOM",
+			company="_Test Company",
+			item=sauce,
+			quantity=1,
+			with_operations=1,
+			track_semi_finished_goods=1,
+		)
+		for sequence_id, operation, finished_good in ((1, "Pulping", pulp), (2, "Cooking", sauce)):
+			row = {
+				"operation": f"{prefix} {operation}",
+				"workstation": "_Test Workstation A",
+				"finished_good": finished_good,
+				"finished_good_qty": 1,
+				"is_final_finished_good": sequence_id == 2,
+				"sequence_id": sequence_id,
+				"time_in_mins": 60,
+				"source_warehouse": "Stores - _TC",
+				"fg_warehouse": "Stores - _TC",
+				"skip_material_transfer": 1,
+			}
+			make_workstation(row)
+			make_operation(row)
+			bom.append("operations", row)
+		bom.append("items", {"item_code": raw_material, "qty": 1, "operation_row_id": 1})
+		bom.append("items", {"item_code": pulp, "qty": 1, "operation_row_id": 2})
+		bom.append(
+			"secondary_items",
+			{
+				"item_code": skins,
+				"qty": 0.1,
+				"secondary_item_type": "Scrap",
+				"valuation_type": "% of Component Cost",
+				"cost_allocation_per": 10,
+			},
+		)
+		bom.insert()
+		bom.submit()
+
+		make_stock_entry(item_code=raw_material, target="Stores - _TC", qty=10, basic_rate=100)
+		work_order = make_wo_order_test_record(
+			item=sauce,
+			qty=10,
+			bom_no=bom.name,
+			source_warehouse="Stores - _TC",
+			fg_warehouse="Stores - _TC",
+			skip_transfer=1,
+		)
+		return work_order, skins
+
+>>>>>>> eb62408 (fix(manufacturing): pick batches received from the subcontractor for the next operation (#72842))
 	def make_semi_fg_work_order(self, prefix, qty=5):
 		"""Two-operation semi FG work order: Op A makes the SFG from RM 1, final Op B
 		consumes it. Both operations skip material transfer; stock is pre-seeded."""
