@@ -842,6 +842,12 @@ def map_in_stock_uom(row):
 	row.conversion_factor = 1
 
 
+def negate_actual_taxes(doc) -> None:
+	for tax in doc.get("taxes") or []:
+		if tax.charge_type == "Actual":
+			tax.tax_amount = -1 * tax.tax_amount
+
+
 def make_return_doc(doctype: str, source_name: str, target_doc=None, return_against_rejected_qty=False):
 	from frappe.model.mapper import get_mapped_doc
 
@@ -892,9 +898,7 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 			doc.set("advances", [])
 			doc.allocate_advances_automatically = 0
 
-		for tax in doc.get("taxes") or []:
-			if tax.charge_type == "Actual":
-				tax.tax_amount = -1 * tax.tax_amount
+		negate_actual_taxes(doc)
 
 		if doc.get("is_return"):
 			if doc.doctype == "Sales Invoice" or doc.doctype == "POS Invoice":
