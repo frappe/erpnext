@@ -552,9 +552,106 @@ class TestInventoryDimension(ERPNextTestSuite):
 			frappe.ValidationError, "have stock with the inventory dimension", reconciliation.insert
 		)
 
+		# the store has 10, although the total after its last entry is zero
+		reconciliation.items[0].store = store
+		self.assertRaisesRegex(frappe.ValidationError, "performing opening entries", reconciliation.insert)
+
 		# an entry with a dimension adds to it
 		reconciliation.items[0].store = create_store("Other Reconciliation Store")
 		reconciliation.insert()
+
+	def test_reconciliation_of_a_batch_at_zero_total_checks_stock_with_a_dimension(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		store = create_store("Reconciliation Store")
+		warehouse = "_Test Warehouse - _TC"
+		item_code = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "RCZ-.#####"}
+		).name
+		receipt = make_stock_entry(
+			item_code=item_code, target=warehouse, qty=10, rate=100, do_not_submit=True
+		)
+		receipt.items[0].to_store = store
+		receipt.submit()
+		receipt.reload()
+		batch = {
+			"batch_no": get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle),
+			"use_serial_batch_fields": 1,
+		}
+		# without the store, so the store keeps its 10
+		make_stock_entry(item_code=item_code, source=warehouse, qty=10, **batch)
+
+		for selected_store, message in (
+			(None, "have stock with the inventory dimension"),
+			(store, "without the selected inventory dimension"),
+		):
+			reconciliation = create_stock_reconciliation(
+				item_code=item_code, warehouse=warehouse, qty=2, rate=100, do_not_save=True, **batch
+			)
+			reconciliation.items[0].store = selected_store
+			self.assertRaisesRegex(frappe.ValidationError, message, reconciliation.insert)
+
+	def test_reconciliation_checks_stock_that_cancels_out_in_the_total_of_a_dimension(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+
+		for reference_document, dimension_name in (("Store", "Store"), ("Cost Center", "Reco Cost Center")):
+			create_inventory_dimension(
+				reference_document=reference_document, dimension_name=dimension_name, apply_to_all_doctypes=1
+			)
+
+		store, other_store = create_store("Reconciliation Store"), create_store("Other Reconciliation Store")
+		cost_center, other_cost_center = "_Test Cost Center - _TC", "_Test Cost Center 2 - _TC"
+		warehouse = "_Test Warehouse - _TC"
+
+		def move(item_code, qty, store, cost_center, **batch):
+			entry = make_stock_entry(
+				item_code=item_code,
+				target=warehouse if qty > 0 else None,
+				source=warehouse if qty < 0 else None,
+				qty=abs(qty),
+				rate=100,
+				do_not_submit=True,
+				**batch,
+			)
+			prefix = "to_" if qty > 0 else ""
+			entry.items[0].update({f"{prefix}store": store, f"{prefix}reco_cost_center": cost_center})
+			entry.submit()
+
+		def assert_refused(message, item_code, dimensions, **batch):
+			reconciliation = create_stock_reconciliation(
+				item_code=item_code, warehouse=warehouse, qty=8, rate=100, do_not_save=True, **batch
+			)
+			reconciliation.items[0].update(dimensions)
+			self.assertRaisesRegex(frappe.ValidationError, message, reconciliation.insert)
+
+		item_code = make_item().name
+		move(item_code, 5, store, None)
+		move(item_code, -5, store, cost_center)
+		assert_refused("performing opening entries", item_code, {"store": store})
+
+		item_code = make_item(properties={"has_batch_no": 1}).name
+		batch = {
+			"batch_no": frappe.get_doc(doctype="Batch", item=item_code, batch_id=item_code).insert().name,
+			"use_serial_batch_fields": 1,
+		}
+		# the total of each store and of each cost center is zero
+		move(item_code, 5, store, cost_center, **batch)
+		move(item_code, 5, other_store, other_cost_center, **batch)
+		move(item_code, -5, store, other_cost_center, **batch)
+		move(item_code, -5, other_store, cost_center, **batch)
+		assert_refused(
+			"without the selected inventory dimension",
+			item_code,
+			{"store": store, "reco_cost_center": cost_center},
+			**batch,
+		)
 
 	def test_backdated_entry_with_a_dimension_before_a_reconciliation_is_refused(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
