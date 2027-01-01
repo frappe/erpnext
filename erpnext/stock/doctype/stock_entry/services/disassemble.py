@@ -191,7 +191,7 @@ class DisassembleStockEntry(BaseStockEntry):
 				continue
 
 			left_qty[row.ste_detail] -= flt(row.transfer_qty)
-			if flt(left_qty[row.ste_detail], precision) < -_qty_tolerance(precision):
+			if flt(left_qty[row.ste_detail], precision) < 0:
 				frappe.throw(
 					_(
 						"Row #{0}: {1} of Item {2} is more than what is left to disassemble from its row "
