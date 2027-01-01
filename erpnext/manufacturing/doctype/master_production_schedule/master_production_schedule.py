@@ -15,7 +15,7 @@ from erpnext.manufacturing.doctype.sales_forecast.sales_forecast import (
 	update_sales_forecast_status,
 )
 from erpnext.manufacturing.scheduling.plan_adapter import (
-	get_days_needed,
+	get_manufacture_lead_time,
 	get_material_lead_days,
 	get_supplier_lead_times,
 )
@@ -222,7 +222,7 @@ class MasterProductionSchedule(Document):
 		if not bom_no:
 			return self._purchase_lead_days[item_code]
 
-		own_time = get_own_lead_time(self._lead_times.get(item_code), qty)
+		own_time = get_manufacture_lead_time(self._lead_times.get(item_code), qty)
 		component_times = [
 			self.get_cumulative_lead_time(row.item_code, row.bom_no, qty * flt(row.qty_per_unit))
 			for row in self.get_bom_materials(bom_no)
@@ -554,13 +554,6 @@ class MasterProductionSchedule(Document):
 
 	def after_delete(self):
 		update_sales_forecast_status(self.sales_forecast)
-
-
-def get_own_lead_time(lead_time, qty):
-	if not lead_time:
-		return 0
-
-	return get_days_needed(lead_time, qty, 0) + flt(lead_time.buffer_time)
 
 
 @frappe.whitelist()

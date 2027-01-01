@@ -452,6 +452,13 @@ def get_days_needed(lead_time, qty, no_of_shifts):
 	return 0
 
 
+def get_manufacture_lead_time(lead_time, qty):
+	if not lead_time or qty <= 0:
+		return 0
+
+	return max(get_days_needed(lead_time, qty, 0), 0) + flt(lead_time.buffer_time)
+
+
 def get_daily_working_mins(lead_time, no_of_shifts):
 	return (
 		(no_of_shifts or cint(lead_time.no_of_shift) or 1) * (cint(lead_time.shift_time_in_hours) or 8) * 60.0
