@@ -484,7 +484,13 @@ def get_mandatory_inventory_dimensions(doctype) -> list:
 	"""Return the mandatory or conditionally mandatory dimensions of the child `doctype`."""
 	dimensions = frappe.get_all(
 		"Inventory Dimension",
-		fields=["name", "source_fieldname", "reqd", "mandatory_depends_on_backend"],
+		fields=[
+			"name",
+			"source_fieldname",
+			"reqd",
+			"mandatory_depends_on_backend",
+			"apply_to_all_doctypes",
+		],
 		or_filters={"document_type": doctype, "apply_to_all_doctypes": 1},
 	)
 
