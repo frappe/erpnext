@@ -338,6 +338,7 @@ def validate_future_dimension_balances(sle_docs, defer=False):
 
 def run_pending_dimension_checks(voucher_type, voucher_no):
 	for sle_doc in get_pending_dimension_checks().pop((voucher_type, voucher_no), []):
+		sle_doc.validate_no_later_count_without_dimension()
 		sle_doc.validate_future_dimension_balance_after_voucher()
 
 
