@@ -330,6 +330,7 @@
    "fieldname": "inter_company_journal_entry_reference",
    "fieldtype": "Link",
    "label": "Inter Company Journal Entry Reference",
+   "no_copy": 1,
    "options": "Journal Entry",
    "read_only": 1
   },
@@ -681,7 +682,11 @@
    "table_fieldname": "payment_entries"
   }
  ],
+<<<<<<< HEAD
  "modified": "2026-11-15 00:15:49.322062",
+=======
+ "modified": "2026-12-20 16:40:00.000000",
+>>>>>>> 3e7e049 (fix: do not copy the inter company reference to a duplicate (#71678))
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Journal Entry",
