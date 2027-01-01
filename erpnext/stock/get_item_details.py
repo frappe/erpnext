@@ -35,6 +35,7 @@ from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
 	set_transaction_type,
 	validate_pricing_context,
 )
+from erpnext.accounts.services.internal_transfer import COUNTERPART_REFERENCE
 from erpnext.selling.doctype.quotation.mapper import get_existing_customer_name
 from erpnext.setup.doctype.brand.brand import get_brand_defaults
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
@@ -68,6 +69,37 @@ maintain_same_rate_source_fields = {
 	"Sales Order": {"quotation_item": "Quotation Item"},
 	"Delivery Note": {"so_detail": "Sales Order Item", "si_detail": "Sales Invoice Item"},
 	"Sales Invoice": {"so_detail": "Sales Order Item", "dn_detail": "Delivery Note Item"},
+}
+
+# The same links for a user who cannot write the rate. The document a row was mapped
+# from comes first, as its rate can differ from the order's.
+mapped_source_fields = {
+	"Purchase Order": {
+		"sales_order_item": "Sales Order Item",
+		"supplier_quotation_item": "Supplier Quotation Item",
+	},
+	"Purchase Receipt": {
+		"delivery_note_item": "Delivery Note Item",
+		"purchase_invoice_item": "Purchase Invoice Item",
+		"purchase_order_item": "Purchase Order Item",
+	},
+	"Purchase Invoice": {
+		"sales_invoice_item": "Sales Invoice Item",
+		"pr_detail": "Purchase Receipt Item",
+		"po_detail": "Purchase Order Item",
+	},
+	"Sales Order": {"purchase_order_item": "Purchase Order Item", "quotation_item": "Quotation Item"},
+	"Delivery Note": {"si_detail": "Sales Invoice Item", "so_detail": "Sales Order Item"},
+	"Sales Invoice": {"dn_detail": "Delivery Note Item", "so_detail": "Sales Order Item"},
+}
+
+# the field through which a return row points to the row it returns
+return_source_fields = {
+	"Purchase Receipt": {"purchase_receipt_item": "Purchase Receipt Item"},
+	"Purchase Invoice": {"purchase_invoice_item": "Purchase Invoice Item"},
+	"Delivery Note": {"dn_detail": "Delivery Note Item"},
+	"Sales Invoice": {"sales_invoice_item": "Sales Invoice Item"},
+	"POS Invoice": {"pos_invoice_item": "POS Invoice Item"},
 }
 
 LOCKED_RATE_FIELDS = [
@@ -182,9 +214,7 @@ def _get_item_details(
 		ctx.customer = None
 
 	source_row = get_rate_locked_source_row(ctx, doc)
-	if source_row:
-		lock_source_rate(out, source_row)
-	else:
+	if not source_row or not (source_row.skip_pricing_rules or source_row.price_list_rate):
 		out.update(get_price_list_rate(ctx, item))
 
 		if (
@@ -196,6 +226,12 @@ def _get_item_details(
 			fallback_args.price_list = frappe.get_single_value("Selling Settings", "selling_price_list")
 			fallback_args.price_list_uom_dependant = None
 			out.update(get_price_list_rate(fallback_args, item))
+
+	if source_row:
+		# pricing rules check their limits on the list price, also when the source row has none
+		list_price = out.price_list_rate
+		lock_source_rate(out, source_row)
+		ctx.price_list_rate = list_price or out.price_list_rate
 
 	ctx.customer = current_customer
 
@@ -213,7 +249,7 @@ def _get_item_details(
 	if not ctx.price_list_rate:
 		ctx.price_list_rate = out.price_list_rate
 
-	if not source_row:
+	if not (source_row and source_row.skip_pricing_rules):
 		out.update(get_pricing_rule_for_item(ctx, doc=doc, for_validate=for_validate))
 
 	if (
@@ -265,13 +301,13 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 
 	The rate is read from the linked source row in the database (not the mutable
 	target row), so a re-fetch always restores the source pricing the maintain-same-
-	rate validator checks against, even after an unsaved edit on the target row.
+	rate validator checks against, even after an unsaved edit on the target row. The
+	row is also locked when the user cannot write the rate, as Frappe resets it on save.
 	"""
 	if isinstance(doc, str):
 		doc = json.loads(doc)
 
-	source_fields = maintain_same_rate_source_fields.get(ctx.parenttype or ctx.doctype)
-	if not source_fields or not doc or ctx.get("is_return") or not maintain_same_rate_enabled(ctx, doc):
+	if not doc:
 		return None
 
 	row = (
@@ -282,16 +318,55 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 	if not row:
 		return None
 
+	if not cint(ctx.get("is_return")) and maintain_same_rate_enabled(ctx, doc):
+		if source := get_same_rate_source_row(ctx, row):
+			source.skip_pricing_rules = True
+			return source
+
+	return get_read_only_rate_source_row(ctx, doc, row)
+
+
+def get_same_rate_source_row(ctx: ItemDetailsCtx, row) -> frappe._dict | None:
+	source_fields = maintain_same_rate_source_fields.get(ctx.parenttype or ctx.doctype, {})
 	for link_field, source_doctype in source_fields.items():
 		if source_name := row.get(link_field):
-			# a direct read would bypass permissions; only return source pricing to a
-			# caller allowed to read the source document
-			source = frappe.db.get_value(
-				source_doctype, source_name, [*LOCKED_RATE_FIELDS, "parent", "parenttype"], as_dict=True
-			)
-			if source and has_source_doc_permission(source.parenttype, source.parent, frappe.session.user):
+			return get_readable_source_row(source_doctype, source_name)
+	return None
+
+
+def get_read_only_rate_source_row(ctx: ItemDetailsCtx, doc, row) -> frappe._dict | None:
+	parenttype = ctx.parenttype or ctx.doctype
+	source_fields = (return_source_fields if cint(ctx.get("is_return")) else mapped_source_fields).get(
+		parenttype
+	)
+	if not source_fields or not is_rate_read_only(parenttype):
+		return None
+
+	reference_field, counterpart = COUNTERPART_REFERENCE.get(parenttype, (None, None))
+	for link_field, source_doctype in source_fields.items():
+		if source_doctype == f"{counterpart} Item" and not doc.get(reference_field):
+			continue
+
+		if source_name := row.get(link_field):
+			source = get_readable_source_row(source_doctype, source_name)
+			if source and is_approved_source(source, ctx, doc, row):
+				factor = get_uom_factor(source, ctx) * get_currency_factor(source, ctx)
+				convert_source_rates(source, ctx, factor)
 				return source
-			return None
+	return None
+
+
+def get_readable_source_row(source_doctype: str, source_name: str) -> frappe._dict | None:
+	"""A direct read would bypass permissions, so only return the pricing to a caller
+	allowed to read the source document."""
+	source = frappe.db.get_value(
+		source_doctype,
+		source_name,
+		[*LOCKED_RATE_FIELDS, "item_code", "uom", "conversion_factor", "docstatus", "parent", "parenttype"],
+		as_dict=True,
+	)
+	if source and has_source_doc_permission(source.parenttype, source.parent, frappe.session.user):
+		return source
 	return None
 
 
@@ -309,10 +384,92 @@ def maintain_same_rate_enabled(ctx: ItemDetailsCtx, doc) -> bool:
 	)
 
 
+def is_approved_source(source_row, ctx: ItemDetailsCtx, doc, row) -> bool:
+	"""Whether the source is submitted and is the one the document itself is checked against."""
+	# a mapped row keeps its link when its item is changed
+	if source_row.docstatus != 1 or source_row.item_code != ctx.item_code:
+		return False
+
+	if cint(ctx.get("is_return")):
+		return source_row.parent == doc.get("return_against")
+
+	if source_row.parenttype == "Quotation":
+		return source_row.parent == row.get("prevdoc_docname") and is_quoted_customer(
+			source_row.parent, doc.get("customer")
+		)
+
+	# a Purchase Order row can also link a Sales Order row it is only bought for
+	reference_field, counterpart = COUNTERPART_REFERENCE.get(ctx.parenttype or ctx.doctype, (None, None))
+	if source_row.parenttype == counterpart:
+		if source_row.parent != doc.get(reference_field):
+			return False
+		return doc.get("company") == get_represented_company(counterpart, source_row.parent)
+
+	return True
+
+
+def get_represented_company(doctype: str, name: str) -> str | None:
+	"""Read from the party, like the validation of the inter-company reference."""
+	party_type = "Supplier" if doctype in purchase_doctypes else "Customer"
+	party = frappe.db.get_value(doctype, name, frappe.scrub(party_type), cache=True)
+	return frappe.get_cached_value(party_type, party, "represents_company")
+
+
+def is_quoted_customer(quotation: str, customer: str | None) -> bool:
+	quoted_party = frappe.db.get_value("Quotation", quotation, ["quotation_to", "party_name"], cache=True)
+	return get_existing_customer_name(*quoted_party) == customer
+
+
+def is_rate_read_only(parenttype: str) -> bool:
+	"""Whether the user can create the document, as its mappers require, but not write its rate."""
+	item_meta = frappe.get_meta(f"{parenttype} Item")
+	permlevel = item_meta.get_field("rate").permlevel
+	if not permlevel or permlevel in item_meta.get_permlevel_access("write", parenttype):
+		return False
+
+	return frappe.has_permission(parenttype, "create")
+
+
+def get_uom_factor(source_row, ctx: ItemDetailsCtx) -> float:
+	"""A row can be in another UOM than its source row. A return is checked against the rate per stock UOM."""
+	if ctx.uom == source_row.uom and not cint(ctx.is_return):
+		return 1
+
+	source_factor = flt(source_row.conversion_factor) or 1
+	return (flt(ctx.conversion_factor) or source_factor) / source_factor
+
+
+def get_currency_factor(source_row, ctx: ItemDetailsCtx) -> float:
+	"""A document can be in another currency than its source."""
+	source = frappe.db.get_value(
+		source_row.parenttype, source_row.parent, ["currency", "conversion_rate"], as_dict=True, cache=True
+	)
+	if not ctx.currency or ctx.currency == source.currency:
+		return 1
+
+	validate_conversion_rate(ctx, frappe.get_meta(ctx.parenttype or ctx.doctype))
+	return flt(source.conversion_rate) / flt(ctx.conversion_rate)
+
+
+def convert_source_rates(source_row, ctx: ItemDetailsCtx, factor: float) -> None:
+	if factor == 1:
+		return
+
+	fieldnames = ["rate", "price_list_rate", "discount_amount"]
+	if source_row.margin_type == "Amount":
+		fieldnames.append("margin_rate_or_amount")
+
+	item_doctype = f"{ctx.parenttype or ctx.doctype} Item"
+	for fieldname in fieldnames:
+		precision = frappe.get_precision(item_doctype, fieldname, currency=ctx.currency)
+		source_row[fieldname] = flt(flt(source_row[fieldname]) * factor, precision)
+
+
 def lock_source_rate(out: frappe._dict, source_row) -> None:
 	"""Copy the source row's whole pricing block onto out so a mapped row keeps its
-	exact rate. Pricing rules are skipped for these rows, so nothing re-derives it and
-	the manual discount or margin that made rate differ from price_list_rate survives.
+	exact rate. With maintain same rate on, pricing rules are skipped for these rows, so
+	nothing re-derives it and the manual discount or margin that made rate differ from
+	price_list_rate survives.
 	"""
 	out.price_list_rate = flt(source_row.get("price_list_rate")) or flt(source_row.get("rate"))
 	out.rate = flt(source_row.get("rate"))
@@ -2096,6 +2253,7 @@ def apply_price_list_on_item(ctx, doc=None):
 	if source_row:
 		item_details = frappe._dict()
 		lock_source_rate(item_details, source_row)
+		ctx.price_list_rate = item_details.price_list_rate
 	elif ctx.price_list and not ctx.plc_conversion_rate:
 		if get_item_or_template_rate(ctx, item_doc) is not None:
 			# leave the row as it is, so that the form can ask for the exchange rate
@@ -2105,7 +2263,7 @@ def apply_price_list_on_item(ctx, doc=None):
 	else:
 		item_details = get_price_list_rate(ctx, item_doc)
 
-	if not source_row:
+	if not (source_row and source_row.skip_pricing_rules):
 		item_details.update(get_pricing_rule_for_item(ctx, doc=doc))
 
 	return item_details
