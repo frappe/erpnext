@@ -1463,6 +1463,52 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_material_shared_with_goods_still_to_be_made_is_estimated(self):
+		consumption, manufacture = "Material Consumption for Manufacture", "Manufacture"
+		for purposes, is_estimated in (
+			((consumption, consumption, manufacture), True),
+			((consumption, manufacture), False),
+		):
+			finished_good, _, fg_batches = self.make_consumption_sequence("TRLO", purposes)
+			rows = self.get_traced_rows(finished_good, fg_batches[0], "Backward")
+			self.assertEqual(
+				{bool(row["is_estimated"]) for row in rows if row["indent"] == 1}, {is_estimated}
+			)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 0})
+	def test_only_materials_shared_with_goods_outside_the_trace_are_estimated(self):
+		raw = self.make_batch_item("TRGR")
+		untracked = make_item(properties={"is_stock_item": 1}).name
+		finished_good = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRGF-.#####",
+				"has_serial_no": 1,
+				"serial_no_series": "TRGS-.#####",
+			}
+		).name
+		self.receive(raw, 6)
+
+		for other_goods, batch_is_estimated in (([], False), ([(untracked, 1, None)], True)):
+			repack = self.make_repack([(raw, 3, None)], [(finished_good, 2, None), *other_goods])
+			repack.reload()
+			unit = frappe.get_all(
+				"Serial and Batch Entry",
+				{"parent": repack.items[1].serial_and_batch_bundle},
+				["serial_no", "batch_no"],
+			)[0]
+			for filters, is_estimated in (
+				({"batches": [unit.batch_no]}, batch_is_estimated),
+				({"serial_nos": [unit.serial_no]}, True),
+			):
+				rows = self.run_report(traceability_direction="Backward", **filters)
+				self.assertEqual(
+					[bool(row["is_estimated"]) for row in rows if row.get("indent") == 1], [is_estimated]
+				)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_consumption_run_is_shared_alike_by_the_finished_goods_made_after_it(self):
 		consumption = "Material Consumption for Manufacture"
 		finished_good, (first, second, third), fg_batches = self.make_consumption_sequence(
@@ -1900,3 +1946,80 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		references = {row.get("reference_name") for row in rows}
 		self.assertIn(receipt.name, references)
 		self.assertNotIn(other.name, references)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	def test_qty_shared_by_finished_goods_is_estimated(self):
+		rm_item, batch_rm_item, fg_item = (
+			self.make_rm_item(),
+			self.make_rm_item(batch=True),
+			self.make_fg_item(),
+		)
+		self.receive(rm_item)
+		self.receive(batch_rm_item)
+		repack = self.make_repack([(rm_item, 3, None), (batch_rm_item, 3, None)], [(fg_item, 3, None)])
+
+		rows = self.run_report(
+			item_code=fg_item,
+			serial_nos=[get_fg_values(repack.name)[0].value],
+			traceability_direction="Backward",
+		)
+
+		# the serial raw material is mapped to its finished good, the batch is shared by all three
+		self.assertEqual(
+			sorted((row["item_code"], bool(row["is_estimated"])) for row in rows if row.get("indent") == 1),
+			sorted([(rm_item, False), (batch_rm_item, True)]),
+		)
+
+	def test_estimate_carries_down_to_earlier_materials(self):
+		raw, middle, finished_good = (self.make_batch_item(prefix) for prefix in ("TRER", "TREM", "TREF"))
+		raw_batch = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=2, rate=100), 0
+		)
+		middle_batch = self.get_batch(self.make_batch_repack((raw, raw_batch, 2), (middle, None, 2), 2), 1)
+		make_stock_entry(
+			item_code=middle,
+			from_warehouse="Finished Goods - _TC",
+			to_warehouse="Stores - _TC",
+			qty=2,
+			batch_no=middle_batch,
+			use_serial_batch_fields=1,
+		)
+		repack = self.make_repack([(middle, 2, None)], [(finished_good, 1, None), (finished_good, 1, None)])
+		repack.reload()
+
+		rows = self.get_traced_rows(finished_good, self.get_batch(repack, 1), "Backward")
+		self.assertEqual(
+			[(row["item_code"], row["indent"], bool(row["is_estimated"])) for row in rows],
+			[(finished_good, 0, False), (middle, 1, True), (raw, 2, True)],
+		)
+
+		rows = self.get_traced_rows(middle, middle_batch, "Backward")
+		self.assertEqual(
+			[(row["item_code"], bool(row["is_estimated"])) for row in rows], [(middle, False), (raw, False)]
+		)
+
+	def test_batch_used_up_from_several_makers_is_not_estimated(self):
+		raw, intermediate, finished_good = (self.make_batch_item(p) for p in ("TRUA", "TRUB", "TRUC"))
+		raw_batch = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=10, rate=100), 0
+		)
+		intermediate_batch = (
+			frappe.get_doc(
+				{"doctype": "Batch", "item": intermediate, "batch_id": frappe.generate_hash(length=10)}
+			)
+			.insert()
+			.name
+		)
+		for qty in (6, 4):
+			self.make_batch_repack((raw, raw_batch, qty), (intermediate, intermediate_batch, qty), qty)
+		consumer = self.make_batch_repack(
+			(intermediate, intermediate_batch, 10), (finished_good, None, 5), 5, source="Finished Goods - _TC"
+		)
+
+		rows = self.get_traced_rows(finished_good, self.get_batch(consumer, 1), "Backward")
+		self.assertEqual(
+			sorted(
+				(row["qty"], bool(row["is_estimated"])) for row in rows if row["item_code"] == intermediate
+			),
+			[(4, False), (6, False)],
+		)

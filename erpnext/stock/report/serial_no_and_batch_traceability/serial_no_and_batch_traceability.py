@@ -174,6 +174,7 @@ class ReportData:
 				"posting_datetime": sabb.posting_datetime,
 				"indent": indent,
 				"direction": direction,
+				"is_estimated": sabb.get("is_estimated"),
 				"batch_expiry_date": sabb.get("batch_expiry_date"),
 				"warranty_expiry_date": sabb.get("warranty_expiry_date"),
 				"amc_expiry_date": sabb.get("amc_expiry_date"),
@@ -353,6 +354,9 @@ class ReportData:
 		if material.fg_batch_no and material.fg_batch_no != sabb_data.batch_no:
 			return
 
+		# a share of an estimated qty is an estimate too
+		material.is_estimated = material.is_estimated or sabb_data.get("is_estimated")
+
 		# Recursive: batch has sub-components
 		if material.serial_no or material.batch_no:
 			self.set_backward_data_for_component(sabb_data, material)
@@ -366,6 +370,7 @@ class ReportData:
 					"item_name": material.item_name,
 					"qty": material.qty or material.quantity,
 					"warehouse": material.warehouse,
+					"is_estimated": material.is_estimated,
 				}
 			)
 
@@ -384,8 +389,12 @@ class ReportData:
 				sabb_data.raw_materials[key if idx == 0 else (*key, details.reference_name)] = details
 
 		produced_qty = sum(abs(flt(details.qty)) for details in sources)
+		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		# entries that made the same serial / batch can't be told apart, unless all of it was used
+		is_shared = len(sources) > 1 and flt(material.qty, precision) != flt(produced_qty, precision)
 		for details in sources:
 			share = abs(flt(details.qty)) / produced_qty if produced_qty else 1 / len(sources)
+			details.is_estimated = material.is_estimated or is_shared
 			self.set_backward_data(details, flt(material.qty) * share)
 
 	def get_component_sources(self, value, value_field, before):
@@ -543,22 +552,48 @@ class ReportData:
 		for material in materials:
 			material.qty = get_material_qty(material, sabb_data.qty, self.get_mapped_fg_batch_qty(material))
 
-		return materials + self.get_consumed_materials(sabb_data)
+		materials += self.get_consumed_materials(sabb_data)
+		value_field = "serial_no" if sabb_data.serial_no else "batch_no"
+		for material in materials:
+			is_shared = value_field in material.shared_fields and not is_mapped(material)
+			material.is_estimated = is_shared or material.is_left_over
+
+		return materials
 
 	def get_voucher_materials(self, sabb_data):
 		key = (sabb_data.reference_doctype, sabb_data.reference_name)
 		if key not in self.voucher_materials:
-			stock_entry = frappe.qb.DocType("Stock Entry")
 			self.voucher_materials[key] = (
 				self.get_supplied_material_rows(sabb_data.reference_name)
 				if sabb_data.reference_doctype == "Subcontracting Receipt"
-				else self.get_material_rows(
-					stock_entry.purpose.isin(["Manufacture", "Repack"])
-					& (stock_entry.name == sabb_data.reference_name)
-				)
+				else self.get_entry_material_rows(sabb_data.reference_name)
 			)
 
 		return self.voucher_materials[key]
+
+	def get_entry_goods(self, entry_name):
+		"""Serial / batch nos of the entry's finished goods, a row without them for an untracked one."""
+		item = frappe.qb.DocType("Stock Entry Detail")
+		sabe = frappe.qb.DocType("Serial and Batch Entry")
+
+		return (
+			frappe.qb.from_(item)
+			.left_join(sabe)
+			.on((sabe.parent == item.serial_and_batch_bundle) & (sabe.docstatus == 1))
+			.select(sabe.serial_no, sabe.batch_no)
+			.where((item.parent == entry_name) & (item.is_finished_item == 1))
+		).run(as_dict=True)
+
+	def get_entry_material_rows(self, entry_name):
+		stock_entry = frappe.qb.DocType("Stock Entry")
+		materials = self.get_material_rows(
+			stock_entry.purpose.isin(["Manufacture", "Repack"]) & (stock_entry.name == entry_name)
+		)
+		shared_fields = get_shared_fields(self.get_entry_goods(entry_name)) if materials else set()
+		for material in materials:
+			material.shared_fields = shared_fields
+
+		return materials
 
 	def get_supplied_materials(self, sabb_data):
 		"""Supplied items of the receipt rows that brought in the serial / batch, shared by each row's received qty."""
@@ -567,6 +602,9 @@ class ReportData:
 		if not made_qty:
 			return []
 
+		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		# which receipt row a part of the batch came from is not recorded
+		is_part = len(rows) > 1 and flt(sabb_data.qty, precision) != flt(made_qty, precision)
 		materials = [
 			frappe._dict(row) for row in self.get_voucher_materials(sabb_data) if row.receipt_row in rows
 		]
@@ -574,6 +612,7 @@ class ReportData:
 			row = rows[material.receipt_row]
 			material.fg_completed_qty = row.received_qty
 			material.qty = get_material_qty(material, flt(sabb_data.qty) * row.made_qty / made_qty)
+			material.is_estimated = is_part or (row.makes_other_goods and not is_mapped(material))
 
 		return materials
 
@@ -594,6 +633,10 @@ class ReportData:
 				row.received_qty += (flt(entry.qty) + flt(entry.rejected_qty)) * (
 					flt(entry.conversion_factor) or 1
 				)
+
+		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		for row in rows.values():
+			row.makes_other_goods = flt(row.made_qty, precision) < flt(row.received_qty, precision)
 
 		return rows
 
@@ -700,12 +743,17 @@ class ReportData:
 		if not materials:
 			return []
 
-		made = get_made_qty(self.get_work_order_finished_goods(work_order))
+		goods = self.get_work_order_finished_goods(work_order)
+		made = get_made_qty(goods)
 		operations = self.get_job_card_operations({row.job_card for row in materials if row.job_card})
 		starts = get_consumption_run_starts({row.entry_datetime for row in materials}, made)
 		produced = {
 			since: sum(qty for made_on, qty in made.items() if made_on >= since)
 			for since in set(starts.values())
+		}
+		shared_fields = {
+			since: get_shared_fields([good for good in goods if good.posting_datetime >= since])
+			for since in produced
 		}
 
 		# Count an entry once per operation and required item, even if it used several batches or alternatives.
@@ -721,10 +769,13 @@ class ReportData:
 		covered_qty = {run: sum(entries.values()) for run, entries in covered.items()}
 		order = frappe.get_lazy_doc("Work Order", work_order)
 		still_to_make = max(order.target_qty - flt(order.produced_qty) - flt(order.process_loss_qty), 0)
+		precision = frappe.get_precision("Serial and Batch Entry", "qty")
 		for material in materials:
 			run_qty = produced[starts[material.entry_datetime]]
 			# entries of several stages can cover the same goods, so no more than are still to be made
 			material.fg_completed_qty = max(min(covered_qty[material.run], run_qty + still_to_make), run_qty)
+			material.is_left_over = flt(material.fg_completed_qty, precision) > flt(run_qty, precision)
+			material.shared_fields = shared_fields[starts[material.entry_datetime]]
 
 		return materials
 
@@ -1463,6 +1514,16 @@ class ReportData:
 		return columns
 
 
+def get_shared_fields(goods):
+	"""Which of the serial no and the batch no differ between the goods, or are made by several vouchers: a
+	trace by it gives each voucher and value only a share of the materials."""
+	return {
+		field
+		for field in ("serial_no", "batch_no")
+		if len({(good.reference_name, good[field]) for good in goods}) > 1
+	}
+
+
 def get_made_qty(goods):
 	"""Qty made at each posting datetime, process loss included."""
 	made, entries = defaultdict(float), set()
@@ -1474,6 +1535,10 @@ def get_made_qty(goods):
 			made[good.posting_datetime] += flt(good.process_loss_qty)
 
 	return made
+
+
+def is_mapped(material):
+	return bool(material.fg_serial_no or material.fg_batch_no)
 
 
 def get_consumption_run_starts(consumed_on, made_on):
