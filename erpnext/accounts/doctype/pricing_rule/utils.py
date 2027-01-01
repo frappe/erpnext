@@ -17,7 +17,7 @@ from frappe.utils.nestedset import get_descendants_of
 
 import erpnext
 from erpnext.setup.doctype.item_group.item_group import get_child_item_groups
-from erpnext.setup.utils import get_exchange_rate
+from erpnext.setup.utils import get_stored_rate_either_way
 from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
 from erpnext.stock.get_item_details import get_conversion_factor
 
@@ -489,8 +489,9 @@ def get_amount_in_rule_currency(amount, rule, doc):
 	if conversion_rate and rule.currency == erpnext.get_company_currency(doc.get("company")):
 		return amount * conversion_rate
 
-	exchange_rate = get_exchange_rate(
-		currency, rule.currency, doc.get("transaction_date") or doc.get("posting_date")
+	# stored rates only: an external fetch is refused for website users and slow per row
+	exchange_rate = get_stored_rate_either_way(
+		currency, rule.currency, getdate(doc.get("transaction_date") or doc.get("posting_date"))
 	)
 	return amount * flt(exchange_rate) if exchange_rate else None
 
