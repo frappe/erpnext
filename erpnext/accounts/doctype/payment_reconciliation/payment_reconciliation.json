@@ -6,10 +6,10 @@
  "documentation": "https://docs.frappe.io/erpnext/user/manual/en/payment-reconciliation",
  "engine": "InnoDB",
  "field_order": [
-  "company",
   "party_type",
-  "column_break_4",
   "party",
+  "column_break_4",
+  "company",
   "receivable_payable_account",
   "currency",
   "default_advance_account",
@@ -31,6 +31,8 @@
   "cost_center",
   "dimension_col_break",
   "project",
+  "sec_break2",
+  "allocation",
   "sec_break1",
   "invoice_name",
   "invoices",
@@ -41,9 +43,7 @@
   "column_break_totals_1",
   "total_payment_amount",
   "column_break_totals_2",
-  "difference_amount",
-  "sec_break2",
-  "allocation"
+  "difference_amount"
  ],
  "fields": [
   {
@@ -100,10 +100,11 @@
    "depends_on": "eval:doc.receivable_payable_account",
    "fieldname": "col_break1",
    "fieldtype": "Section Break",
+   "hidden": 1,
    "label": "Filters"
   },
   {
-   "depends_on": "eval:(doc.payments).length || (doc.invoices).length",
+   "depends_on": "eval:doc.receivable_payable_account",
    "description": "If you need to reconcile particular transactions against each other, then please select accordingly. If not, all the transactions will be allocated in FIFO order.",
    "fieldname": "sec_break1",
    "fieldtype": "Section Break",
@@ -249,7 +250,7 @@
     "options": "Project"
   },
   {
-   "depends_on": "eval:doc.party",
+   "depends_on": "eval:doc.default_advance_account",
    "description": "Only 'Payment Entries' made against this advance account are supported.",
    "documentation_url": "https://docs.erpnext.com/docs/user/manual/en/advance-in-separate-party-account",
    "fieldname": "default_advance_account",
@@ -259,11 +260,13 @@
    "options": "Account"
   },
   {
+   "depends_on": "eval:doc.invoice_name",
    "fieldname": "invoice_name",
    "fieldtype": "Data",
    "label": "Filter on Invoice"
   },
   {
+   "depends_on": "eval:doc.payment_name",
    "fieldname": "payment_name",
    "fieldtype": "Data",
    "label": "Filter on Payment"
@@ -286,7 +289,7 @@
  "is_virtual": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-10-30 18:18:07.872317",
+ "modified": "2026-12-28 17:18:08.773553",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Payment Reconciliation",
