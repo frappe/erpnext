@@ -52,7 +52,9 @@ class StockEntrySABB(BaseStockEntry):
 		bundles = [
 			row.serial_and_batch_bundle
 			for row in self.doc.items
-			if row.s_warehouse and row.serial_and_batch_bundle and not is_bundle_resized(row)
+			if row.s_warehouse
+			and row.serial_and_batch_bundle
+			and (row.use_serial_batch_fields or not is_bundle_resized(row))
 		]
 		if not bundles:
 			return []
