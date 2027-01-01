@@ -628,7 +628,12 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 				apply_price_discount_rule(pricing_rule, item_details, args)
 
 		# Preserve flat discounts instead of recalculating them from a rounded percentage.
-		if any(rule.rate_or_discount == "Discount Amount" and rule.discount_amount for rule in price_rules):
+		if any(
+			rule.rate_or_discount == "Discount Amount"
+			and rule.discount_amount
+			and rule.currency == args.currency
+			for rule in price_rules
+		):
 			item_details.discount_percentage = 0.0
 			if item_details.pricing_rule_for == "Discount Percentage":
 				item_details.pricing_rule_for = "Discount Amount"
@@ -741,6 +746,10 @@ def get_pricing_rule_details(args, pricing_rule):
 
 def apply_price_discount_rule(pricing_rule, item_details, args):
 	item_details.pricing_rule_for = pricing_rule.rate_or_discount
+
+	# like Rate, a flat amount in another currency is not applied
+	if pricing_rule.rate_or_discount == "Discount Amount" and pricing_rule.currency != args.currency:
+		return
 
 	if pricing_rule.rate_or_discount == "Rate":
 		pricing_rule_rate = 0.0

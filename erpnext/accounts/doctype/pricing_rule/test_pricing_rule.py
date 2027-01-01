@@ -1578,6 +1578,37 @@ class TestPricingRule(ERPNextTestSuite):
 		self.assertEqual(si.discount_amount, 30)
 		self.assertEqual(si.grand_total, 470)
 
+	def test_transaction_rule_on_usd_invoice(self):
+		frappe.delete_doc_if_exists("Pricing Rule", "_Test Pricing Rule")
+		pricing_rule = make_pricing_rule(
+			selling=1,
+			apply_on="Transaction",
+			price_or_product_discount="Price",
+			min_amt=1000,
+			discount_percentage=5,
+		)
+
+		def make_usd_invoice():
+			return create_sales_invoice(
+				customer="_Test Customer USD",
+				debit_to="_Test Receivable USD - _TC",
+				currency="USD",
+				conversion_rate=50,
+				qty=2,
+				rate=10,
+				do_not_submit=True,
+			)
+
+		# 20 USD at 50 is 1000 INR
+		self.assertEqual(make_usd_invoice().additional_discount_percentage, 5)
+
+		# a flat INR amount is not applied as USD
+		pricing_rule.rate_or_discount = "Discount Amount"
+		pricing_rule.discount_percentage = 0
+		pricing_rule.discount_amount = 30
+		pricing_rule.save()
+		self.assertEqual(make_usd_invoice().discount_amount, 0)
+
 	def test_remove_pricing_rule(self):
 		item = make_item("Water Flask")
 		make_item_price("Water Flask", "_Test Price List", 100)
@@ -1829,7 +1860,7 @@ class TestPricingRule(ERPNextTestSuite):
 			"title": "_Test Pricing Rule 2",
 			"name": "_Test Pricing Rule 2",
 			"apply_on": "Item Code",
-			"currency": "USD",
+			"currency": "INR",
 			"items": [
 				{
 					"item_code": "_Test Item",
@@ -1843,11 +1874,18 @@ class TestPricingRule(ERPNextTestSuite):
 			"company": "_Test Company",
 		}
 
-		frappe.get_doc(test_record.copy()).insert()
+		amount_rule = frappe.get_doc(test_record.copy()).insert()
 
 		so = make_sales_order(item_code="_Test Item", qty=1, price_list_rate=1000, do_not_submit=True)
 		self.assertEqual(so.items[0].discount_amount, 200)
 		self.assertEqual(so.items[0].rate, 800)
+
+		# a flat amount in another currency is not applied, the percentage still is
+		amount_rule.currency = "USD"
+		amount_rule.save()
+		so = make_sales_order(item_code="_Test Item", qty=1, price_list_rate=1000, do_not_submit=True)
+		self.assertEqual(so.items[0].discount_amount, 100)
+		self.assertEqual(so.items[0].discount_percentage, 10)
 
 		frappe.delete_doc_if_exists("Sales Order", so.name)
 		frappe.delete_doc_if_exists("Pricing Rule", "_Test Pricing Rule 1")
@@ -2292,6 +2330,40 @@ class TestPricingRule(ERPNextTestSuite):
 		si = create_sales_invoice(item_code=item, qty=1, do_not_submit=True)
 		self.assertEqual(si.items[0].discount_percentage, 15)
 
+	def test_cumulative_min_amount_in_rule_currency(self):
+		item = make_item("PR Cumulative Amount Item", {"is_stock_item": 0}).name
+		make_item_price(item, "_Test Price List", 100)
+		make_item_pricing_rule(
+			item,
+			is_cumulative=1,
+			min_amt=1000,
+			discount_percentage=10,
+			valid_from=add_days(today(), -30),
+			valid_upto=add_days(today(), 30),
+		)
+
+		def make_usd_invoice(conversion_rate=50):
+			si = create_sales_invoice(
+				item_code=item,
+				customer="_Test Customer USD",
+				debit_to="_Test Receivable USD - _TC",
+				currency="USD",
+				conversion_rate=conversion_rate,
+				do_not_save=True,
+			)
+			si.selling_price_list = "_Test Price List"
+			si.items[0].price_list_rate = None
+			si.items[0].rate = None
+			return si.insert()
+
+		# 800 INR sold + 2 USD at 50 is 900 INR
+		create_sales_invoice(item_code=item, qty=8)
+		self.assertEqual(make_usd_invoice().items[0].discount_percentage, 0)
+
+		# 900 INR sold (1 USD at 100 among it) + 2 USD at 50 is 1000 INR
+		make_usd_invoice(conversion_rate=100).submit()
+		self.assertEqual(make_usd_invoice().items[0].discount_percentage, 10)
+
 	def test_mixed_conditions_does_not_count_free_item(self):
 		item = make_item(
 			"PR Mixed Item", {"is_stock_item": 0, "item_group": "_Test Item Group Desktops"}
@@ -2330,6 +2402,22 @@ class TestPricingRule(ERPNextTestSuite):
 		si.insert()
 		self.assertEqual(si.items[0].discount_percentage, 10)
 		self.assertEqual(si.items[0].rate, 90)
+
+		# 2 USD at 50 is 100 INR, above the rule's 50 INR
+		si = create_sales_invoice(
+			item_code=item,
+			customer="_Test Customer USD",
+			debit_to="_Test Receivable USD - _TC",
+			currency="USD",
+			conversion_rate=50,
+			do_not_save=True,
+		)
+		si.selling_price_list = "_Test Price List"
+		si.items[0].price_list_rate = None
+		si.items[0].rate = None
+		si.insert()
+		self.assertEqual(si.items[0].price_list_rate, 2)
+		self.assertEqual(si.items[0].discount_percentage, 10)
 
 	def test_coupon_based_transaction_rule_keeps_manual_discount(self):
 		rule = make_pricing_rule(
