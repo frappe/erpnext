@@ -1661,6 +1661,103 @@ class TestStockEntry(ERPNextTestSuite):
 			self.assertEqual(expected_gl_entries[i][1], gle[1])
 			self.assertEqual(expected_gl_entries[i][2], gle[2])
 
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{"auto_create_serial_and_batch_bundle_for_outward": 1, "pick_serial_and_batch_based_on": "FIFO"},
+	)
+	def test_auto_pick_leaves_what_other_rows_hold_in_their_bundles(self):
+		warehouse = "_Test Warehouse - _TC"
+		for field in ("batch_no", "serial_no"):
+			properties = {"is_stock_item": 1, f"has_{field}": 1}
+			if field == "batch_no":
+				properties.update({"create_new_batch": 1, "batch_number_series": "BPICK-.#####"})
+			else:
+				properties["serial_no_series"] = "SPICK-.#####"
+
+			for held_idx, use_fields in ((0, 0), (1, 0), (0, 1)):
+				with self.subTest(field=field, held_idx=held_idx, use_fields=use_fields):
+					item = make_item(properties=properties).name
+					first = make_stock_entry(item_code=item, target=warehouse, qty=5, basic_rate=1)
+					make_stock_entry(item_code=item, target=warehouse, qty=10, basic_rate=1)
+					first_bundle = first.items[0].serial_and_batch_bundle
+
+					held = {"item_code": item, "warehouse": warehouse, "voucher_type": "Stock Entry"}
+					if field == "batch_no":
+						held["batches"] = frappe._dict({get_batch_from_bundle(first_bundle): 5})
+					else:
+						held["serial_nos"] = get_serial_nos_from_bundle(first_bundle)
+					held_bundle = make_serial_batch_bundle({**held, "qty": -5, "do_not_submit": True}).name
+
+					issue = make_stock_entry(
+						item_code=item, source=warehouse, qty=5, purpose="Material Issue", do_not_save=True
+					)
+					issue.append("items", frappe.copy_doc(issue.items[0]))
+					for row in issue.items:
+						row.use_serial_batch_fields = 0
+					issue.items[held_idx].update(
+						{"serial_and_batch_bundle": held_bundle, "use_serial_batch_fields": use_fields}
+					)
+					issue.submit()
+
+					self.assertEqual(issue.items[held_idx].serial_and_batch_bundle, held_bundle)
+					held_values, picked_values = (
+						set(frappe.get_all("Serial and Batch Entry", {"parent": bundle}, pluck=field))
+						for bundle in (held_bundle, issue.items[1 - held_idx].serial_and_batch_bundle)
+					)
+					self.assertTrue(picked_values)
+					self.assertFalse(held_values & picked_values)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"auto_create_serial_and_batch_bundle_for_outward": 1,
+			"enable_stock_reservation": 1,
+			"allow_partial_reservation": 1,
+			"auto_reserve_serial_and_batch": 1,
+		},
+	)
+	def test_auto_pick_next_to_a_bundle_counts_the_work_order_reservation_once(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_transfer
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+
+		warehouse = "Stores - _TC"
+		raw = make_item(properties={"is_stock_item": 1, "has_batch_no": 1}).name
+		batch = frappe.get_doc({"doctype": "Batch", "item": raw, "batch_id": frappe.generate_hash()}).insert()
+		finished_good = make_item(properties={"is_stock_item": 1}).name
+		bom = make_bom(item=finished_good, raw_materials=[raw], source_warehouse=warehouse)
+
+		# 5 are reserved for the Work Order, the other 7 come later
+		make_stock_entry(item_code=raw, target=warehouse, qty=5, basic_rate=1, batch_no=batch.name)
+		work_order = make_wo_order_test_record(
+			production_item=finished_good, bom_no=bom.name, reserve_stock=1, source_warehouse=warehouse
+		)
+		make_stock_entry(item_code=raw, target=warehouse, qty=7, basic_rate=1, batch_no=batch.name)
+
+		transfer = frappe.get_doc(make_transfer(work_order.name, "Material Transfer for Manufacture", 10))
+		transfer.set("items", [transfer.items[0], frappe.copy_doc(transfer.items[0])])
+		for row in transfer.items:
+			row.update({"qty": 5, "batch_no": None, "use_serial_batch_fields": 0})
+		transfer.items[0].serial_and_batch_bundle = make_serial_batch_bundle(
+			{
+				"item_code": raw,
+				"warehouse": warehouse,
+				"qty": -5,
+				"batches": frappe._dict({batch.name: 5}),
+				"voucher_type": "Stock Entry",
+				"do_not_submit": True,
+			}
+		).name
+		transfer.submit()
+
+		picked = frappe.get_all(
+			"Serial and Batch Entry",
+			{"parent": transfer.items[1].serial_and_batch_bundle},
+			["batch_no", "qty"],
+			as_list=True,
+		)
+		self.assertEqual([tuple(row) for row in picked], [(batch.name, -5)])
+
 	def test_serial_no_not_reqd(self):
 		se = frappe.copy_doc(self.globalTestRecords["Stock Entry"][0])
 		se.get("items")[0].serial_no = "ABCD"
