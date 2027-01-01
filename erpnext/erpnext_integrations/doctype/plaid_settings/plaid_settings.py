@@ -313,9 +313,7 @@ def new_bank_transaction(transaction):
 		except KeyError:
 			pass
 
-	if not frappe.db.exists(
-		"Bank Transaction", dict(transaction_id=transaction["transaction_id"])
-	) and not sbool(transaction["pending"]):
+	if not sbool(transaction["pending"]) and not is_transaction_imported(transaction["transaction_id"]):
 		try:
 			new_transaction = frappe.get_doc(
 				{
@@ -349,6 +347,13 @@ def new_bank_transaction(transaction):
 			frappe.throw(_("Bank transaction creation error"))
 
 	return result
+
+
+def is_transaction_imported(transaction_id: str) -> bool:
+	matching_ids = frappe.get_all(
+		"Bank Transaction", filters={"transaction_id": transaction_id}, pluck="transaction_id"
+	)
+	return transaction_id in matching_ids
 
 
 def automatic_synchronization():
