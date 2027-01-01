@@ -558,11 +558,15 @@ class PaymentEntry(AccountsController):
 			)
 		}
 		invoice_orders = get_orders_of_invoices({(row.reference_doctype, row.reference_name) for row in rows})
+		amended_rows = self.get_amended_payment_request_rows()
 
 		for row in rows:
 			reference = (row.reference_doctype, row.reference_name)
-			allowed = {reference, (row.advance_voucher_type, row.advance_voucher_no)}
-			allowed.update(invoice_orders.get(reference, ()))
+			advance = (row.advance_voucher_type, row.advance_voucher_no)
+			allowed = {reference, *invoice_orders.get(reference, ())}
+			# the row's advance voucher is client input, so it counts only if the amended payment held it
+			if (row.payment_request, *reference, *advance) in amended_rows:
+				allowed.add(advance)
 
 			if requested_against.get(row.payment_request) not in allowed:
 				frappe.throw(
@@ -576,6 +580,29 @@ class PaymentEntry(AccountsController):
 					),
 					title=_("Invalid Payment Request"),
 				)
+
+	def get_amended_payment_request_rows(self):
+		if not self.amended_from:
+			return set()
+
+		return set(
+			frappe.get_all(
+				"Payment Entry Reference",
+				filters={
+					"parent": self.amended_from,
+					"parenttype": "Payment Entry",
+					"payment_request": ["is", "set"],
+				},
+				fields=[
+					"payment_request",
+					"reference_doctype",
+					"reference_name",
+					"advance_voucher_type",
+					"advance_voucher_no",
+				],
+				as_list=True,
+			)
+		)
 
 	def validate_allocated_amount_as_per_payment_request(self):
 		"""

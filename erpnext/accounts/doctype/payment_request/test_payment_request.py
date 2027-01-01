@@ -3677,6 +3677,44 @@ class TestPaymentRequestBankRoute(ERPNextTestSuite):
 		pr.reload()
 		self.assertEqual((pr.status, pr.outstanding_amount), ("Requested", 600))
 
+	def test_payment_request_with_supplied_advance_voucher_is_rejected(self):
+		si_a = create_sales_invoice(rate=1000)
+		si_b = create_sales_invoice(customer="_Test Customer 1", rate=1000)
+		pr_b = make_bank_route_request(si_b, mute_email=1)
+		pr_b.submit()
+
+		pe = make_bank_payment_entry(get_payment_entry("Sales Invoice", si_a.name))
+		row = pe.references[0]
+		row.payment_request = pr_b.name
+		row.advance_voucher_type = "Sales Invoice"
+		row.advance_voucher_no = si_b.name
+		self.assertRaisesRegex(frappe.ValidationError, "is not made against", pe.insert)
+
+	def test_order_payment_request_allowed_on_amended_reconciled_row(self):
+		so = make_sales_order(currency="INR", qty=10, rate=100)
+		pr = make_bank_route_request(so, mute_email=1)
+		pr.submit()
+		pe = pr.create_payment_entry()
+
+		# not billed from the order, so only the advance voucher links the request to it
+		si = create_sales_invoice(customer=so.customer, rate=1000)
+		reconcile_payments(so.customer)
+
+		pe.reload()
+		row = pe.references[0]
+		self.assertEqual((row.reference_name, row.payment_request), (si.name, pr.name))
+		self.assertEqual((row.advance_voucher_type, row.advance_voucher_no), ("Sales Order", so.name))
+
+		pe.cancel()
+		amended = frappe.copy_doc(pe)
+		amended.amended_from = pe.name
+		amended.validate_payment_request_references()
+
+		amended.amended_from = None
+		self.assertRaisesRegex(
+			frappe.ValidationError, "is not made against", amended.validate_payment_request_references
+		)
+
 
 FIND_OUTGOING_EMAIL_ACCOUNT = (
 	"erpnext.accounts.doctype.payment_request.payment_request.EmailAccount.find_outgoing"
