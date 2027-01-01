@@ -44,6 +44,7 @@ class TestTermsAndConditions(UnitTestCase):
 
 	def test_template_cannot_use_unchecked_data_helpers(self):
 		from jinja2 import UndefinedError
+		from jinja2.exceptions import SecurityError
 
 		from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import get_terms_environment
 
@@ -58,6 +59,11 @@ class TestTermsAndConditions(UnitTestCase):
 		):
 			with self.subTest(expression=expression), self.assertRaises(UndefinedError):
 				get_terms_environment("editor@example.com").from_string("{{ " + expression + " }}").render({})
+
+		with self.assertRaises(SecurityError):
+			get_terms_environment("editor@example.com").from_string(
+				"{% set _ = doc.update(parenttype='Sales Invoice') %}"
+			).render(doc={})
 
 	def test_save_refuses_globals_the_sandbox_lacks(self):
 		from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import validate_terms_globals
