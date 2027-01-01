@@ -400,10 +400,12 @@ class TestConsolidatedFinancialStatement(ERPNextTestSuite):
 
 	def test_closed_year_leaves_no_provisional_profit(self):
 		self.set_transaction_and_closing_rates(60, 70)
+		period_end_date = add_days(self.year_start_date, 1)
+		self.set_exchange_rate(65, period_end_date)
 		filters = {"report": "Balance Sheet", "accumulated_in_group_company": 1}
 		before = self.run_report(**filters)
 		self.post_foreign_sale(100)
-		closing_voucher = self.close_period(FOREIGN_CHILD_COMPANY, self.year_start_date, today())
+		closing_voucher = self.close_period(FOREIGN_CHILD_COMPANY, self.year_start_date, period_end_date)
 		after = self.run_report(**filters)
 
 		closing_rate_of_voucher = frappe.db.get_value(
