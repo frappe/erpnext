@@ -100,6 +100,7 @@ frappe.ui.form.on("Delivery Note", {
 
 		if (
 			frm.doc.docstatus == 1 &&
+			!frm.doc.is_return &&
 			!frm.doc.inter_company_reference &&
 			frappe.model.can_create("Purchase Receipt")
 		) {
