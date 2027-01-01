@@ -6479,6 +6479,78 @@ class TestStockEntry(ERPNextTestSuite):
 			)
 			self.assertEqual(get_datetime(bundle_time), lock_time)
 
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 3})
+	def test_bundle_with_a_float_error_in_its_total_is_not_picked_again(self):
+		item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1, "stock_uom": "Kg"}).name
+		warehouse = "_Test Warehouse - _TC"
+		# the total is stored as 4404847.895000001
+		batches = {}
+		for qty in (3978431.992, 426415.903):
+			batch = frappe.get_doc({"doctype": "Batch", "item": item, "batch_id": frappe.generate_hash()})
+			batches[batch.insert().name] = qty
+			make_stock_entry(
+				item_code=item, target=warehouse, qty=qty + 10, basic_rate=1, batch_no=batch.name
+			)
+
+		issue = make_stock_entry(
+			item_code=item, source=warehouse, qty=4404847.895, purpose="Material Issue", do_not_save=True
+		)
+		issue.items[0].use_serial_batch_fields = 0
+		issue.items[0].serial_and_batch_bundle = make_serial_batch_bundle(
+			{
+				"item_code": item,
+				"warehouse": warehouse,
+				"qty": -4404847.895,
+				"batches": frappe._dict(batches),
+				"voucher_type": "Stock Entry",
+				"do_not_submit": True,
+			}
+		).name
+		issue.submit()
+
+		entries = frappe.get_all(
+			"Serial and Batch Entry",
+			{"parent": issue.items[0].serial_and_batch_bundle},
+			["batch_no", "qty"],
+			as_list=True,
+		)
+		self.assertEqual({batch: -qty for batch, qty in entries}, batches)
+
+	def test_draft_bundle_is_picked_again_after_the_float_precision_is_lowered(self):
+		item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1, "stock_uom": "Kg"}).name
+		warehouse = "_Test Warehouse - _TC"
+		batch = frappe.get_doc(
+			{"doctype": "Batch", "item": item, "batch_id": frappe.generate_hash()}
+		).insert()
+		make_stock_entry(item_code=item, target=warehouse, qty=10, basic_rate=1, batch_no=batch.name)
+
+		with self.change_settings("System Settings", {"float_precision": 3}):
+			issue = make_stock_entry(
+				item_code=item, source=warehouse, qty=1.004, purpose="Material Issue", do_not_save=True
+			)
+			issue.items[0].use_serial_batch_fields = 0
+			issue.items[0].serial_and_batch_bundle = make_serial_batch_bundle(
+				{
+					"item_code": item,
+					"warehouse": warehouse,
+					"qty": -1.004,
+					"batches": frappe._dict({batch.name: 1.004}),
+					"voucher_type": "Stock Entry",
+					"do_not_submit": True,
+				}
+			).name
+			issue.insert()
+
+		with self.change_settings("System Settings", {"float_precision": 2}):
+			issue = frappe.get_doc("Stock Entry", issue.name)
+			issue.submit()
+
+		ledger_qty = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": issue.name}, "actual_qty")
+		batch_qty = frappe.db.get_value(
+			"Serial and Batch Entry", {"parent": issue.items[0].serial_and_batch_bundle}, "qty"
+		)
+		self.assertEqual((ledger_qty, batch_qty), (-1, -1))
+
 
 class TestStockEntryCoverage(ERPNextTestSuite):
 	"""Tests for functions previously lacking dedicated coverage."""

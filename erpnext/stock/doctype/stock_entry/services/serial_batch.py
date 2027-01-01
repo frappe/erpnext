@@ -303,9 +303,13 @@ class StockEntrySABB(BaseStockEntry):
 
 def is_bundle_resized(row):
 	"""The row has a bundle whose total qty is not the row qty."""
-	return bool(row.serial_and_batch_bundle) and abs(row.transfer_qty) != abs(
-		frappe.get_cached_value("Serial and Batch Bundle", row.serial_and_batch_bundle, "total_qty")
-	)
+	if not row.serial_and_batch_bundle:
+		return False
+
+	total_qty = frappe.get_cached_value("Serial and Batch Bundle", row.serial_and_batch_bundle, "total_qty")
+	# enough decimals to see a real difference, too few to see the float error of the total
+	precision = max(row.precision("transfer_qty"), 6)
+	return flt(abs(row.transfer_qty), precision) != flt(abs(total_qty), precision)
 
 
 def get_entered_serial_nos_and_batch(row):
