@@ -4409,6 +4409,8 @@ class TestWorkOrder(ERPNextTestSuite):
 			disassembly = frappe.get_doc(make_stock_entry(wo.name, "Disassemble", qty)).insert().submit()
 			self.assertEqual(get_finished_good_rows(disassembly), expected_rows)
 
+		self.assertRaisesRegex(frappe.ValidationError, "left to disassemble", stale_draft.submit)
+
 		# rows added by hand have no source row
 		frappe.db.set_value(
 			"Stock Entry Detail",
@@ -4418,8 +4420,6 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 		disassembly = frappe.get_doc(make_stock_entry(wo.name, "Disassemble", 1)).insert().submit()
 		self.assertEqual(get_finished_good_rows(disassembly), [(1, other_warehouse)])
-
-		self.assertRaisesRegex(frappe.ValidationError, "left to disassemble", stale_draft.submit)
 
 	def test_pending_work_orders_for_disassemble(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry import get_pending_work_orders

@@ -181,7 +181,11 @@ class DisassembleStockEntry(BaseStockEntry):
 		if not self.doc.source_stock_entry:
 			return
 
-		left_qty = self.get_left_finished_good_qty(source_rows, progress)
+		left_qty = {
+			row.name: flt(row.transfer_qty) - progress.moved_fg_qty.get(row.name, 0)
+			for row in source_rows
+			if row.is_finished_item
+		}
 		if len(left_qty) < 2:
 			return  # covered by validate_fg_completed_qty
 
@@ -390,14 +394,12 @@ class DisassembleStockEntry(BaseStockEntry):
 				row.t_warehouse = self.doc.from_warehouse
 
 	def get_left_finished_good_qty(self, source_rows, progress) -> dict:
-		"""Stock qty that earlier disassemblies left of each finished good row."""
+		"""Stock qty that earlier disassemblies left of each finished good row. A row added by hand may come
+		from any source row, so this is only used to propose quantities, not to refuse them."""
 		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
 		moved_qty = defaultdict(float, progress.moved_fg_qty)
 		left_qty = {}
 		for row in source_rows:
-			if not row.is_finished_item:
-				continue
-
 			qty = max(flt(row.transfer_qty) - moved_qty[row.name], 0)
 			moved_by_hand = min(moved_qty[row.t_warehouse], qty)
 			moved_qty[row.t_warehouse] -= moved_by_hand
