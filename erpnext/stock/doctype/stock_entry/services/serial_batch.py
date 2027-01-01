@@ -24,6 +24,10 @@ class StockEntrySABB(BaseStockEntry):
 		if not serial_or_batch_items:
 			return
 
+		if self.doc.purpose == "Disassemble":
+			# rows that take the serial nos and batches of their source are not picked
+			self.doc.purpose_cls(self.doc).set_serial_batch_for_disassembly()
+
 		serial_nos, batch_nos = self.get_serial_batch_fields_for_subcontracting_inward()
 		already_picked_serial_nos = []
 		already_picked_batches = frappe._dict()
@@ -33,8 +37,6 @@ class StockEntrySABB(BaseStockEntry):
 				continue
 			if row.item_code not in serial_or_batch_items:
 				continue
-			if self.doc.purpose == "Disassemble" and row.ste_detail:
-				continue  # takes the serial nos and batches of its source row in before_submit
 
 			bundle_doc = self._create_or_update_bundle_for_row(
 				row, serial_nos, batch_nos, already_picked_serial_nos, already_picked_batches
