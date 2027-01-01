@@ -2676,9 +2676,10 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			any(row["is_estimated"] for row in self.get_traced_rows(finished_good, fg_batch, "Forward"))
 		)
 
-	def make_bom_disassembly(self):
-		"""A Disassemble entry from a BOM taking apart one unit of each of two finished good batches."""
-		part, finished_good = self.make_batch_item("TRDP"), self.make_batch_item("TRDG")
+	def make_bom_disassembly(self, part=None, fg_rows=(2,)):
+		"""A Disassemble entry from a BOM taking apart one unit of the first finished good batch and the rest of
+		the second one, on a row for each of fg_rows."""
+		part, finished_good = part or self.make_batch_item("TRDP"), self.make_batch_item("TRDG")
 		scrap = self.make_batch_item("TRDS")
 		make_stock_entry(item_code=scrap, target="_Test Warehouse - _TC", qty=50, basic_rate=10)
 		fg_batches = [
@@ -2692,7 +2693,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		]
 		bom = make_bom(item=finished_good, raw_materials=[part], rm_qty=2, scrap_items=[scrap], scrap_qty=10)
 		disassembly = make_stock_entry(
-			item_code=finished_good, qty=2, purpose="Disassemble", do_not_save=True
+			item_code=finished_good, qty=sum(fg_rows), purpose="Disassemble", do_not_save=True
 		)
 		disassembly.update(
 			{
@@ -2700,12 +2701,16 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 				"from_bom": 1,
 				"bom_no": bom.name,
 				"use_multi_level_bom": 0,
-				"fg_completed_qty": 2,
+				"fg_completed_qty": sum(fg_rows),
 				"from_warehouse": "_Test Warehouse - _TC",
 				"to_warehouse": "_Test Warehouse - _TC",
 			}
 		)
 		disassembly.get_items()
+		fg_row = next(row for row in disassembly.items if row.is_finished_item)
+		fg_row.qty = fg_rows[0]
+		for qty in fg_rows[1:]:
+			disassembly.append("items", dict(fg_row.as_dict(no_default_fields=True), qty=qty))
 		disassembly.insert().submit()
 		return part, self.get_item_batch(disassembly, part), fg_batches, disassembly
 
@@ -2884,6 +2889,116 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			],
 		)
 
+	def test_backward_trace_of_a_disassembled_part_mapped_to_a_finished_good(self):
+		part, part_batch, fg_batches, disassembly = self.make_bom_disassembly()
+		[entry] = get_raw_material_entries(disassembly.name, is_disassembly=True)
+		set_voucher_fg_mapping("Stock Entry", disassembly.name, {entry.name: fg_batches[1]})
+
+		rows = self.get_traced_rows(part, part_batch, "Backward")
+		self.assertCountEqual(
+			[(row["indent"], row["batch_no"], row["qty"], bool(row["is_estimated"])) for row in rows],
+			[(0, part_batch, 4, False), (1, fg_batches[1], 1, False)],
+		)
+
+	def test_backward_trace_shares_a_finished_good_among_all_its_parts(self):
+		part = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRDQ-.#####"}
+		).name
+		_part, _part_batch, fg_batches, disassembly = self.make_bom_disassembly(part)
+		entry = get_raw_material_entries(disassembly.name, is_disassembly=True)[0]
+		set_voucher_fg_mapping("Stock Entry", disassembly.name, {entry.name: fg_batches[0]})
+
+		# the unit of the first finished good batch gave two of the four parts, one of them mapped to it
+		rows = self.run_report(
+			item_code=part, serial_nos=[entry.serial_no], traceability_direction="Backward"
+		)
+		self.assertEqual(
+			[(row["batch_no"], row["qty"]) for row in rows if row.get("indent") == 1], [(fg_batches[0], 0.5)]
+		)
+
+	def test_backward_trace_respects_unequal_mapped_parts(self):
+		part = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRDUQ-.#####"}
+		).name
+		_part, _batch, goods, disassembly = self.make_bom_disassembly(part)
+		entries = get_raw_material_entries(disassembly.name, is_disassembly=True)
+		set_voucher_fg_mapping(
+			"Stock Entry",
+			disassembly.name,
+			{entry.name: goods[0] if i == 0 else goods[1] for i, entry in enumerate(entries)},
+		)
+		rows = self.run_report(
+			item_code=part, serial_nos=[entries[0].serial_no], traceability_direction="Backward"
+		)
+		self.assertEqual(
+			[(row["batch_no"], row["qty"]) for row in rows if row.get("indent") == 1], [(goods[0], 1)]
+		)
+
+	def test_backward_trace_shares_a_finished_good_taken_apart_on_two_rows(self):
+		part = self.make_serial_item("TRDW")
+		_part, _batch, fg_batches, disassembly = self.make_bom_disassembly(part, fg_rows=(1, 1, 1))
+		entry = get_raw_material_entries(disassembly.name, is_disassembly=True)[0]
+		set_voucher_fg_mapping("Stock Entry", disassembly.name, {entry.name: fg_batches[1]})
+
+		# two of the three units are of this batch, so it gave four of the six parts
+		rows = self.run_report(
+			item_code=part, serial_nos=[entry.serial_no], traceability_direction="Backward"
+		)
+		self.assertEqual(
+			[(row["batch_no"], row["qty"], row["is_estimated"]) for row in rows if row.get("indent") == 1],
+			[(fg_batches[1], 0.25, True)] * 2,
+		)
+
+	def test_backward_trace_shares_the_unmapped_parts_between_finished_goods_that_lack_parts(self):
+		part = self.make_serial_item("TRDL")
+		_part, _batch, fg_batches, disassembly = self.make_bom_disassembly(part, fg_rows=(3,))
+		entries = get_raw_material_entries(disassembly.name, is_disassembly=True)
+		# one unit of the first batch has four of the six parts, two units of the second have one
+		mapping = {entry.name: fg_batches[0] for entry in entries[:4]} | {entries[4].name: fg_batches[1]}
+		set_voucher_fg_mapping("Stock Entry", disassembly.name, mapping)
+
+		rows = self.run_report(
+			item_code=part, serial_nos=[entries[4].serial_no], traceability_direction="Backward"
+		)
+		self.assertEqual(
+			[(row["batch_no"], row["qty"], row["is_estimated"]) for row in rows if row.get("indent") == 1],
+			[(fg_batches[1], 1, True)],
+		)
+
+	def test_forward_trace_marks_a_batch_only_partly_mapped_to_the_finished_good(self):
+		raw, finished_good = self.make_batch_item("TRSU"), self.make_batch_item("TRSV")
+		self.receive_batches(raw, 4, count=1)
+		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=4)
+		fg_batch = self.get_fg_batch(self.make_work_order_entry(work_order, "Manufacture", 2))
+		self.make_work_order_entry(work_order, "Manufacture", 2)
+		disassembly = self.make_work_order_entry(work_order, "Disassemble", 4)
+		_mapped, entry = get_raw_material_entries(disassembly.name, is_disassembly=True)
+		frappe.db.set_value("Serial and Batch Entry", entry.name, "fg_batch_no", None)
+
+		# the unmapped part of the raw material batch came out of either finished good
+		[(_raw_batch, is_estimated)] = self.get_forward_estimates(finished_good, fg_batch)
+		self.assertTrue(is_estimated)
+
+	def test_forward_trace_marks_the_unmapped_part_of_a_partly_mapped_disassembly(self):
+		part = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRDU-.#####"}
+		).name
+		_part, _part_batch, fg_batches, disassembly = self.make_bom_disassembly(part)
+		entries = get_raw_material_entries(disassembly.name, is_disassembly=True)
+		set_voucher_fg_mapping(
+			"Stock Entry",
+			disassembly.name,
+			{entries[0].name: fg_batches[0], entries[2].name: fg_batches[1], entries[3].name: fg_batches[1]},
+		)
+		finished_good = next(row.item_code for row in disassembly.items if row.is_finished_item)
+
+		# the unmapped part came out of either finished good
+		rows = self.get_traced_rows(finished_good, fg_batches[0], "Forward")
+		self.assertCountEqual(
+			[(row["serial_no"], bool(row["is_estimated"])) for row in rows if row["indent"] == 0],
+			[(entries[0].serial_no, False), (entries[1].serial_no, True)],
+		)
+
 	def test_trace_shows_the_customer_of_a_subcontracting_inward_order(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
 
@@ -2923,7 +3038,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			for _ in range(count)
 		]
 
-	def test_forward_trace_marks_parts_shared_by_disassembled_finished_goods(self):
+	def test_forward_trace_follows_the_parts_given_back_for_each_disassembled_finished_good(self):
 		raw, finished_good = self.make_batch_item("TRSR"), self.make_batch_item("TRSF")
 		raw_batches = self.receive_batches(raw, 2)
 		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=4)
@@ -2932,13 +3047,11 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		]
 		self.make_work_order_entry(work_order, "Disassemble", 3)
 
-		# both finished good batches were taken apart, into both raw material batches
-		self.assertEqual(
-			self.get_forward_estimates(finished_good, fg_batches[0]),
-			sorted((batch, True) for batch in raw_batches),
-		)
+		# each Manufacture entry made one finished good batch, so the part each gave back is known
+		for fg_batch, raw_batch in zip(fg_batches, raw_batches, strict=True):
+			self.assertEqual(self.get_forward_estimates(finished_good, fg_batch), [(raw_batch, False)])
 
-	def test_forward_trace_marks_parts_of_finished_goods_taken_apart_on_separate_rows(self):
+	def test_forward_trace_follows_the_parts_of_finished_goods_taken_apart_on_separate_rows(self):
 		raw, finished_good = self.make_batch_item("TRSD"), self.make_batch_item("TRSE")
 		raw_batches = self.receive_batches(raw, 2)
 		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=4)
@@ -2951,10 +3064,8 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		disassembly.append("items", dict(fg_row.as_dict(no_default_fields=True), qty=1))
 		disassembly.insert().submit()
 
-		self.assertEqual(
-			self.get_forward_estimates(finished_good, fg_batches[0]),
-			sorted((batch, True) for batch in raw_batches),
-		)
+		# each Manufacture entry made one finished good batch, so the part each gave back is known
+		self.assertEqual(self.get_forward_estimates(finished_good, fg_batches[0]), [(raw_batches[0], False)])
 
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
 	def test_forward_trace_marks_finished_goods_sharing_supplied_batches(self):

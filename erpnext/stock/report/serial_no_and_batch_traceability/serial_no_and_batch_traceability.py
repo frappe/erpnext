@@ -57,6 +57,9 @@ PARTY_FIELDS = {
 
 CONSUMPTION = "Material Consumption for Manufacture"
 
+# key of the parts that are mapped to no finished good
+UNMAPPED = (None, None)
+
 # the batch moves within stock, so the trace goes on from its next outward entry
 TRANSFER_PURPOSES = ("Material Transfer", "Material Transfer for Manufacture", "Send to Subcontractor")
 
@@ -677,6 +680,11 @@ class ReportData:
 			for part in self.get_disassembled_parts(sabb_data.reference_name)
 			if part.item_code == sabb_data.item_code
 		]
+		value_field = "serial_no" if sabb_data.serial_no else "batch_no"
+		value_parts = [part for part in parts if part[value_field] == sabb_data[value_field]]
+		if value_parts and all(is_mapped(part) for part in value_parts):
+			return get_mapped_disassembled_goods(sabb_data, goods, parts, value_parts)
+
 		# which units of the finished goods gave which part is not recorded
 		is_estimated = any(
 			len({row.serial_no or row.batch_no for row in rows}) > 1 for rows in (parts, goods)
@@ -1228,14 +1236,18 @@ class ReportData:
 		self.add_goods(row, batch_details, goods)
 
 	def add_disassembled_parts(self, row, batch_details):
-		"""Link a finished good to the parts its Disassemble entry gave back."""
-		parts = self.get_disassembled_parts(row.reference_name)
-		# which of several finished goods gave which of several parts of an item is not recorded
-		shared_parts = get_shared_goods(parts)
+		"""Link a finished good to the parts its Disassemble entry gave back: the ones mapped to it, and the
+		ones mapped to none."""
+		all_parts = self.get_disassembled_parts(row.reference_name)
+		parts = [part for part in all_parts if not is_mapped(part) or is_mapped_to(part, row)]
 		goods = [good for good in self.get_voucher_materials(row) if good.is_finished_item]
-		if shared_parts and count_values(goods) > 1:
-			for part in shared_parts:
-				part.is_estimated = 1
+		if count_values(goods) > 1:
+			# which of several finished goods gave which of several parts of an item is not recorded, unless mapped
+			item_parts = defaultdict(set)
+			for part in all_parts:
+				item_parts[part.item_code].add((part.serial_no or part.batch_no, get_fg_key(part)))
+			for part in parts:
+				part.is_estimated = not is_mapped(part) and len(item_parts[part.item_code]) > 1
 
 		self.add_goods(row, batch_details, parts)
 
@@ -1407,6 +1419,8 @@ class ReportData:
 				sabe.serial_no,
 				sabe.batch_no,
 				sabe.qty,
+				sabe.fg_serial_no,
+				sabe.fg_batch_no,
 				sabe.name.as_("entry"),
 				sabe.posting_datetime,
 				get_ledger_creation(sabe.parent).as_("ledger_creation"),
@@ -1857,6 +1871,65 @@ def count_values(rows):
 def get_required_item(material):
 	"""Item of the BOM the material is, or stands in for as an alternative."""
 	return material.original_item or material.item_code
+
+
+def get_mapped_disassembled_goods(sabb_data, goods, parts, value_parts):
+	"""Finished goods the traced part is mapped to, each shared by the qty of the parts of the item it gave back."""
+	fg_qty = defaultdict(float)
+	for good in goods:
+		fg_qty[get_good_key(good)] += abs(flt(good.quantity or good.row_qty))
+
+	given_qty, value_qty = get_given_qty(fg_qty, parts), get_qty_by_finished_good(value_parts)
+	total_qty = sum(value_qty.values())
+	is_partly_mapped = not all(is_mapped(part) for part in parts)
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	# which finished good a part of a batch split between them came from is not recorded
+	is_part = len(value_qty) > 1 and flt(sabb_data.qty, precision) != flt(total_qty, precision)
+
+	goods = [good for good in goods if get_good_key(good) in value_qty]
+	for good in goods:
+		key = get_good_key(good)
+		share = flt(sabb_data.qty) * value_qty[key] / total_qty / given_qty[key]
+		good.qty = abs(flt(good.quantity)) * share
+		good.is_estimated = is_part or (is_partly_mapped and len(fg_qty) > 1)
+
+	return goods
+
+
+def get_given_qty(fg_qty, parts):
+	"""Qty of the parts each finished good gave back: the ones mapped to it, and the ones mapped to none, shared by
+	the finished goods with fewer mapped parts than their qty accounts for."""
+	given_qty = get_qty_by_finished_good(parts)
+	unmapped_qty = given_qty.pop(UNMAPPED, 0)
+	if not unmapped_qty:
+		return given_qty
+
+	parts_per_unit = (unmapped_qty + sum(given_qty.values())) / sum(fg_qty.values())
+	missing_qty = {key: max(parts_per_unit * qty - given_qty[key], 0) for key, qty in fg_qty.items()}
+	total_missing_qty = sum(missing_qty.values())
+	for key, qty in missing_qty.items():
+		given_qty[key] += unmapped_qty * qty / total_missing_qty
+
+	return given_qty
+
+
+def get_qty_by_finished_good(parts):
+	"""Qty of the parts mapped to each finished good serial / batch no, and to none."""
+	qty = defaultdict(float)
+	for part in parts:
+		qty[get_fg_key(part)] += abs(flt(part.qty))
+
+	return qty
+
+
+def get_fg_key(material):
+	"""Key of the finished good the material is mapped to, UNMAPPED without one."""
+	return get_good_key(frappe._dict(serial_no=material.fg_serial_no, batch_no=material.fg_batch_no))
+
+
+def get_good_key(good):
+	"""Serial no of the good, or its batch no when it has none, kept apart as they can share a name."""
+	return good.serial_no or None, None if good.serial_no else good.batch_no or None
 
 
 def is_mapped(material):
