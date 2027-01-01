@@ -11,13 +11,14 @@ import math
 import frappe
 from frappe import _, bold
 from frappe.query_builder.functions import Sum
+from frappe.query_builder.terms import ValueWrapper
 from frappe.utils import cint, flt, fmt_money, get_link_to_form, getdate, today
 from frappe.utils.caching import request_cache
 from frappe.utils.nestedset import get_descendants_of
 
 import erpnext
 from erpnext.setup.doctype.item_group.item_group import get_child_item_groups
-from erpnext.setup.utils import get_exchange_rate
+from erpnext.setup.utils import get_stored_rate_either_way
 from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
 from erpnext.stock.get_item_details import get_conversion_factor
 
@@ -487,8 +488,9 @@ def get_amount_in_rule_currency(amount, rule, doc):
 	if conversion_rate and rule.currency == erpnext.get_company_currency(doc.get("company")):
 		return amount * conversion_rate
 
-	exchange_rate = get_exchange_rate(
-		currency, rule.currency, doc.get("transaction_date") or doc.get("posting_date")
+	# stored rates only: an external fetch is refused for website users and slow per row
+	exchange_rate = get_stored_rate_either_way(
+		currency, rule.currency, getdate(doc.get("transaction_date") or doc.get("posting_date"))
 	)
 	return amount * flt(exchange_rate) if exchange_rate else None
 
@@ -634,11 +636,17 @@ def get_cumulative_qty_and_amount(pricing_rule, doctype, company, items, transac
 		frappe.qb.from_(child)
 		.inner_join(parent)
 		.on(child.parent == parent.name)
-		.select(apply_on, parent.currency, Sum(child.stock_qty), Sum(child.amount), Sum(child.base_amount))
+		.select(apply_on, Sum(child.stock_qty), Sum(child.amount))
 		.where(parent.docstatus == 1)
 		.where(parent[date_field][pr_doc.valid_from : pr_doc.valid_upto])
-		.groupby(apply_on, parent.currency)
+		.groupby(apply_on)
 	)
+
+	if frappe.get_meta(doctype).has_field("currency"):
+		query = query.select(parent.currency, Sum(child.base_amount)).groupby(parent.currency)
+	else:
+		# Material Request has no currency: its amounts are in the company currency
+		query = query.select(ValueWrapper(None), Sum(child.amount))
 
 	if company:
 		query = query.where(parent.company == company)
@@ -651,7 +659,7 @@ def get_cumulative_qty_and_amount(pricing_rule, doctype, company, items, transac
 
 	query = filter_cumulative_query_by_applicable_for(query, parent, pr_doc, doctype)
 	totals = {}
-	for value, currency, qty, amount, base_amount in query.run():
+	for value, qty, amount, currency, base_amount in query.run():
 		row = frappe._dict(currency=currency, qty=flt(qty), amount=flt(amount), base_amount=flt(base_amount))
 		totals.setdefault(value, []).append(row)
 
