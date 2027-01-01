@@ -49,6 +49,7 @@ from erpnext.stock.utils import (
 	validate_warehouse_company,
 )
 
+from .services.batch_split import BatchSplitFinishedGood
 from .services.carried_cost import CarriedCost
 from .services.disassemble import DisassembleStockEntry
 from .services.manufacturing import (
@@ -2180,6 +2181,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 			self.purpose_cls(self).add_items()
 
 		self.set_serial_batch_from_reserved_entry()
+		# a Batch Split needs the bundles of its raw materials before it makes the child batches
+		if not BatchSplitFinishedGood(self).is_applicable():
+			self.set_use_serial_batch_fields()
 		self.set_actual_qty()
 		self.validate_customer_provided_item()
 		self.calculate_rate_and_amount(raise_error_if_no_rate=False)
