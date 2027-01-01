@@ -37,6 +37,10 @@ ALLOWED_FUNCTIONS = frozenset(FORMULA_FUNCTIONS) | frozenset(
 UNSUPPORTED_NODES = (ast.NamedExpr, ast.Lambda)
 
 
+# rows that have values (the rest are layout rows)
+DATA_SOURCES_WITH_VALUES = ("Account Data", "Calculated Amount", "Custom API")
+
+
 def is_valid_color(color: str) -> bool:
 	"""Hex code (#RGB or #RRGGBB) or a color name that both the report and its Excel export accept."""
 	from xlsxwriter.color import Color
@@ -261,7 +265,7 @@ class TemplateStructureValidator(Validator):
 				)
 
 			# Calculation formula required
-			if row.data_source in ["Account Data", "Calculated Amount", "Custom API"]:
+			if row.data_source in DATA_SOURCES_WITH_VALUES:
 				if not row.calculation_formula:
 					result.add_error(
 						ValidationIssue(
