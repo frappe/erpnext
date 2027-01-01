@@ -184,7 +184,6 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 			)
 
 	def test_manufacture_lead_time_preserves_fractional_days(self):
-		"""Manufacturing duration must retain fractional days until the report rounds it."""
 		item = make_item("_Test MRP Lead Time Item", {"is_stock_item": 1}).name
 		frappe.get_doc(
 			{
@@ -196,7 +195,24 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 		).insert()
 
 		lead_time = get_item_lead_time(item, "Manufacture")
-		self.assertAlmostEqual(lead_time, 7 / 1440 + 2, places=8)
+		self.assertAlmostEqual(lead_time, 7 / 480 + 2, places=8)
+
+	def test_manufacture_lead_time_uses_shifts_and_workstations(self):
+		item = make_item("_Test MRP Shift Lead Time Item", {"is_stock_item": 1}).name
+		frappe.get_doc(
+			{
+				"doctype": "Item Lead Time",
+				"item_code": item,
+				"manufacturing_time_in_mins": 60,
+				"shift_time_in_hours": 8,
+				"no_of_shift": 1,
+				"no_of_workstations": 2,
+				"daily_yield": 100,
+			}
+		).insert()
+
+		lead_time = get_item_lead_time(item, "Manufacture", 40)
+		self.assertAlmostEqual(lead_time, 2.5, places=8)
 
 	@freeze_time("2026-09-01 10:00:00.123456")
 	def test_manufacturing_buffer_moves_release_date_earlier(self):
@@ -211,7 +227,7 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 			{"doctype": "Item Lead Time", "item_code": plan.rm_item, "purchase_time": 3, "buffer_time": 1}
 		).insert()
 
-		for buffer_days, expected_days in ((0, 2), (1, 3), (2, 4)):
+		for buffer_days, expected_days in ((0, 4), (1, 5), (2, 6)):
 			with self.subTest(buffer_days=buffer_days):
 				lead_time.buffer_time = buffer_days
 				lead_time.save()
@@ -232,11 +248,11 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 		frappe.get_doc({"doctype": "Item Lead Time", "item_code": plan.rm_item, "purchase_time": 3}).insert()
 
 		cases = (
-			(30, 48, 0, 1),
-			(30, 49, 0, 2),
-			(30, 96, 0, 2),
-			(31, 47, 0, 2),
-			(3000, 1, 0, 3),
+			(30, 48, 0, 3),
+			(30, 49, 0, 4),
+			(30, 96, 0, 6),
+			(31, 47, 0, 4),
+			(3000, 1, 0, 7),
 			(30, 0.5, 1, 2),
 			(30, 0, 1, 0),
 			(0, 49, 1, 1),
@@ -275,16 +291,16 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 		frappe.get_doc({"doctype": "Item Lead Time", "item_code": plan.rm_item, "purchase_time": 3}).insert()
 
 		rows = get_mrp_rows(mps)
-		self.assertEqual(rows[parent_item].lead_time, 3)
+		self.assertEqual(rows[parent_item].lead_time, 5)
 		self.assertEqual(rows[plan.fg_item].required_qty, 98)
-		self.assertEqual(rows[plan.fg_item].lead_time, 4)
+		self.assertEqual(rows[plan.fg_item].lead_time, 8)
 		self.assertEqual(rows[plan.fg_item].delivery_date, rows[parent_item].release_date)
 		self.assertEqual(rows[plan.rm_item].delivery_date, rows[plan.fg_item].release_date)
 
 		make_stock_entry(item_code=plan.fg_item, target=WAREHOUSE, qty=50, rate=100)
 		rows = get_mrp_rows(mps)
 		self.assertEqual(rows[plan.fg_item].required_qty, 48)
-		self.assertEqual(rows[plan.fg_item].lead_time, 2)
+		self.assertEqual(rows[plan.fg_item].lead_time, 4)
 		self.assertEqual(rows[plan.rm_item].required_qty, 48)
 		self.assertEqual(rows[plan.rm_item].lead_time, 3)
 
@@ -322,7 +338,7 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 		component = rows[plan.rm_item]
 		self.assertEqual(component.type_of_material, "Manufacture")
 		self.assertFalse(component.bom_no)
-		self.assertEqual(component.lead_time, 3)
+		self.assertEqual(component.lead_time, 5)
 		self.assertEqual(rows[plan.fg_item].lead_time, 0)
 		self.assertEqual(component.delivery_date, rows[plan.fg_item].release_date)
 
@@ -903,7 +919,7 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 			item_code=item, type_of_material="Manufacture", required_qty=qty, delivery_date=today()
 		)
 		report.set_lead_time(row)
-		self.assertEqual(row.lead_time, 7)
+		self.assertEqual(row.lead_time, 21)
 
 	def test_sales_order_of_an_mps_item_used_in_a_bom_is_counted_once(self):
 		plan = make_mrp_plan(self, rm_qty=1)
