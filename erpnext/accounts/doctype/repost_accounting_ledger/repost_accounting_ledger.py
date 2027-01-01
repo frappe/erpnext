@@ -291,6 +291,9 @@ def repost(repost_doc_name: str, commit: bool = True):
 	after every voucher so progress survives a crash; a caller inside its own passes `False`.
 	"""
 	from erpnext.accounts.utils import _delete_accounting_ledger_entries, _delete_adv_pl_entries
+	from erpnext.stock.doctype.purchase_receipt.services.provisional_accounting import (
+		get_booked_provisions,
+	)
 
 	frappe.flags.through_repost_accounting_ledger = True
 
@@ -325,6 +328,10 @@ def repost(repost_doc_name: str, commit: bool = True):
 					continue
 
 				if repost_doc.delete_cancelled_entries:
+					if doc.doctype == "Purchase Receipt":
+						# the entries that show what the receipt booked are deleted next
+						doc.flags.booked_provisions = get_booked_provisions(doc)
+
 					_delete_accounting_ledger_entries(doc.doctype, doc.name)
 					_delete_adv_pl_entries(doc.doctype, doc.name)
 

@@ -263,6 +263,56 @@ class TestRepostAccountingLedger(ERPNextTestSuite):
 		company.set_default_account(PROVISIONAL, None)
 		company.save()
 
+	def test_repost_keeps_a_provision_booked_with_the_taxes_included_in_the_rate(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
+			setup_provisional_accounting,
+			toggle_provisional_accounting_setting,
+		)
+
+		setup_provisional_accounting()
+		self.addCleanup(toggle_provisional_accounting_setting)
+		provision = {"account": "Provision Account - _TC", "is_cancelled": 0}
+		for delete_cancelled_entries in (False, True):
+			receipts = []
+			for _i in range(2):
+				receipt = make_purchase_receipt(
+					item_code="_Test Non Stock Item", qty=10, rate=200, do_not_save=True
+				)
+				receipt.append(
+					"taxes",
+					{
+						"charge_type": "On Net Total",
+						"account_head": "_Test Account Service Tax - _TC",
+						"cost_center": "_Test Cost Center - _TC",
+						"description": "Service Tax",
+						"rate": 12,
+						"included_in_print_rate": 1,
+					},
+				)
+				receipts.append(receipt.submit())
+
+			# Older versions booked the gross amount, taxes included in the rate. A cost center
+			# allocation splits it into two entries
+			old_receipt, new_receipt = receipts
+			for name in frappe.get_all("GL Entry", {"voucher_no": old_receipt.name}, pluck="name"):
+				gle = frappe.get_doc("GL Entry", name)
+				side = "debit" if gle.debit else "credit"
+				gle.update({side: 1000, f"{side}_in_account_currency": 1000})
+				gle.db_update()
+				gle.name = frappe.generate_hash()
+				gle.db_insert()
+
+			repost_doc = self.create_repost_doc(
+				receipts, delete_cancelled_entries=delete_cancelled_entries, submit=True
+			)
+			repost_doc.reload()
+			self.assertEqual(repost_doc.status, "Completed")
+			self.assertEqual({d.status for d in repost_doc.vouchers}, {"Reposted"})
+
+			for receipt, booked in ((old_receipt, 2000), (new_receipt, 1785.71)):
+				credit = frappe.get_all("GL Entry", {**provision, "voucher_no": receipt.name}, pluck="credit")
+				self.assertEqual(credit, [booked])
+
 	def test_07_voucher_validations(self):
 		submitted_si = self.make_invoice()
 		draft_si = self.make_invoice(do_not_submit=True)

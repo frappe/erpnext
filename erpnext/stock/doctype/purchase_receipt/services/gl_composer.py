@@ -16,6 +16,7 @@ from erpnext.accounts.default_accounts import (
 from erpnext.accounts.general_ledger import process_gl_map
 from erpnext.accounts.utils import get_account_currency
 from erpnext.stock import get_warehouse_account
+from erpnext.stock.doctype.purchase_receipt.services.provisional_accounting import get_receipt_provisions
 from erpnext.stock.services.base_stock_gl_composer import BaseStockGLComposer
 
 
@@ -309,6 +310,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 					item=item,
 				)
 
+		provisions = get_receipt_provisions(doc) if provisional_accounting_for_non_stock_items else {}
 		for d in doc.get("items"):
 			remarks = doc.get("remarks") or _("Accounting Entry for {0}").format(
 				"Asset" if d.is_fixed_asset else "Stock"
@@ -325,7 +327,11 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 				and not d.is_fixed_asset
 			):
 				doc.add_provisional_gl_entry(
-					d, gl_entries, doc.posting_date, d.get("provisional_expense_account")
+					d,
+					gl_entries,
+					doc.posting_date,
+					d.get("provisional_expense_account"),
+					item_amount=provisions.get(d.name),
 				)
 			elif flt(d.qty) and (flt(d.valuation_rate) or flt(stock_value_diff) or doc.is_return):
 				if not (

@@ -24,6 +24,7 @@ from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 )
 from erpnext.stock.doctype.purchase_receipt.services.provisional_accounting import (
 	ProvisionalAccountingService,
+	get_booked_provisions,
 )
 from erpnext.stock.doctype.purchase_receipt.services.reservation import (
 	PurchaseReceiptStockReservation,
@@ -460,6 +461,13 @@ class PurchaseReceipt(BuyingController):
 		)
 
 		return PurchaseReceiptGLComposer(self).compose(inventory_account_map, via_landed_cost_voucher)
+
+	def make_gl_entries(self, *args, **kwargs):
+		if self.docstatus == 2:
+			# a repost cancels the entries that show what the receipt booked
+			self.flags.booked_provisions = get_booked_provisions(self)
+
+		return super().make_gl_entries(*args, **kwargs)
 
 	def add_provisional_gl_entry(
 		self, item, gl_entries, posting_date, provisional_account, reverse=0, item_amount=None
