@@ -181,11 +181,7 @@ class DisassembleStockEntry(BaseStockEntry):
 		if not self.doc.source_stock_entry:
 			return
 
-		left_qty = {
-			row.name: flt(row.transfer_qty) - progress.moved_fg_qty.get(row.name, 0)
-			for row in source_rows
-			if row.is_finished_item
-		}
+		left_qty = self.get_left_finished_good_qty(source_rows, progress)
 		if len(left_qty) < 2:
 			return  # covered by validate_fg_completed_qty
 
@@ -273,7 +269,9 @@ class DisassembleStockEntry(BaseStockEntry):
 		SE = frappe.qb.DocType("Stock Entry")
 		SED = frappe.qb.DocType("Stock Entry Detail")
 		if self.doc.source_stock_entry:
-			source_filter, key = SE.source_stock_entry == self.doc.source_stock_entry, SED.ste_detail
+			source_filter = SE.source_stock_entry == self.doc.source_stock_entry
+			# a finished good row added by hand has no source row, so it counts for its warehouse
+			key = IfNull(NullIf(SED.ste_detail, ""), SED.s_warehouse)
 		else:
 			source_filter, key = SE.work_order == self.doc.work_order, SED.item_code
 
@@ -382,14 +380,29 @@ class DisassembleStockEntry(BaseStockEntry):
 			source_rows.sort(key=lambda row: row.t_warehouse != self.doc.from_warehouse)
 
 		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+		left_qty = self.get_left_finished_good_qty(source_rows, progress)
 		pending_qty = flt(self.doc.fg_completed_qty)
 		for row in source_rows:
-			left_qty = flt(row.transfer_qty - progress.moved_fg_qty.get(row.name, 0), precision)
-			row.disassemble_qty = min(max(left_qty, 0), pending_qty)
+			row.disassemble_qty = min(left_qty[row.name], pending_qty)
 			pending_qty = flt(pending_qty - row.disassemble_qty, precision)
 			row.uom, row.conversion_factor = row.stock_uom, 1
 			if is_chosen:
 				row.t_warehouse = self.doc.from_warehouse
+
+	def get_left_finished_good_qty(self, source_rows, progress) -> dict:
+		"""Stock qty that earlier disassemblies left of each finished good row."""
+		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+		moved_qty = defaultdict(float, progress.moved_fg_qty)
+		left_qty = {}
+		for row in source_rows:
+			if not row.is_finished_item:
+				continue
+
+			qty = max(flt(row.transfer_qty) - moved_qty[row.name], 0)
+			moved_by_hand = min(moved_qty[row.t_warehouse], qty)
+			moved_qty[row.t_warehouse] -= moved_by_hand
+			left_qty[row.name] = flt(qty - moved_by_hand, precision)
+		return left_qty
 
 	def _get_disassembly_warehouses(self, source_row, progress):
 		if "disassemble_qty" in source_row:
