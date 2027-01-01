@@ -322,12 +322,12 @@ class DisassembleStockEntry(BaseStockEntry):
 		if wo_produced_qty <= 0:
 			frappe.throw(_("Work Order {0} has no produced qty").format(self.doc.work_order))
 
-		if flt(self.doc.fg_completed_qty) <= 0:
-			frappe.throw(_("Disassemble Qty cannot be less than or equal to 0."))
-
 		self._append_disassembly_row_from_source(wo_produced_qty)
 
 	def _append_disassembly_row_from_source(self, source_fg_qty):
+		if flt(self.doc.fg_completed_qty) <= 0:
+			frappe.throw(_("Disassemble Qty cannot be less than or equal to 0."))
+
 		progress = self.get_disassembly_progress(source_fg_qty)
 		source_rows = self.get_items_from_manufacture_stock_entry()
 		self.split_finished_good_qty([row for row in source_rows if row.is_finished_item], progress)
