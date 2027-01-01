@@ -27,6 +27,10 @@ class StockEntrySABB(BaseStockEntry):
 		serial_nos, batch_nos = self.get_serial_batch_fields_for_subcontracting_inward()
 		already_picked_serial_nos = []
 		already_picked_batches = frappe._dict()
+		self.add_picked_entries(
+			self.get_kept_bundle_entries(), already_picked_serial_nos, already_picked_batches
+		)
+		self.skip_own_reserved_batches(already_picked_batches)
 
 		for row in self.doc.items:
 			if row.use_serial_batch_fields or not row.s_warehouse:
@@ -40,12 +44,45 @@ class StockEntrySABB(BaseStockEntry):
 			if not bundle_doc:
 				continue
 
-			self.add_picked_entries(bundle_doc, already_picked_serial_nos, already_picked_batches)
+			self.add_picked_entries(bundle_doc.entries, already_picked_serial_nos, already_picked_batches)
 			row.serial_and_batch_bundle = bundle_doc.name
 
-	def add_picked_entries(self, bundle_doc, already_picked_serial_nos, already_picked_batches):
-		already_picked_serial_nos.extend(entry.serial_no for entry in bundle_doc.entries if entry.serial_no)
-		add_picked_batches(already_picked_batches, bundle_doc.entries)
+	def get_kept_bundle_entries(self):
+		"""Entries of the outward bundles that are not picked again."""
+		bundles = [
+			row.serial_and_batch_bundle
+			for row in self.doc.items
+			if row.s_warehouse
+			and row.serial_and_batch_bundle
+			and not row.use_serial_batch_fields
+			and not is_bundle_resized(row)
+		]
+		if not bundles:
+			return []
+
+		return frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": ("in", bundles)},
+			fields=["serial_no", "batch_no", "warehouse", "qty"],
+		)
+
+	def skip_own_reserved_batches(self, picked_batches):
+		"""The pick already leaves out what is reserved for the entry's own order."""
+		order = self.doc.work_order or self.doc.subcontracting_order or self.doc.subcontracting_inward_order
+		if not order or not picked_batches:
+			return
+
+		for reserved in frappe.get_all(
+			"Stock Reservation Entry",
+			filters={"voucher_no": order, "docstatus": 1},
+			fields=["warehouse", "sb_entries.batch_no", "sb_entries.qty", "sb_entries.delivered_qty"],
+		):
+			if picked := picked_batches.get((reserved.batch_no, reserved.warehouse)):
+				picked.qty = min(picked.qty + reserved.qty - reserved.delivered_qty, 0)
+
+	def add_picked_entries(self, entries, already_picked_serial_nos, already_picked_batches):
+		already_picked_serial_nos.extend(entry.serial_no for entry in entries if entry.serial_no)
+		add_picked_batches(already_picked_batches, entries)
 
 	def _create_or_update_bundle_for_row(
 		self, row, serial_nos, batch_nos, already_picked_serial_nos, already_picked_batches
