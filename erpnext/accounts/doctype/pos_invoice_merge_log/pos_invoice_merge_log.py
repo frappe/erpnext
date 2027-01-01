@@ -208,26 +208,26 @@ class POSInvoiceMergeLog(Document):
 
 	def process_merging_into_credit_notes(self, data):
 		credit_notes = {}
-		for key, value in data.items():
-			if not value:
-				continue
+		for key, returns in data.items():
+			# a credit note applies one billed amount flag to all its rows, so keep each choice apart
+			for flag in sorted({cint(d.update_billed_amount_in_sales_order) for d in returns}):
+				value = [d for d in returns if cint(d.update_billed_amount_in_sales_order) == flag]
+				credit_note = self.get_new_sales_invoice()
+				credit_note.is_return = 1
 
-			credit_note = self.get_new_sales_invoice()
-			credit_note.is_return = 1
+				credit_note = self.merge_pos_invoice_into(credit_note, value)
+				credit_note.return_against = key
 
-			credit_note = self.merge_pos_invoice_into(credit_note, value)
-			credit_note.return_against = key
+				credit_note.is_consolidated = 1
+				credit_note.flags.is_consolidated = True
+				credit_note.set_posting_time = 1
+				# TODO: return could be against multiple sales invoice which could also have been consolidated?
+				# credit_note.return_against = self.consolidated_invoice
+				credit_note.save()
+				credit_note.submit()
 
-			credit_note.is_consolidated = 1
-			credit_note.flags.is_consolidated = True
-			credit_note.set_posting_time = 1
-			# TODO: return could be against multiple sales invoice which could also have been consolidated?
-			# credit_note.return_against = self.consolidated_invoice
-			credit_note.save()
-			credit_note.submit()
-
-			self.consolidated_credit_note = credit_note.name
-			credit_notes[credit_note.name] = [d.name for d in value]
+				self.consolidated_credit_note = credit_note.name
+				credit_notes[credit_note.name] = [d.name for d in value]
 
 		return credit_notes
 
@@ -259,6 +259,10 @@ class POSInvoiceMergeLog(Document):
 		loyalty_amount_sum, loyalty_points_sum, idx = 0, 0, 1
 
 		reversed_rows = get_reversed_rows([doc.return_against for doc in data if doc.is_return])
+		sales_orders = [d.sales_order for doc in data for d in doc.get("items") if d.so_detail]
+		subcontracted_orders = frappe.get_all(
+			"Sales Order", filters={"name": ["in", sales_orders], "is_subcontracted": 1}, pluck="name"
+		)
 
 		for doc in data:
 			old_new_item_map = frappe._dict()
@@ -283,13 +287,28 @@ class POSInvoiceMergeLog(Document):
 				si_item = map_child_doc(
 					item,
 					invoice,
-					{"doctype": "Sales Invoice Item", "field_map": {"incoming_rate": "incoming_rate"}},
+					{
+						"doctype": "Sales Invoice Item",
+						# no_copy fields: the consolidated invoice delivers and bills the order rows
+						"field_map": {
+							"incoming_rate": "incoming_rate",
+							"sales_order": "sales_order",
+							"so_detail": "so_detail",
+						},
+					},
 				)
 				si_item.pos_invoice = doc.name
 				si_item.pos_invoice_item = item.name
+				# an order link without its row was never checked, so it must not skip the credit limit check;
+				# a subcontracted order, linked before POS refused it, would make the whole invoice subcontracted
+				if not si_item.so_detail or si_item.sales_order in subcontracted_orders:
+					si_item.sales_order = si_item.so_detail = None
 				if doc.is_return:
 					reversed_row = reversed_rows.get(item.pos_invoice_item) or frappe._dict()
 					si_item.sales_invoice_item = reversed_row.get("name")
+					# reverse only what the sale posted to the Sales Order
+					si_item.sales_order = reversed_row.get("sales_order")
+					si_item.so_detail = reversed_row.get("so_detail")
 					# quote the rate of the row being reversed: rounding an invoice-level discount
 					# can leave a return's net rate a minor unit above the sale's, and
 					# validate_returned_items refuses a return priced above its original
@@ -552,9 +571,16 @@ def get_reversed_rows(return_against):
 	rows = (
 		frappe.qb.from_(sales_invoice)
 		.from_(sales_invoice_item)
-		.select(sales_invoice_item.name, sales_invoice_item.rate, sales_invoice_item.pos_invoice_item)
+		.select(
+			sales_invoice_item.name,
+			sales_invoice_item.rate,
+			sales_invoice_item.pos_invoice_item,
+			sales_invoice_item.sales_order,
+			sales_invoice_item.so_detail,
+		)
 		.where(
 			(sales_invoice.name == sales_invoice_item.parent)
+			& (sales_invoice.docstatus == 1)
 			& (sales_invoice.is_return == 0)
 			& (sales_invoice_item.pos_invoice.isin(return_against))
 		)
