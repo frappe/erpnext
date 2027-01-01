@@ -26,6 +26,7 @@ from erpnext.accounts.party import (
 from erpnext.buying.utils import validate_for_items
 from erpnext.controllers.buying_controller import BuyingController
 from erpnext.stock.doctype.material_request.material_request import set_missing_values
+from erpnext.utilities.message_template import render_message_template, validate_message_template
 
 STANDARD_USERS = ("Guest", "Administrator")
 
@@ -94,6 +95,7 @@ class RequestforQuotation(BuyingController):
 		self.validate_uom_is_integer("stock_uom", "stock_qty")
 		self.set_contact_and_email_id()
 		self.validate_with_previous_doc()
+		self.validate_message_templates()
 
 		if self.docstatus < 1:
 			# after amend and save, status still shows as cancelled, until submit
@@ -227,6 +229,10 @@ class RequestforQuotation(BuyingController):
 
 	def on_cancel(self):
 		self.db_set("status", "Cancelled")
+
+	def validate_message_templates(self):
+		for template in (self.subject, self.message_for_supplier, self.mfs_html):
+			validate_message_template(template, _("Request for Quotation"))
 
 	@frappe.whitelist()
 	def get_supplier_email_preview(self, supplier):
@@ -380,15 +386,15 @@ class RequestforQuotation(BuyingController):
 			sender = frappe.session.user not in STANDARD_USERS and frappe.session.user or None
 
 		message_template = self.mfs_html if self.use_html else self.message_for_supplier
-		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-ssti
-		rendered_message = frappe.render_template(message_template, doc_args, restrict_globals=True)
+		source = _("Request for Quotation {0}").format(frappe.bold(self.name))
+		rendered_message = render_message_template(message_template, doc_args, source)
 
 		subject_source = (
 			self.subject
 			or frappe.get_value("Email Template", self.email_template, "subject")
 			or _("Request for Quotation")
 		)
-		rendered_subject = frappe.render_template(subject_source, doc_args, restrict_globals=True)
+		rendered_subject = render_message_template(subject_source, doc_args, source)
 		if preview:
 			return {
 				"message": rendered_message,
