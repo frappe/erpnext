@@ -126,9 +126,10 @@ class DisassembleStockEntry(BaseStockEntry):
 			return self.validate_materials_against_bom()
 
 		progress = self.get_disassembly_progress(source_fg_qty)
+		source_rows = self.get_items_from_manufacture_stock_entry()
+		self.validate_finished_good_rows_against_source(source_rows, progress)
 		expected_rows = [
-			(source_row, self.get_component_stock_qty(source_row, progress))
-			for source_row in self.get_items_from_manufacture_stock_entry()
+			(source_row, self.get_component_stock_qty(source_row, progress)) for source_row in source_rows
 		]
 		expected_by_name, expected_by_item = {}, defaultdict(float)
 		for source_row, qty in expected_rows:
@@ -173,6 +174,39 @@ class DisassembleStockEntry(BaseStockEntry):
 						flt(expected, precision),
 					),
 					title=_("Invalid Disassembly Quantity"),
+				)
+
+	def validate_finished_good_rows_against_source(self, source_rows, progress):
+		"""A draft made before another disassembly was submitted can take more of a source row than is left."""
+		if not self.doc.source_stock_entry:
+			return
+
+		left_qty = {
+			row.name: flt(row.transfer_qty) - progress.moved_fg_qty.get(row.name, 0)
+			for row in source_rows
+			if row.is_finished_item
+		}
+		if len(left_qty) < 2:
+			return  # covered by validate_fg_completed_qty
+
+		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+		for row in self.doc.items:
+			if not row.is_finished_item or row.ste_detail not in left_qty:
+				continue
+
+			left_qty[row.ste_detail] -= flt(row.transfer_qty)
+			if flt(left_qty[row.ste_detail], precision) < -_qty_tolerance(precision):
+				frappe.throw(
+					_(
+						"Row #{0}: {1} of Item {2} is more than what is left to disassemble from its row "
+						"in Stock Entry {3}. Get the items again."
+					).format(
+						row.idx,
+						flt(row.transfer_qty, precision),
+						frappe.bold(row.item_code),
+						get_link_to_form("Stock Entry", self.doc.source_stock_entry),
+					),
+					title=_("Excess Disassembly"),
 				)
 
 	def validate_materials_against_bom(self):
