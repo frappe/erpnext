@@ -524,6 +524,7 @@ class GrossProfitGenerator:
 		self.average_buying_rate = {}
 		self.filters = frappe._dict(filters)
 		self.load_invoice_items()
+		self.load_returned_stock_invoices()
 		self.load_drop_ship_buying_rates()
 		self.get_delivery_notes()
 
@@ -594,6 +595,9 @@ class GrossProfitGenerator:
 				if not grouped_by_invoice:
 					row.qty = 0
 				row.buying_amount = 0
+			elif self.is_return_without_restock(row):
+				# The cost stays booked with the source invoice, as in the General Ledger
+				row.buying_amount = 0
 			elif row.item_code in product_bundles:
 				row.buying_amount = flt(
 					self.get_buying_amount_from_product_bundle(row, product_bundles[row.item_code]),
@@ -661,6 +665,7 @@ class GrossProfitGenerator:
 		# Qty returned without coming back into stock. The invoice moved it out of stock and the
 		# return did not bring it back, so its cost stays booked, as in the General Ledger.
 		not_restocked_qty = 0
+		moved_stock = row.update_stock and self.is_stock_row(row, row.parent)
 		for returned_item_row in returned_item_rows:
 			# returned_items 'qty' should be stateful
 			if returned_item_row.qty != 0:
@@ -678,7 +683,7 @@ class GrossProfitGenerator:
 					row.qty = 0
 					row.base_amount = 0
 
-				if row.update_stock and not returned_item_row.update_stock:
+				if moved_stock and not returned_item_row.update_stock:
 					not_restocked_qty += returned_qty
 
 		if row.delivered_by_supplier:
@@ -689,6 +694,24 @@ class GrossProfitGenerator:
 			row.buying_amount = flt(
 				(flt(row.qty) + not_restocked_qty) * flt(row.buying_rate), self.currency_precision
 			)
+
+	def is_return_without_restock(self, row):
+		"""Credit note shown as its own row, for stock that the source invoice moved out and that did not come back."""
+		return (
+			row.is_return
+			and not row.update_stock
+			and row.return_against in self.returned_stock_invoices
+			and self.is_stock_row(row, row.return_against)
+		)
+
+	def is_stock_row(self, row, invoice):
+		"""Whether an invoice with Update Stock moves stock for this row: a stock item or a product bundle."""
+		if row.delivered_by_supplier:
+			return False
+
+		return row.item_code not in self.non_stock_items or row.item_code in self.product_bundles.get(
+			"Sales Invoice", {}
+		).get(invoice, {})
 
 	def get_average_rate_based_on_group_by(self):
 		for key in list(self.grouped):
@@ -1178,6 +1201,23 @@ class GrossProfitGenerator:
 
 		self.si_list += ret_invoice_query.run(as_dict=True)
 
+	def load_returned_stock_invoices(self):
+		"""Invoices with Update Stock that have a credit note without Update Stock in the report."""
+		source_invoices = {
+			row.return_against
+			for row in self.si_list
+			if row.is_return and row.return_against and not row.update_stock
+		}
+		self.returned_stock_invoices = set()
+		if source_invoices:
+			self.returned_stock_invoices.update(
+				frappe.get_all(
+					"Sales Invoice",
+					filters={"name": ("in", source_invoices), "update_stock": 1},
+					pluck="name",
+				)
+			)
+
 	def prepare_invoice_query(self):
 		SalesInvoice = frappe.qb.DocType("Sales Invoice")
 		SalesInvoiceItem = frappe.qb.DocType("Sales Invoice Item")
@@ -1232,6 +1272,7 @@ class GrossProfitGenerator:
 			SalesInvoiceItem.base_net_amount,
 			SalesInvoiceItem.name.as_("item_row"),
 			SalesInvoice.is_return,
+			SalesInvoice.return_against,
 			SalesInvoiceItem.cost_center,
 			SalesInvoiceItem.serial_and_batch_bundle,
 			SalesInvoiceItem.delivered_by_supplier,
