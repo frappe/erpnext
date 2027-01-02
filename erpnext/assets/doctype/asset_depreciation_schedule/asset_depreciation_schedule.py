@@ -4,6 +4,7 @@
 import frappe
 from frappe import _
 from frappe.utils import (
+	cint,
 	flt,
 	get_first_day,
 	get_link_to_form,
@@ -13,6 +14,8 @@ from frappe.utils import (
 import erpnext
 from erpnext.assets.doctype.asset_depreciation_schedule.deppreciation_schedule_controller import (
 	DepreciationScheduleController,
+	get_fiscal_year_dates,
+	get_rows_booked_since,
 )
 
 
@@ -280,11 +283,31 @@ def set_modified_depreciation_rate(asset_doc, row, new_schedule):
 		"Double Declining Balance",
 	) and not is_depreciation_rate_entered(asset_doc, row):
 		new_rate_of_depreciation = flt(
-			asset_doc.get_depreciation_rate(row), row.precision("rate_of_depreciation")
+			asset_doc.get_depreciation_rate(get_fiscal_year_opening_rate_args(asset_doc, row, new_schedule)),
+			row.precision("rate_of_depreciation"),
 		)
 
 		row.db_set("rate_of_depreciation", new_rate_of_depreciation)
 		new_schedule.rate_of_depreciation = new_rate_of_depreciation
+
+
+def get_fiscal_year_opening_rate_args(asset_doc, row, schedule) -> dict:
+	# the schedule applies the rate to the fiscal year opening value, so derive the rate from it too
+	args = row.as_dict()
+	rows = schedule.get("depreciation_schedule")
+	pending_row = next((d for d in rows if not d.journal_entry), None)
+	if not pending_row:
+		return args
+
+	fy_start_date = get_fiscal_year_dates(pending_row.schedule_date, asset_doc.company)[0]
+	booked_rows = get_rows_booked_since(rows, fy_start_date)
+	args.value_after_depreciation = flt(row.value_after_depreciation) + sum(
+		flt(d.depreciation_amount) for d in booked_rows
+	)
+	args.total_number_of_booked_depreciations = cint(row.total_number_of_booked_depreciations) - len(
+		booked_rows
+	)
+	return args
 
 
 def is_depreciation_rate_entered(asset_doc, row) -> bool:
