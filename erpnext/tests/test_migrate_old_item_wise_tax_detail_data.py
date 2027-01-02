@@ -19,6 +19,36 @@ PARENT_COLUMN = ("Purchase Invoice", "base_tax_withholding_net_total")
 
 
 class TestMigrateOldItemWiseTaxDetailData(ERPNextTestSuite):
+	def test_actual_tax_uses_stored_item_amounts(self):
+		doc = self.make_tax_doc(
+			[("Item A", 100, None), ("Item B", 100, None)],
+			charge_type="Actual",
+			rate=0,
+			tax_amount=10,
+			item_wise_tax_detail={"Item A": [0, 5], "Item B": [0, 5]},
+		)
+		self.assertEqual(self.allocated_amounts(doc), [5.0, 5.0])
+
+	def test_actual_tax_is_split_over_lines_of_the_same_item(self):
+		doc = self.make_tax_doc(
+			[("Item A", 100, None), ("Item A", 300, None), ("Item B", 100, None)],
+			charge_type="Actual",
+			rate=0,
+			tax_amount=-25,
+			item_wise_tax_detail={"Item A": [0, -20], "Item B": [0, -5]},
+		)
+		self.assertEqual(self.allocated_amounts(doc), [-15.0, -5.0, -5.0])
+
+	def test_exempt_line_of_a_taxed_item_gets_no_tax(self):
+		doc = self.make_tax_doc(
+			[("Item A", 100, None), ("Item A", 100, {"_Test Account VAT - _TC": 0}), ("Item B", 200, None)],
+			charge_type="On Net Total",
+			rate=5,
+			tax_amount=15,
+			item_wise_tax_detail={"Item A": [0, 5], "Item B": [5, 10]},
+		)
+		self.assertEqual(self.allocated_amounts(doc), [0.0, 5.0, 10.0])
+
 	def test_withholding_is_allocated_when_legacy_columns_are_missing(self):
 		"""Databases without the withholding columns must still spread an Actual TDS row over the items."""
 		invoice = self.make_invoice()
@@ -105,3 +135,33 @@ class TestMigrateOldItemWiseTaxDetailData(ERPNextTestSuite):
 
 	def allocated_amounts(self, doc):
 		return sorted(row.amount for row in ItemTax().get_item_wise_tax_details(doc))
+
+	def make_tax_doc(self, items, charge_type, rate, tax_amount, item_wise_tax_detail):
+		tax_row = frappe._dict(
+			name="vat-row",
+			parent="_Test Invoice",
+			parenttype="Purchase Invoice",
+			docstatus=1,
+			charge_type=charge_type,
+			account_head="_Test Account VAT - _TC",
+			rate=rate,
+			base_tax_amount_after_discount_amount=tax_amount,
+			item_wise_tax_detail=frappe.as_json(item_wise_tax_detail),
+			add_deduct_tax="Add",
+		)
+		return frappe._dict(
+			company="_Test Company",
+			tax_doctype="Purchase Taxes and Charges",
+			base_net_total=sum(net_amount for _, net_amount, _ in items),
+			taxes=[tax_row],
+			items=[
+				frappe._dict(
+					name=f"item-{idx}",
+					item_code=item_code,
+					base_net_amount=net_amount,
+					qty=1,
+					item_tax_rate=frappe.as_json(item_tax_rate or {}),
+				)
+				for idx, (item_code, net_amount, item_tax_rate) in enumerate(items)
+			],
+		)

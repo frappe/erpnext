@@ -194,8 +194,14 @@ class ItemTax:
 				multiplier = -1 if tax_row.get("add_deduct_tax") == "Deduct" else 1
 				tax_differences[tax_row.name] = tax_row.base_tax_amount_after_discount_amount * multiplier
 
+		item_code_totals = frappe._dict()
+		for item in doc.get("items"):
+			item_key = item.item_code or item.item_name
+			item_code_totals[item_key] = item_code_totals.get(item_key, 0) + item.base_net_amount
+
 		idx = 1
 		for item in doc.get("items"):
+			item_key = item.item_code or item.item_name
 			item_proportion = item.base_net_amount / doc.base_net_total if doc.base_net_total else 0
 			for tax_row in doc.taxes:
 				tax_rate = 0
@@ -216,11 +222,13 @@ class ItemTax:
 							item.qty if charge_type == "On Item Quantity" else item.base_net_amount / 100
 						)
 						tax_amount = multiplier * tax_rate
-					else:
-						# eg: charge_type == actual
-						item_key = item.item_code or item.item_name
+					elif charge_type == "Actual" and item_code_totals[item_key]:
 						item_tax_detail = self._get_item_tax_details(tax_row).get(item_key, {})
-						tax_amount = item_tax_detail.get("tax_amount", 0) * item_proportion
+						tax_amount = (
+							item_tax_detail.get("tax_amount", 0)
+							* item.base_net_amount
+							/ item_code_totals[item_key]
+						)
 				# Actual rows where no item_wise_tax_detail
 				elif charge_type == "Actual":
 					row_proportion = item_proportion
