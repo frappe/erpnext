@@ -72,11 +72,11 @@ frappe.ui.form.on("Material Request", {
 		// set schedule_date
 		set_schedule_date(frm);
 
+		// a request row can be taken on a group warehouse, the leaf is chosen at receipt
 		frm.set_query("warehouse", "items", function (doc) {
 			return {
 				filters: {
 					company: doc.company,
-					is_group: 0,
 				},
 			};
 		});
@@ -85,7 +85,6 @@ frappe.ui.form.on("Material Request", {
 			return {
 				filters: {
 					company: doc.company,
-					is_group: 0,
 				},
 			};
 		});

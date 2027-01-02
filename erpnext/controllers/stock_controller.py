@@ -547,17 +547,22 @@ class StockController(AccountsController):
 		)
 
 		rows = self.get("items") + (self.get("packed_items") or [])
-		warehouses = {
-			row.get(fieldname)
-			for row in rows
-			for fieldname in ("warehouse", "target_warehouse", "from_warehouse")
-			if row.get(fieldname)
-		}
+		warehouses, leaf_only = set(), set()
+		for row in rows:
+			for fieldname in ("warehouse", "target_warehouse", "from_warehouse"):
+				if warehouse := row.get(fieldname):
+					warehouses.add(warehouse)
+					if not self.allows_group_warehouse(row, fieldname):
+						leaf_only.add(warehouse)
 
 		for w in warehouses:
 			validate_disabled_warehouse(w)
 			validate_warehouse_company(w, self.company)
-			is_group_warehouse(w)
+			if w in leaf_only:
+				is_group_warehouse(w)
+
+	def allows_group_warehouse(self, row, fieldname: str) -> bool:
+		return False
 
 	def update_billing_percentage(self, update_modified=True, settled_return_qty=None, *, reuse_doc=False):
 		"""Set reuse_doc only when self was freshly loaded for this update."""

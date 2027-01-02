@@ -34,6 +34,43 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestPurchaseOrder(ERPNextTestSuite):
+	def test_group_warehouse_order_is_received_in_a_leaf(self):
+		group = "_Test Warehouse Group - _TC"
+		child = "_Test Warehouse Group-C1 - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		ordered_qty = lambda warehouse: flt(  # noqa: E731
+			frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "ordered_qty")
+		)
+
+		po = create_purchase_order(item_code=item, qty=5, warehouse=group)
+		self.assertEqual(po.items[0].warehouse, group)
+		self.assertEqual(ordered_qty(group), 5)
+
+		# a bill that moves no stock is not held back by the group
+		pi = make_pi_from_po(po.name)
+		pi.insert()
+		pi.update_stock = 1
+		self.assertRaisesRegex(frappe.ValidationError, "is a group warehouse", pi.save)
+
+		# only the order takes a group: the receipt is refused until a leaf is chosen
+		pr = make_purchase_receipt(po.name)
+		self.assertRaisesRegex(frappe.ValidationError, "is a group warehouse", pr.save)
+
+		pr.items[0].warehouse = child
+		pr.submit()
+		self.assertEqual(ordered_qty(group), 0)
+		self.assertEqual(ordered_qty(child), 0)
+
+	def test_group_warehouse_is_refused_for_a_subcontracted_order(self):
+		po = create_purchase_order(
+			item_code="_Test Non Stock Item",
+			is_subcontracted=1,
+			supplier_warehouse="_Test Warehouse 1 - _TC",
+			warehouse="_Test Warehouse Group - _TC",
+			do_not_save=True,
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "is a group warehouse", po.insert)
+
 	def test_service_qty_and_finished_good_qty_stay_in_step(self):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.subcontracting.doctype.subcontracting_bom.test_subcontracting_bom import (
