@@ -1099,7 +1099,23 @@ class Asset(AccountsController):
 			# if cwip is booked from receipt then make gl entries
 			return bool(
 				frappe.db.exists("GL Entry", {"voucher_no": purchase_document, "account": cwip_account})
+				or self.is_cwip_booked_from_order_invoice(cwip_account)
 			)
+
+	def is_cwip_booked_from_order_invoice(self, cwip_account):
+		receipt_item = frappe.db.get_value(
+			"Purchase Receipt Item",
+			self.purchase_receipt_item or {"parent": self.purchase_receipt, "item_code": self.item_code},
+			["purchase_order_item", "purchase_invoice"],
+			as_dict=True,
+		)
+		if not receipt_item or not receipt_item.purchase_order_item or receipt_item.purchase_invoice:
+			return False
+
+		return frappe.db.exists(
+			"Purchase Invoice Item",
+			{"po_detail": receipt_item.purchase_order_item, "expense_account": cwip_account, "docstatus": 1},
+		)
 
 	def get_purchase_document(self):
 		asset_bought_with_invoice = self.purchase_invoice and frappe.db.get_value(

@@ -1,9 +1,12 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+from functools import cached_property
+
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.query_builder.functions import CombineDatetime, IfNull, Sum
+from frappe.utils import cint, flt, get_datetime
 
 import erpnext
 from erpnext.accounts.default_accounts import (
@@ -17,6 +20,7 @@ from erpnext.accounts.general_ledger import process_gl_map
 from erpnext.accounts.utils import get_account_currency
 from erpnext.stock import get_warehouse_account
 from erpnext.stock.services.base_stock_gl_composer import BaseStockGLComposer
+from erpnext.stock.utils import get_combine_datetime
 
 
 class PurchaseReceiptGLComposer(BaseStockGLComposer):
@@ -135,6 +139,10 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 				if not flt(item.qty):
 					# Valuation charges are in the rejected stock value; the tax accounts are credited for them.
 					outgoing_amount -= flt(item.item_tax_amount)
+				credit_amount = outgoing_amount
+
+			if item.is_fixed_asset:
+				outgoing_amount = self.get_asset_cost_to_book(item)
 				credit_amount = outgoing_amount
 
 			if credit_amount:
@@ -330,7 +338,14 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 			elif flt(d.qty) and (flt(d.valuation_rate) or flt(stock_value_diff) or doc.is_return):
 				if not (
 					(perpetual_inventory and d.item_code in stock_items)
-					or (d.is_fixed_asset and not d.purchase_invoice)
+					or (
+						d.is_fixed_asset
+						and (
+							self.asset_share_to_book[d.name]
+							or flt(d.item_tax_amount)
+							or flt(d.landed_cost_voucher_amount)
+						)
+					)
 				):
 					continue
 
@@ -342,7 +357,9 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 				if d.is_fixed_asset:
 					stock_asset_account_name = d.expense_account
 					stock_value_diff = (
-						flt(d.base_net_amount) + flt(d.item_tax_amount) + flt(d.landed_cost_voucher_amount)
+						self.get_asset_cost_to_book(d)
+						+ flt(d.item_tax_amount)
+						+ flt(d.landed_cost_voucher_amount)
 					)
 				elif inventory_account := doc.get_inventory_account_dict(d, inventory_account_map):
 					stock_asset_account_name = inventory_account["account"]
@@ -402,6 +419,15 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 				+ ": \n"
 				+ "\n".join(warehouse_with_no_account)
 			)
+
+	@cached_property
+	def asset_share_to_book(self) -> dict:
+		return get_asset_share_to_book(self.doc)
+
+	def get_asset_cost_to_book(self, item) -> float:
+		return flt(
+			flt(item.base_net_amount) * self.asset_share_to_book[item.name], item.precision("base_net_amount")
+		)
 
 	def is_rejected_material_valued(self) -> bool:
 		"""Rejected material carries stock value when Buying Settings asks for it, and always on an
@@ -494,6 +520,106 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 					)
 
 					i += 1
+
+
+def get_asset_share_to_book(doc) -> dict:
+	share = {row.name: 0 if row.purchase_invoice else 1 for row in doc.items if row.is_fixed_asset}
+	rows = [row for row in doc.items if row.name in share and row.purchase_order_item and flt(row.stock_qty)]
+	order_items = list({row.purchase_order_item for row in rows})
+	invoiced_qty = get_asset_qty_invoiced_before_receipt(doc.company, order_items)
+	if not invoiced_qty:
+		return share
+
+	received_qty = get_qty_received_before(doc, order_items)
+	for row in rows:
+		invoiced = flt(invoiced_qty.get(row.purchase_order_item))
+		received = flt(received_qty.get(row.purchase_order_item))
+		received_qty[row.purchase_order_item] = received + flt(row.stock_qty)
+		if not row.purchase_invoice:
+			qty_to_book = max(received + flt(row.stock_qty) - invoiced, 0) - max(received - invoiced, 0)
+			share[row.name] = qty_to_book / flt(row.stock_qty)
+
+	return share
+
+
+def get_asset_qty_invoiced_before_receipt(company: str, order_items: list) -> dict:
+	if not order_items:
+		return {}
+
+	invoice = frappe.qb.DocType("Purchase Invoice")
+	invoice_item = frappe.qb.DocType("Purchase Invoice Item")
+	return dict(
+		frappe.qb.from_(invoice_item)
+		.join(invoice)
+		.on(invoice.name == invoice_item.parent)
+		.select(invoice_item.po_detail, Sum(invoice_item.stock_qty))
+		.where(invoice_item.po_detail.isin(order_items))
+		.where(
+			invoice_item.expense_account
+			!= (get_default_account(company, ASSET_RECEIVED_BUT_NOT_BILLED) or "")
+		)
+		.where((invoice.is_return == 0) | (IfNull(invoice_item.pr_detail, "") == ""))
+		.where((invoice.docstatus == 1) & (invoice.update_stock == 0))
+		.groupby(invoice_item.po_detail)
+		.run()
+	)
+
+
+def get_qty_received_before(doc, order_items: list) -> dict:
+	receipt = frappe.qb.DocType("Purchase Receipt")
+	receipt_item = frappe.qb.DocType("Purchase Receipt Item")
+	return dict(
+		frappe.qb.from_(receipt_item)
+		.join(receipt)
+		.on(receipt.name == receipt_item.parent)
+		.select(receipt_item.purchase_order_item, Sum(receipt_item.stock_qty))
+		.where(receipt_item.purchase_order_item.isin(order_items))
+		.where((receipt.docstatus == 1) & is_posted_before(receipt, doc))
+		.groupby(receipt_item.purchase_order_item)
+		.run()
+	)
+
+
+def is_posted_before(receipt, doc):
+	posted_on = CombineDatetime(receipt.posting_date, receipt.posting_time)
+	doc_posted_on = get_combine_datetime(doc.posting_date, doc.posting_time)
+	return (posted_on < doc_posted_on) | (
+		(posted_on == doc_posted_on) & (receipt.creation < get_datetime(doc.creation))
+	)
+
+
+def rebook_later_asset_receipts(doc) -> None:
+	order_items = [d.purchase_order_item for d in doc.items if d.is_fixed_asset and d.purchase_order_item]
+	if invoiced_qty := get_asset_qty_invoiced_before_receipt(doc.company, order_items):
+		rebook_asset_receipts(list(invoiced_qty), posted_after=doc)
+
+
+def rebook_asset_receipts(order_items: list, posted_after=None) -> None:
+	if not order_items:
+		return
+
+	receipt = frappe.qb.DocType("Purchase Receipt")
+	receipt_item = frappe.qb.DocType("Purchase Receipt Item")
+	query = (
+		frappe.qb.from_(receipt_item)
+		.join(receipt)
+		.on(receipt.name == receipt_item.parent)
+		.select(receipt.name)
+		.distinct()
+		.where(receipt_item.purchase_order_item.isin(order_items))
+		.where(receipt.docstatus == 1)
+	)
+	if posted_after:
+		query = query.where(receipt.name != posted_after.name).where(
+			is_posted_before(receipt, posted_after).negate()
+		)
+
+	for name in query.run(pluck=True):
+		receipt_doc = frappe.get_doc("Purchase Receipt", name)
+		receipt_doc.docstatus = 2
+		receipt_doc.make_gl_entries_on_cancel(from_repost=True)
+		receipt_doc.docstatus = 1
+		receipt_doc.make_gl_entries(from_repost=True)
 
 
 def get_rows_at_invoice_rate(doc, net_rate_map: dict) -> set:

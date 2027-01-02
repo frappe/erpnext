@@ -1,6 +1,7 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
 
+from collections import defaultdict
 from itertools import product
 from unittest.mock import patch
 
@@ -1104,6 +1105,61 @@ class TestAsset(AssetSetup):
 
 		gle = get_gl_entries("Asset", asset_doc.name)
 		self.assertCountEqual(gle, expected_gle)
+
+	def test_asset_received_after_its_order_is_invoiced(self):
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_invoice as make_invoice_from_order,
+		)
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_receipt_from_order,
+		)
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		for cwip_enabled, redo_first_invoice in product((0, 1), (0, 1)):
+			with self.subTest(cwip_enabled=cwip_enabled, redo_first_invoice=redo_first_invoice):
+				enable_cwip_accounting("Computers", cwip_enabled)
+				po = create_purchase_order(item_code="Macbook Pro", qty=3, rate=1000)
+
+				first_invoice = make_invoice_from_order(po.name)
+				first_invoice.items[0].qty = 1
+				first_invoice.submit()
+
+				receipt = make_receipt_from_order(po.name)
+				receipt.items[0].asset_location = "Test Location"
+				receipt.submit()
+				received_not_billed = ("Asset Received But Not Billed - _TC", 0.0, 2000.0)
+				self.assertIn(received_not_billed, get_gl_entries("Purchase Receipt", receipt.name))
+
+				if redo_first_invoice:
+					first_invoice.reload()
+					first_invoice.cancel()
+					first_invoice = make_invoice_from_order(po.name)
+					first_invoice.items[0].qty = 1
+					first_invoice.submit()
+
+				second_invoice = make_invoice_from_order(po.name)
+				second_invoice.submit()
+
+				assets = frappe.get_all("Asset", {"purchase_receipt": receipt.name}, pluck="name")
+				self.assertEqual(len(assets), 3)
+				for name in assets:
+					asset = frappe.get_doc("Asset", name)
+					asset.update({"available_for_use_date": nowdate(), "calculate_depreciation": 0})
+					asset.submit()
+
+				balance = defaultdict(float)
+				vouchers = [first_invoice.name, receipt.name, second_invoice.name, *assets]
+				for entry in frappe.get_all(
+					"GL Entry",
+					{"voucher_no": ["in", vouchers], "is_cancelled": 0},
+					["account", "debit", "credit"],
+				):
+					balance[entry.account] += entry.debit - entry.credit
+
+				self.assertEqual(
+					{account: amount for account, amount in balance.items() if amount},
+					{"_Test Fixed Asset - _TC": 3000.0, "Creditors - _TC": -3000.0},
+				)
 
 	def test_asset_cwip_toggling_cases(self):
 		cwip = frappe.db.get_value("Asset Category", "Computers", "enable_cwip_accounting")
