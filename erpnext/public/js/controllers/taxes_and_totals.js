@@ -92,6 +92,7 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.stock.StockContr
 		this.discount_amount_applied = false;
 		this._calculate_taxes_and_totals();
 		this.calculate_discount_amount();
+		this.add_grand_total_diff_to_net_total();
 
 		// # Update grand total as per cash and non trade discount
 		if (this.frm.doc.apply_discount_on == "Grand Total" && this.frm.doc.is_cash_or_non_trade_discount) {
@@ -934,6 +935,52 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.stock.StockContr
 
 		// rounded totals
 		this.set_rounded_total();
+	}
+
+	add_grand_total_diff_to_net_total() {
+		// the difference goes to an item, not a tax row: CGST and SGST must stay equal
+		const doc = this.frm.doc;
+		const diff = this.grand_total_diff;
+		const item = (this.frm._items || []).findLast((item) => item.net_amount);
+		if (!diff || !item || Math.abs(diff) > 5.0 / Math.pow(10, precision("net_amount", item))) return;
+
+		this.add_to_net_amount(item, diff);
+		doc.net_total = flt(doc.net_total + diff, precision("net_total"));
+		doc.base_net_total = flt(
+			this.frm._items.reduce((total, row) => total + row.base_net_amount, 0),
+			precision("base_net_total")
+		);
+
+		for (const tax of doc.taxes) {
+			tax.total = flt(tax.total + diff, precision("total", tax));
+			this.set_in_company_currency(tax, ["total"]);
+		}
+
+		this.grand_total_diff = 0;
+	}
+
+	add_to_net_amount(item, diff) {
+		item.net_amount = flt(item.net_amount + diff, precision("net_amount", item));
+		if (item.distributed_discount_amount) {
+			item.distributed_discount_amount = flt(
+				item.distributed_discount_amount - diff,
+				precision("distributed_discount_amount", item)
+			);
+		}
+
+		const billed_qty = this.get_billed_qty(item);
+		if (billed_qty) item.net_rate = flt(item.net_amount / billed_qty, precision("net_rate", item));
+		this.set_in_company_currency(item, ["net_rate", "net_amount"]);
+
+		const item_tax_map = this._load_item_tax_rate(item.item_tax_rate);
+		for (const tax of this.frm.doc.taxes) {
+			if (tax.charge_type != "On Net Total" || !tax.net_amount) continue;
+			if (!(tax.account_head in item_tax_map)) continue;
+			if (this._get_tax_rate(tax, item_tax_map) === NOT_APPLICABLE_TAX) continue;
+
+			tax.net_amount = flt(tax.net_amount + diff, precision("net_amount", tax));
+			this.set_in_company_currency(tax, ["net_amount"]);
+		}
 	}
 
 	set_rounded_total() {

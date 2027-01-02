@@ -4,6 +4,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import flt
 
+from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.accounts.doctype.shipping_rule.test_shipping_rule import create_shipping_rule
 from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 from erpnext.controllers.taxes_and_totals import calculate_taxes_and_totals
@@ -20,6 +21,15 @@ def resolve_on_gross(calc, item, tax):
 def resolve_on_mrp(calc, item, tax):
 	# base = MRP, not net
 	return flt(item.price_list_rate) * flt(item.qty)
+
+
+def on_net_total(account, rate, inclusive=0):
+	return {
+		"charge_type": "On Net Total",
+		"account_head": account,
+		"rate": rate,
+		"included_in_print_rate": inclusive,
+	}
 
 
 class TestTaxesAndTotals(ERPNextTestSuite):
@@ -418,6 +428,51 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 
 		with self.assertRaisesRegex(frappe.ValidationError, "taxes in rows 1 - 2 must also be included"):
 			calculate_taxes_and_totals(so)
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_net_total_and_taxes_add_up_to_grand_total(self):
+		"""The rounding difference is part of the net total, so the ledger books only the rounding
+		adjustment to Round Off."""
+		cgst, sgst = "_Test Account CST - _TC", "_Test Account VAT - _TC"
+		inclusive = [on_net_total(cgst, 9, inclusive=1), on_net_total(sgst, 9, inclusive=1)]
+		exclusive = [on_net_total(cgst, 9), on_net_total(sgst, 9)]
+		actual = [
+			{
+				"charge_type": "Actual",
+				"account_head": "_Test Account Shipping Charges - _TC",
+				"tax_amount": 100,
+			},
+			on_net_total(cgst, 18),
+		]
+		cases = (
+			(inclusive, {}, 7999.92, 0.08),
+			(exclusive, {"discount_amount": 123.45}, 9316.45, -0.45),
+			(actual, {"additional_discount_percentage": 7.5}, 8824.42, -0.42),
+			(inclusive, {"additional_discount_percentage": 7.5}, 7399.93, 0.07),
+		)
+		for taxes, discount, grand_total, rounding_adjustment in cases:
+			with self.subTest(grand_total=grand_total):
+				si = create_sales_invoice(qty=3, rate=333.33, do_not_save=True)
+				si.append("items", {**si.items[0].as_dict(no_default_fields=True), "qty": 7, "rate": 999.99})
+				si.update({"apply_discount_on": "Grand Total", "disable_rounded_total": 0, **discount})
+				for tax in taxes:
+					si.append(
+						"taxes", {"description": "Test", "cost_center": "_Test Cost Center - _TC", **tax}
+					)
+				si.submit()
+
+				self.assertEqual(si.grand_total, grand_total)
+				self.assertEqual(si.rounding_adjustment, rounding_adjustment)
+				self.assertEqual(flt(si.net_total + si.total_taxes_and_charges, 2), grand_total)
+				self.assertEqual(flt(sum(item.net_amount for item in si.items), 2), si.net_total)
+				self.assertEqual(si.taxes[-1].total, grand_total)
+
+				round_off = frappe.get_all(
+					"GL Entry",
+					filters={"voucher_no": si.name, "account": "Round Off - _TC"},
+					fields=[{"SUM": "credit", "as": "credit"}, {"SUM": "debit", "as": "debit"}],
+				)[0]
+				self.assertEqual(flt(round_off.credit - round_off.debit, 2), rounding_adjustment)
 
 	def make_sales_order_with_shipping_rule(self, rate):
 		so = make_sales_order(qty=1, rate=rate, do_not_save=True)

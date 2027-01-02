@@ -780,9 +780,10 @@ class TestSalesInvoice(ERPNextTestSuite):
 		si.insert()
 
 		# Tax fractions: 10% + (5% of 10%) = 10.5%
-		# 50,000.55 / 1.105 = 45,249.3665... → net rounds to 45,249.37
+		# 50,000.55 / 1.105 = 45,249.3665... → net rounds to 45,249.37, less the 0.01
+		# that net and taxes exceed the printed amount by
 		# Taxes are calculated from the unrounded net to keep the inclusive gross stable.
-		self.assertEqual(si.items[0].net_amount, 45249.37)
+		self.assertEqual(si.items[0].net_amount, 45249.36)
 		self.assertEqual(si.taxes[0].tax_amount, 4524.94)
 		self.assertEqual(si.taxes[1].tax_amount, 226.25)
 		self.assertEqual(si.grand_total, 50000.55)
@@ -1187,7 +1188,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 				190.66,
 				953.3,
 				150,
-				750,
+				749.99,
 			],
 		}
 
@@ -1201,20 +1202,20 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		# check net total
 		self.assertEqual(si.base_net_total, si.net_total)
-		self.assertEqual(si.net_total, 1249.98)
+		self.assertEqual(si.net_total, 1249.97)
 		self.assertEqual(si.total, 1578.3)
 
 		# check tax calculation
 		expected_values = {
 			"keys": ["tax_amount", "total"],
-			"_Test Account Excise Duty - _TC": [140, 1389.98],
-			"_Test Account Education Cess - _TC": [2.8, 1392.78],
-			"_Test Account S&H Education Cess - _TC": [1.4, 1394.18],
-			"_Test Account CST - _TC": [27.88, 1422.06],
-			"_Test Account VAT - _TC": [156.25, 1578.31],
-			"_Test Account Customs Duty - _TC": [125, 1703.31],
-			"_Test Account Shipping Charges - _TC": [100, 1803.31],
-			"_Test Account Discount - _TC": [-180.33, 1622.98],
+			"_Test Account Excise Duty - _TC": [140, 1389.97],
+			"_Test Account Education Cess - _TC": [2.8, 1392.77],
+			"_Test Account S&H Education Cess - _TC": [1.4, 1394.17],
+			"_Test Account CST - _TC": [27.88, 1422.05],
+			"_Test Account VAT - _TC": [156.25, 1578.3],
+			"_Test Account Customs Duty - _TC": [125, 1703.3],
+			"_Test Account Shipping Charges - _TC": [100, 1803.3],
+			"_Test Account Discount - _TC": [-180.33, 1622.97],
 		}
 
 		for d in si.get("taxes"):
@@ -1267,9 +1268,9 @@ class TestSalesInvoice(ERPNextTestSuite):
 				"base_rate": 7500,
 				"base_amount": 37500,
 				"net_rate": 118.01,
-				"net_amount": 590.05,
+				"net_amount": 590.06,
 				"base_net_rate": 5900.5,
-				"base_net_amount": 29502.5,
+				"base_net_amount": 29503,
 			},
 		]
 
@@ -1282,21 +1283,21 @@ class TestSalesInvoice(ERPNextTestSuite):
 				self.assertEqual(d.get(key), val)
 
 		# check net total
-		self.assertEqual(si.base_net_total, 49501.5)
-		self.assertEqual(si.net_total, 990.03)
+		self.assertEqual(si.base_net_total, 49502)
+		self.assertEqual(si.net_total, 990.04)
 		self.assertEqual(si.total, 1250)
 
 		# check tax calculation
 		expected_values = {
 			"keys": ["base_tax_amount", "base_total", "tax_amount", "total"],
-			"_Test Account Excise Duty - _TC": [5540.0, 55041.5, 110.80, 1100.83],
-			"_Test Account Education Cess - _TC": [111, 55152.5, 2.22, 1103.05],
-			"_Test Account S&H Education Cess - _TC": [55.5, 55208.0, 1.11, 1104.16],
-			"_Test Account CST - _TC": [1104, 56312.0, 22.08, 1126.24],
-			"_Test Account VAT - _TC": [6187.5, 62499.5, 123.75, 1249.99],
-			"_Test Account Customs Duty - _TC": [4950.0, 67449.5, 99.0, 1348.99],
-			"_Test Account Shipping Charges - _TC": [100, 67549.5, 2, 1350.99],
-			"_Test Account Discount - _TC": [-6755, 60794.5, -135.10, 1215.89],
+			"_Test Account Excise Duty - _TC": [5540.0, 55042.0, 110.80, 1100.84],
+			"_Test Account Education Cess - _TC": [111, 55153.0, 2.22, 1103.06],
+			"_Test Account S&H Education Cess - _TC": [55.5, 55208.5, 1.11, 1104.17],
+			"_Test Account CST - _TC": [1104, 56312.5, 22.08, 1126.25],
+			"_Test Account VAT - _TC": [6187.5, 62500.0, 123.75, 1250.0],
+			"_Test Account Customs Duty - _TC": [4950.0, 67450.0, 99.0, 1349.0],
+			"_Test Account Shipping Charges - _TC": [100, 67550.0, 2, 1351.0],
+			"_Test Account Discount - _TC": [-6755, 60795.0, -135.10, 1215.9],
 		}
 
 		for d in si.get("taxes"):
@@ -2125,8 +2126,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 		expected_gl_entries = sorted(
 			[
 				[si.debit_to, 100.0, 0.0],
-				[pos.items[0].income_account, 0.0, 89.09],
-				["Round Off - TCP1", 0.0, 0.01],
+				[pos.items[0].income_account, 0.0, 89.1],
 				[pos.taxes[0].account_head, 0.0, 10.69],
 				[pos.taxes[1].account_head, 0.0, 0.21],
 				[stock_in_hand, 0.0, abs(sle.stock_value_difference)],
@@ -6809,39 +6809,30 @@ class TestSalesInvoice(ERPNextTestSuite):
 		).insert()
 		set_default_account("_Test Company", ROUND_OFF_FOR_OPENING, None)
 
-		for round_off_configured in (False, True):
-			with self.subTest(round_off_configured=round_off_configured):
-				si = self._create_opening_invoice_with_inclusive_tax()
-				si.items[1].item_tax_template = template.name
-				si.save()
-				self.assertEqual(si.net_total, 131.16)
-				self.assertEqual(si.taxes[0].tax_amount, 13.83)
-				self.assertEqual(si.taxes[0].total, 144.99)
-				self.assertEqual(si.grand_total, 145)
-				self.assertEqual(si.rounding_adjustment, 0)
+		si = self._create_opening_invoice_with_inclusive_tax()
+		si.items[1].item_tax_template = template.name
+		si.save()
+		self.assertEqual(si.net_total, 131.17)
+		self.assertEqual(si.taxes[0].tax_amount, 13.83)
+		self.assertEqual(si.taxes[0].total, 145)
+		self.assertEqual(si.grand_total, 145)
+		self.assertEqual(si.rounding_adjustment, 0)
 
-				if not round_off_configured:
-					with self.assertRaisesRegex(frappe.ValidationError, "Please set.*Round Off for Opening"):
-						si.submit()
-					self.assertFalse(frappe.db.exists("GL Entry", {"voucher_no": si.name}))
-					continue
-
-				self._create_opening_roundoff_account(si.company)
-				si.submit()
-				self.assertCountEqual(
-					frappe.get_all(
-						"GL Entry",
-						filters={"voucher_no": si.name, "is_cancelled": False},
-						fields=["account", "debit", "credit", "is_opening"],
-						as_list=True,
-					),
-					[
-						("Debtors - _TC", 145, 0, "Yes"),
-						("Temporary Opening - _TC", 0, 131.16, "Yes"),
-						("_Test Account Service Tax - _TC", 0, 13.83, "Yes"),
-						("Round Off for Opening - _TC", 0, 0.01, "Yes"),
-					],
-				)
+		# net and tax add up to the grand total, so no round off account is needed
+		si.submit()
+		self.assertCountEqual(
+			frappe.get_all(
+				"GL Entry",
+				filters={"voucher_no": si.name, "is_cancelled": False},
+				fields=["account", "debit", "credit", "is_opening"],
+				as_list=True,
+			),
+			[
+				("Debtors - _TC", 145, 0, "Yes"),
+				("Temporary Opening - _TC", 0, 131.17, "Yes"),
+				("_Test Account Service Tax - _TC", 0, 13.83, "Yes"),
+			],
+		)
 
 	@ERPNextTestSuite.change_settings("Accounts Settings", {"enable_common_party_accounting": True})
 	def test_common_party_with_foreign_currency_jv(self):
