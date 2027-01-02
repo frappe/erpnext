@@ -7098,6 +7098,61 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Sales Invoice Item", si.items[1].name, "project"), "")
 		self.assertEqual(frappe.db.get_value("Project", project.name, "total_billed_amount"), 5000)
 
+	@ERPNextTestSuite.change_settings(
+		"Selling Settings", {"sales_update_frequency": "Each Transaction", "allow_multiple_items": 1}
+	)
+	def test_total_billed_amount_moves_with_project_changed_after_submit(self):
+		from erpnext.projects.doctype.project.test_project import make_project
+
+		old_header, new_header, old_row, new_row = (
+			make_project({"project_name": f"_Test Invoice Project Move {frappe.generate_hash(length=6)}"})
+			for _ in range(4)
+		)
+		projects = (old_header, new_header, old_row, new_row)
+		si = create_sales_invoice(rate=3000, do_not_save=True)
+		si.project = old_header.name
+		si.append(
+			"items", {**si.items[0].as_dict(no_default_fields=True), "rate": 2000, "project": old_row.name}
+		)
+		si.insert()
+		si.submit()
+
+		def billed_amounts():
+			return [frappe.db.get_value("Project", p.name, "total_billed_amount") for p in projects]
+
+		self.assertEqual(billed_amounts(), [3000, 0, 2000, 0])
+
+		si.reload()
+		si.project = new_header.name
+		si.items[1].project = new_row.name
+		si.save()
+		self.assertEqual(billed_amounts(), [0, 3000, 0, 2000])
+
+		si.reload()
+		si.cancel()
+		self.assertEqual(billed_amounts(), [0, 0, 0, 0])
+
+	def test_consumed_material_cost_is_reset_on_cancel_after_project_change(self):
+		from erpnext.projects.doctype.project.test_project import make_project
+
+		old_project, new_project = (
+			make_project({"project_name": f"_Test Consumed Project Move {frappe.generate_hash(length=6)}"})
+			for _ in range(2)
+		)
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=1, basic_rate=100)
+		si = create_sales_invoice(update_stock=1, qty=1, do_not_save=True)
+		si.project = old_project.name
+		si.submit()
+		self.assertGreater(old_project.reload().total_consumed_material_cost, 0)
+
+		si.reload()
+		si.project = new_project.name
+		si.save()
+		si.reload()
+		si.cancel()
+		self.assertEqual(old_project.reload().total_consumed_material_cost, 0)
+		self.assertEqual(new_project.reload().total_consumed_material_cost, 0)
+
 	def test_pos_returns_with_party_account_currency(self):
 		from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
 

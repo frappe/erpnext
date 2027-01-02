@@ -1196,6 +1196,33 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(header_project.reload().total_purchase_cost, 0)
 		self.assertEqual(row_project.reload().total_purchase_cost, 0)
 
+	@ERPNextTestSuite.change_settings("Buying Settings", {"project_update_frequency": "Each Transaction"})
+	def test_purchase_cost_moves_with_project_changed_after_submit(self):
+		old_project, new_project = (
+			make_project({"project_name": f"_Test Purchase Project Move {frappe.generate_hash(length=6)}"})
+			for _ in range(2)
+		)
+		pi = make_purchase_invoice(
+			item_code="_Test Non Stock Item", qty=1, rate=1000, project=old_project.name
+		)
+
+		def purchase_costs():
+			return [
+				frappe.db.get_value("Project", project.name, "total_purchase_cost")
+				for project in (old_project, new_project)
+			]
+
+		self.assertEqual(purchase_costs(), [1000, 0])
+
+		pi.reload()
+		pi.items[0].project = new_project.name
+		pi.save()
+		self.assertEqual(purchase_costs(), [0, 1000])
+
+		pi.reload()
+		pi.cancel()
+		self.assertEqual(purchase_costs(), [0, 0])
+
 	def test_return_purchase_invoice_with_perpetual_inventory(self):
 		pi = make_purchase_invoice(
 			company="_Test Company with perpetual inventory",

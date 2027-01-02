@@ -1093,14 +1093,14 @@ def get_users_email(doc):
 
 
 def update_purchase_cost(projects: set[str]):
-	for name in projects:
+	for name in sorted(projects):
 		project = frappe.get_doc("Project", name, for_update=True)
 		project.update_purchase_costing()
 		project.db_set_cost("total_purchase_cost")
 
 
 def update_consumed_material_cost(projects: set[str]):
-	for name in projects:
+	for name in sorted(projects):
 		project = frappe.get_doc("Project", name, for_update=True)
 		project.set_consumed_material_cost()
 		project.db_set_cost("total_consumed_material_cost")
