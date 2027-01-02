@@ -399,6 +399,7 @@ class PurchaseReceipt(BuyingController):
 		# depends upon updated ordered qty in PO
 		self.update_stock_ledger()
 		self.make_gl_entries()
+		self.rebook_later_asset_receipts()
 		self.repost_future_sle_and_gle()
 		self.set_consumed_qty_in_subcontract_order()
 		PurchaseReceiptStockReservation(self).reserve_stock()
@@ -415,6 +416,7 @@ class PurchaseReceipt(BuyingController):
 		# because updating ordered qty in bin depends upon updated ordered qty in PO
 		self.update_stock_ledger()
 		self.make_gl_entries_on_cancel()
+		self.rebook_later_asset_receipts()
 		self.repost_future_sle_and_gle()
 		self.ignore_linked_doctypes = (
 			"GL Entry",
@@ -460,6 +462,11 @@ class PurchaseReceipt(BuyingController):
 		)
 
 		return PurchaseReceiptGLComposer(self).compose(inventory_account_map, via_landed_cost_voucher)
+
+	def rebook_later_asset_receipts(self):
+		from erpnext.stock.doctype.purchase_receipt.services.gl_composer import rebook_later_asset_receipts
+
+		rebook_later_asset_receipts(self)
 
 	def add_provisional_gl_entry(
 		self, item, gl_entries, posting_date, provisional_account, reverse=0, item_amount=None

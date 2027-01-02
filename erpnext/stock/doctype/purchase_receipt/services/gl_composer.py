@@ -6,7 +6,7 @@ from functools import cached_property
 import frappe
 from frappe import _
 from frappe.query_builder.functions import CombineDatetime, IfNull, Sum
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, get_datetime
 
 import erpnext
 from erpnext.accounts.default_accounts import (
@@ -574,14 +574,52 @@ def get_qty_received_before(doc, order_items: list) -> dict:
 		.on(receipt.name == receipt_item.parent)
 		.select(receipt_item.purchase_order_item, Sum(receipt_item.stock_qty))
 		.where(receipt_item.purchase_order_item.isin(order_items))
-		.where((receipt.docstatus == 1) & (receipt.name != doc.name))
-		.where(
-			CombineDatetime(receipt.posting_date, receipt.posting_time)
-			<= get_combine_datetime(doc.posting_date, doc.posting_time)
-		)
+		.where((receipt.docstatus == 1) & is_posted_before(receipt, doc))
 		.groupby(receipt_item.purchase_order_item)
 		.run()
 	)
+
+
+def is_posted_before(receipt, doc):
+	posted_on = CombineDatetime(receipt.posting_date, receipt.posting_time)
+	doc_posted_on = get_combine_datetime(doc.posting_date, doc.posting_time)
+	return (posted_on < doc_posted_on) | (
+		(posted_on == doc_posted_on) & (receipt.creation < get_datetime(doc.creation))
+	)
+
+
+def rebook_later_asset_receipts(doc) -> None:
+	order_items = [d.purchase_order_item for d in doc.items if d.is_fixed_asset and d.purchase_order_item]
+	if invoiced_qty := get_asset_qty_invoiced_before_receipt(doc.company, order_items):
+		rebook_asset_receipts(list(invoiced_qty), posted_after=doc)
+
+
+def rebook_asset_receipts(order_items: list, posted_after=None) -> None:
+	if not order_items:
+		return
+
+	receipt = frappe.qb.DocType("Purchase Receipt")
+	receipt_item = frappe.qb.DocType("Purchase Receipt Item")
+	query = (
+		frappe.qb.from_(receipt_item)
+		.join(receipt)
+		.on(receipt.name == receipt_item.parent)
+		.select(receipt.name)
+		.distinct()
+		.where(receipt_item.purchase_order_item.isin(order_items))
+		.where(receipt.docstatus == 1)
+	)
+	if posted_after:
+		query = query.where(receipt.name != posted_after.name).where(
+			is_posted_before(receipt, posted_after).negate()
+		)
+
+	for name in query.run(pluck=True):
+		receipt_doc = frappe.get_doc("Purchase Receipt", name)
+		receipt_doc.docstatus = 2
+		receipt_doc.make_gl_entries_on_cancel(from_repost=True)
+		receipt_doc.docstatus = 1
+		receipt_doc.make_gl_entries(from_repost=True)
 
 
 def get_rows_at_invoice_rate(doc, net_rate_map: dict) -> set:

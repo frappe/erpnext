@@ -7,6 +7,7 @@ import frappe
 from frappe import qb
 from frappe.utils import flt
 
+from erpnext.accounts.default_accounts import ASSET_RECEIVED_BUT_NOT_BILLED, get_default_account
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 	get_billed_amount_against_pr,
 	get_purchase_receipts_against_po_details,
@@ -96,6 +97,25 @@ class BillingStatusService:
 
 		for purchase_order in {item.purchase_order for item in doc.items if item.purchase_order}:
 			frappe.get_doc("Purchase Order", purchase_order).update_billing_percentage()
+
+	def rebook_asset_receipts(self) -> None:
+		from erpnext.stock.doctype.purchase_receipt.services.gl_composer import rebook_asset_receipts
+
+		doc = self.doc
+		if doc.update_stock:
+			return
+
+		received_but_not_billed = get_default_account(doc.company, ASSET_RECEIVED_BUT_NOT_BILLED)
+		rebook_asset_receipts(
+			[
+				d.po_detail
+				for d in doc.items
+				if d.is_fixed_asset
+				and d.po_detail
+				and d.expense_account != received_but_not_billed
+				and not (doc.is_return and d.pr_detail)
+			]
+		)
 
 	def cancel_provisional_entries(self) -> None:
 		rows = set()

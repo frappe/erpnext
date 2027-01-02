@@ -1115,8 +1115,8 @@ class TestAsset(AssetSetup):
 		)
 		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 
-		for cwip_enabled in (0, 1):
-			with self.subTest(cwip_enabled=cwip_enabled):
+		for cwip_enabled, redo_first_invoice in product((0, 1), (0, 1)):
+			with self.subTest(cwip_enabled=cwip_enabled, redo_first_invoice=redo_first_invoice):
 				enable_cwip_accounting("Computers", cwip_enabled)
 				po = create_purchase_order(item_code="Macbook Pro", qty=3, rate=1000)
 
@@ -1129,6 +1129,13 @@ class TestAsset(AssetSetup):
 				receipt.submit()
 				received_not_billed = ("Asset Received But Not Billed - _TC", 0.0, 2000.0)
 				self.assertIn(received_not_billed, get_gl_entries("Purchase Receipt", receipt.name))
+
+				if redo_first_invoice:
+					first_invoice.reload()
+					first_invoice.cancel()
+					first_invoice = make_invoice_from_order(po.name)
+					first_invoice.items[0].qty = 1
+					first_invoice.submit()
 
 				second_invoice = make_invoice_from_order(po.name)
 				second_invoice.submit()
@@ -1143,7 +1150,9 @@ class TestAsset(AssetSetup):
 				balance = defaultdict(float)
 				vouchers = [first_invoice.name, receipt.name, second_invoice.name, *assets]
 				for entry in frappe.get_all(
-					"GL Entry", {"voucher_no": ["in", vouchers]}, ["account", "debit", "credit"]
+					"GL Entry",
+					{"voucher_no": ["in", vouchers], "is_cancelled": 0},
+					["account", "debit", "credit"],
 				):
 					balance[entry.account] += entry.debit - entry.credit
 

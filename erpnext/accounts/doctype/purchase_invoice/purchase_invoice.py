@@ -978,6 +978,7 @@ class PurchaseInvoice(BuyingController):
 			self.delete_auto_created_batches()
 
 		self.make_gl_entries_on_cancel()
+		BillingStatusService(self).rebook_asset_receipts()
 
 		if self.update_stock == 1:
 			self.repost_future_sle_and_gle()
